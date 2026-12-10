@@ -57,38 +57,55 @@ Classic Discord client mods like **Vencord**, **BetterDiscord**, **Equicord**, a
 
 ## Installation
 
-### Option 1 — GUI Installer (Recommended)
+### macOS (Apple Silicon & Intel Universal)
 
-Download the installer for your platform from the [Releases](https://github.com/aerosstube/phencord/releases) page:
-
-- **macOS (Apple Silicon & Intel Universal):** Download `PhencordInstaller-macos-universal.dmg`, drag **Phencord Installer** to **Applications**, and open it.
-- **Windows (`x86_64` & `arm64`):** Download standalone `PhencordInstaller-windows-x86_64.exe` (or `aarch64.exe`) and double-click — no zip extraction required.
-- **Linux (`x86_64` & `arm64`):** Download `PhencordInstaller-linux-x86_64` (or `aarch64`), run `chmod +x` and launch it.
-
-Inside **Phencord Installer**:
-1. If you do not have Discord Phoenix installed yet, click **Download Phoenix** to fetch and SHA-256-verify the official Discord Development build.
-2. Select your Discord Phoenix installation and click **Install**.
-3. Launch Discord Phoenix — you will find the **Phencord** section right inside **User Settings**.
-
-### Option 2 — Quick Install Script (CLI)
-
-**macOS & Linux:**
+**Recommended (no Gatekeeper warning):** run this command in **Terminal** — it downloads the SHA-256-verified release, installs **Phencord Installer** into `/Applications` without browser quarantine, and opens it automatically:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.sh | sh
 ```
 
-**Windows (PowerShell):**
+**Manual DMG:** download `PhencordInstaller-macos-universal.dmg` from [Releases](https://github.com/aerosstube/phencord/releases) and drag **Phencord Installer** to **Applications**.
+
+> [!NOTE]
+> **If macOS says `"Phencord Installer" Not Opened` ("Apple could not verify..."):**
+> Phencord is free and open-source without a paid Apple Developer ID certificate, so macOS Gatekeeper quarantines `.dmg` files downloaded through a browser. Use the Terminal command above, or clear quarantine once after dragging to **Applications**:
+> ```sh
+> xattr -dr com.apple.quarantine "/Applications/Phencord Installer.app"
+> ```
+> Alternatively, click **Done**, open **System Settings → Privacy & Security**, and click **Open Anyway**.
+
+### Windows (`x86_64` & `arm64`)
+
+- **GUI Installer (Recommended):** download standalone `PhencordInstaller-windows-x86_64.exe` (or `aarch64.exe`) from [Releases](https://github.com/aerosstube/phencord/releases) and double-click — no zip extraction required.
+- **PowerShell script:**
 
 ```powershell
 irm https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.ps1 | iex
 ```
 
-To install from a specific release channel (`stable`, `beta`, or `nightly`):
+### Linux (`x86_64` & `arm64`)
+
+- **GUI Installer:** download `PhencordInstaller-linux-x86_64` (or `aarch64`) from [Releases](https://github.com/aerosstube/phencord/releases), run `chmod +x` and launch it.
+- **CLI script:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.sh | sh
+```
+
+### Inside Phencord Installer
+
+1. If you do not have Discord Phoenix installed yet, click **Download Phoenix** to fetch and SHA-256-verify the official Discord Development build.
+2. Select your Discord Phoenix installation and click **Install**.
+3. Launch Discord Phoenix — you will find the **Phencord** section right inside **User Settings**.
+
+### Installing a Specific Release Channel
+
+To pick `stable`, `beta`, or `nightly` explicitly with the install scripts:
 
 ```sh
 # macOS / Linux
-PHENCORD_CHANNEL=nightly curl -fsSL https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.sh | PHENCORD_CHANNEL=nightly sh
 ```
 
 ```powershell
@@ -189,6 +206,9 @@ All 180 built-in plugins ship inside Phencord (just like Vencord — no external
 
 ### Can I use existing Vencord / BetterDiscord `.theme.css` themes?
 Yes. Drop `.theme.css` files into Phencord's `themes/` folder (or add direct HTTPS links in **Themes → Online Themes**) and Phencord maps standard Vencord/BetterDiscord CSS color variables onto Discord Phoenix's `ManaTheme` live with hot-reload.
+
+### macOS says `"Phencord Installer" Not Opened` ("Apple could not verify...")
+Because Phencord is an independent open-source project without a paid Apple Developer ID notarization certificate, macOS Gatekeeper blocks `.dmg` downloads coming from a web browser. Install via Terminal (`curl -fsSL https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.sh | sh`) to avoid Gatekeeper completely, or after dragging **Phencord Installer** from the DMG to **Applications**, run `xattr -dr com.apple.quarantine "/Applications/Phencord Installer.app"` (or allow it in **System Settings → Privacy & Security → Open Anyway**).
 
 ### What security protections does Phencord implement?
 Phencord enforces SHA-256 verification strictly before archive extraction (blocking Tar-Slip symlinks and decompression bombs), disables `innerHTML` with a strict CSP in the GUI installer, restricts cloud/theme fetches to `https://` with SSRF blocking, keeps private config/logs at `0600` on Unix, and installs inline hooks atomically.

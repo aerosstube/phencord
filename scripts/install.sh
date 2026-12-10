@@ -38,21 +38,43 @@ esac
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-CHANNEL="${PHENCORD_CHANNEL:-stable}"
+find_beta_tag() {
+  curl --proto '=https' --tlsv1.2 -fsSL -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/releases?per_page=30" 2>/dev/null | \
+    grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | \
+    sed -E 's/.*"([^"]+)"$/\1/' | \
+    grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | \
+    head -n 1 || true
+}
+
+REQUESTED_CHANNEL="${PHENCORD_CHANNEL:-}"
+CHANNEL="${REQUESTED_CHANNEL:-stable}"
+SUMS_DOWNLOADED=0
+
 case "$CHANNEL" in
   stable)
     BASE="https://github.com/$REPO/releases/latest/download"
+    if [ -z "$REQUESTED_CHANNEL" ]; then
+      if curl --proto '=https' --tlsv1.2 -fsSL "$BASE/checksums.sha256" -o "$TMP/checksums.sha256" 2>/dev/null; then
+        SUMS_DOWNLOADED=1
+      else
+        BETA_TAG="$(find_beta_tag)"
+        if [ -n "$BETA_TAG" ]; then
+          CHANNEL="beta ($BETA_TAG)"
+          BASE="https://github.com/$REPO/releases/download/$BETA_TAG"
+        else
+          CHANNEL="nightly"
+          BASE="https://github.com/$REPO/releases/download/nightly"
+        fi
+        echo "No stable release published yet; falling back to $CHANNEL..."
+      fi
+    fi
     ;;
   nightly)
     BASE="https://github.com/$REPO/releases/download/nightly"
     ;;
   beta)
-    TAG="$(curl --proto '=https' --tlsv1.2 -fsSL -H 'Accept: application/vnd.github+json' \
-      "https://api.github.com/repos/$REPO/releases?per_page=30" | \
-      grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | \
-      sed -E 's/.*"([^"]+)"$/\1/' | \
-      grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | \
-      head -n 1 || true)"
+    TAG="$(find_beta_tag)"
     if [ -z "$TAG" ]; then
       echo "No published beta/stable SemVer release found in $REPO" >&2
       exit 1
@@ -66,8 +88,10 @@ case "$CHANNEL" in
 esac
 
 echo "Downloading $ASSET ($CHANNEL) and checksums.sha256..."
+if [ "$SUMS_DOWNLOADED" -eq 0 ]; then
+  curl --proto '=https' --tlsv1.2 -fsSL "$BASE/checksums.sha256" -o "$TMP/checksums.sha256"
+fi
 curl --proto '=https' --tlsv1.2 -fsSL "$BASE/$ASSET" -o "$TMP/$ASSET"
-curl --proto '=https' --tlsv1.2 -fsSL "$BASE/checksums.sha256" -o "$TMP/checksums.sha256"
 
 EXPECTED="$(awk -v asset="$ASSET" '{
   name = $2
@@ -98,17 +122,30 @@ mkdir -p "$EXTRACT"
 tar -xzf "$TMP/$ASSET" -C "$EXTRACT"
 
 if [ "$OS" = "Darwin" ]; then
-  if [ ! -d "$EXTRACT/Phencord.app" ]; then
-    echo "Extracted archive does not contain Phencord.app" >&2
+  APP_DIR="/Applications"
+  [ -w "$APP_DIR" ] || APP_DIR="$HOME/Applications"
+  mkdir -p "$APP_DIR"
+
+  if [ -d "$EXTRACT/Phencord Installer.app" ]; then
+    DEST="$APP_DIR/Phencord Installer.app"
+    rm -rf "$DEST"
+    mv "$EXTRACT/Phencord Installer.app" "$DEST"
+    xattr -cr "$DEST" 2>/dev/null || true
+    echo "Installed $DEST"
+    if [ "${PHENCORD_NO_OPEN:-0}" != "1" ]; then
+      echo "Opening Phencord Installer..."
+      open "$DEST" || true
+    fi
+  elif [ -d "$EXTRACT/Phencord.app" ]; then
+    DEST="$APP_DIR/Phencord.app"
+    rm -rf "$DEST"
+    mv "$EXTRACT/Phencord.app" "$DEST"
+    xattr -cr "$DEST" 2>/dev/null || true
+    echo "Installed $DEST"
+  else
+    echo "Extracted archive does not contain Phencord Installer.app" >&2
     exit 1
   fi
-  DEST="/Applications/Phencord.app"
-  [ -w /Applications ] || DEST="$HOME/Applications/Phencord.app"
-  mkdir -p "$(dirname "$DEST")"
-  rm -rf "$DEST"
-  mv "$EXTRACT/Phencord.app" "$DEST"
-  xattr -cr "$DEST" 2>/dev/null || true
-  echo "Installed $DEST"
 else
   if [ ! -f "$EXTRACT/phencord" ] || [ ! -f "$EXTRACT/libphencord.so" ]; then
     echo "Extracted archive is missing phencord or libphencord.so" >&2

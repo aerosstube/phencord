@@ -279,6 +279,21 @@ jobs:
             echo "| Linux (x86_64) | \`PhencordInstaller-linux-x86_64\` | \`phencord-linux-x86_64.tar.gz\` |"
             echo "| Linux (ARM64) | \`PhencordInstaller-linux-aarch64\` | \`phencord-linux-aarch64.tar.gz\` |"
             echo ""
+            printf '%s\n' \
+              '### macOS Quick Install (No Gatekeeper Warning)' \
+              '' \
+              '```sh' \
+              "curl -fsSL https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.sh | PHENCORD_CHANNEL=${CUR_CHANNEL} sh" \
+              '```' \
+              '' \
+              'If you download `PhencordInstaller-macos-universal.dmg` via a browser, drag **Phencord Installer** to **Applications** and clear browser quarantine once:' \
+              '' \
+              '```sh' \
+              'xattr -dr com.apple.quarantine "/Applications/Phencord Installer.app"' \
+              '```' \
+              '' \
+              '*(Or allow it in **System Settings → Privacy & Security → Open Anyway**.)*'
+            echo ""
             echo "- Channel: \`${CUR_CHANNEL}\` · Commit: \`${GITHUB_SHA::7}\` · Verify downloads with \`checksums.sha256\`."
           } > release-notes.md
       - uses: softprops/action-gh-release@v3

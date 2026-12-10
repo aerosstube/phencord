@@ -289,5 +289,12 @@ document.getElementById('safeLink').addEventListener('click', () => {
   if (p) send({ action: 'launch', path: p, safe: true });
 });
 
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyQ' || e.code === 'KeyW')) {
+    e.preventDefault();
+    send({ action: 'quit' });
+  }
+});
+
 send({ action: 'init' });
 send({ action: 'check_update' });

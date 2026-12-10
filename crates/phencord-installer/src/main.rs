@@ -3,6 +3,8 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod actions;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -108,6 +110,7 @@ fn load_windows_icon() -> Option<tao::window::Icon> {
 #[derive(Debug)]
 enum UiEvent {
     EvalJson(String),
+    Quit,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +125,7 @@ enum IpcCommand {
     CheckUpdate,
     SelfUpdate,
     OpenUrl { url: String },
+    Quit,
 }
 
 impl IpcCommand {
@@ -154,6 +158,11 @@ fn handle_ipc(raw: String, proxy: EventLoopProxy<UiEvent>) {
             return;
         }
     };
+
+    if matches!(cmd, IpcCommand::Quit) {
+        let _ = proxy.send_event(UiEvent::Quit);
+        return;
+    }
 
     let guard = if cmd.requires_in_flight_guard() {
         match InFlightGuard::try_acquire() {
@@ -335,6 +344,7 @@ fn handle_ipc(raw: String, proxy: EventLoopProxy<UiEvent>) {
                     );
                 }
             }
+            IpcCommand::Quit => {}
         }
     });
 }
@@ -342,6 +352,8 @@ fn handle_ipc(raw: String, proxy: EventLoopProxy<UiEvent>) {
 fn main() -> Result<()> {
     actions::cleanup_old_installer_backup();
     let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    macos_menu::install_default_menu();
     let proxy = event_loop.create_proxy();
 
     let window_builder = WindowBuilder::new()
@@ -405,7 +417,8 @@ fn main() -> Result<()> {
                     format!("window.__phencordEvent && window.__phencordEvent({safe_json});");
                 let _ = webview.evaluate_script(&script);
             }
-            Event::WindowEvent {
+            Event::UserEvent(UiEvent::Quit)
+            | Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
@@ -479,5 +492,7 @@ mod tests {
         assert!(!rendered.contains("innerHTML"));
         assert!(!INSTALLER_HTML.contains("innerHTML"));
         assert!(!INSTALLER_JS.contains("innerHTML"));
+        let quit_cmd: IpcCommand = serde_json::from_str(r#"{"action":"quit"}"#).unwrap();
+        assert!(!quit_cmd.requires_in_flight_guard());
     }
 }

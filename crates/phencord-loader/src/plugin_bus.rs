@@ -33,6 +33,7 @@ static ATTACHED_CAPS: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_OUTGOING: AtomicBool = AtomicBool::new(false);
 static ACTIVE_EDIT: AtomicBool = AtomicBool::new(false);
 static ACTIVE_INCOMING: AtomicBool = AtomicBool::new(false);
+static ACTIVE_TYPING: AtomicBool = AtomicBool::new(false);
 
 // Shared message pipeline trampolines.
 static ORIG_CREATE_MSG_TO_VALUE: AtomicUsize = AtomicUsize::new(0);
@@ -41,6 +42,7 @@ static ORIG_PARSE_JSON_VALUE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_EDIT_MSG_POLL: AtomicUsize = AtomicUsize::new(0);
 static ORIG_JSON_STR_TO_VALUE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_FROM_STR_MESSAGE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_TRIGGER_TYPING: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static IN_MESSAGE_JSON: Cell<bool> = const { Cell::new(false) };
@@ -89,6 +91,7 @@ pub fn set_active_caps(caps: HookCaps) {
     ACTIVE_OUTGOING.store(caps.contains(HookCaps::OUTGOING_MESSAGE), Ordering::Release);
     ACTIVE_EDIT.store(caps.contains(HookCaps::EDIT_MESSAGE), Ordering::Release);
     ACTIVE_INCOMING.store(caps.contains(HookCaps::INCOMING_MESSAGE), Ordering::Release);
+    ACTIVE_TYPING.store(caps.contains(HookCaps::TYPING), Ordering::Release);
 }
 
 /// Lazily attaches ONLY the native hooks requested by `needed` that are not already attached.
@@ -240,6 +243,27 @@ pub unsafe fn ensure_caps(needed: HookCaps) {
         if ORIG_FROM_STR_MESSAGE.load(Ordering::Acquire) != 0 {
             newly_attached = newly_attached.union(HookCaps::INCOMING_MESSAGE);
             log::info!("plugin_bus: lazily attached INCOMING_MESSAGE hook (msg_in)");
+        }
+    }
+
+    if missing.contains(HookCaps::TYPING) {
+        if ORIG_TRIGGER_TYPING.load(Ordering::Acquire) == 0 {
+            if let Some(rva) = sigs.trigger_typing_rva {
+                let addr = base_live.wrapping_add(rva as usize);
+                if let Ok(h) = unsafe {
+                    InlineHook::attach_into(
+                        addr,
+                        detour_trigger_typing as *const () as usize,
+                        &ORIG_TRIGGER_TYPING,
+                    )
+                } {
+                    let _ = h.leak();
+                }
+            }
+        }
+        if ORIG_TRIGGER_TYPING.load(Ordering::Acquire) != 0 {
+            newly_attached = newly_attached.union(HookCaps::TYPING);
+            log::info!("plugin_bus: lazily attached TYPING hook (trigger_typing)");
         }
     }
 
@@ -403,6 +427,33 @@ unsafe extern "C" fn detour_from_str_message(
         unsafe { orig(sret, ptr, len, a2, a3, a4) };
     }
     sret
+}
+
+unsafe extern "C" fn detour_trigger_typing(
+    a0: *mut c_void,
+    a1: usize,
+    channel_id: u64,
+    a3: usize,
+    a4: usize,
+    a5: usize,
+) {
+    let tramp = ORIG_TRIGGER_TYPING.load(Ordering::Acquire);
+    if tramp == 0 {
+        return;
+    }
+    if ACTIVE_TYPING.load(Ordering::Relaxed) {
+        let suppress = panic::catch_unwind(|| {
+            let cid = channel_id.to_string();
+            crate::plugins::notifications_state::should_suppress_typing(&cid, None)
+        })
+        .unwrap_or(false);
+        if suppress {
+            return;
+        }
+    }
+    let orig: unsafe extern "C" fn(*mut c_void, usize, u64, usize, usize, usize) =
+        unsafe { std::mem::transmute(tramp) };
+    unsafe { orig(a0, a1, channel_id, a3, a4, a5) };
 }
 
 /// Runs `FakeNitro` + all enabled native outgoing-message plugins on `raw` JSON bytes.

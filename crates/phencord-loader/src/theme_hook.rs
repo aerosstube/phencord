@@ -557,6 +557,10 @@ unsafe fn intercept_theme(orig_theme: *const u8) -> *const u8 {
 }
 
 unsafe extern "C" fn active_theme_detour(app: *const c_void) -> *const u8 {
+    #[cfg(target_os = "windows")]
+    if crate::native_input::needs_ui_attach() {
+        crate::native_input::ensure_ui_thread_hook();
+    }
     let tramp = ORIG_ACTIVE_THEME.load(Ordering::Acquire);
     if tramp == 0 {
         return ptr::null();
@@ -567,6 +571,10 @@ unsafe extern "C" fn active_theme_detour(app: *const c_void) -> *const u8 {
 }
 
 unsafe extern "C" fn global_theme_detour(app: *const c_void) -> *const u8 {
+    #[cfg(target_os = "windows")]
+    if crate::native_input::needs_ui_attach() {
+        crate::native_input::ensure_ui_thread_hook();
+    }
     let tramp = ORIG_GLOBAL_THEME.load(Ordering::Acquire);
     if tramp == 0 {
         return ptr::null();

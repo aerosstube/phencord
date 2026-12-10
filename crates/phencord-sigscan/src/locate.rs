@@ -9,7 +9,7 @@ use crate::locate_settings::{self, SettingsSigs};
 use crate::{arch_arm64, arch_x64};
 
 /// Increment whenever `ScanReport` fields change so stale disk caches auto-refresh.
-pub const SCAN_SCHEMA_VERSION: u32 = 19;
+pub const SCAN_SCHEMA_VERSION: u32 = 20;
 
 const ACCESS_EXPERIMENTS: &[&str] = &[
     "2026-11-phoenix-app-access",
@@ -74,7 +74,7 @@ pub struct ScanReport {
     pub fake_nitro: Result<FakeNitroSigs, String>,
 }
 
-fn find_code_refs(img: &BinaryImage<'_>, targets: &HashSet<u64>) -> Vec<CodeRef> {
+pub(crate) fn find_code_refs(img: &BinaryImage<'_>, targets: &HashSet<u64>) -> Vec<CodeRef> {
     match img.arch {
         Arch::Arm64 => arch_arm64::find_references(&img.text, targets),
         Arch::X64 => arch_x64::find_references(&img.text, targets),
@@ -578,6 +578,10 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
         .find_bytes_in_rodata(b"GoLiveModal.GO_LIVE_MODAL_GET_NITRO")
         .into_iter()
         .collect();
+    let fn_typing_url_vas: HashSet<u64> = img
+        .find_bytes_in_rodata(b"\n/channels/\xc0\x07/typing\x00")
+        .into_iter()
+        .collect();
     let banner_art_vas: HashSet<u64> = img
         .find_bytes_in_rodata(b"custom-themes-banner-art")
         .into_iter()
@@ -618,6 +622,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
     all_targets.extend(&fn_allowed_mentions_vas);
     all_targets.extend(&fn_msg_struct_vas);
     all_targets.extend(&fn_golive_promo_vas);
+    all_targets.extend(&fn_typing_url_vas);
     all_targets.extend(&banner_art_vas);
     all_targets.extend(&add_game_select_vas);
 
@@ -746,6 +751,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
         &fn_allowed_mentions_vas,
         &fn_msg_struct_vas,
         &fn_golive_promo_vas,
+        &fn_typing_url_vas,
         &refs,
     );
 

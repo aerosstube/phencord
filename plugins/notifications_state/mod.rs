@@ -2326,10 +2326,10 @@ pub static SILENT_TYPING_SPEC: PluginSpec = PluginSpec {
     tags: &["Chat", "Privacy"],
     required: false,
     hidden: false,
-    requires_restart: true,
+    requires_restart: false,
     default_enabled: false,
     dependencies: &[],
-    capabilities: HookCaps::DYNAMIC_THEME,
+    capabilities: HookCaps::DYNAMIC_THEME.union(HookCaps::TYPING),
     settings: SILENT_TYPING_SETTINGS,
 };
 

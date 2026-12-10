@@ -39,6 +39,8 @@ impl HookCaps {
     pub const LOCAL_STORE: Self = Self(1 << 5);
     /// Native Nitro / GoLive / Picker capability hooks (`FakeNitro`).
     pub const NITRO_CAPABILITIES: Self = Self(1 << 6);
+    /// Intercept outbound typing indicator requests (`POST /channels/{id}/typing`).
+    pub const TYPING: Self = Self(1 << 7);
 
     #[inline]
     pub const fn union(self, other: Self) -> Self {

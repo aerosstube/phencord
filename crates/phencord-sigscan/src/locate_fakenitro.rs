@@ -40,10 +40,13 @@ pub struct FakeNitroSigs {
     pub channel_perms_rva: Option<u64>,
     /// GoLive modal Nitro HD streaming promo banner guard (`fn(cx) -> bool`).
     pub golive_promo_guard_rva: Option<u64>,
+    /// Outbound typing indicator trigger (`POST /channels/{id}/typing` task spawner).
+    #[serde(default)]
+    pub trigger_typing_rva: Option<u64>,
 }
 
 impl FakeNitroSigs {
-    pub const TOTAL_HOOKS: usize = 15;
+    pub const TOTAL_HOOKS: usize = 16;
 
     pub fn resolved_count(&self) -> usize {
         [
@@ -62,6 +65,7 @@ impl FakeNitroSigs {
             self.emoji_ctx_builder_rva,
             self.channel_perms_rva,
             self.golive_promo_guard_rva,
+            self.trigger_typing_rva,
         ]
         .into_iter()
         .flatten()
@@ -186,6 +190,7 @@ pub fn locate_fakenitro_from_refs(
     allowed_mentions_vas: &HashSet<u64>,
     msg_struct_vas: &HashSet<u64>,
     golive_promo_vas: &HashSet<u64>,
+    typing_url_vas: &HashSet<u64>,
     refs: &[CodeRef],
 ) -> Result<FakeNitroSigs, String> {
     let mut sigs = FakeNitroSigs::default();
@@ -197,6 +202,7 @@ pub fn locate_fakenitro_from_refs(
     let mut edit_hits: BTreeMap<u64, u8> = BTreeMap::new(); // bit0=edit_url, bit1=allowed_mentions
     let mut msg_deser_fns: HashSet<u64> = HashSet::new();
     let mut golive_promo_refs: Vec<(u64, u64)> = Vec::new();
+    let mut typing_poll_fns: HashSet<u64> = HashSet::new();
 
     for r in refs {
         let Some(range) = img.find_function(r.insn_va) else {
@@ -216,6 +222,9 @@ pub fn locate_fakenitro_from_refs(
         }
         if golive_promo_vas.contains(&r.target_va) {
             golive_promo_refs.push((range.start, r.insn_va));
+        }
+        if typing_url_vas.contains(&r.target_va) {
+            typing_poll_fns.insert(range.start);
         }
         let mut sbit = 0u8;
         if sticker_ids_vas.contains(&r.target_va) {
@@ -526,9 +535,10 @@ pub fn locate_fakenitro_from_refs(
         sigs.edit_message_poll_rva = Some(img.va_to_rva(edit_va));
         if let Some(erange) = img.find_function(edit_va) {
             let steps = func_decode::decode_func(img, erange.start, erange.end);
-            // Look for `"content"` inline literal (`0x6f63` / `0x6574` on arm64, or `0x746e6f63` on x64),
-            // then take the very next `StepOp::Call` within 12 instructions and follow its tail-jump.
-            for (i, s) in steps.iter().enumerate() {
+            // Look for `"content"` inline literal (`0x6f63` / `0x6574` on arm64, `0x746e6f63` on x64)
+            // or a `.rodata` reference to `"content"` (MSVC/LLVM x64), then inspect following calls
+            // for `serde_json::to_value::<&String>` tail-jumping to `json_str_to_value_rva`.
+            'edit_search: for (i, s) in steps.iter().enumerate() {
                 let is_content_lit = match s.op {
                     StepOp::MovImm { value, .. } => {
                         value == 0x6f63 || value == 0x746e_6f63 || value == 0x746e_6574
@@ -536,26 +546,47 @@ pub fn locate_fakenitro_from_refs(
                     StepOp::Store { imm: Some(v), .. } => {
                         v == 0x746e_6f63 || v == 0x746e_6574
                     }
+                    StepOp::Addr { target, .. } => img.read_va(target, 7) == Some(b"content"),
                     _ => false,
                 };
                 if !is_content_lit {
                     continue;
                 }
-                let window_end = (i + 16).min(steps.len());
-                if let Some(call_dst) = steps[i + 1..window_end].iter().find_map(|st| match st.op {
-                    StepOp::Call { target } => Some(target),
-                    _ => None,
-                }) {
+                let window_end = (i + 20).min(steps.len());
+                for st in &steps[i + 1..window_end] {
+                    let StepOp::Call { target: call_dst } = st.op else {
+                        continue;
+                    };
                     let resolved = follow_tail_jumps(img, call_dst, 4);
-                    // Verify `resolved` is a small function (`<= 0x60`) that writes `Value::String`
-                    // (stores tag or calls `String::from`) and is distinct from allocators.
-                    if let Some(rr) = img.find_function(resolved) {
-                        let rsz = rr.end.saturating_sub(rr.start);
-                        if (0x18..=0x80).contains(&rsz) {
-                            sigs.json_str_to_value_rva = Some(img.va_to_rva(resolved));
-                            break;
+                    let Some(rr) = img.find_function(resolved) else {
+                        continue;
+                    };
+                    let rsz = rr.end.saturating_sub(rr.start);
+                    if !(0x18..=0x80).contains(&rsz) {
+                        continue;
+                    }
+                    if img.arch == Arch::X64 {
+                        // Skip `String::from("content")`; `json_str_to_value` sets `Value::String`
+                        // discriminant (`0x8000_0000_0000_0003`) or is reached via `&String -> &str` thunk.
+                        let rsteps = func_decode::decode_func(img, rr.start, rr.end);
+                        let writes_str_tag = rsteps.iter().any(|rs| {
+                            matches!(
+                                rs.op,
+                                StepOp::MovImm {
+                                    value: 0x8000_0000_0000_0003,
+                                    ..
+                                } | StepOp::Store {
+                                    imm: Some(0x8000_0000_0000_0003),
+                                    ..
+                                }
+                            )
+                        });
+                        if !writes_str_tag && resolved == call_dst {
+                            continue;
                         }
                     }
+                    sigs.json_str_to_value_rva = Some(img.va_to_rva(resolved));
+                    break 'edit_search;
                 }
             }
         }
@@ -569,10 +600,16 @@ pub fn locate_fakenitro_from_refs(
             let sz = r.end.saturating_sub(r.start);
             if (0x80..=0x300).contains(&sz) {
                 let steps = func_decode::decode_func(img, r.start, r.end);
-                let has_rec_limit = steps
-                    .iter()
-                    .take(30)
-                    .any(|s| matches!(s.op, StepOp::MovImm { value: 0x80, .. }));
+                let has_rec_limit = steps.iter().take(35).any(|s| {
+                    matches!(
+                        s.op,
+                        StepOp::MovImm { value: 0x80, .. }
+                            | StepOp::Store {
+                                imm: Some(0x80),
+                                ..
+                            }
+                    )
+                });
                 if has_rec_limit {
                     sigs.from_str_message_rva = Some(img.va_to_rva(va));
                     break;
@@ -618,6 +655,52 @@ pub fn locate_fakenitro_from_refs(
                         sigs.golive_promo_guard_rva = Some(img.va_to_rva(dst));
                         break 'golive_promo;
                     }
+                }
+            }
+        }
+    }
+
+    // 8. Outbound typing trigger (`trigger_typing_rva`, used by `SilentTyping`):
+    //    Walk from the unique `"\n/channels/\xc0\x07/typing\x00"` Future::poll body -> its
+    //    vtable slot (`vtable + 0x18`) in `.rdata`/`.data` -> the single `trigger_typing`
+    //    function that spawns the task (`fn(client, flag, channel_id, ...) -> ()`).
+    if !typing_poll_fns.is_empty() {
+        let mut vtable_bases = HashSet::new();
+        for sec in &img.data {
+            let align_pad = ((8 - (sec.va % 8)) % 8) as usize;
+            let bytes = sec.bytes;
+            if bytes.len() < align_pad + 8 {
+                continue;
+            }
+            let mut off = align_pad;
+            while off + 8 <= bytes.len() {
+                let raw = u64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
+                if img
+                    .decode_pointer(raw)
+                    .is_some_and(|d| typing_poll_fns.contains(&d))
+                {
+                    let slot_va = sec.va + off as u64;
+                    if slot_va >= 0x18 {
+                        vtable_bases.insert(slot_va - 0x18);
+                    }
+                }
+                off += 8;
+            }
+        }
+        for rel in &img.relocs {
+            if typing_poll_fns.contains(&rel.target_va) && rel.va >= 0x18 && rel.va % 8 == 0 {
+                vtable_bases.insert(rel.va - 0x18);
+            }
+        }
+        if !vtable_bases.is_empty() {
+            let vt_refs = crate::locate::find_code_refs(img, &vtable_bases);
+            for r in vt_refs {
+                let Some(range) = img.find_function(r.insn_va) else {
+                    continue;
+                };
+                if range.end.saturating_sub(range.start) >= 0x100 {
+                    sigs.trigger_typing_rva = Some(img.va_to_rva(range.start));
+                    break;
                 }
             }
         }

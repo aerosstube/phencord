@@ -5,7 +5,7 @@
 //! quick reactions, super reaction tweaks, and keyboard/input hygiene.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{LazyLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1738,6 +1738,13 @@ impl NativePlugin for MoreQuickReactions {
 // 14. NoF1
 // ---------------------------------------------------------------------------
 
+static NO_F1_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` when the `NoF1` plugin is enabled and active.
+pub fn is_no_f1_active() -> bool {
+    NO_F1_ACTIVE.load(Ordering::Relaxed)
+}
+
 struct NoF1;
 
 static NO_F1_SPEC: PluginSpec = PluginSpec {
@@ -1748,7 +1755,7 @@ static NO_F1_SPEC: PluginSpec = PluginSpec {
     tags: &["Utility"],
     required: false,
     hidden: false,
-    requires_restart: true,
+    requires_restart: false,
     default_enabled: false,
     dependencies: &[],
     capabilities: HookCaps::DYNAMIC_THEME,
@@ -1758,6 +1765,17 @@ static NO_F1_SPEC: PluginSpec = PluginSpec {
 impl NativePlugin for NoF1 {
     fn spec(&self) -> &'static PluginSpec {
         &NO_F1_SPEC
+    }
+
+    fn on_enable(&self, ctx: &PluginContext<'_>) {
+        NO_F1_ACTIVE.store(true, Ordering::Release);
+        self.sync_theme(ctx);
+    }
+
+    fn on_disable(&self, ctx: &PluginContext<'_>) {
+        NO_F1_ACTIVE.store(false, Ordering::Release);
+        ctx.clear_css();
+        ctx.clear_semantic_tokens();
     }
 
     fn dynamic_css(&self, _ctx: &PluginContext<'_>) -> Option<String> {

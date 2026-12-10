@@ -258,7 +258,7 @@ fn cmd_check(app_arg: Option<PathBuf>, json_out: bool) -> Result<()> {
 
     match &report.fake_nitro {
         Ok(f) => println!(
-            "[OK]   fake_nitro   -> ({}/{}) feat={:?}, caps={:?}, stream={:?}, themes={:?}, emoji={:?}, sticker={:?}, create_msg={:?}, sched_msg={:?}, parse_json={:?}, edit_poll={:?}, str_val={:?}, msg_in={:?}, ctx={:?}, perms={:?}, golive_promo={:?}",
+            "[OK]   fake_nitro   -> ({}/{}) feat={:?}, caps={:?}, stream={:?}, themes={:?}, emoji={:?}, sticker={:?}, create_msg={:?}, sched_msg={:?}, parse_json={:?}, edit_poll={:?}, str_val={:?}, msg_in={:?}, ctx={:?}, perms={:?}, golive_promo={:?}, typing={:?}",
             f.resolved_count(),
             phencord_sigscan::FakeNitroSigs::TOTAL_HOOKS,
             f.has_premium_feature_rva.map(|r| format!("{r:#x}")),
@@ -276,6 +276,7 @@ fn cmd_check(app_arg: Option<PathBuf>, json_out: bool) -> Result<()> {
             f.emoji_ctx_builder_rva.map(|r| format!("{r:#x}")),
             f.channel_perms_rva.map(|r| format!("{r:#x}")),
             f.golive_promo_guard_rva.map(|r| format!("{r:#x}")),
+            f.trigger_typing_rva.map(|r| format!("{r:#x}")),
         ),
         Err(e) => println!("[FAIL] fake_nitro   -> {e}"),
     }

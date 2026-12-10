@@ -1941,7 +1941,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "phencord-backdrop"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "image",
@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-common"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "log",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-hook"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "iced-x86",
  "libc",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-installer"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1987,7 +1987,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-launcher"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "phencord-common",
@@ -1998,7 +1998,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-loader"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "log",
  "notify",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-runtime"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "log",
@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-sigscan"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "iced-x86",
@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-themes"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "log",
@@ -2052,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-updater"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "brotli",

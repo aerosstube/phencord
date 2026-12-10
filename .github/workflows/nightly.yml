@@ -1,12 +1,6 @@
 name: Nightly
 
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "README.md"
-      - "**/*.md"
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
@@ -23,6 +17,7 @@ jobs:
     if: github.repository == 'aerosstube/phencord' && (github.event_name == 'schedule' || github.actor == 'aerosstube')
     runs-on: ubuntu-latest
     outputs:
+      should_release: ${{ steps.info.outputs.should_release }}
       base_version: ${{ steps.info.outputs.base_version }}
       version: ${{ steps.info.outputs.version }}
       tag: ${{ steps.info.outputs.tag }}
@@ -33,17 +28,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: Cargo.toml
+          fetch-depth: 0
       - id: info
         env:
           RUN_NUMBER: ${{ github.run_number }}
           RUN_STARTED_AT: ${{ github.run_started_at }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          git fetch --tags --force >/dev/null 2>&1 || true
           python3 - <<'PY'
           import datetime
           import os
           import re
+          import subprocess
           from pathlib import Path
+
+          should_release = True
+          if os.environ.get("EVENT_NAME", "").strip() == "schedule":
+              desc = subprocess.run(
+                  ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
+                  capture_output=True,
+                  text=True,
+              )
+              if desc.returncode == 0:
+                  latest_tag = desc.stdout.strip()
+                  changed = subprocess.check_output(
+                      ["git", "diff", "--name-only", f"{latest_tag}..HEAD"],
+                      text=True,
+                  ).splitlines()
+                  non_doc = [p for p in changed if p.strip() and not p.strip().endswith(".md")]
+                  if not non_doc:
+                      should_release = False
+                      print(f"Skipping scheduled nightly: no non-doc changes since {latest_tag}")
 
           cargo = Path("Cargo.toml").read_text(encoding="utf-8")
           m = re.search(
@@ -80,6 +96,7 @@ jobs:
           release_name = f"Phencord Nightly {version} ({short_sha})"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"should_release={'true' if should_release else 'false'}\n")
               out.write(f"base_version={base_version}\n")
               out.write(f"version={version}\n")
               out.write(f"tag={tag}\n")
@@ -91,6 +108,7 @@ jobs:
 
   test:
     needs: [meta]
+    if: needs.meta.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -101,6 +119,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-linux
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Run sigscan all-targets tests
@@ -110,6 +131,7 @@ jobs:
 
   build-macos:
     needs: [meta]
+    if: needs.meta.outputs.should_release == 'true'
     runs-on: macos-latest
     env:
       PHENCORD_BUILD_CHANNEL: nightly
@@ -119,6 +141,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dist-macos
       - name: Build arm64 and Intel x86_64 binaries
         run: |
           cargo build --release --target aarch64-apple-darwin -p phencord-launcher -p phencord-loader -p phencord-installer
@@ -192,6 +217,7 @@ jobs:
 
   build-windows:
     needs: [meta]
+    if: needs.meta.outputs.should_release == 'true'
     strategy:
       matrix:
         include:
@@ -210,6 +236,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dist-windows-${{ matrix.arch }}
       - name: Build standalone PhencordInstaller.exe and Windows zip
         shell: pwsh
         run: ./scripts/package-windows.ps1 -Target ${{ matrix.target }}
@@ -222,6 +251,7 @@ jobs:
 
   build-linux:
     needs: [meta]
+    if: needs.meta.outputs.should_release == 'true'
     strategy:
       matrix:
         include:
@@ -242,6 +272,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dist-linux-${{ matrix.arch }}
       - name: Build standalone PhencordInstaller and Linux archive
         run: |
           chmod +x scripts/package-linux.sh
@@ -254,7 +287,7 @@ jobs:
             dist/phencord-linux-${{ matrix.arch }}.tar.gz
 
   publish-nightly:
-    if: github.repository == 'aerosstube/phencord' && (github.event_name == 'schedule' || github.actor == 'aerosstube')
+    if: needs.meta.outputs.should_release == 'true' && github.repository == 'aerosstube/phencord' && (github.event_name == 'schedule' || github.actor == 'aerosstube')
     needs: [meta, test, build-macos, build-windows, build-linux]
     runs-on: ubuntu-latest
     permissions:

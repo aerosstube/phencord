@@ -342,3 +342,68 @@ fn validates_release_asset_names_and_standalone_selection() {
     };
     assert!(download_verified_release_asset(&bad_rel).is_err());
 }
+
+#[test]
+fn parses_releases_atom_and_expanded_assets_safely() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.0.2-nightly.20261210.21</id>
+    <updated>2026-12-10T21:48:22Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/aerosstube/phencord/releases/tag/v1.0.2-nightly.20261210.21"/>
+    <title>Phencord Nightly 1.0.2-nightly.20261210.21 (31f832bdfb06)</title>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.0.1</id>
+    <updated>2026-12-10T15:53:29Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/aerosstube/phencord/releases/tag/v1.0.1"/>
+    <title>Phencord v1.0.1</title>
+  </entry>
+  <entry>
+    <link rel="alternate" href="https://evil.example/aerosstube/phencord/releases/tag/v9.9.9"/>
+    <title>Evil</title>
+  </entry>
+  <entry>
+    <link rel="alternate" href="https://github.com/aerosstube/phencord/releases/tag/.."/>
+    <title>Traversal</title>
+  </entry>
+</feed>"#;
+
+    let releases = web_fallback::parse_releases_atom(xml, "aerosstube/phencord");
+    assert_eq!(releases.len(), 2);
+    assert_eq!(releases[0].tag_name, "v1.0.2-nightly.20261210.21");
+    assert!(releases[0].prerelease);
+    assert_eq!(
+        extract_nightly_commit(&releases[0].tag_name, &releases[0].name, &releases[0].body),
+        Some("31f832b".to_owned())
+    );
+    assert_eq!(releases[1].tag_name, "v1.0.1");
+    assert!(!releases[1].prerelease);
+
+    let html = r#"
+<ul>
+  <li><a href="/aerosstube/phencord/releases/download/v1.0.2-nightly.20261210.21/checksums.sha256">checksums</a></li>
+  <li><a href="/aerosstube/phencord/releases/download/v1.0.2-nightly.20261210.21/PhencordInstaller-macos-universal.dmg">dmg</a></li>
+  <li><a href="/aerosstube/phencord/releases/download/v1.0.2-nightly.20261210.21/PhencordInstaller-windows-x86_64.exe">exe</a></li>
+  <li><a href="/aerosstube/phencord/releases/download/v1.0.2-nightly.20261210.21/../escape.exe">bad</a></li>
+  <li><a href="/other/repo/releases/download/v1.0.2-nightly.20261210.21/evil.exe">other</a></li>
+</ul>"#;
+    let assets = web_fallback::parse_expanded_assets_html(
+        html,
+        "aerosstube/phencord",
+        "v1.0.2-nightly.20261210.21",
+    );
+    let names: Vec<&str> = assets.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "checksums.sha256",
+            "PhencordInstaller-macos-universal.dmg",
+            "PhencordInstaller-windows-x86_64.exe",
+        ]
+    );
+    assert!(is_api_fallback_status(403));
+    assert!(is_api_fallback_status(429));
+    assert!(is_api_fallback_status(503));
+    assert!(!is_api_fallback_status(404));
+}

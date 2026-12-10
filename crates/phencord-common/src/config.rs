@@ -248,6 +248,12 @@ impl PhencordConfig {
         self.fake_nitro.emoji_size = self.fake_nitro.emoji_size.clamp(16, 1024);
         self.fake_nitro.sticker_size = self.fake_nitro.sticker_size.clamp(16, 1024);
         self.updates.channel = self.updates.normalized_channel().to_owned();
+        let repo = self.updates.github_repo.trim();
+        if repo.is_empty() || repo.eq_ignore_ascii_case("phencord/phencord") {
+            self.updates.github_repo = UpdateConfig::default().github_repo;
+        } else if repo.len() != self.updates.github_repo.len() {
+            self.updates.github_repo = repo.to_owned();
+        }
     }
 
     pub fn load_or_default(path: &Path) -> Result<Self> {
@@ -433,6 +439,17 @@ mod tests {
         assert_eq!(cfg.backdrop.blur, 64.0);
         assert_eq!(cfg.fake_nitro.emoji_size, 1024);
         assert_eq!(cfg.fake_nitro.sticker_size, 16);
+
+        // Migrate legacy placeholder or empty github_repo while preserving custom forks.
+        cfg.updates.github_repo = "phencord/phencord".to_owned();
+        cfg.sanitize();
+        assert_eq!(cfg.updates.github_repo, "aerosstube/phencord");
+        cfg.updates.github_repo = "   ".to_owned();
+        cfg.sanitize();
+        assert_eq!(cfg.updates.github_repo, "aerosstube/phencord");
+        cfg.updates.github_repo = " custom/fork ".to_owned();
+        cfg.sanitize();
+        assert_eq!(cfg.updates.github_repo, "custom/fork");
     }
 
     #[test]

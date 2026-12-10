@@ -2,6 +2,7 @@ mod download;
 mod semver;
 #[cfg(test)]
 mod tests;
+mod web_fallback;
 
 use std::io::Read as _;
 use std::time::Duration;
@@ -316,13 +317,32 @@ pub fn is_update_available(
     }
 }
 
-fn fetch_latest_stable_release(agent: &ureq::Agent, repo: &str) -> Result<GhRelease> {
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let resp = agent
-        .get(&url)
+fn is_api_fallback_status(code: u16) -> bool {
+    matches!(code, 403 | 429 | 500..=599)
+}
+
+fn fetch_github_api_or_fallback(
+    agent: &ureq::Agent,
+    url: &str,
+    context_msg: &str,
+) -> Result<Option<ureq::Response>> {
+    match agent
+        .get(url)
         .set("Accept", "application/vnd.github+json")
         .call()
-        .with_context(|| format!("GitHub stable release check failed for {repo}"))?;
+    {
+        Ok(resp) => Ok(Some(resp)),
+        Err(ureq::Error::Status(code, _)) if is_api_fallback_status(code) => Ok(None),
+        Err(err) => Err(err).with_context(|| context_msg.to_owned()),
+    }
+}
+
+fn fetch_latest_stable_release(agent: &ureq::Agent, repo: &str) -> Result<GhRelease> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let ctx = format!("GitHub stable release check failed for {repo}");
+    let Some(resp) = fetch_github_api_or_fallback(agent, &url, &ctx)? else {
+        return web_fallback::fetch_release_via_web(agent, repo, UpdateChannel::Stable);
+    };
     if !(200..300).contains(&resp.status()) {
         bail!("GitHub release check returned HTTP {}", resp.status());
     }
@@ -332,6 +352,7 @@ fn fetch_latest_stable_release(agent: &ureq::Agent, repo: &str) -> Result<GhRele
 }
 
 /// Fetches the latest GitHub release metadata for `owner/repo` on the requested `channel`.
+/// Falls back to `github.com` web feeds when `api.github.com` is rate-limited (HTTP 403/429).
 pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> {
     validate_github_repo(repo)?;
     let agent = build_http_agent();
@@ -343,11 +364,11 @@ pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> 
         }
         UpdateChannel::Beta => {
             let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100");
-            let resp = agent
-                .get(&url)
-                .set("Accept", "application/vnd.github+json")
-                .call()
-                .with_context(|| format!("GitHub beta release check failed for {repo}"))?;
+            let ctx = format!("GitHub beta release check failed for {repo}");
+            let Some(resp) = fetch_github_api_or_fallback(&agent, &url, &ctx)? else {
+                let gh = web_fallback::fetch_release_via_web(&agent, repo, UpdateChannel::Beta)?;
+                return gh_release_to_info(gh, UpdateChannel::Beta);
+            };
             if !(200..300).contains(&resp.status()) {
                 bail!("GitHub beta release check returned HTTP {}", resp.status());
             }
@@ -363,11 +384,12 @@ pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> 
         }
         UpdateChannel::Nightly => {
             let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
-            let resp = agent
-                .get(&url)
-                .set("Accept", "application/vnd.github+json")
-                .call()
-                .with_context(|| format!("GitHub nightly release check failed for {repo}"))?;
+            let ctx = format!("GitHub nightly release check failed for {repo}");
+            let Some(resp) = fetch_github_api_or_fallback(&agent, &url, &ctx)? else {
+                let gh =
+                    web_fallback::fetch_release_via_web(&agent, repo, UpdateChannel::Nightly)?;
+                return gh_release_to_info(gh, UpdateChannel::Nightly);
+            };
             if !(200..300).contains(&resp.status()) {
                 bail!(
                     "GitHub nightly release check returned HTTP {}",

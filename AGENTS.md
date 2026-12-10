@@ -178,3 +178,4 @@ Note on Cargo output: upstream `block v0.1.6` (pulled transitively on macOS) emi
 - When bumping signature scanner structs or offsets in `crates/phencord-sigscan`, increment `SCAN_SCHEMA_VERSION` so stale user caches invalidate cleanly.
 - Every new security boundary, parser hardening, or plugin pipeline change should include focused unit tests.
 - Keep `git` commits clean and explicit; never commit `target/`, `dist/`, `.DS_Store`, or local logs.
+- Follow **Conventional Commits** (`<type>(<optional-scope>): <description>`, e.g. `feat(sigscan): ...`, `fix(installer): ...`, `ci: ...`) for all commit messages and PR titles, and use `<type>/<short-kebab-description>` for branch names (e.g. `feat/windows-pe-patcher`, `fix/macos-gatekeeper`). Enable local hooks once with `git config core.hooksPath .githooks`; CI enforces both rules via `.github/workflows/conventions.yml` and `scripts/check-git-conventions.sh`.

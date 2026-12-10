@@ -32,11 +32,11 @@ rquickjs = { version = "0.9", features = ["bindgen", "classes", "array-buffer"] 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tao = "0.30"
+tao = "0.38"
 tar = "0.4"
 thiserror = "2"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
-wry = "0.47"
+wry = "0.58"
 
 phencord-common = { path = "crates/phencord-common" }
 phencord-hook = { path = "crates/phencord-hook" }

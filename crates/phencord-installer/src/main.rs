@@ -269,14 +269,25 @@ fn main() -> Result<()> {
     let html = INSTALLER_HTML.replace("__PHENCORD_ICON_DATA_URI__", &icon_uri);
 
     let ipc_proxy = proxy.clone();
-    let webview = WebViewBuilder::new()
+    let builder = WebViewBuilder::new()
         .with_html(html)
         .with_navigation_handler(|url| is_allowed_navigation(&url))
-        .with_new_window_req_handler(|_| false)
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
             handle_ipc(req.into_body(), ipc_proxy.clone());
-        })
-        .build(&window)?;
+        });
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let webview = builder.build(&window)?;
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window
+            .default_vbox()
+            .ok_or_else(|| anyhow::anyhow!("failed to access GTK container"))?;
+        builder.build_gtk(vbox)?
+    };
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;

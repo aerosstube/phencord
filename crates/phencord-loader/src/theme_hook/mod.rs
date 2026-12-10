@@ -41,6 +41,7 @@ unsafe impl Send for FastEntry {}
 unsafe impl Sync for FastEntry {}
 
 type ThemeAccessorFn = unsafe extern "C" fn(*const c_void) -> *const u8;
+type GlobalThemeAccessorFn = unsafe extern "C" fn(*const c_void, *const c_void) -> *const u8;
 
 static ORIG_ACTIVE_THEME: AtomicUsize = AtomicUsize::new(0);
 static ORIG_GLOBAL_THEME: AtomicUsize = AtomicUsize::new(0);
@@ -290,7 +291,7 @@ unsafe extern "C" fn active_theme_detour(app: *const c_void) -> *const u8 {
     std::panic::catch_unwind(|| unsafe { intercept_theme(theme) }).unwrap_or(theme)
 }
 
-unsafe extern "C" fn global_theme_detour(app: *const c_void) -> *const u8 {
+unsafe extern "C" fn global_theme_detour(app: *const c_void, loc: *const c_void) -> *const u8 {
     #[cfg(target_os = "windows")]
     if crate::native_input::needs_ui_attach() {
         crate::native_input::ensure_ui_thread_hook();
@@ -299,7 +300,7 @@ unsafe extern "C" fn global_theme_detour(app: *const c_void) -> *const u8 {
     if tramp == 0 {
         return ptr::null();
     }
-    let orig = unsafe { std::mem::transmute::<usize, ThemeAccessorFn>(tramp) };
-    let theme = unsafe { orig(app) };
+    let orig = unsafe { std::mem::transmute::<usize, GlobalThemeAccessorFn>(tramp) };
+    let theme = unsafe { orig(app, loc) };
     std::panic::catch_unwind(|| unsafe { intercept_theme(theme) }).unwrap_or(theme)
 }

@@ -70,6 +70,9 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
         Action::PluginSource => {
             open_path_or_url("https://github.com/aerosstube/phencord/tree/main/plugins");
         }
+        Action::OpenExternalUrl(url) => {
+            open_path_or_url(url);
+        }
         Action::DismissNotice => {
             clear_notice();
         }
@@ -171,13 +174,18 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
                 let Some(src) = native_open_image_dialog() else {
                     return;
                 };
+                if let Err(e) = phencord_backdrop::picture::load_picture(&src) {
+                    set_notice(format!("Unsupported or unreadable image: {e}"));
+                    native_input::schedule_ui_refresh();
+                    return;
+                }
                 let _ = fs::create_dir_all(&p.backgrounds_dir);
                 let fname = src
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "wallpaper.png".to_owned());
                 let dst = p.backgrounds_dir.join(&fname);
-                let stored = if src != dst && fs::copy(&src, &dst).is_ok() {
+                let stored = if src == dst || fs::copy(&src, &dst).is_ok() {
                     format!("backgrounds/{fname}")
                 } else {
                     src.to_string_lossy().into_owned()
@@ -186,6 +194,7 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
                     cfg.backdrop.image = Some(stored);
                     cfg.backdrop.enabled = true;
                 });
+                set_notice(format!("Background wallpaper set to {fname}."));
                 native_input::schedule_ui_refresh();
             });
         }

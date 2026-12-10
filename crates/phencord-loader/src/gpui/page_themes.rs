@@ -76,10 +76,17 @@ pub(super) fn render_themes_page(
             // Find Themes card (white hyphens + clean blue links + crisp body text, 1-to-1 with Vencord)
             let mut find_card = b.dark_card(4.0);
             find_card = b.push_div(find_card, b.card_title("Find Themes:"));
-            for link_lbl in ["BetterDiscord theme list", "GitHub"] {
+            for (link_lbl, url) in [
+                ("BetterDiscord theme list", "https://betterdiscord.app/themes"),
+                ("GitHub", "https://github.com/topics/betterdiscord-theme"),
+            ] {
                 let mut lrow = b.h_row_auto(0.0, false);
                 lrow = b.push_div(lrow, b.body_text("- "));
-                lrow = b.push_div(lrow, b.link_text(link_lbl));
+                let mut link = b.style_div(b.link_text(link_lbl), |p, st| unsafe {
+                    *p.add(st.mouse_cursor) = CURSOR_POINTER;
+                });
+                link = b.on_mouse_down_action(link, Action::OpenExternalUrl(url));
+                lrow = b.push_div(lrow, link);
                 find_card = b.push_div(find_card, lrow);
             }
             find_card = b.push_div(

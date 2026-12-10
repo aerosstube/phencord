@@ -42,6 +42,7 @@ pub(super) enum Action {
     ToggleFavoritePlugin(String),
     PluginWebsite,
     PluginSource,
+    OpenExternalUrl(&'static str),
     DismissNotice,
     ToggleSelect(u8),
     FocusInput(InputField),

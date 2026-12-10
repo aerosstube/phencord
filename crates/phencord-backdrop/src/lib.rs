@@ -3,6 +3,8 @@
 //! Draws only when the wallpaper, settings, or window bounds change (~0% CPU and GPU in idle).
 
 pub mod picture;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod render_cpu;
 pub mod toast;
 
 #[cfg(target_os = "macos")]
@@ -13,6 +15,7 @@ mod windows;
 mod linux;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use anyhow::Result;
 use phencord_common::{BackdropConfig, PhencordPaths};
@@ -20,6 +23,12 @@ use phencord_common::{BackdropConfig, PhencordPaths};
 pub use picture::DecodedImage;
 
 static BACKDROP_DRAWN: AtomicBool = AtomicBool::new(false);
+static ON_DRAWN_CHANGED: OnceLock<fn(bool)> = OnceLock::new();
+
+/// Registers a callback invoked whenever the OS backdrop transitions between drawn and not-drawn.
+pub fn set_drawn_callback(cb: fn(bool)) {
+    let _ = ON_DRAWN_CHANGED.set(cb);
+}
 
 /// Returns true only after the OS backdrop backend has successfully presented a frame
 /// behind Discord's GPUI layer.
@@ -28,7 +37,12 @@ pub fn is_drawn() -> bool {
 }
 
 pub(crate) fn set_drawn(v: bool) {
-    BACKDROP_DRAWN.store(v, Ordering::Release);
+    let prev = BACKDROP_DRAWN.swap(v, Ordering::AcqRel);
+    if prev != v {
+        if let Some(&cb) = ON_DRAWN_CHANGED.get() {
+            cb(v);
+        }
+    }
 }
 
 /// Applies or updates the wallpaper backdrop configuration.
@@ -125,5 +139,29 @@ mod tests {
         assert!(apply(&paths, &cfg).is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn drawn_callback_fires_on_state_transitions() {
+        use std::sync::atomic::AtomicUsize;
+
+        static EVENTS: AtomicUsize = AtomicUsize::new(0);
+        fn on_change(_drawn: bool) {
+            EVENTS.fetch_add(1, Ordering::AcqRel);
+        }
+
+        set_drawn(false);
+        set_drawn_callback(on_change);
+        let before = EVENTS.load(Ordering::Acquire);
+        set_drawn(false);
+        assert_eq!(EVENTS.load(Ordering::Acquire), before);
+        set_drawn(true);
+        assert!(is_drawn());
+        assert_eq!(EVENTS.load(Ordering::Acquire), before + 1);
+        set_drawn(true);
+        assert_eq!(EVENTS.load(Ordering::Acquire), before + 1);
+        set_drawn(false);
+        assert!(!is_drawn());
+        assert_eq!(EVENTS.load(Ordering::Acquire), before + 2);
     }
 }

@@ -3,7 +3,7 @@
 
 use std::env;
 use std::fs;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use phencord_common::health::{self, HookState};
@@ -19,6 +19,29 @@ use phencord_updater::{
 use crate::{fakenitro, gpui, native_input, plugin_bus, plugins, settings, theme_hook, watcher};
 
 static BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
+static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
+static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+fn on_backdrop_drawn_changed(drawn: bool) {
+    let enabled = EFFECTIVE_BG_ENABLED.load(Ordering::Acquire);
+    let opacity = f32::from_bits(EFFECTIVE_BG_OPACITY_BITS.load(Ordering::Acquire));
+    ThemeEngine::global().set_backdrop_drawn(drawn);
+    theme_hook::notify_config_changed(enabled && drawn, opacity);
+    health::set_subsystem(
+        "backdrop",
+        if enabled {
+            HookState::Active
+        } else {
+            HookState::Skipped
+        },
+        if enabled {
+            format!("enabled (drawn={drawn})")
+        } else {
+            "disabled in config".to_owned()
+        },
+    );
+    native_input::schedule_ui_refresh();
+}
 
 /// Returns true only for the primary Discord Phoenix host process (never CEF/Media/Crash helpers).
 fn is_host_process() -> bool {
@@ -144,6 +167,8 @@ pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
         }
     }
 
+    EFFECTIVE_BG_ENABLED.store(effective_bg.enabled, Ordering::Release);
+    EFFECTIVE_BG_OPACITY_BITS.store(effective_bg.surface_opacity.to_bits(), Ordering::Release);
     match phencord_backdrop::apply(paths, &effective_bg) {
         Ok(()) => {
             let drawn = phencord_backdrop::is_drawn();
@@ -165,6 +190,7 @@ pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
         }
         Err(e) => {
             log::warn!("backdrop: apply failed: {e}");
+            EFFECTIVE_BG_ENABLED.store(false, Ordering::Release);
             ThemeEngine::global().set_backdrop_drawn(false);
             theme_hook::notify_config_changed(false, effective_bg.surface_opacity);
             health::set_subsystem("backdrop", HookState::Failed, e.to_string());
@@ -363,6 +389,7 @@ pub(crate) fn bootstrap_entry() {
             std::thread::sleep(Duration::from_millis(400));
 
             native_input::install();
+            phencord_backdrop::set_drawn_callback(on_backdrop_drawn_changed);
 
             match &gw_sigs {
                 Ok(gw) => health::set_subsystem(

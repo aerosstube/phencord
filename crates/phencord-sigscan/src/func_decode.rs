@@ -636,7 +636,7 @@ fn decode_x64(start: u64, bytes: &[u8]) -> Vec<Step> {
                     size: sz,
                 }
             }
-            Mnemonic::Cmp
+            Mnemonic::Cmp | Mnemonic::Test
                 if insn.op0_kind() == OpKind::Memory
                     && insn.memory_base() != Register::RIP
                     && insn.memory_base() != Register::None =>

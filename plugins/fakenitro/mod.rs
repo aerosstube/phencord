@@ -181,9 +181,9 @@ pub unsafe fn install(base_live: usize, sigs: &FakeNitroSigs) -> Result<String, 
         ($field:expr, $name:literal, $detour:ident, $slot:ident) => {
             if let Some(rva) = $field {
                 let addr = base_live.wrapping_add(rva as usize);
-                match unsafe { InlineHook::attach(addr, $detour as *const () as usize) } {
+                match unsafe { InlineHook::attach_into(addr, $detour as *const () as usize, &$slot) } {
                     Ok(h) => {
-                        $slot.store(h.leak(), Ordering::Release);
+                        let _ = h.leak();
                         installed.push($name);
                     }
                     Err(e) => {
@@ -199,9 +199,11 @@ pub unsafe fn install(base_live: usize, sigs: &FakeNitroSigs) -> Result<String, 
         ($field:expr, $name:literal, $detour:ident, $slot:ident) => {
             if let Some(rva) = $field {
                 let addr = base_live.wrapping_add(rva as usize);
-                match unsafe { InlineHook::attach_sret(addr, $detour as *const () as usize) } {
+                match unsafe {
+                    InlineHook::attach_sret_into(addr, $detour as *const () as usize, &$slot)
+                } {
                     Ok(h) => {
-                        $slot.store(h.leak(), Ordering::Release);
+                        let _ = h.leak();
                         installed.push($name);
                     }
                     Err(e) => {

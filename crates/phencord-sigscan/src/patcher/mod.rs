@@ -42,7 +42,6 @@ pub const MACOS_DYLIB_LOAD_PATH: &str = "@executable_path/libphencord.dylib";
 pub const WINDOWS_DLL_NAME: &str = "phencord.dll";
 pub const WINDOWS_ENTRY_SYMBOL: &str = "phencord_entry";
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) const MAX_HEADER_READ: usize = 64 * 1024;
 
 pub(super) fn rd_u16(b: &[u8], o: usize) -> Option<u16> {

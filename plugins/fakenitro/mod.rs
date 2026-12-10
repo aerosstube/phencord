@@ -25,10 +25,14 @@
 //! so Discord always allocates and frees with its own accounting global allocator.
 
 mod hooks;
+#[forbid(unsafe_code)]
 mod incoming;
+#[forbid(unsafe_code)]
 mod outgoing;
+#[forbid(unsafe_code)]
 mod state;
 #[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests;
 
 pub use hooks::install;

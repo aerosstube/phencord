@@ -2,8 +2,10 @@
 //!
 //! Draws only when the wallpaper, settings, or window bounds change (~0% CPU and GPU in idle).
 
+#[forbid(unsafe_code)]
 pub mod picture;
 #[cfg(any(target_os = "windows", test))]
+#[forbid(unsafe_code)]
 pub(crate) mod render_cpu;
 pub mod toast;
 
@@ -12,6 +14,7 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(all(unix, not(target_os = "macos")))]
+#[forbid(unsafe_code)]
 mod linux;
 
 use std::sync::atomic::{AtomicBool, Ordering};

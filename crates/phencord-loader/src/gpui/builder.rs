@@ -2,16 +2,14 @@
 
 use std::ffi::c_void;
 
-use phencord_sigscan::StyleOffsets;
-
 use crate::theme_hook::LivePalette;
 
 use super::actions::{box_ptr_for_action, Action};
 use super::callbacks::{ACTION_MD_VTBL, BACKDROP_MD_VTBL, RESTART_MD_VTBL};
 use super::raw_div::{intern, RawAnyElement, RawButton, RawDiv, RawImg, RcFnVtbl, SharedString};
 use super::style::{
-    gpui_frac, gpui_px, write_edges_px, write_gap, write_height, write_opt_f32, write_size,
-    write_width, ALIGN_CENTER, FLEX_WRAP, JUSTIFY_SPACE_BETWEEN, OVERFLOW_HIDDEN, OVERFLOW_SCROLL,
+    gpui_frac, gpui_px, StyleMut, ALIGN_CENTER, FLEX_WRAP, JUSTIFY_SPACE_BETWEEN, OVERFLOW_HIDDEN,
+    OVERFLOW_SCROLL,
 };
 use super::symbols::GpuiSymbols;
 
@@ -46,11 +44,13 @@ impl Builder {
         out
     }
 
-    pub(super) fn style_div(&self, mut d: RawDiv, f: impl FnOnce(*mut u8, StyleOffsets)) -> RawDiv {
+    pub(super) fn style_div(&self, mut d: RawDiv, f: impl FnOnce(&mut StyleMut<'_>)) -> RawDiv {
         if let (Some(style_mut), Some(st)) = (self.sym.div_style_mut, self.sym.style) {
             let ptr = unsafe { style_mut(&raw mut d) };
             if !ptr.is_null() {
-                f(ptr, st);
+                // SAFETY: `div_style_mut` returned a valid unique `&mut StyleRefinement` inside `d`.
+                let mut style = unsafe { StyleMut::new(ptr, st) };
+                f(&mut style);
             }
         }
         d
@@ -171,11 +171,10 @@ impl Builder {
         unsafe {
             into_elem(&raw mut raw_img, handle, id_s.as_ptr(), id_s.len());
             // `StyleRefinement` is embedded inline at offset 0 of `gpui::Img`.
-            let sp = raw_img.as_mut_ptr();
-            write_size(sp, st.size, gpui_px(size_px), gpui_px(size_px));
-            write_edges_px(sp, st.corner_radii, radius_px, radius_px, radius_px, radius_px);
-            *sp.add(st.overflow) = OVERFLOW_HIDDEN;
-            *sp.add(st.overflow + 1) = OVERFLOW_HIDDEN;
+            let mut style = StyleMut::new(raw_img.as_mut_ptr(), st);
+            style.size(gpui_px(size_px), gpui_px(size_px));
+            style.corner_radii(radius_px, radius_px, radius_px, radius_px);
+            style.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
         }
         let mut out = RawDiv::zeroed();
         unsafe { child_img(&raw mut out, &raw mut parent, &raw mut raw_img) };
@@ -194,15 +193,14 @@ impl Builder {
     pub(super) fn scroll_v_stack(&self, id: &str, gap_px: f32, pad_v: f32, pad_h: f32) -> RawDiv {
         let d = self.flex_col(self.flex(self.raw_div()));
         let d = self.with_id(d, id);
-        self.style_div(d, |p, st| unsafe {
-            write_gap(p, st.gap, gap_px, gap_px);
-            write_width(p, st.size, gpui_frac(1.0));
-            write_opt_f32(p, st.flex_grow, 1.0);
-            write_opt_f32(p, st.flex_shrink, 1.0);
-            write_height(p, st.min_size, gpui_px(0.0));
-            write_edges_px(p, st.padding, pad_v, pad_h, pad_v, pad_h);
-            *p.add(st.overflow) = OVERFLOW_HIDDEN;
-            *p.add(st.overflow + 1) = OVERFLOW_SCROLL;
+        self.style_div(d, |s| {
+            s.gap(gap_px, gap_px);
+            s.width(gpui_frac(1.0));
+            s.flex_grow(1.0);
+            s.flex_shrink(1.0);
+            s.min_height(gpui_px(0.0));
+            s.padding(pad_v, pad_h, pad_v, pad_h);
+            s.overflow(OVERFLOW_HIDDEN, OVERFLOW_SCROLL);
         })
     }
 
@@ -233,34 +231,34 @@ impl Builder {
 
     pub(super) fn v_stack(&self, gap_px: f32) -> RawDiv {
         let d = self.flex_col(self.flex(self.raw_div()));
-        self.style_div(d, |p, st| unsafe {
-            write_gap(p, st.gap, gap_px, gap_px);
-            write_width(p, st.size, gpui_frac(1.0));
+        self.style_div(d, |s| {
+            s.gap(gap_px, gap_px);
+            s.width(gpui_frac(1.0));
         })
     }
 
     pub(super) fn h_row_auto(&self, gap_px: f32, wrap: bool) -> RawDiv {
         let d = self.flex(self.raw_div());
-        self.style_div(d, |p, st| unsafe {
-            write_gap(p, st.gap, gap_px, gap_px);
-            *p.add(st.align_items) = ALIGN_CENTER;
+        self.style_div(d, |s| {
+            s.gap(gap_px, gap_px);
+            s.align_items(ALIGN_CENTER);
             if wrap {
-                *p.add(st.flex_wrap) = FLEX_WRAP;
+                s.flex_wrap(FLEX_WRAP);
             }
         })
     }
 
     pub(super) fn h_row(&self, gap_px: f32, space_between: bool, wrap: bool) -> RawDiv {
         let d = self.flex(self.raw_div());
-        self.style_div(d, |p, st| unsafe {
-            write_gap(p, st.gap, gap_px, gap_px);
-            write_width(p, st.size, gpui_frac(1.0));
-            *p.add(st.align_items) = ALIGN_CENTER;
+        self.style_div(d, |s| {
+            s.gap(gap_px, gap_px);
+            s.width(gpui_frac(1.0));
+            s.align_items(ALIGN_CENTER);
             if space_between {
-                *p.add(st.justify_content) = JUSTIFY_SPACE_BETWEEN;
+                s.justify_content(JUSTIFY_SPACE_BETWEEN);
             }
             if wrap {
-                *p.add(st.flex_wrap) = FLEX_WRAP;
+                s.flex_wrap(FLEX_WRAP);
             }
         })
     }
@@ -277,5 +275,12 @@ impl Builder {
         unsafe {
             (self.sym.div_into_any)(sret, &raw mut div);
         }
+    }
+
+    pub(super) fn div_into_any(&self, div: RawDiv) -> RawAnyElement {
+        let mut out = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
+        self.write_any(div, out.as_mut_ptr());
+        // SAFETY: `write_any` initializes `out` via `div_into_any`.
+        unsafe { out.assume_init() }
     }
 }

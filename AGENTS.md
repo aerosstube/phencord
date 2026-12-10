@@ -114,6 +114,13 @@ sleep 4
 echo "SECURITY_AGENT=$(pgrep -x SecurityAgent >/dev/null && echo true || echo false)"
 ```
 
+### Minimal `unsafe` Policy (Avoid `unsafe` by Default)
+- **Do NOT introduce `unsafe` unless strictly unavoidable at a raw FFI / inline-hooking / ABI boundary.** Prefer safe Rust idioms, safe scoped wrappers (such as `gpui::StyleMut`), or vetted safe crates (such as `muda` on macOS and `winreg` on Windows) over hand-rolled `extern` / `objc_msgSend` / `transmute` FFI.
+- **NEVER remove or weaken `forbid(unsafe_code)` attributes.** The compiler enforces zero `unsafe` across:
+  - Whole crates: `phencord-installer`, `phencord-updater`, `phencord-runtime` (`#![forbid(unsafe_code)]`), plus `phencord-common` and `phencord-launcher` on non-Windows (`#![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]`, with `phencord-common::{config,health,logging,paths}` forbidden on all platforms).
+  - Pure-safe modules inside FFI crates: `phencord-sigscan` (`patcher`, `locate*`, `arch_*`, `func_decode`), `phencord-themes` (`aliases`, `color`, `css`), `phencord-backdrop` (`picture`, `render_cpu`, `linux`), `phencord-loader` (`rpc_ipc`, `watcher`, all 179 native plugins + lifecycle/dispatch/registry/support, `fakenitro/{incoming,outgoing,state}`, and all GPUI pages, modals, cards, cache, state, and dispatch modules).
+- **When `unsafe` is genuinely required** (inline hooks in `phencord-hook`, live image readers in `phencord-sigscan`, low-level GPUI/ObjC/Win32 FFI in `phencord-loader`/`phencord-backdrop`, `ManaTheme` writes in `phencord-themes/src/engine/semantic.rs`, `plugins/fakenitro/hooks.rs`, or Windows COM/APC in `windows_shell`/`launch`): isolate it inside the smallest possible private helper or RAII/scoped wrapper with a safe API, and explain the upheld invariant in a `// SAFETY:` comment.
+
 ### FFI, Hook & Memory Safety Invariants
 1. **Atomic trampoline publication:** Always install hooks through `InlineHook::attach_into` or `InlineHook::attach_sret_into`, which publishes the trampoline into `&AtomicUsize` (`Ordering::Release`) strictly **before** overwriting target prologue bytes. Never attach first and store the trampoline afterward.
 2. **GPUI lifetime & input focus:** Never dereference cached GPUI `*mut Window` / `*mut App` outside guarded callbacks. Always check `settings::is_open()` and `is_window_alive()`, and call `native_input::blur()` whenever Settings closes or tabs switch.

@@ -10,10 +10,7 @@ use super::actions::Action;
 use super::builder::Builder;
 use super::raw_div::RawDiv;
 use super::state::{OpenSelect, OPEN_SELECT};
-use super::style::{
-    gpui_frac, gpui_px, write_bg_solid, write_edges_px, write_opt_f32, write_opt_hsla, write_size,
-    BtnSize, BtnVariant, OVERFLOW_HIDDEN, POSITION_RELATIVE,
-};
+use super::style::{gpui_frac, gpui_px, BtnSize, BtnVariant, OVERFLOW_HIDDEN, POSITION_RELATIVE};
 
 fn append_fakenitro_settings_body(b: &Builder, mut body: RawDiv, cfg: &PhencordConfig) -> RawDiv {
     let open_sel = *OPEN_SELECT
@@ -259,26 +256,25 @@ pub(super) fn build_fakenitro_popup_card(b: &Builder, cfg: &PhencordConfig) -> R
     // 1-to-1 Vencord PluginModal dimensions & layout: 680px wide, 86% viewport height, clean sticky
     // header with subtle bottom divider, full-height scrollable settings body (no sticky footer bar).
     let mut modal = b.flex_col(b.flex(b.raw_div()));
-    modal = b.style_div(modal, |p, st| unsafe {
-        *p.add(st.position) = POSITION_RELATIVE;
-        write_size(p, st.size, gpui_px(680.0), gpui_frac(0.86));
-        write_size(p, st.max_size, gpui_frac(0.92), gpui_px(840.0));
-        write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-        write_edges_px(p, st.corner_radii, 12.0, 12.0, 12.0, 12.0);
-        write_bg_solid(p, st.background, b.pal.modal_bg);
-        write_opt_hsla(p, st.border_color, b.pal.modal_border);
-        *p.add(st.overflow) = OVERFLOW_HIDDEN;
-        *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
+    modal = b.style_div(modal, |s| {
+        s.position(POSITION_RELATIVE);
+        s.size(gpui_px(680.0), gpui_frac(0.86));
+        s.max_size(gpui_frac(0.92), gpui_px(840.0));
+        s.border_widths(1.0, 1.0, 1.0, 1.0);
+        s.corner_radii(12.0, 12.0, 12.0, 12.0);
+        s.bg(b.pal.modal_bg);
+        s.border_color(b.pal.modal_border);
+        s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
     });
     modal = b.occlude(modal);
 
     // Sticky Header (matches Vencord PluginModal.css 1-to-1)
     let mut header = b.v_stack(8.0);
-    header = b.style_div(header, |p, st| unsafe {
-        write_opt_f32(p, st.flex_shrink, 0.0);
-        write_edges_px(p, st.padding, 20.0, 24.0, 16.0, 24.0);
-        write_edges_px(p, st.border_widths, 0.0, 0.0, 1.0, 0.0);
-        write_opt_hsla(p, st.border_color, b.pal.divider);
+    header = b.style_div(header, |s| {
+        s.flex_shrink(0.0);
+        s.padding(20.0, 24.0, 16.0, 24.0);
+        s.border_widths(0.0, 0.0, 1.0, 0.0);
+        s.border_color(b.pal.divider);
     });
     let is_fav = cfg.favorite_plugins.iter().any(|id| id == "fakenitro");
     let mut hdr = b.h_row(12.0, true, false);
@@ -295,8 +291,8 @@ pub(super) fn build_fakenitro_popup_card(b: &Builder, cfg: &PhencordConfig) -> R
         ),
     );
     let mut tags = b.h_row_auto(6.0, true);
-    tags = b.style_div(tags, |p, st| unsafe {
-        write_edges_px(p, st.margin, 4.0, 0.0, 0.0, 0.0);
+    tags = b.style_div(tags, |s| {
+        s.margin(4.0, 0.0, 0.0, 0.0);
     });
     for tag in ["Emotes", "Appearance", "Customisation", "Chat"] {
         tags = b.push_div(tags, b.tag_pill(tag));

@@ -21,5 +21,6 @@ Read `@AGENTS.md` for full repository architecture, crate/module map, runtime fl
 - Always use `InlineHook::attach_into` / `attach_sret_into` for atomic trampoline publication before patching prologues.
 - Keep zero `innerHTML` in `crates/phencord-installer/src/installer.html`, keep `https://` + SSRF guards + SHA-256-before-extraction in updater/cloud code, and keep hot message hooks free of synchronous disk I/O.
 - **Hard 500-line-per-file limit (non-negotiable):** Every source code file in `crates/`, `plugins/`, and `scripts/` (`*.rs`, `*.html`, `*.css`, `*.js`, `*.sh`, `*.ps1`, `*.m`) **MUST NOT exceed 500 lines**. Never let a file grow past 500 lines when adding features, plugins, hooks, or tests; split into cohesive submodules proactively.
+- **Avoid `unsafe` by default:** Prefer safe Rust or vetted safe crates (`muda`, `winreg`), never relax `#![forbid(unsafe_code)]` / `#[forbid(unsafe_code)]` locks, and isolate unavoidable FFI/hook `unsafe` behind minimal safe wrappers with `// SAFETY:` comments.
 - Keep `#[cfg(...)]` code clean under `cargo clippy --workspace --all-targets -- -D warnings` on Linux, macOS, and Windows.
 - Before finishing changes, run `./scripts/check-file-lines.sh`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets -- -D warnings`.

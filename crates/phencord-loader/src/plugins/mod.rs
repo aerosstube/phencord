@@ -17,51 +17,69 @@
 //! **Lazy loading guarantee:** disabled plugins NEVER invoke `on_enable()`, NEVER attach native
 //! hooks, NEVER register CSS/theme tokens, and NEVER execute on message/UI hot paths.
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/api.rs"]
 pub mod api;
 
 #[path = "../../../../plugins/fakenitro/mod.rs"]
 pub mod fakenitro;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/core_api/mod.rs"]
 pub mod core_api;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/message_pipeline/mod.rs"]
 pub mod message_pipeline;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/chat_input/mod.rs"]
 pub mod chat_input;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/network_urls/mod.rs"]
 pub mod network_urls;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/css_theming/mod.rs"]
 pub mod css_theming;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/ui_rendering_a/mod.rs"]
 pub mod ui_rendering_a;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/ui_rendering_b/mod.rs"]
 pub mod ui_rendering_b;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/voice_audio/mod.rs"]
 pub mod voice_audio;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/notifications_state/mod.rs"]
 pub mod notifications_state;
 
+#[forbid(unsafe_code)]
 #[path = "../../../../plugins/permissions_rpc_dev/mod.rs"]
 pub mod permissions_rpc_dev;
 
+#[forbid(unsafe_code)]
 mod dispatch;
+#[forbid(unsafe_code)]
 mod lifecycle;
+#[forbid(unsafe_code)]
 mod registry;
+#[forbid(unsafe_code)]
 mod support;
 #[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests_inventory;
 #[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests_lifecycle;
 #[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests_pipeline;
 
 pub use dispatch::{

@@ -13,8 +13,7 @@ use super::cache::cached_local_themes;
 use super::raw_div::RawDiv;
 use super::state::{OpenSelect, ThemesSubTab, OPEN_SELECT, THEMES_SUBTAB};
 use super::style::{
-    gpui_px, write_edges_px, write_opt_f32, write_opt_hsla, write_width, BtnSize, BtnVariant,
-    CARD_ICON_PX, CURSOR_POINTER, FG_ICON_MUTED, TAB_ACTIVE_LINE,
+    gpui_px, BtnSize, BtnVariant, CARD_ICON_PX, CURSOR_POINTER, FG_ICON_MUTED, TAB_ACTIVE_LINE,
 };
 
 pub(super) fn render_themes_page(
@@ -35,13 +34,13 @@ pub(super) fn render_themes_page(
         (1u8, "Online Themes", subtab == ThemesSubTab::Online),
     ] {
         let mut item = b.flex_col(b.flex(b.raw_div()));
-        item = b.style_div(item, |p, st| unsafe {
-            write_edges_px(p, st.padding, 2.0, 0.0, 10.0, 0.0);
+        item = b.style_div(item, |s| {
+            s.padding(2.0, 0.0, 10.0, 0.0);
             if active {
-                write_edges_px(p, st.border_widths, 0.0, 0.0, 2.0, 0.0);
-                write_opt_hsla(p, st.border_color, TAB_ACTIVE_LINE);
+                s.border_widths(0.0, 0.0, 2.0, 0.0);
+                s.border_color(TAB_ACTIVE_LINE);
             }
-            *p.add(st.mouse_cursor) = CURSOR_POINTER;
+            s.cursor(CURSOR_POINTER);
         });
         item = b.push_div(
             item,
@@ -82,8 +81,8 @@ pub(super) fn render_themes_page(
             ] {
                 let mut lrow = b.h_row_auto(0.0, false);
                 lrow = b.push_div(lrow, b.body_text("- "));
-                let mut link = b.style_div(b.link_text(link_lbl), |p, st| unsafe {
-                    *p.add(st.mouse_cursor) = CURSOR_POINTER;
+                let mut link = b.style_div(b.link_text(link_lbl), |s| {
+                    s.cursor(CURSOR_POINTER);
                 });
                 link = b.on_mouse_down_action(link, Action::OpenExternalUrl(url));
                 lrow = b.push_div(lrow, link);
@@ -173,15 +172,15 @@ pub(super) fn render_themes_page(
                     let mut top = b.h_row(8.0, true, false);
                     let title_div = b.style_div(
                         b.text_line(&display_name, 15.0, Some(700.0), b.pal.text_strong),
-                        |p, st| unsafe {
-                            write_opt_f32(p, st.flex_grow, 1.0);
-                            write_opt_f32(p, st.flex_shrink, 1.0);
-                            write_width(p, st.min_size, gpui_px(0.0));
+                        |s| {
+                            s.flex_grow(1.0);
+                            s.flex_shrink(1.0);
+                            s.min_width(gpui_px(0.0));
                         },
                     );
                     top = b.push_div(top, title_div);
-                    let mut right = b.style_div(b.h_row_auto(14.5, false), |p, st| unsafe {
-                        write_opt_f32(p, st.flex_shrink, 0.0);
+                    let mut right = b.style_div(b.h_row_auto(14.5, false), |s| {
+                        s.flex_shrink(0.0);
                     });
                     right = b.push_button(
                         right,

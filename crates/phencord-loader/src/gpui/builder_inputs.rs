@@ -7,9 +7,8 @@ use super::builder::Builder;
 use super::callbacks::SELECT_FN_VTBL;
 use super::raw_div::{intern, RawDiv, RawSelect, RawSelectOption, SharedString};
 use super::style::{
-    gpui_frac, gpui_px, write_bg_solid, write_edges_px, write_height, write_opt_f32,
-    write_opt_hsla, write_size, write_width, CURSOR_IBEAM, CURSOR_POINTER, FOCUS_RING_BLUE,
-    OVERFLOW_HIDDEN, SELECT_HIGHLIGHT_BG,
+    gpui_frac, gpui_px, CURSOR_IBEAM, CURSOR_POINTER, FOCUS_RING_BLUE, OVERFLOW_HIDDEN,
+    SELECT_HIGHLIGHT_BG,
 };
 
 impl Builder {
@@ -86,23 +85,19 @@ impl Builder {
 
         // Full-width Select trigger box
         let mut trigger = self.h_row(8.0, true, false);
-        trigger = self.style_div(trigger, |p, st| unsafe {
-            write_size(p, st.size, gpui_frac(1.0), gpui_px(40.0));
-            write_edges_px(p, st.padding, 0.0, 10.0, 0.0, 14.0);
-            write_edges_px(p, st.corner_radii, 8.0, 8.0, 8.0, 8.0);
+        trigger = self.style_div(trigger, |s| {
+            s.size(gpui_frac(1.0), gpui_px(40.0));
+            s.padding(0.0, 10.0, 0.0, 14.0);
+            s.corner_radii(8.0, 8.0, 8.0, 8.0);
             let bw = if open { 1.5 } else { 1.0 };
-            write_edges_px(p, st.border_widths, bw, bw, bw, bw);
-            write_bg_solid(p, st.background, self.pal.input_bg);
-            write_opt_hsla(
-                p,
-                st.border_color,
-                if open {
-                    FOCUS_RING_BLUE
-                } else {
-                    self.pal.card_border
-                },
-            );
-            *p.add(st.mouse_cursor) = CURSOR_POINTER;
+            s.border_widths(bw, bw, bw, bw);
+            s.bg(self.pal.input_bg);
+            s.border_color(if open {
+                FOCUS_RING_BLUE
+            } else {
+                self.pal.card_border
+            });
+            s.cursor(CURSOR_POINTER);
         });
         trigger = self.push_div(
             trigger,
@@ -122,29 +117,28 @@ impl Builder {
         if open {
             let list_h = ((options.len() as f32) * 38.0 + 10.0).min(216.0);
             let mut menu_shell = self.v_stack(0.0);
-            menu_shell = self.style_div(menu_shell, |p, st| unsafe {
-                write_size(p, st.size, gpui_frac(1.0), gpui_px(list_h));
-                write_opt_f32(p, st.flex_shrink, 0.0);
-                write_edges_px(p, st.corner_radii, 8.0, 8.0, 8.0, 8.0);
-                write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-                write_bg_solid(p, st.background, self.pal.modal_bg);
-                write_opt_hsla(p, st.border_color, self.pal.modal_border);
-                *p.add(st.overflow) = OVERFLOW_HIDDEN;
-                *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
+            menu_shell = self.style_div(menu_shell, |s| {
+                s.size(gpui_frac(1.0), gpui_px(list_h));
+                s.flex_shrink(0.0);
+                s.corner_radii(8.0, 8.0, 8.0, 8.0);
+                s.border_widths(1.0, 1.0, 1.0, 1.0);
+                s.bg(self.pal.modal_bg);
+                s.border_color(self.pal.modal_border);
+                s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
             });
 
             let mut list = self.scroll_v_stack(&format!("{id}-list"), 2.0, 4.0, 4.0);
             for (idx, (label, selected, act)) in options.into_iter().enumerate() {
                 let mut row = self.h_row(8.0, true, false);
-                row = self.style_div(row, |p, st| unsafe {
-                    write_size(p, st.size, gpui_frac(1.0), gpui_px(36.0));
-                    write_opt_f32(p, st.flex_shrink, 0.0);
-                    write_edges_px(p, st.padding, 0.0, 10.0, 0.0, 12.0);
-                    write_edges_px(p, st.corner_radii, 6.0, 6.0, 6.0, 6.0);
+                row = self.style_div(row, |s| {
+                    s.size(gpui_frac(1.0), gpui_px(36.0));
+                    s.flex_shrink(0.0);
+                    s.padding(0.0, 10.0, 0.0, 12.0);
+                    s.corner_radii(6.0, 6.0, 6.0, 6.0);
                     if selected {
-                        write_bg_solid(p, st.background, self.pal.card_bg_subtle);
+                        s.bg(self.pal.card_bg_subtle);
                     }
-                    *p.add(st.mouse_cursor) = CURSOR_POINTER;
+                    s.cursor(CURSOR_POINTER);
                 });
                 row = self.push_div(
                     row,
@@ -187,33 +181,28 @@ impl Builder {
         let value = native_input::display_value(field, saved_value);
 
         let mut box_div = self.h_row(4.0, false, false);
-        box_div = self.style_div(box_div, |p, st| unsafe {
-            write_size(p, st.size, gpui_frac(1.0), gpui_px(40.0));
-            write_edges_px(p, st.padding, 0.0, 12.0, 0.0, 12.0);
-            write_edges_px(p, st.corner_radii, 8.0, 8.0, 8.0, 8.0);
+        box_div = self.style_div(box_div, |s| {
+            s.size(gpui_frac(1.0), gpui_px(40.0));
+            s.padding(0.0, 12.0, 0.0, 12.0);
+            s.corner_radii(8.0, 8.0, 8.0, 8.0);
             let bw = if focused { 1.5 } else { 1.0 };
-            write_edges_px(p, st.border_widths, bw, bw, bw, bw);
-            write_bg_solid(p, st.background, self.pal.input_bg);
-            write_opt_hsla(
-                p,
-                st.border_color,
-                if focused {
-                    FOCUS_RING_BLUE
-                } else {
-                    self.pal.card_border
-                },
-            );
-            *p.add(st.overflow) = OVERFLOW_HIDDEN;
-            *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
-            *p.add(st.mouse_cursor) = CURSOR_IBEAM;
+            s.border_widths(bw, bw, bw, bw);
+            s.bg(self.pal.input_bg);
+            s.border_color(if focused {
+                FOCUS_RING_BLUE
+            } else {
+                self.pal.card_border
+            });
+            s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+            s.cursor(CURSOR_IBEAM);
         });
 
         let text_el = if focused {
             if select_all && !value.is_empty() {
-                let mut hl = self.style_div(self.raw_div(), |p, st| unsafe {
-                    write_edges_px(p, st.padding, 2.0, 4.0, 2.0, 4.0);
-                    write_edges_px(p, st.corner_radii, 4.0, 4.0, 4.0, 4.0);
-                    write_bg_solid(p, st.background, SELECT_HIGHLIGHT_BG);
+                let mut hl = self.style_div(self.raw_div(), |s| {
+                    s.padding(2.0, 4.0, 2.0, 4.0);
+                    s.corner_radii(4.0, 4.0, 4.0, 4.0);
+                    s.bg(SELECT_HIGHLIGHT_BG);
                 });
                 hl = self.push_div(hl, self.text_line(&value, 14.0, None, self.pal.text_strong));
                 hl
@@ -243,33 +232,28 @@ impl Builder {
         let value = native_input::display_plugin_setting(plugin_id, setting_key, saved_value);
 
         let mut box_div = self.h_row(4.0, false, false);
-        box_div = self.style_div(box_div, |p, st| unsafe {
-            write_size(p, st.size, gpui_frac(1.0), gpui_px(40.0));
-            write_edges_px(p, st.padding, 0.0, 12.0, 0.0, 12.0);
-            write_edges_px(p, st.corner_radii, 8.0, 8.0, 8.0, 8.0);
+        box_div = self.style_div(box_div, |s| {
+            s.size(gpui_frac(1.0), gpui_px(40.0));
+            s.padding(0.0, 12.0, 0.0, 12.0);
+            s.corner_radii(8.0, 8.0, 8.0, 8.0);
             let bw = if focused { 1.5 } else { 1.0 };
-            write_edges_px(p, st.border_widths, bw, bw, bw, bw);
-            write_bg_solid(p, st.background, self.pal.input_bg);
-            write_opt_hsla(
-                p,
-                st.border_color,
-                if focused {
-                    FOCUS_RING_BLUE
-                } else {
-                    self.pal.card_border
-                },
-            );
-            *p.add(st.overflow) = OVERFLOW_HIDDEN;
-            *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
-            *p.add(st.mouse_cursor) = CURSOR_IBEAM;
+            s.border_widths(bw, bw, bw, bw);
+            s.bg(self.pal.input_bg);
+            s.border_color(if focused {
+                FOCUS_RING_BLUE
+            } else {
+                self.pal.card_border
+            });
+            s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+            s.cursor(CURSOR_IBEAM);
         });
 
         let text_el = if focused {
             if select_all && !value.is_empty() {
-                let mut hl = self.style_div(self.raw_div(), |p, st| unsafe {
-                    write_edges_px(p, st.padding, 2.0, 4.0, 2.0, 4.0);
-                    write_edges_px(p, st.corner_radii, 4.0, 4.0, 4.0, 4.0);
-                    write_bg_solid(p, st.background, SELECT_HIGHLIGHT_BG);
+                let mut hl = self.style_div(self.raw_div(), |s| {
+                    s.padding(2.0, 4.0, 2.0, 4.0);
+                    s.corner_radii(4.0, 4.0, 4.0, 4.0);
+                    s.bg(SELECT_HIGHLIGHT_BG);
                 });
                 hl = self.push_div(hl, self.text_line(&value, 14.0, None, self.pal.text_strong));
                 hl
@@ -301,24 +285,20 @@ impl Builder {
         let value = native_input::display_value(field, saved_value);
 
         let mut box_div = self.v_stack(4.0);
-        box_div = self.style_div(box_div, |p, st| unsafe {
-            write_width(p, st.size, gpui_frac(1.0));
-            write_height(p, st.min_size, gpui_px(min_h));
-            write_edges_px(p, st.padding, 12.0, 14.0, 12.0, 14.0);
-            write_edges_px(p, st.corner_radii, 8.0, 8.0, 8.0, 8.0);
+        box_div = self.style_div(box_div, |s| {
+            s.width(gpui_frac(1.0));
+            s.min_height(gpui_px(min_h));
+            s.padding(12.0, 14.0, 12.0, 14.0);
+            s.corner_radii(8.0, 8.0, 8.0, 8.0);
             let bw = if focused { 1.5 } else { 1.0 };
-            write_edges_px(p, st.border_widths, bw, bw, bw, bw);
-            write_bg_solid(p, st.background, self.pal.input_bg);
-            write_opt_hsla(
-                p,
-                st.border_color,
-                if focused {
-                    FOCUS_RING_BLUE
-                } else {
-                    self.pal.card_border
-                },
-            );
-            *p.add(st.mouse_cursor) = CURSOR_IBEAM;
+            s.border_widths(bw, bw, bw, bw);
+            s.bg(self.pal.input_bg);
+            s.border_color(if focused {
+                FOCUS_RING_BLUE
+            } else {
+                self.pal.card_border
+            });
+            s.cursor(CURSOR_IBEAM);
         });
 
         if value.is_empty() && !focused {

@@ -5,10 +5,9 @@ use super::builder::Builder;
 use super::callbacks::{BUTTON_FN_VTBL, SWITCH_FN_VTBL};
 use super::raw_div::{intern, RawButton, RawDiv, RawSwitch, SharedString};
 use super::style::{
-    gpui_px, write_bg_solid, write_edges_px, write_gap, write_opt_f32, write_size, BtnSize,
-    BtnVariant, ALIGN_CENTER, BG_PILL_FAV, BG_PILL_NEUTRAL, BG_QUICK_ACTION, CURSOR_POINTER,
-    FG_FAV_ACTIVE, FG_FAV_INACTIVE, FG_ICON_MUTED, FG_MODAL_PILL, ICON_SIZE_CUSTOM_TAG,
-    JUSTIFY_CENTER, JUSTIFY_END, OVERFLOW_HIDDEN,
+    gpui_px, BtnSize, BtnVariant, ALIGN_CENTER, BG_PILL_FAV, BG_PILL_NEUTRAL, BG_QUICK_ACTION,
+    CURSOR_POINTER, FG_FAV_ACTIVE, FG_FAV_INACTIVE, FG_ICON_MUTED, FG_MODAL_PILL,
+    ICON_SIZE_CUSTOM_TAG, JUSTIFY_CENTER, JUSTIFY_END, OVERFLOW_HIDDEN,
 };
 
 impl Builder {
@@ -243,15 +242,14 @@ impl Builder {
         action: Action,
     ) -> RawDiv {
         let mut wrap = self.flex(self.raw_div());
-        wrap = self.style_div(wrap, |p, st| unsafe {
-            write_size(p, st.size, gpui_px(34.0), gpui_px(34.0));
-            write_edges_px(p, st.corner_radii, 999.0, 999.0, 999.0, 999.0);
-            write_bg_solid(p, st.background, self.pal.input_bg);
-            *p.add(st.align_items) = ALIGN_CENTER;
-            *p.add(st.justify_content) = JUSTIFY_CENTER;
-            *p.add(st.overflow) = OVERFLOW_HIDDEN;
-            *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
-            *p.add(st.mouse_cursor) = CURSOR_POINTER;
+        wrap = self.style_div(wrap, |s| {
+            s.size(gpui_px(34.0), gpui_px(34.0));
+            s.corner_radii(999.0, 999.0, 999.0, 999.0);
+            s.bg(self.pal.input_bg);
+            s.align_items(ALIGN_CENTER);
+            s.justify_content(JUSTIFY_CENTER);
+            s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+            s.cursor(CURSOR_POINTER);
         });
         wrap = self.push_button(
             wrap,
@@ -276,8 +274,8 @@ impl Builder {
     /// Top-right Vencord plugin modal header icon cluster: `★` Favorite, `🌐` Website, `</>` Source, `✕` Close.
     pub(super) fn modal_header_actions(&self, plugin_id: &str, is_favorite: bool) -> RawDiv {
         let ic = self.sym.icons.as_ref();
-        let mut outer = self.style_div(self.h_row_auto(12.0, false), |p, st| unsafe {
-            write_opt_f32(p, st.flex_shrink, 0.0);
+        let mut outer = self.style_div(self.h_row_auto(12.0, false), |s| {
+            s.flex_shrink(0.0);
         });
         let mut pills = self.h_row_auto(4.0, false);
         pills = self.push_div(
@@ -359,12 +357,12 @@ impl Builder {
         let mut out = RawDiv::zeroed();
         unsafe { (self.sym.switch_into_div)(&raw mut out, &raw mut sw) };
         let out = self.flex(out);
-        self.style_div(out, |p, st| unsafe {
-            write_size(p, st.size, gpui_px(44.0), gpui_px(24.0));
-            write_gap(p, st.gap, 0.0, 0.0);
-            write_opt_f32(p, st.flex_shrink, 0.0);
-            *p.add(st.align_items) = ALIGN_CENTER;
-            *p.add(st.justify_content) = JUSTIFY_END;
+        self.style_div(out, |s| {
+            s.size(gpui_px(44.0), gpui_px(24.0));
+            s.gap(0.0, 0.0);
+            s.flex_shrink(0.0);
+            s.align_items(ALIGN_CENTER);
+            s.justify_content(JUSTIFY_END);
         })
     }
 

@@ -1,3 +1,5 @@
+#![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
+
 mod platform;
 
 use std::env;

@@ -7,7 +7,7 @@ use crate::native_input::InputField;
 use super::actions::Action;
 use super::builder::Builder;
 use super::raw_div::RawDiv;
-use super::style::{write_opt_f32, BtnSize, BtnVariant};
+use super::style::{BtnSize, BtnVariant};
 
 pub(super) fn render_cloud_page(b: &Builder, mut root: RawDiv, cfg: &PhencordConfig) -> RawDiv {
     let ic = b.sym.icons.as_ref();
@@ -49,8 +49,8 @@ pub(super) fn render_cloud_page(b: &Builder, mut root: RawDiv, cfg: &PhencordCon
     );
     let mut reauth_wrap = b.v_stack(0.0);
     if !cloud_on {
-        reauth_wrap = b.style_div(reauth_wrap, |p, st| unsafe {
-            write_opt_f32(p, st.opacity, 0.5);
+        reauth_wrap = b.style_div(reauth_wrap, |s| {
+            s.opacity(0.5);
         });
     }
     reauth_wrap = b.push_button(
@@ -75,8 +75,8 @@ pub(super) fn render_cloud_page(b: &Builder, mut root: RawDiv, cfg: &PhencordCon
 
     let mut sync_controls = b.v_stack(12.0);
     if !cloud_on {
-        sync_controls = b.style_div(sync_controls, |p, st| unsafe {
-            write_opt_f32(p, st.opacity, 0.5);
+        sync_controls = b.style_div(sync_controls, |s| {
+            s.opacity(0.5);
         });
     }
     sync_controls = b.push_div(

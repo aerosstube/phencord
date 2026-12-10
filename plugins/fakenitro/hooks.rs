@@ -129,13 +129,11 @@ pub unsafe fn install(base_live: usize, sigs: &FakeNitroSigs) -> Result<String, 
 
     // Shared message JSON pipeline hooks are owned lazily by `plugin_bus` so FakeNitro composes
     // cleanly with every other native message plugin without double-hook collisions.
-    unsafe {
-        crate::plugin_bus::ensure_caps(
-            crate::plugins::api::HookCaps::OUTGOING_MESSAGE
-                .union(crate::plugins::api::HookCaps::EDIT_MESSAGE)
-                .union(crate::plugins::api::HookCaps::INCOMING_MESSAGE),
-        );
-    }
+    crate::plugin_bus::ensure_caps(
+        crate::plugins::api::HookCaps::OUTGOING_MESSAGE
+            .union(crate::plugins::api::HookCaps::EDIT_MESSAGE)
+            .union(crate::plugins::api::HookCaps::INCOMING_MESSAGE),
+    );
 
     BOOT_HOOKED.store(true, Ordering::Release);
     let summary = if failed.is_empty() {

@@ -117,9 +117,7 @@ fn init_at_boot_locked(cfg: &PhencordConfig) {
     }
     #[cfg(not(test))]
     if !total_bus_caps.is_empty() {
-        unsafe {
-            crate::plugin_bus::ensure_caps(total_bus_caps);
-        }
+        crate::plugin_bus::ensure_caps(total_bus_caps);
     }
 
     let total = REGISTRY.plugins.len() + 1;
@@ -244,9 +242,7 @@ pub fn apply_config(cfg: &PhencordConfig) {
                     .union(HookCaps::INCOMING_MESSAGE),
             );
         }
-        unsafe {
-            crate::plugin_bus::ensure_caps(bus_caps);
-        }
+        crate::plugin_bus::ensure_caps(bus_caps);
     }
 }
 

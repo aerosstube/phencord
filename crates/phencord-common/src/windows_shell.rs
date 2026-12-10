@@ -45,17 +45,13 @@ pub fn choose_display_icon(phoenix_exe: &Path) -> String {
 mod imp {
     use super::*;
     use crate::PhencordPaths;
-    use anyhow::{bail, Result};
+    use anyhow::{bail, Context, Result};
     use std::ffi::{c_void, OsStr};
     use std::fs;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
-
-    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
-    const KEY_WRITE: u32 = 0x0002_0006;
-    const REG_OPTION_NON_VOLATILE: u32 = 0;
-    const REG_SZ: u32 = 1;
-    const REG_DWORD: u32 = 4;
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
 
     const UNINSTALL_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Phencord";
     const DISPLAY_NAME: &str = "Discord Phoenix (Phencord)";
@@ -95,31 +91,6 @@ mod imp {
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
 
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn RegCreateKeyExW(
-            h_key: isize,
-            lp_sub_key: *const u16,
-            reserved: u32,
-            lp_class: *const u16,
-            dw_options: u32,
-            sam_desired: u32,
-            lp_security_attributes: *const c_void,
-            phk_result: *mut isize,
-            lpdw_disposition: *mut u32,
-        ) -> i32;
-        fn RegSetValueExW(
-            h_key: isize,
-            lp_value_name: *const u16,
-            reserved: u32,
-            dw_type: u32,
-            lp_data: *const u8,
-            cb_data: u32,
-        ) -> i32;
-        fn RegCloseKey(h_key: isize) -> i32;
-        fn RegDeleteTreeW(h_key: isize, lp_sub_key: *const u16) -> i32;
-    }
-
     #[link(name = "ole32")]
     extern "system" {
         fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
@@ -135,38 +106,6 @@ mod imp {
 
     fn to_wide(s: &OsStr) -> Vec<u16> {
         s.encode_wide().chain(Some(0)).collect()
-    }
-
-    fn set_reg_sz(hkey: isize, name: &str, value: &str) -> Result<()> {
-        let wname = to_wide(OsStr::new(name));
-        let wval = to_wide(OsStr::new(value));
-        let byte_len = u32::try_from(wval.len() * 2).unwrap_or(u32::MAX);
-        let rc = unsafe {
-            RegSetValueExW(
-                hkey,
-                wname.as_ptr(),
-                0,
-                REG_SZ,
-                wval.as_ptr().cast::<u8>(),
-                byte_len,
-            )
-        };
-        if rc != 0 {
-            bail!("RegSetValueExW({name}) failed with code {rc}");
-        }
-        Ok(())
-    }
-
-    fn set_reg_dword(hkey: isize, name: &str, value: u32) -> Result<()> {
-        let wname = to_wide(OsStr::new(name));
-        let bytes = value.to_le_bytes();
-        let rc = unsafe {
-            RegSetValueExW(hkey, wname.as_ptr(), 0, REG_DWORD, bytes.as_ptr(), 4)
-        };
-        if rc != 0 {
-            bail!("RegSetValueExW({name}) failed with code {rc}");
-        }
-        Ok(())
     }
 
     fn estimate_dir_kb(dir: &Path) -> u32 {
@@ -200,44 +139,22 @@ mod imp {
         let display_icon = choose_display_icon(&clean_exe);
         let est_kb = estimate_dir_kb(&install_dir);
 
-        let subkey_w = to_wide(OsStr::new(UNINSTALL_SUBKEY));
-        let mut hkey: isize = 0;
-        let rc = unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                subkey_w.as_ptr(),
-                0,
-                ptr::null(),
-                REG_OPTION_NON_VOLATILE,
-                KEY_WRITE,
-                ptr::null(),
-                &mut hkey,
-                ptr::null_mut(),
-            )
-        };
-        if rc != 0 {
-            bail!("RegCreateKeyExW failed with code {rc}");
-        }
-
-        let res = (|| -> Result<()> {
-            set_reg_sz(hkey, "DisplayName", DISPLAY_NAME)?;
-            set_reg_sz(hkey, "DisplayVersion", version)?;
-            set_reg_sz(hkey, "Publisher", "Phencord")?;
-            set_reg_sz(hkey, "InstallLocation", &install_dir.display().to_string())?;
-            set_reg_sz(hkey, "DisplayIcon", &display_icon)?;
-            set_reg_sz(hkey, "UninstallString", &uninstall_cmd)?;
-            set_reg_sz(hkey, "QuietUninstallString", &uninstall_cmd)?;
-            set_reg_sz(hkey, "URLInfoAbout", "https://github.com/aerosstube/phencord")?;
-            set_reg_dword(hkey, "NoModify", 1)?;
-            set_reg_dword(hkey, "NoRepair", 1)?;
-            set_reg_dword(hkey, "EstimatedSize", est_kb)?;
-            Ok(())
-        })();
-
-        unsafe {
-            RegCloseKey(hkey);
-        }
-        res
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey(UNINSTALL_SUBKEY)
+            .context("failed to create HKCU Uninstall registry key")?;
+        key.set_value("DisplayName", &DISPLAY_NAME)?;
+        key.set_value("DisplayVersion", &version)?;
+        key.set_value("Publisher", &"Phencord")?;
+        key.set_value("InstallLocation", &install_dir.display().to_string())?;
+        key.set_value("DisplayIcon", &display_icon)?;
+        key.set_value("UninstallString", &uninstall_cmd)?;
+        key.set_value("QuietUninstallString", &uninstall_cmd)?;
+        key.set_value("URLInfoAbout", &"https://github.com/aerosstube/phencord")?;
+        key.set_value("NoModify", &1u32)?;
+        key.set_value("NoRepair", &1u32)?;
+        key.set_value("EstimatedSize", &est_kb)?;
+        Ok(())
     }
 
     fn start_menu_shortcut_path() -> Option<PathBuf> {
@@ -379,10 +296,7 @@ mod imp {
 
     /// Removes the Windows Control Panel Uninstall registry key and Start Menu shortcut.
     pub fn unregister_windows_installation() {
-        let subkey_w = to_wide(OsStr::new(UNINSTALL_SUBKEY));
-        unsafe {
-            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, subkey_w.as_ptr());
-        }
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_SUBKEY);
         if let Some(lnk) = start_menu_shortcut_path() {
             let _ = fs::remove_file(lnk);
         }

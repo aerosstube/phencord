@@ -1,5 +1,6 @@
 //! Phencord self-updater (GitHub Releases + SHA-256 checksum verification) and
 //! official Discord Phoenix `full.distro` downloader (`phoenix-download` feature).
+#![forbid(unsafe_code)]
 
 pub mod github;
 #[cfg(feature = "phoenix-download")]

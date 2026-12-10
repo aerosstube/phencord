@@ -69,9 +69,8 @@ unsafe fn sync_code_patch(
 
 /// Lazily attaches ONLY the native hooks requested by `needed` that are not already attached.
 ///
-/// # Safety
-/// Must only attach hooks on valid Discord Phoenix RVAs recorded via [`super::init`] / [`super::init_plugin_hooks`].
-pub unsafe fn ensure_caps(needed: HookCaps) {
+/// Only touches targets previously validated and registered via `unsafe` `init` / `init_plugin_hooks`.
+pub fn ensure_caps(needed: HookCaps) {
     let effective_needed = if crate::plugins::is_active("alwaysExpandRoles") {
         needed.union(HookCaps::EXPAND_ROLES)
     } else {

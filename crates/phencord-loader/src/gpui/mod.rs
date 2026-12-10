@@ -1,27 +1,44 @@
 //! Native GPUI / Mana widget bindings and Vencord-style Phencord Settings pages
 //! rendered directly inside Discord Phoenix's own User Settings window.
 
+#[forbid(unsafe_code)]
 mod actions;
 mod builder;
 mod builder_buttons;
+#[forbid(unsafe_code)]
 mod builder_cards;
 mod builder_inputs;
+#[forbid(unsafe_code)]
 mod cache;
 mod callbacks;
+#[forbid(unsafe_code)]
 mod dispatch;
+#[forbid(unsafe_code)]
 mod dispatch_async;
+#[forbid(unsafe_code)]
 mod modal;
+#[forbid(unsafe_code)]
 mod modal_fakenitro;
+#[forbid(unsafe_code)]
 mod modal_plugin;
+#[forbid(unsafe_code)]
 mod net_backup;
+#[cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 mod os_dialogs;
+#[forbid(unsafe_code)]
 mod page_backup;
+#[forbid(unsafe_code)]
 mod page_cloud;
+#[forbid(unsafe_code)]
 mod page_general;
+#[forbid(unsafe_code)]
 mod page_plugins;
+#[forbid(unsafe_code)]
 mod page_themes;
+#[forbid(unsafe_code)]
 mod page_updater;
 mod raw_div;
+#[forbid(unsafe_code)]
 mod state;
 mod style;
 mod symbols;
@@ -54,7 +71,6 @@ use page_plugins::render_plugins_page;
 use page_themes::render_themes_page;
 use page_updater::render_updater_page;
 use state::active_notice_for;
-use style::{write_edges_px, write_gap};
 use symbols::SYMBOLS;
 
 /// Renders the currently selected Phencord settings tab natively into Discord's `sret: *mut RawAnyElement`.
@@ -69,13 +85,13 @@ pub fn render_phencord_page(sret: *mut RawAnyElement) -> bool {
     let cfg = cached_config(&paths);
 
     let mut root = b.flex_col(b.flex(b.raw_div()));
-    root = b.style_div(root, |p, st| unsafe {
-        write_gap(p, st.gap, 14.0, 14.0);
+    root = b.style_div(root, |s| {
+        s.gap(14.0, 14.0);
         // Expand symmetrically inside Phoenix's centered 627pt settings column to match
         // Vencord's ~697pt content width (two 340pt plugin cards + 16pt gap).
-        write_edges_px(p, st.margin, 0.0, -35.0, 0.0, -35.0);
+        s.margin(0.0, -35.0, 0.0, -35.0);
         // Breathing room at bottom of scrollable settings pane.
-        write_edges_px(p, st.padding, 0.0, 0.0, 44.0, 0.0);
+        s.padding(0.0, 0.0, 44.0, 0.0);
     });
 
     let tab = selected_tab();

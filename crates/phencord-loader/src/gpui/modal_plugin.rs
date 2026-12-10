@@ -7,10 +7,7 @@ use super::actions::Action;
 use super::builder::Builder;
 use super::modal_fakenitro::build_fakenitro_popup_card;
 use super::raw_div::RawDiv;
-use super::style::{
-    gpui_frac, gpui_px, write_bg_solid, write_edges_px, write_opt_f32, write_opt_hsla, write_size,
-    write_width, BtnSize, BtnVariant, OVERFLOW_HIDDEN, POSITION_RELATIVE,
-};
+use super::style::{gpui_frac, gpui_px, BtnSize, BtnVariant, OVERFLOW_HIDDEN, POSITION_RELATIVE};
 
 /// Universal 1-to-1 Vencord `PluginModal` for any registered native plugin.
 fn build_native_plugin_popup_card(
@@ -21,26 +18,25 @@ fn build_native_plugin_popup_card(
     use crate::plugins::api::SettingKind;
 
     let mut modal = b.flex_col(b.flex(b.raw_div()));
-    modal = b.style_div(modal, |p, st| unsafe {
-        *p.add(st.position) = POSITION_RELATIVE;
-        write_size(p, st.size, gpui_px(680.0), gpui_frac(0.86));
-        write_size(p, st.max_size, gpui_frac(0.92), gpui_px(840.0));
-        write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-        write_edges_px(p, st.corner_radii, 12.0, 12.0, 12.0, 12.0);
-        write_bg_solid(p, st.background, b.pal.modal_bg);
-        write_opt_hsla(p, st.border_color, b.pal.modal_border);
-        *p.add(st.overflow) = OVERFLOW_HIDDEN;
-        *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
+    modal = b.style_div(modal, |s| {
+        s.position(POSITION_RELATIVE);
+        s.size(gpui_px(680.0), gpui_frac(0.86));
+        s.max_size(gpui_frac(0.92), gpui_px(840.0));
+        s.border_widths(1.0, 1.0, 1.0, 1.0);
+        s.corner_radii(12.0, 12.0, 12.0, 12.0);
+        s.bg(b.pal.modal_bg);
+        s.border_color(b.pal.modal_border);
+        s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
     });
     modal = b.occlude(modal);
 
     // Sticky Header (1-to-1 with FakeNitro / Vencord PluginModal)
     let mut header = b.v_stack(8.0);
-    header = b.style_div(header, |p, st| unsafe {
-        write_opt_f32(p, st.flex_shrink, 0.0);
-        write_edges_px(p, st.padding, 20.0, 24.0, 16.0, 24.0);
-        write_edges_px(p, st.border_widths, 0.0, 0.0, 1.0, 0.0);
-        write_opt_hsla(p, st.border_color, b.pal.divider);
+    header = b.style_div(header, |s| {
+        s.flex_shrink(0.0);
+        s.padding(20.0, 24.0, 16.0, 24.0);
+        s.border_widths(0.0, 0.0, 1.0, 0.0);
+        s.border_color(b.pal.divider);
     });
     let is_fav = cfg.favorite_plugins.iter().any(|id| id == spec.id);
     let mut hdr = b.h_row(12.0, true, false);
@@ -53,8 +49,8 @@ fn build_native_plugin_popup_card(
     header = b.push_div(header, b.body_text(spec.description));
     if !spec.tags.is_empty() {
         let mut tags = b.h_row_auto(6.0, true);
-        tags = b.style_div(tags, |p, st| unsafe {
-            write_edges_px(p, st.margin, 4.0, 0.0, 0.0, 0.0);
+        tags = b.style_div(tags, |s| {
+            s.margin(4.0, 0.0, 0.0, 0.0);
         });
         for &tag in spec.tags {
             tags = b.push_div(tags, b.tag_pill(tag));
@@ -303,26 +299,25 @@ pub(super) fn build_plugin_info_popup_card(
         .unwrap_or_else(|| format!("Custom QuickJS plugin ({plugin_id})"));
 
     let mut modal = b.flex_col(b.flex(b.raw_div()));
-    modal = b.style_div(modal, |p, st| unsafe {
-        *p.add(st.position) = POSITION_RELATIVE;
-        write_width(p, st.size, gpui_px(520.0));
-        write_size(p, st.max_size, gpui_frac(0.90), gpui_frac(0.78));
-        write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-        write_edges_px(p, st.corner_radii, 12.0, 12.0, 12.0, 12.0);
-        write_bg_solid(p, st.background, b.pal.modal_bg);
-        write_opt_hsla(p, st.border_color, b.pal.modal_border);
-        *p.add(st.overflow) = OVERFLOW_HIDDEN;
-        *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
+    modal = b.style_div(modal, |s| {
+        s.position(POSITION_RELATIVE);
+        s.width(gpui_px(520.0));
+        s.max_size(gpui_frac(0.90), gpui_frac(0.78));
+        s.border_widths(1.0, 1.0, 1.0, 1.0);
+        s.corner_radii(12.0, 12.0, 12.0, 12.0);
+        s.bg(b.pal.modal_bg);
+        s.border_color(b.pal.modal_border);
+        s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
     });
     modal = b.occlude(modal);
 
     // Header
     let mut header = b.v_stack(8.0);
-    header = b.style_div(header, |p, st| unsafe {
-        write_opt_f32(p, st.flex_shrink, 0.0);
-        write_edges_px(p, st.padding, 20.0, 22.0, 16.0, 22.0);
-        write_edges_px(p, st.border_widths, 0.0, 0.0, 1.0, 0.0);
-        write_opt_hsla(p, st.border_color, b.pal.divider);
+    header = b.style_div(header, |s| {
+        s.flex_shrink(0.0);
+        s.padding(20.0, 22.0, 16.0, 22.0);
+        s.border_widths(0.0, 0.0, 1.0, 0.0);
+        s.border_color(b.pal.divider);
     });
     let is_fav = cfg.favorite_plugins.iter().any(|id| id == plugin_id);
     let mut hdr = b.h_row(12.0, true, false);
@@ -337,8 +332,8 @@ pub(super) fn build_plugin_info_popup_card(
 
     // Body
     let mut body = b.v_stack(12.0);
-    body = b.style_div(body, |p, st| unsafe {
-        write_edges_px(p, st.padding, 16.0, 22.0, 16.0, 22.0);
+    body = b.style_div(body, |s| {
+        s.padding(16.0, 22.0, 16.0, 22.0);
     });
     body = b.push_div(body, b.authors_section(&format!("pc-pi-{plugin_id}")));
     body = b.push_div(body, b.divider());
@@ -369,12 +364,12 @@ pub(super) fn build_plugin_info_popup_card(
 
     // Footer
     let mut footer_wrap = b.v_stack(0.0);
-    footer_wrap = b.style_div(footer_wrap, |p, st| unsafe {
-        write_opt_f32(p, st.flex_shrink, 0.0);
-        write_edges_px(p, st.padding, 14.0, 22.0, 18.0, 22.0);
-        write_edges_px(p, st.border_widths, 1.0, 0.0, 0.0, 0.0);
-        write_bg_solid(p, st.background, b.pal.modal_footer_bg);
-        write_opt_hsla(p, st.border_color, b.pal.divider);
+    footer_wrap = b.style_div(footer_wrap, |s| {
+        s.flex_shrink(0.0);
+        s.padding(14.0, 22.0, 18.0, 22.0);
+        s.border_widths(1.0, 0.0, 0.0, 0.0);
+        s.bg(b.pal.modal_footer_bg);
+        s.border_color(b.pal.divider);
     });
     let mut footer = b.h_row(10.0, true, true);
     footer = b.push_button(

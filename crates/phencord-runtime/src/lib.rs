@@ -1,4 +1,5 @@
 //! Embedded QuickJS plugin runtime with per-plugin error isolation and hot-reload.
+#![forbid(unsafe_code)]
 
 pub mod plugin;
 mod worker;

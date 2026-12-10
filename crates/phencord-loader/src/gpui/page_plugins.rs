@@ -16,7 +16,7 @@ use super::raw_div::RawDiv;
 use super::state::{
     PluginFilter, PluginModal, OPEN_PLUGIN_MODAL, PLUGIN_FILTER, PLUGIN_TAG_FILTER,
 };
-use super::style::{write_opt_f32, BtnSize, BtnVariant};
+use super::style::{BtnSize, BtnVariant};
 
 fn plugins_restart_required(cfg: &PhencordConfig) -> bool {
     crate::plugins::needs_restart(cfg)
@@ -57,8 +57,8 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
         b.body_text("Press the cog wheel or info icon to view settings and details for any plugin."),
     );
     info_top = b.push_div(info_top, info_text);
-    let mut info_actions = b.style_div(b.h_row_auto(6.0, false), |p, st| unsafe {
-        write_opt_f32(p, st.flex_shrink, 0.0);
+    let mut info_actions = b.style_div(b.h_row_auto(6.0, false), |s| {
+        s.flex_shrink(0.0);
     });
     info_actions = b.push_button(
         info_actions,

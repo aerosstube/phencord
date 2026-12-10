@@ -7,10 +7,8 @@ use super::actions::Action;
 use super::builder::Builder;
 use super::raw_div::RawDiv;
 use super::style::{
-    gpui_frac, gpui_px, write_bg_solid, write_edges_px, write_gap, write_height, write_opt_f32,
-    write_opt_hsla, write_size, write_width, BtnSize, BtnVariant, ALIGN_CENTER, AMBER_BTN_BG,
-    AMBER_BTN_TEXT, CARD_ICON_PX, CURSOR_POINTER, FG_ICON_MUTED, JUSTIFY_CENTER, NOTICE_BG,
-    NOTICE_BORDER,
+    gpui_frac, gpui_px, BtnSize, BtnVariant, ALIGN_CENTER, AMBER_BTN_BG, AMBER_BTN_TEXT,
+    CARD_ICON_PX, CURSOR_POINTER, FG_ICON_MUTED, JUSTIFY_CENTER, NOTICE_BG, NOTICE_BORDER,
 };
 
 impl Builder {
@@ -21,15 +19,13 @@ impl Builder {
         weight: Option<f32>,
         color: Hsla,
     ) -> RawDiv {
-        let d = self.style_div(self.raw_div(), |p, st| unsafe {
-            p.add(st.font_size).cast::<u64>().write_unaligned(gpui_px(px));
-            p.add(st.line_height)
-                .cast::<u64>()
-                .write_unaligned(gpui_px((px * 1.4).round()));
+        let d = self.style_div(self.raw_div(), |s| {
+            s.font_size(px);
+            s.line_height((px * 1.4).round());
             if let Some(w) = weight {
-                write_opt_f32(p, st.font_weight, w);
+                s.font_weight(w);
             }
-            write_opt_hsla(p, st.text_color, color);
+            s.text_color(color);
         });
         self.push_str(d, text)
     }
@@ -59,11 +55,11 @@ impl Builder {
     }
 
     pub(super) fn divider(&self) -> RawDiv {
-        self.style_div(self.raw_div(), |p, st| unsafe {
-            write_width(p, st.size, gpui_frac(1.0));
-            write_edges_px(p, st.border_widths, 0.0, 0.0, 1.0, 0.0);
-            write_opt_hsla(p, st.border_color, self.pal.divider);
-            write_edges_px(p, st.margin, 4.0, 0.0, 4.0, 0.0);
+        self.style_div(self.raw_div(), |s| {
+            s.width(gpui_frac(1.0));
+            s.border_widths(0.0, 0.0, 1.0, 0.0);
+            s.border_color(self.pal.divider);
+            s.margin(4.0, 0.0, 4.0, 0.0);
         })
     }
 
@@ -76,12 +72,12 @@ impl Builder {
         border: Hsla,
     ) -> RawDiv {
         let d = self.v_stack(gap_px);
-        self.style_div(d, |p, st| unsafe {
-            write_edges_px(p, st.padding, pad_v, pad_h, pad_v, pad_h);
-            write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-            write_edges_px(p, st.corner_radii, 8.0, 8.0, 8.0, 8.0);
-            write_bg_solid(p, st.background, bg);
-            write_opt_hsla(p, st.border_color, border);
+        self.style_div(d, |s| {
+            s.padding(pad_v, pad_h, pad_v, pad_h);
+            s.border_widths(1.0, 1.0, 1.0, 1.0);
+            s.corner_radii(8.0, 8.0, 8.0, 8.0);
+            s.bg(bg);
+            s.border_color(border);
         })
     }
 
@@ -91,28 +87,24 @@ impl Builder {
 
     pub(super) fn modal_card(&self, gap_px: f32) -> RawDiv {
         let d = self.v_stack(gap_px);
-        self.style_div(d, |p, st| unsafe {
-            write_edges_px(p, st.padding, 20.0, 22.0, 20.0, 22.0);
-            write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-            write_edges_px(p, st.corner_radii, 12.0, 12.0, 12.0, 12.0);
-            write_bg_solid(p, st.background, self.pal.modal_bg);
-            write_opt_hsla(p, st.border_color, self.pal.modal_border);
+        self.style_div(d, |s| {
+            s.padding(20.0, 22.0, 20.0, 22.0);
+            s.border_widths(1.0, 1.0, 1.0, 1.0);
+            s.corner_radii(12.0, 12.0, 12.0, 12.0);
+            s.bg(self.pal.modal_bg);
+            s.border_color(self.pal.modal_border);
         })
     }
 
     pub(super) fn tag_pill(&self, label: &str) -> RawDiv {
-        let d = self.style_div(self.raw_div(), |p, st| unsafe {
-            write_edges_px(p, st.padding, 5.0, 12.0, 5.0, 12.0);
-            write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-            write_edges_px(p, st.corner_radii, 999.0, 999.0, 999.0, 999.0);
-            write_opt_hsla(p, st.border_color, self.pal.modal_border);
-            p.add(st.font_size)
-                .cast::<u64>()
-                .write_unaligned(gpui_px(13.0));
-            p.add(st.line_height)
-                .cast::<u64>()
-                .write_unaligned(gpui_px(18.0));
-            write_opt_hsla(p, st.text_color, self.pal.text_primary);
+        let d = self.style_div(self.raw_div(), |s| {
+            s.padding(5.0, 12.0, 5.0, 12.0);
+            s.border_widths(1.0, 1.0, 1.0, 1.0);
+            s.corner_radii(999.0, 999.0, 999.0, 999.0);
+            s.border_color(self.pal.modal_border);
+            s.font_size(13.0);
+            s.line_height(18.0);
+            s.text_color(self.pal.text_primary);
         });
         self.push_str(d, label)
     }
@@ -155,13 +147,13 @@ impl Builder {
         fraction: f32,
         opacity: Option<f32>,
     ) -> RawDiv {
-        self.style_div(card, |p, st| unsafe {
-            write_opt_f32(p, st.flex_grow, 1.0);
-            write_opt_f32(p, st.flex_shrink, 1.0);
-            write_width(p, st.size, gpui_frac(fraction));
-            write_width(p, st.min_size, gpui_px(0.0));
+        self.style_div(card, |s| {
+            s.flex_grow(1.0);
+            s.flex_shrink(1.0);
+            s.width(gpui_frac(fraction));
+            s.min_width(gpui_px(0.0));
             if let Some(op) = opacity {
-                write_opt_f32(p, st.opacity, op);
+                s.opacity(op);
             }
         })
     }
@@ -176,9 +168,9 @@ impl Builder {
         let mut iter = items.into_iter();
         while let Some(left) = iter.next() {
             let mut row = self.flex(self.raw_div());
-            row = self.style_div(row, |p, st| unsafe {
-                write_gap(p, st.gap, 16.0, 16.0);
-                write_width(p, st.size, gpui_frac(1.0));
+            row = self.style_div(row, |s| {
+                s.gap(16.0, 16.0);
+                s.width(gpui_frac(1.0));
             });
             row = self.push_div(row, self.make_flex_col_slot(left, 0.5, opacity));
             if let Some(right) = iter.next() {
@@ -219,12 +211,12 @@ impl Builder {
                 .map(|c| c.to_ascii_uppercase().to_string())
                 .unwrap_or_else(|| "P".to_owned());
             let mut ring = self.flex(self.raw_div());
-            ring = self.style_div(ring, |p, st| unsafe {
-                write_size(p, st.size, gpui_px(26.0), gpui_px(26.0));
-                write_edges_px(p, st.corner_radii, 999.0, 999.0, 999.0, 999.0);
-                write_bg_solid(p, st.background, avatar_colors[i % avatar_colors.len()]);
-                *p.add(st.align_items) = ALIGN_CENTER;
-                *p.add(st.justify_content) = JUSTIFY_CENTER;
+            ring = self.style_div(ring, |s| {
+                s.size(gpui_px(26.0), gpui_px(26.0));
+                s.corner_radii(999.0, 999.0, 999.0, 999.0);
+                s.bg(avatar_colors[i % avatar_colors.len()]);
+                s.align_items(ALIGN_CENTER);
+                s.justify_content(JUSTIFY_CENTER);
             });
             ring = self.push_div(
                 ring,
@@ -271,13 +263,13 @@ impl Builder {
             && self.sym.hitbox_is_hovered.is_some()
         {
             let mut bar = self.flex(self.raw_div());
-            bar = self.style_div(bar, |p, st| unsafe {
-                write_size(p, st.size, gpui_frac(1.0), gpui_px(38.0));
-                write_edges_px(p, st.corner_radii, 8.0, 8.0, 8.0, 8.0);
-                write_bg_solid(p, st.background, AMBER_BTN_BG);
-                *p.add(st.align_items) = ALIGN_CENTER;
-                *p.add(st.justify_content) = JUSTIFY_CENTER;
-                *p.add(st.mouse_cursor) = CURSOR_POINTER;
+            bar = self.style_div(bar, |s| {
+                s.size(gpui_frac(1.0), gpui_px(38.0));
+                s.corner_radii(8.0, 8.0, 8.0, 8.0);
+                s.bg(AMBER_BTN_BG);
+                s.align_items(ALIGN_CENTER);
+                s.justify_content(JUSTIFY_CENTER);
+                s.cursor(CURSOR_POINTER);
             });
             bar = self.push_div(
                 bar,
@@ -311,20 +303,16 @@ impl Builder {
                 self.pal.text_error,
             ),
         };
-        let pill = self.style_div(self.raw_div(), |p, st| unsafe {
-            write_edges_px(p, st.padding, 2.0, 8.0, 2.0, 8.0);
-            write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-            write_edges_px(p, st.corner_radii, 999.0, 999.0, 999.0, 999.0);
-            write_bg_solid(p, st.background, bg);
-            write_opt_hsla(p, st.border_color, border);
-            p.add(st.font_size)
-                .cast::<u64>()
-                .write_unaligned(gpui_px(11.5));
-            p.add(st.line_height)
-                .cast::<u64>()
-                .write_unaligned(gpui_px(16.0));
-            write_opt_f32(p, st.font_weight, 600.0);
-            write_opt_hsla(p, st.text_color, fg);
+        let pill = self.style_div(self.raw_div(), |s| {
+            s.padding(2.0, 8.0, 2.0, 8.0);
+            s.border_widths(1.0, 1.0, 1.0, 1.0);
+            s.corner_radii(999.0, 999.0, 999.0, 999.0);
+            s.bg(bg);
+            s.border_color(border);
+            s.font_size(11.5);
+            s.line_height(16.0);
+            s.font_weight(600.0);
+            s.text_color(fg);
         });
         let pill = self.push_str(pill, label);
         let row = self.push_div(self.h_row_auto(0.0, false), pill);
@@ -352,16 +340,16 @@ impl Builder {
         let mut top = self.h_row(8.0, true, false);
         let title_div = self.style_div(
             self.text_line(title, 15.0, Some(700.0), self.pal.text_strong),
-            |p, st| unsafe {
-                write_opt_f32(p, st.flex_grow, 1.0);
-                write_opt_f32(p, st.flex_shrink, 1.0);
-                write_width(p, st.min_size, gpui_px(0.0));
+            |s| {
+                s.flex_grow(1.0);
+                s.flex_shrink(1.0);
+                s.min_width(gpui_px(0.0));
             },
         );
         top = self.push_div(top, title_div);
 
-        let mut right = self.style_div(self.h_row_auto(14.5, false), |p, st| unsafe {
-            write_opt_f32(p, st.flex_shrink, 0.0);
+        let mut right = self.style_div(self.h_row_auto(14.5, false), |s| {
+            s.flex_shrink(0.0);
         });
         let icon_id = self.sym.icons.as_ref().map(|ic| {
             if has_settings {
@@ -395,15 +383,11 @@ impl Builder {
         top = self.push_div(top, right);
         card = self.push_div(card, top);
 
-        let desc_div = self.style_div(self.raw_div(), |p, st| unsafe {
-            p.add(st.font_size)
-                .cast::<u64>()
-                .write_unaligned(gpui_px(13.5));
-            p.add(st.line_height)
-                .cast::<u64>()
-                .write_unaligned(gpui_px(18.0));
-            write_opt_hsla(p, st.text_color, self.pal.text_primary);
-            write_height(p, st.min_size, gpui_px(36.0));
+        let desc_div = self.style_div(self.raw_div(), |s| {
+            s.font_size(13.5);
+            s.line_height(18.0);
+            s.text_color(self.pal.text_primary);
+            s.min_height(gpui_px(36.0));
         });
         card = self.push_div(card, self.push_str(desc_div, description));
         if let Some(badge) = self.support_badge_pill(support) {

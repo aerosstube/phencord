@@ -1,4 +1,9 @@
-//! GPUI HSLA constants, layout enum constants, and unaligned `StyleRefinement` field writers.
+//! GPUI HSLA constants, layout enum constants, and safe `StyleMut` wrapper around unaligned
+//! `StyleRefinement` field writes.
+
+use std::marker::PhantomData;
+
+use phencord_sigscan::StyleOffsets;
 
 use crate::theme_hook::Hsla;
 
@@ -68,80 +73,244 @@ pub(super) const fn gpui_frac(frac: f32) -> u64 {
     ((frac.to_bits() as u64) << 32) | 2
 }
 
-// Low-level `StyleRefinement` field writers (all offsets decoded from binary).
-
-#[inline]
-pub(super) unsafe fn write_opt_f32(base: *mut u8, off: usize, val: f32) {
-    unsafe {
-        base.add(off).cast::<u32>().write_unaligned(1);
-        base.add(off + 4).cast::<f32>().write_unaligned(val);
-    }
-}
-
-#[inline]
-pub(super) unsafe fn write_opt_hsla(base: *mut u8, off: usize, hsla: Hsla) {
-    unsafe {
-        base.add(off).cast::<u32>().write_unaligned(1);
-        base.add(off + 4).cast::<Hsla>().write_unaligned(hsla);
-    }
-}
-
-#[inline]
-pub(super) unsafe fn write_bg_solid(base: *mut u8, off: usize, hsla: Hsla) {
-    unsafe {
-        let dst = base.add(off);
-        // `Option<Fill>` (`0x48` bytes): `[+0] = 0 (Solid)`, `[+4] = 0 (Some)`, `[+8..+24] = Hsla`, rest 0.
-        std::ptr::write_bytes(dst, 0, 0x48);
-        dst.add(8).cast::<Hsla>().write_unaligned(hsla);
-    }
-}
-
-#[inline]
-pub(super) unsafe fn write_edges_px(
+/// Scoped safe writer over a live GPUI `StyleRefinement` buffer.
+/// All unaligned raw-offset writes stay encapsulated inside this module.
+pub(super) struct StyleMut<'a> {
     base: *mut u8,
-    off: usize,
-    top: f32,
-    right: f32,
-    bottom: f32,
-    left: f32,
-) {
-    unsafe {
-        let p = base.add(off).cast::<u64>();
-        p.add(0).write_unaligned(gpui_px(top));
-        p.add(1).write_unaligned(gpui_px(right));
-        p.add(2).write_unaligned(gpui_px(bottom));
-        p.add(3).write_unaligned(gpui_px(left));
-    }
+    st: StyleOffsets,
+    _marker: PhantomData<&'a mut u8>,
 }
 
-#[inline]
-pub(super) unsafe fn write_gap(base: *mut u8, off: usize, x_px: f32, y_px: f32) {
-    unsafe {
-        let p = base.add(off).cast::<u64>();
-        p.add(0).write_unaligned(gpui_px(x_px));
-        p.add(1).write_unaligned(gpui_px(y_px));
+impl<'a> StyleMut<'a> {
+    /// # Safety
+    /// `base` must point to a valid, uniquely borrowed `StyleRefinement` matching `st` for `'a`.
+    #[inline]
+    pub(super) unsafe fn new(base: *mut u8, st: StyleOffsets) -> Self {
+        Self {
+            base,
+            st,
+            _marker: PhantomData,
+        }
     }
-}
 
-#[inline]
-pub(super) unsafe fn write_width(base: *mut u8, off: usize, len: u64) {
-    unsafe {
-        base.add(off).cast::<u64>().write_unaligned(len);
+    #[inline]
+    fn write_opt_f32(&mut self, off: usize, val: f32) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st` offsets.
+        unsafe {
+            self.base.add(off).cast::<u32>().write_unaligned(1);
+            self.base.add(off + 4).cast::<f32>().write_unaligned(val);
+        }
     }
-}
 
-#[inline]
-pub(super) unsafe fn write_height(base: *mut u8, off: usize, len: u64) {
-    unsafe {
-        base.add(off + 8).cast::<u64>().write_unaligned(len);
+    #[inline]
+    fn write_opt_hsla(&mut self, off: usize, hsla: Hsla) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st` offsets.
+        unsafe {
+            self.base.add(off).cast::<u32>().write_unaligned(1);
+            self.base.add(off + 4).cast::<Hsla>().write_unaligned(hsla);
+        }
     }
-}
 
-#[inline]
-pub(super) unsafe fn write_size(base: *mut u8, off: usize, w: u64, h: u64) {
-    unsafe {
-        let p = base.add(off).cast::<u64>();
-        p.add(0).write_unaligned(w);
-        p.add(1).write_unaligned(h);
+    #[inline]
+    fn write_edges_px(&mut self, off: usize, top: f32, right: f32, bottom: f32, left: f32) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st` offsets.
+        unsafe {
+            let p = self.base.add(off).cast::<u64>();
+            p.add(0).write_unaligned(gpui_px(top));
+            p.add(1).write_unaligned(gpui_px(right));
+            p.add(2).write_unaligned(gpui_px(bottom));
+            p.add(3).write_unaligned(gpui_px(left));
+        }
+    }
+
+    #[inline]
+    fn write_size_pair(&mut self, off: usize, w: u64, h: u64) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st` offsets.
+        unsafe {
+            let p = self.base.add(off).cast::<u64>();
+            p.add(0).write_unaligned(w);
+            p.add(1).write_unaligned(h);
+        }
+    }
+
+    #[inline]
+    pub(super) fn gap(&mut self, x_px: f32, y_px: f32) {
+        self.write_size_pair(self.st.gap, gpui_px(x_px), gpui_px(y_px));
+    }
+
+    #[inline]
+    pub(super) fn margin(&mut self, top: f32, right: f32, bottom: f32, left: f32) {
+        self.write_edges_px(self.st.margin, top, right, bottom, left);
+    }
+
+    #[inline]
+    pub(super) fn padding(&mut self, top: f32, right: f32, bottom: f32, left: f32) {
+        self.write_edges_px(self.st.padding, top, right, bottom, left);
+    }
+
+    #[inline]
+    pub(super) fn border_widths(&mut self, top: f32, right: f32, bottom: f32, left: f32) {
+        self.write_edges_px(self.st.border_widths, top, right, bottom, left);
+    }
+
+    #[inline]
+    pub(super) fn corner_radii(&mut self, tl: f32, tr: f32, br: f32, bl: f32) {
+        self.write_edges_px(self.st.corner_radii, tl, tr, br, bl);
+    }
+
+    #[inline]
+    pub(super) fn inset(&mut self, top: f32, right: f32, bottom: f32, left: f32) {
+        self.write_edges_px(self.st.inset, top, right, bottom, left);
+    }
+
+    #[inline]
+    pub(super) fn width(&mut self, len: u64) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.size`.
+        unsafe {
+            self.base.add(self.st.size).cast::<u64>().write_unaligned(len);
+        }
+    }
+
+    #[inline]
+    pub(super) fn size(&mut self, w: u64, h: u64) {
+        self.write_size_pair(self.st.size, w, h);
+    }
+
+    #[inline]
+    pub(super) fn max_size(&mut self, w: u64, h: u64) {
+        self.write_size_pair(self.st.max_size, w, h);
+    }
+
+    #[inline]
+    pub(super) fn min_width(&mut self, len: u64) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.min_size`.
+        unsafe {
+            self.base
+                .add(self.st.min_size)
+                .cast::<u64>()
+                .write_unaligned(len);
+        }
+    }
+
+    #[inline]
+    pub(super) fn min_height(&mut self, len: u64) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.min_size + 8`.
+        unsafe {
+            self.base
+                .add(self.st.min_size + 8)
+                .cast::<u64>()
+                .write_unaligned(len);
+        }
+    }
+
+    #[inline]
+    pub(super) fn bg(&mut self, hsla: Hsla) {
+        // SAFETY: `Option<Fill>` (`0x48` bytes): `[+0] = 0 (Solid)`, `[+4] = 0 (Some)`, `[+8..+24] = Hsla`.
+        unsafe {
+            let dst = self.base.add(self.st.background);
+            std::ptr::write_bytes(dst, 0, 0x48);
+            dst.add(8).cast::<Hsla>().write_unaligned(hsla);
+        }
+    }
+
+    #[inline]
+    pub(super) fn border_color(&mut self, hsla: Hsla) {
+        self.write_opt_hsla(self.st.border_color, hsla);
+    }
+
+    #[inline]
+    pub(super) fn text_color(&mut self, hsla: Hsla) {
+        self.write_opt_hsla(self.st.text_color, hsla);
+    }
+
+    #[inline]
+    pub(super) fn opacity(&mut self, val: f32) {
+        self.write_opt_f32(self.st.opacity, val);
+    }
+
+    #[inline]
+    pub(super) fn flex_grow(&mut self, val: f32) {
+        self.write_opt_f32(self.st.flex_grow, val);
+    }
+
+    #[inline]
+    pub(super) fn flex_shrink(&mut self, val: f32) {
+        self.write_opt_f32(self.st.flex_shrink, val);
+    }
+
+    #[inline]
+    pub(super) fn font_weight(&mut self, val: f32) {
+        self.write_opt_f32(self.st.font_weight, val);
+    }
+
+    #[inline]
+    pub(super) fn font_size(&mut self, px: f32) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.font_size`.
+        unsafe {
+            self.base
+                .add(self.st.font_size)
+                .cast::<u64>()
+                .write_unaligned(gpui_px(px));
+        }
+    }
+
+    #[inline]
+    pub(super) fn line_height(&mut self, px: f32) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.line_height`.
+        unsafe {
+            self.base
+                .add(self.st.line_height)
+                .cast::<u64>()
+                .write_unaligned(gpui_px(px));
+        }
+    }
+
+    #[inline]
+    pub(super) fn position(&mut self, pos: u8) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.position`.
+        unsafe {
+            *self.base.add(self.st.position) = pos;
+        }
+    }
+
+    #[inline]
+    pub(super) fn overflow(&mut self, x: u8, y: u8) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.overflow`.
+        unsafe {
+            *self.base.add(self.st.overflow) = x;
+            *self.base.add(self.st.overflow + 1) = y;
+        }
+    }
+
+    #[inline]
+    pub(super) fn align_items(&mut self, align: u8) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.align_items`.
+        unsafe {
+            *self.base.add(self.st.align_items) = align;
+        }
+    }
+
+    #[inline]
+    pub(super) fn justify_content(&mut self, justify: u8) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.justify_content`.
+        unsafe {
+            *self.base.add(self.st.justify_content) = justify;
+        }
+    }
+
+    #[inline]
+    pub(super) fn flex_wrap(&mut self, wrap: u8) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.flex_wrap`.
+        unsafe {
+            *self.base.add(self.st.flex_wrap) = wrap;
+        }
+    }
+
+    #[inline]
+    pub(super) fn cursor(&mut self, cursor: u8) {
+        // SAFETY: `self.base` is a valid `StyleRefinement` matching `self.st.mouse_cursor`.
+        unsafe {
+            *self.base.add(self.st.mouse_cursor) = cursor;
+        }
     }
 }

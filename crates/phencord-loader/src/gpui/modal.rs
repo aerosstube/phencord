@@ -13,9 +13,8 @@ use super::modal_plugin::build_plugin_info_popup_card;
 use super::raw_div::{RawAnyElement, RawDiv};
 use super::state::{PluginModal, OPEN_PLUGIN_MODAL};
 use super::style::{
-    gpui_frac, gpui_px, write_bg_solid, write_edges_px, write_opt_f32, write_opt_hsla, write_size,
-    write_width, BtnSize, BtnVariant, ALIGN_CENTER, FG_ICON_MUTED, JUSTIFY_CENTER, OVERFLOW_HIDDEN,
-    POSITION_ABSOLUTE, POSITION_RELATIVE,
+    gpui_frac, gpui_px, BtnSize, BtnVariant, ALIGN_CENTER, FG_ICON_MUTED, JUSTIFY_CENTER,
+    OVERFLOW_HIDDEN, POSITION_ABSOLUTE, POSITION_RELATIVE,
 };
 use super::symbols::{supports_floating_modal, SYMBOLS};
 
@@ -38,25 +37,24 @@ fn build_theme_info_popup_card(b: &Builder, paths: &PhencordPaths, fname: &str) 
     let version = meta.version.unwrap_or_else(|| "1.0.0".to_owned());
 
     let mut modal = b.flex_col(b.flex(b.raw_div()));
-    modal = b.style_div(modal, |p, st| unsafe {
-        *p.add(st.position) = POSITION_RELATIVE;
-        write_width(p, st.size, gpui_px(520.0));
-        write_size(p, st.max_size, gpui_frac(0.90), gpui_frac(0.75));
-        write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
-        write_edges_px(p, st.corner_radii, 12.0, 12.0, 12.0, 12.0);
-        write_bg_solid(p, st.background, b.pal.modal_bg);
-        write_opt_hsla(p, st.border_color, b.pal.modal_border);
-        *p.add(st.overflow) = OVERFLOW_HIDDEN;
-        *p.add(st.overflow + 1) = OVERFLOW_HIDDEN;
+    modal = b.style_div(modal, |s| {
+        s.position(POSITION_RELATIVE);
+        s.width(gpui_px(520.0));
+        s.max_size(gpui_frac(0.90), gpui_frac(0.75));
+        s.border_widths(1.0, 1.0, 1.0, 1.0);
+        s.corner_radii(12.0, 12.0, 12.0, 12.0);
+        s.bg(b.pal.modal_bg);
+        s.border_color(b.pal.modal_border);
+        s.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
     });
     modal = b.occlude(modal);
 
     let mut header = b.v_stack(6.0);
-    header = b.style_div(header, |p, st| unsafe {
-        write_opt_f32(p, st.flex_shrink, 0.0);
-        write_edges_px(p, st.padding, 20.0, 22.0, 14.0, 22.0);
-        write_edges_px(p, st.border_widths, 0.0, 0.0, 1.0, 0.0);
-        write_opt_hsla(p, st.border_color, b.pal.divider);
+    header = b.style_div(header, |s| {
+        s.flex_shrink(0.0);
+        s.padding(20.0, 22.0, 14.0, 22.0);
+        s.border_widths(0.0, 0.0, 1.0, 0.0);
+        s.border_color(b.pal.divider);
     });
     let mut hdr = b.h_row(12.0, true, false);
     hdr = b.push_div(hdr, b.text_line(&title, 20.0, Some(700.0), b.pal.text_strong));
@@ -78,8 +76,8 @@ fn build_theme_info_popup_card(b: &Builder, paths: &PhencordPaths, fname: &str) 
     modal = b.push_div(modal, header);
 
     let mut body = b.v_stack(10.0);
-    body = b.style_div(body, |p, st| unsafe {
-        write_edges_px(p, st.padding, 16.0, 22.0, 20.0, 22.0);
+    body = b.style_div(body, |s| {
+        s.padding(16.0, 22.0, 20.0, 22.0);
     });
     let author_ref = [author.as_str()];
     body = b.push_div(body, b.authors_section_for("pc-th-info", &author_ref));
@@ -124,12 +122,12 @@ pub fn build_modal_overlay_element() -> Option<RawAnyElement> {
 
     // Full-window centered overlay layer (`position: absolute; inset: 0; width: 100%; height: 100%`).
     let mut overlay = b.flex(b.raw_div());
-    overlay = b.style_div(overlay, |p, st| unsafe {
-        *p.add(st.position) = POSITION_ABSOLUTE;
-        write_edges_px(p, st.inset, 0.0, 0.0, 0.0, 0.0);
-        write_size(p, st.size, gpui_frac(1.0), gpui_frac(1.0));
-        *p.add(st.align_items) = ALIGN_CENTER;
-        *p.add(st.justify_content) = JUSTIFY_CENTER;
+    overlay = b.style_div(overlay, |s| {
+        s.position(POSITION_ABSOLUTE);
+        s.inset(0.0, 0.0, 0.0, 0.0);
+        s.size(gpui_frac(1.0), gpui_frac(1.0));
+        s.align_items(ALIGN_CENTER);
+        s.justify_content(JUSTIFY_CENTER);
     });
 
     // Sibling 1: Translucent dimmed backdrop covering the entire Discord window; clicking it closes the popup
@@ -137,11 +135,11 @@ pub fn build_modal_overlay_element() -> Option<RawAnyElement> {
     let mut scrim_bg = b.pal.scrim_bg;
     scrim_bg[3] = (scrim_bg[3] * progress).clamp(0.0, 0.90);
     let mut scrim = b.raw_div();
-    scrim = b.style_div(scrim, |p, st| unsafe {
-        *p.add(st.position) = POSITION_ABSOLUTE;
-        write_edges_px(p, st.inset, 0.0, 0.0, 0.0, 0.0);
-        write_size(p, st.size, gpui_frac(1.0), gpui_frac(1.0));
-        write_bg_solid(p, st.background, scrim_bg);
+    scrim = b.style_div(scrim, |s| {
+        s.position(POSITION_ABSOLUTE);
+        s.inset(0.0, 0.0, 0.0, 0.0);
+        s.size(gpui_frac(1.0), gpui_frac(1.0));
+        s.bg(scrim_bg);
     });
     scrim = b.occlude(scrim);
     if !closing {
@@ -158,14 +156,12 @@ pub fn build_modal_overlay_element() -> Option<RawAnyElement> {
     if progress < 0.999 {
         let slide_y = (1.0 - progress) * 20.0;
         let alpha = progress.clamp(0.01, 1.0);
-        card = b.style_div(card, |p, st| unsafe {
-            write_opt_f32(p, st.opacity, alpha);
-            write_edges_px(p, st.margin, slide_y, 0.0, 0.0, 0.0);
+        card = b.style_div(card, |s| {
+            s.opacity(alpha);
+            s.margin(slide_y, 0.0, 0.0, 0.0);
         });
     }
     overlay = b.push_div(overlay, card);
 
-    let mut out = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
-    b.write_any(overlay, out.as_mut_ptr());
-    Some(unsafe { out.assume_init() })
+    Some(b.div_into_any(overlay))
 }

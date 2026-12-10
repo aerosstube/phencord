@@ -1,5 +1,6 @@
 //! Cross-platform native GUI Installer for Phencord styled directly after Vencord Installer
 //! (Gruvbox Material Dark palette, install radio list, 4 accent action buttons, modal dialogs).
+#![forbid(unsafe_code)]
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod actions;

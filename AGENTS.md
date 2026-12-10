@@ -134,21 +134,24 @@ echo "SECURITY_AGENT=$(pgrep -x SecurityAgent >/dev/null && echo true || echo fa
 Run these before finishing any change:
 
 ```sh
-# 1. Full workspace unit & integration tests
+# 1. File line-limit check (every source file in crates/, plugins/, scripts/ must be <= 500 lines)
+./scripts/check-file-lines.sh
+
+# 2. Full workspace unit & integration tests
 cargo test --workspace
 cargo test -p phencord-sigscan --features all-targets
 
-# 2. Strict lint (must be 0 warnings)
+# 3. Strict lint (must be 0 warnings)
 cargo clippy --workspace --all-targets -- -D warnings
 
-# 3. Cross-architecture macOS Intel check
+# 4. Cross-architecture macOS Intel check
 cargo check --target x86_64-apple-darwin --workspace
 
-# 4. Release build + live Discord Phoenix signature verification
+# 5. Release build + live Discord Phoenix signature verification
 cargo build --release --workspace
 ./target/release/phencord check --app "/Applications/Discord Development.app"
 
-# 5. Verify embedded standalone installer cfg compiles cleanly
+# 6. Verify embedded standalone installer cfg compiles cleanly
 PHENCORD_EMBED_LOADER_PATH="$PWD/target/release/libphencord.dylib" \
 PHENCORD_EMBED_LAUNCHER_PATH="$PWD/target/release/phencord" \
   cargo clippy -p phencord-installer --all-targets -- -D warnings
@@ -173,6 +176,7 @@ Note on Cargo output: upstream `block v0.1.6` (pulled transitively on macOS) emi
 
 ## 6. Code Style & UI Conventions
 
+- **Hard 500-line-per-file limit (non-negotiable):** Every source code file in `crates/`, `plugins/`, and `scripts/` (`*.rs`, `*.html`, `*.css`, `*.js`, `*.sh`, `*.ps1`, `*.m`) **MUST NOT exceed 500 lines**. Never let a file grow past 500 lines when adding features, plugins, hooks, or tests; split into cohesive submodules proactively. Verify before finishing any change with `./scripts/check-file-lines.sh` (also enforced in CI).
 - All in-Discord UI copy, settings labels, and tooltips are **English** and match Vencord's layout, spacing, and native Discord GPUI components 1-to-1. Do not alter card geometry, padding, or modal layout unless explicitly requested.
 - Keep cross-platform `#[cfg(...)]` code warning-free under `cargo clippy --workspace --all-targets -- -D warnings` on Linux, macOS, and Windows (gate macOS-only helpers/imports/tests properly).
 - When bumping signature scanner structs or offsets in `crates/phencord-sigscan`, increment `SCAN_SCHEMA_VERSION` so stale user caches invalidate cleanly.

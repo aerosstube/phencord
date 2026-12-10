@@ -1,0 +1,170 @@
+mod batch;
+mod core;
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::image::{Arch, BinaryFormat, BinaryImage, CodeRef};
+use crate::locate_fakenitro::FakeNitroSigs;
+use crate::locate_gpui::GpuiSigs;
+use crate::locate_plugins::PluginHookSigs;
+use crate::locate_settings::SettingsSigs;
+use crate::{arch_arm64, arch_x64};
+
+pub use batch::locate_all;
+pub use core::{locate_access_gate, locate_gateway, locate_mana_theme};
+
+/// Increment whenever `ScanReport` fields change so stale disk caches auto-refresh.
+pub const SCAN_SCHEMA_VERSION: u32 = 24;
+
+pub(super) const ACCESS_EXPERIMENTS: &[&str] = &[
+    "2026-11-phoenix-app-access",
+    "2026-12-phoenix-app-access-desktop",
+];
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AccessGateSigs {
+    /// Function RVAs (relative to `base_va`) to patch with `return true`.
+    pub evaluator_rvas: Vec<u64>,
+    pub matched_experiments: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SemanticTokenEntry {
+    pub name: String,
+    pub string_rva: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ManaThemeSigs {
+    /// Functions referencing `"mana_gpui::theme::ManaTheme"` (`App::global` / `App::set_global`).
+    pub mana_theme_ref_rvas: Vec<u64>,
+    /// `mana_gpui::theme::active_theme(app: &App) -> &ManaTheme` RVA.
+    pub active_theme_rva: Option<u64>,
+    /// `App::global::<ManaTheme>(app: &App) -> &ManaTheme` RVA.
+    pub global_theme_rva: Option<u64>,
+    /// `sizeof(ManaTheme)` decoded from override-stack stride (`0x180`).
+    pub mana_theme_bytes: usize,
+    /// `SemanticColors::get_mut(&mut self, name: &str) -> Option<&mut u32>` RVA.
+    pub semantic_get_mut_rva: Option<u64>,
+    /// `SemanticColors::get(&self, name: &str) -> Option<u32>` RVA.
+    pub semantic_get_rva: Option<u64>,
+    /// Total byte size of the `SemanticColors` token table (`max_offset + 4`).
+    pub semantic_table_bytes: usize,
+    /// Discovered `SemanticColors` token count inside `get_mut` / `rodata`.
+    pub semantic_anchor_count: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GatewaySigs {
+    /// Functions referencing `"gateway connect adopted the early socket"`.
+    pub socket_adopt_rvas: Vec<u64>,
+    /// Functions referencing `"dispatch observer panicked"`.
+    pub dispatch_observer_rvas: Vec<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScanReport {
+    #[serde(default)]
+    pub schema_version: u32,
+    pub format: BinaryFormat,
+    pub arch: Arch,
+    pub base_va: u64,
+    pub text_size: usize,
+    pub function_count: usize,
+    pub access_gate: Result<AccessGateSigs, String>,
+    pub mana_theme: Result<ManaThemeSigs, String>,
+    pub gateway: Result<GatewaySigs, String>,
+    pub settings: Result<SettingsSigs, String>,
+    pub gpui: Result<GpuiSigs, String>,
+    pub fake_nitro: Result<FakeNitroSigs, String>,
+    #[serde(default = "default_missing_plugin_hooks")]
+    pub plugin_hooks: Result<PluginHookSigs, String>,
+}
+
+fn default_missing_plugin_hooks() -> Result<PluginHookSigs, String> {
+    Err("plugin_hooks not scanned".to_owned())
+}
+
+pub(crate) fn find_code_refs(img: &BinaryImage<'_>, targets: &HashSet<u64>) -> Vec<CodeRef> {
+    match img.arch {
+        Arch::Arm64 => arch_arm64::find_references(&img.text, targets),
+        Arch::X64 => arch_x64::find_references(&img.text, targets),
+    }
+}
+
+pub(super) fn fn_returns_loaded_u32(img: &BinaryImage<'_>, start: u64, end: u64) -> bool {
+    match img.arch {
+        Arch::Arm64 => arch_arm64::function_returns_loaded_u32(&img.text, start, end),
+        Arch::X64 => arch_x64::function_returns_loaded_u32(&img.text, start, end),
+    }
+}
+
+/// Finds Rust `(&str)` descriptor slots `(ptr: u64, len: u64)` in data segments referencing
+/// any address in `string_vas`, plus one level of pointer indirection (GOT / static table).
+pub(crate) fn find_str_descriptor_slots(
+    img: &BinaryImage<'_>,
+    string_vas: &HashSet<u64>,
+    str_len: u64,
+) -> HashSet<u64> {
+    let mut slots = HashSet::new();
+    for sec in &img.data {
+        let align_pad = ((8 - (sec.va % 8)) % 8) as usize;
+        let bytes = sec.bytes;
+        if bytes.len() < align_pad + 16 {
+            continue;
+        }
+        let mut off = align_pad;
+        while off + 16 <= bytes.len() {
+            let len_val = u64::from_le_bytes(bytes[off + 8..off + 16].try_into().unwrap());
+            if len_val == str_len {
+                let raw_ptr = u64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
+                if let Some(decoded) = img.decode_pointer(raw_ptr) {
+                    if string_vas.contains(&decoded) {
+                        slots.insert(sec.va + off as u64);
+                    }
+                }
+            }
+            off += 8;
+        }
+    }
+
+    // ELF64 RELA relative relocations store pointers as addends.
+    for rel in &img.relocs {
+        if string_vas.contains(&rel.target_va) && rel.va % 8 == 0 {
+            if let Some(len_bytes) = img.read_va(rel.va + 8, 8) {
+                let len_val = u64::from_le_bytes(len_bytes.try_into().unwrap());
+                if len_val == str_len {
+                    slots.insert(rel.va);
+                }
+            }
+        }
+    }
+
+    // One level of pointer indirection (e.g. GOT or static pointer table).
+    if !slots.is_empty() {
+        let defs = slots.clone();
+        for sec in &img.data {
+            let align_pad = ((8 - (sec.va % 8)) % 8) as usize;
+            let bytes = sec.bytes;
+            let mut off = align_pad;
+            while off + 8 <= bytes.len() {
+                let raw = u64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
+                if let Some(decoded) = img.decode_pointer(raw) {
+                    if defs.contains(&decoded) {
+                        slots.insert(sec.va + off as u64);
+                    }
+                }
+                off += 8;
+            }
+        }
+        for rel in &img.relocs {
+            if defs.contains(&rel.target_va) && rel.va % 8 == 0 {
+                slots.insert(rel.va);
+            }
+        }
+    }
+
+    slots
+}

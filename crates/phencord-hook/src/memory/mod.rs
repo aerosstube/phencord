@@ -1,0 +1,53 @@
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+mod macos_threads;
+#[cfg(target_os = "macos")]
+use macos as os;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod unix;
+#[cfg(all(unix, not(target_os = "macos")))]
+use unix as os;
+
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as os;
+
+use crate::Result;
+
+pub use os::{flush_icache, page_size, write_code};
+
+/// Owned executable page holding relocated trampoline code.
+pub struct TrampolinePage {
+    ptr: *mut u8,
+    len: usize,
+}
+
+unsafe impl Send for TrampolinePage {}
+unsafe impl Sync for TrampolinePage {}
+
+impl TrampolinePage {
+    pub fn as_ptr(&self) -> *const u8 {
+        self.ptr
+    }
+
+    /// Allocates an executable page, writes `code`, seals it executable, and flushes icache.
+    pub fn from_code(code: &[u8]) -> Result<Self> {
+        let ps = page_size();
+        let alloc_len = code.len().div_ceil(ps).max(1) * ps;
+        let ptr = os::alloc_and_write_trampoline(code, alloc_len)?;
+        flush_icache(ptr as usize, code.len());
+        Ok(Self {
+            ptr,
+            len: alloc_len,
+        })
+    }
+}
+
+impl Drop for TrampolinePage {
+    fn drop(&mut self) {
+        os::free_trampoline(self.ptr, self.len);
+    }
+}

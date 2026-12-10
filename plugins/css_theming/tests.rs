@@ -1,0 +1,436 @@
+use std::collections::HashSet;
+
+use phencord_common::PhencordConfig;
+use phencord_themes::{Color, ThemeEngine};
+
+use super::color_helpers::{UNICODE_TAG_END, UNICODE_TAG_START};
+use super::*;
+use crate::plugins::api::{ALL_PLUGIN_TAGS, HookCaps, NativePlugin, PluginContext};
+
+fn find_plugin<'a>(list: &'a [Box<dyn NativePlugin>], id: &str) -> &'a dyn NativePlugin {
+    list.iter()
+        .find(|p| p.spec().id == id)
+        .map(Box::as_ref)
+        .expect("plugin must exist in css_theming batch")
+}
+
+#[test]
+fn batch_contains_all_ten_unique_plugins_with_valid_metadata() {
+    let list = plugins();
+    assert_eq!(list.len(), 10);
+
+    let mut seen = HashSet::new();
+    let expected_ids = [
+        "blurNsfw",
+        "clientTheme",
+        "colorSighted",
+        "fakeProfileThemes",
+        "fixCodeblockGap",
+        "ircColors",
+        "noProfileThemes",
+        "plainFolderIcon",
+        "roleColorEverywhere",
+        "themeAttributes",
+    ];
+
+    for plugin in &list {
+        let spec = plugin.spec();
+        assert!(seen.insert(spec.id), "duplicate plugin id: {}", spec.id);
+        assert!(!spec.default_enabled, "{} must default to disabled", spec.id);
+        assert!(
+            spec.capabilities.contains(HookCaps::DYNAMIC_THEME),
+            "{} must declare HookCaps::DYNAMIC_THEME",
+            spec.id
+        );
+        for tag in spec.tags {
+            assert!(
+                ALL_PLUGIN_TAGS.contains(tag),
+                "unknown Vencord tag '{}' on {}",
+                tag,
+                spec.id
+            );
+        }
+    }
+
+    for id in expected_ids {
+        assert!(seen.contains(id), "missing expected plugin id: {id}");
+    }
+}
+
+#[test]
+fn client_theme_generates_full_harmonious_palette_for_default_and_custom_hex() {
+    let list = plugins();
+    let plugin = find_plugin(&list, "clientTheme");
+
+    let required_tokens = [
+        "background-base-low",
+        "background-base-lower",
+        "background-base-lowest",
+        "background-surface-high",
+        "background-surface-highest",
+        "background-mod-subtle",
+        "background-mod-normal",
+        "background-brand",
+    ];
+
+    // Default "313338"
+    let cfg_default = PhencordConfig::default();
+    let ctx_default = PluginContext::new(plugin.spec(), &cfg_default);
+    let pal_default = plugin.semantic_overrides(&ctx_default);
+    assert_eq!(
+        pal_default.get("background-base-low").copied(),
+        Some(Color::rgba(0x31, 0x33, 0x38, 255))
+    );
+    for tok in required_tokens {
+        let c = pal_default
+            .get(tok)
+            .unwrap_or_else(|| panic!("missing token {tok} in default clientTheme palette"));
+        assert_eq!(c.a, 255);
+    }
+    assert_ne!(
+        pal_default["background-base-low"],
+        pal_default["background-base-lower"]
+    );
+    assert_ne!(
+        pal_default["background-base-lower"],
+        pal_default["background-base-lowest"]
+    );
+    assert_ne!(
+        pal_default["background-surface-high"],
+        pal_default["background-surface-highest"]
+    );
+
+    // Custom hex "1a2b3c"
+    let mut cfg_custom = PhencordConfig::default();
+    cfg_custom.set_plugin_setting("clientTheme", "color", serde_json::json!("1a2b3c"));
+    let ctx_custom = PluginContext::new(plugin.spec(), &cfg_custom);
+    let pal_custom = plugin.semantic_overrides(&ctx_custom);
+    assert_eq!(
+        pal_custom.get("background-base-low").copied(),
+        Some(Color::rgba(0x1a, 0x2b, 0x3c, 255))
+    );
+    for tok in required_tokens {
+        assert!(
+            pal_custom.contains_key(tok),
+            "missing token {tok} in custom clientTheme palette"
+        );
+    }
+    assert_ne!(
+        pal_custom["background-base-low"],
+        pal_default["background-base-low"]
+    );
+    assert_ne!(
+        pal_custom["background-brand"],
+        pal_default["background-brand"]
+    );
+    let css_custom = plugin.dynamic_css(&ctx_custom).expect("css expected");
+    assert!(css_custom.contains("#1a2b3c"));
+
+    // Invalid / non-ASCII input gracefully falls back to "313338" without panicking.
+    let pal_invalid = build_client_theme_palette("🔥🔥");
+    assert_eq!(
+        pal_invalid["background-base-low"],
+        Color::rgba(0x31, 0x33, 0x38, 255)
+    );
+
+    // resetColor = true reverts back to default "313338"
+    cfg_custom.set_plugin_setting("clientTheme", "resetColor", serde_json::json!(true));
+    let ctx_reset = PluginContext::new(plugin.spec(), &cfg_custom);
+    assert_eq!(
+        plugin.semantic_overrides(&ctx_reset)["background-base-low"],
+        Color::rgba(0x31, 0x33, 0x38, 255)
+    );
+}
+
+#[test]
+fn fake_profile_themes_unicode_tag_roundtrip_and_nitro_first() {
+    let primary = Color::rgba(0x1a, 0x2b, 0x3c, 255);
+    let accent = Color::rgba(0xff, 0x55, 0x00, 255);
+
+    let encoded = encode_profile_theme(primary, accent);
+    assert!(!encoded.is_empty());
+    assert!(encoded.chars().all(|c| {
+        let cp = c as u32;
+        (UNICODE_TAG_START..=UNICODE_TAG_END).contains(&cp)
+    }));
+
+    let bio = format!("Hello world! {encoded} Enjoy your stay.");
+    assert_eq!(decode_profile_theme(&bio), Some((primary, accent)));
+    assert_eq!(strip_3y3_tags(&bio), "Hello world!  Enjoy your stay.");
+
+    let nitro = (
+        Color::rgba(0x10, 0x20, 0x30, 255),
+        Color::rgba(0x40, 0x50, 0x60, 255),
+    );
+    assert_eq!(resolve_profile_theme(Some(nitro), &bio, true), Some(nitro));
+    assert_eq!(
+        resolve_profile_theme(Some(nitro), &bio, false),
+        Some((primary, accent))
+    );
+    assert_eq!(
+        resolve_profile_theme(None, &bio, true),
+        Some((primary, accent))
+    );
+
+    // Verify incoming message hook honors nitroFirst setting without poisoning global tokens
+    let list = plugins();
+    let plugin = find_plugin(&list, "fakeProfileThemes");
+    let mut cfg = PhencordConfig::default();
+    cfg.set_plugin_setting("fakeProfileThemes", "nitroFirst", serde_json::json!("false"));
+    let ctx = PluginContext::new(plugin.spec(), &cfg);
+    let overrides_before = plugin.semantic_overrides(&ctx);
+    let mut msg = serde_json::json!({
+        "author": {
+            "id": "42",
+            "bio": bio,
+            "theme_colors": [0x102030, 0x405060]
+        }
+    });
+    assert!(plugin.on_incoming_message(&mut msg, &ctx));
+    assert_eq!(msg["author"]["theme_colors"], serde_json::json!([0x1a2b3c, 0xff5500]));
+    assert!(msg["author"].get("phencord_profile_theme").is_none());
+
+    // Global semantic overrides must NOT be poisoned by untrusted incoming message bios.
+    let overrides_after = plugin.semantic_overrides(&ctx);
+    assert_eq!(overrides_before, overrides_after);
+    assert_ne!(
+        overrides_after.get("profile-gradient-primary-color").copied(),
+        Some(primary)
+    );
+}
+
+#[test]
+fn irc_colors_determinism_seed_sensitivity_and_settings() {
+    let list = plugins();
+    let plugin = find_plugin(&list, "ircColors");
+
+    let cfg1 = PhencordConfig::default();
+    let ctx1 = PluginContext::new(plugin.spec(), &cfg1);
+    let c1_a = irc_color_for_user("123456789012345678", &ctx1);
+    let c1_b = irc_color_for_user("123456789012345678", &ctx1);
+    assert_eq!(c1_a, c1_b);
+
+    let mut cfg2 = PhencordConfig::default();
+    cfg2.set_plugin_setting("ircColors", "seed", serde_json::json!("shuffled-seed"));
+    let ctx2 = PluginContext::new(plugin.spec(), &cfg2);
+    let c2 = irc_color_for_user("123456789012345678", &ctx2);
+    assert_ne!(c1_a, c2);
+
+    // Verify gating flags (memberListColors, applyColorOnlyToUsersWithoutColor, applyColorOnlyInDms)
+    let mut cfg_gated = PhencordConfig::default();
+    cfg_gated.set_plugin_setting("ircColors", "memberListColors", serde_json::json!(false));
+    cfg_gated.set_plugin_setting(
+        "ircColors",
+        "applyColorOnlyToUsersWithoutColor",
+        serde_json::json!(true),
+    );
+    cfg_gated.set_plugin_setting("ircColors", "applyColorOnlyInDms", serde_json::json!(true));
+    let ctx_gated = PluginContext::new(plugin.spec(), &cfg_gated);
+    assert!(!should_apply_irc_color(true, false, true, &ctx_gated));
+    assert!(!should_apply_irc_color(false, false, false, &ctx_gated));
+    assert!(!should_apply_irc_color(true, true, false, &ctx_gated));
+    assert!(should_apply_irc_color(true, false, false, &ctx_gated));
+
+    let css = plugin.dynamic_css(&ctx_gated).expect("irc css");
+    assert!(css.contains("[data-channel-type=\"dm\"]"));
+    assert!(css.contains(":not([style*=\"color\"])"));
+    assert!(!css.contains("[class*=\"members\"]"));
+}
+
+#[test]
+fn color_sighted_provides_high_contrast_status_tokens() {
+    let list = plugins();
+    let plugin = find_plugin(&list, "colorSighted");
+    let cfg = PhencordConfig::default();
+    let ctx = PluginContext::new(plugin.spec(), &cfg);
+
+    let tokens = plugin.semantic_overrides(&ctx);
+    for key in [
+        "status-positive",
+        "status-warning",
+        "status-danger",
+        "status-positive-background",
+        "status-warning-background",
+        "status-danger-background",
+    ] {
+        assert!(
+            tokens.contains_key(key),
+            "colorSighted missing semantic token {key}"
+        );
+    }
+    assert_ne!(tokens["status-positive"], tokens["status-warning"]);
+    assert_ne!(tokens["status-warning"], tokens["status-danger"]);
+    assert_ne!(tokens["status-positive"], tokens["status-danger"]);
+
+    let css = plugin.dynamic_css(&ctx).expect("colorSighted css");
+    assert!(css.contains("--status-positive:"));
+    assert!(css.contains("border-radius: 50%"));
+}
+
+#[test]
+fn blur_nsfw_fix_codeblock_gap_and_role_color_everywhere_behave_accurately() {
+    let list = plugins();
+
+    // BlurNSFW respects blurAmount and ignoredChannels
+    let blur = find_plugin(&list, "blurNsfw");
+    let mut cfg_blur = PhencordConfig::default();
+    cfg_blur.set_plugin_setting("blurNsfw", "blurAmount", serde_json::json!(16));
+    cfg_blur.set_plugin_setting(
+        "blurNsfw",
+        "ignoredChannels",
+        serde_json::json!("111, 222"),
+    );
+    let ctx_blur = PluginContext::new(blur.spec(), &cfg_blur);
+    let blur_css = blur.dynamic_css(&ctx_blur).expect("blur css");
+    assert!(blur_css.contains("blur(16.0px)"));
+    assert!(blur_css.contains("[data-channel-id=\"111\"]"));
+    assert!(blur_css.contains("[data-channel-id=\"222\"]"));
+
+    let mut msg_ignored = serde_json::json!({
+        "channel_id": "111",
+        "nsfw": true,
+        "attachments": [{ "filename": "photo.png", "content_type": "image/png" }]
+    });
+    assert!(!blur.on_incoming_message(&mut msg_ignored, &ctx_blur));
+
+    let mut msg_nsfw = serde_json::json!({
+        "channel_id": "999",
+        "nsfw": true,
+        "attachments": [{ "filename": "photo.png", "content_type": "image/png" }]
+    });
+    assert!(blur.on_incoming_message(&mut msg_nsfw, &ctx_blur));
+    assert_eq!(msg_nsfw["attachments"][0]["phencord_blur_nsfw"], true);
+    assert_eq!(msg_nsfw["attachments"][0]["filename"], "SPOILER_photo.png");
+
+    // FixCodeblockGap preserves blank lines inside codeblocks and only collapses trailing gap below fence
+    let gap = find_plugin(&list, "fixCodeblockGap");
+    let cfg_gap = PhencordConfig::default();
+    let ctx_gap = PluginContext::new(gap.spec(), &cfg_gap);
+    let mut msg_code = serde_json::json!({
+        "content": "```rust\n\nfn main() {}\n```\n\nBelow"
+    });
+    assert!(gap.on_incoming_message(&mut msg_code, &ctx_gap));
+    assert_eq!(msg_code["content"], "```rust\n\nfn main() {}\n```\nBelow");
+    assert!(clean_codeblock_gaps("```rust\n\nfn main() {}\n```").is_none());
+
+    // RoleColorEverywhere honors all 7 settings
+    let rce = find_plugin(&list, "roleColorEverywhere");
+    let mut cfg_rce = PhencordConfig::default();
+    cfg_rce.set_plugin_setting(
+        "roleColorEverywhere",
+        "colorChatMessages",
+        serde_json::json!(true),
+    );
+    cfg_rce.set_plugin_setting(
+        "roleColorEverywhere",
+        "messageSaturation",
+        serde_json::json!(45),
+    );
+    cfg_rce.set_plugin_setting("roleColorEverywhere", "voiceUsers", serde_json::json!(false));
+    let ctx_rce = PluginContext::new(rce.spec(), &cfg_rce);
+    let rce_css = rce.dynamic_css(&ctx_rce).expect("rce css");
+    assert!(rce_css.contains("45.0%"));
+    assert!(rce_css.contains("messageContent"));
+    assert!(!rce_css.contains("voiceUser"));
+
+    // NoProfileThemes strips other users' profile themes while preserving self
+    let npt = find_plugin(&list, "noProfileThemes");
+    let cfg_npt = PhencordConfig::default();
+    let ctx_npt = PluginContext::new(npt.spec(), &cfg_npt);
+    let mut msg_other = serde_json::json!({
+        "author": { "id": "2", "is_self": false, "theme_colors": [0x112233, 0x445566] }
+    });
+    assert!(npt.on_incoming_message(&mut msg_other, &ctx_npt));
+    assert!(msg_other["author"].get("theme_colors").is_none());
+
+    let mut msg_self = serde_json::json!({
+        "author": { "id": "1", "is_self": true, "theme_colors": [0x112233, 0x445566] }
+    });
+    assert!(!npt.on_incoming_message(&mut msg_self, &ctx_npt));
+    assert!(msg_self["author"].get("theme_colors").is_some());
+
+    // PlainFolderIcon hides folder previews via live CSS
+    let pfi = find_plugin(&list, "plainFolderIcon");
+    let ctx_pfi = PluginContext::new(pfi.spec(), &cfg_npt);
+    let pfi_css = pfi.dynamic_css(&ctx_pfi).expect("plainFolderIcon css");
+    assert!(pfi_css.contains("closedFolderIconWrapper"));
+    assert!(pfi_css.contains("display: none !important;"));
+
+    // ThemeAttributes emits CSS without injecting unread synthetic JSON or invented semantic tokens
+    let ta = find_plugin(&list, "themeAttributes");
+    let ctx_ta = PluginContext::new(ta.spec(), &cfg_npt);
+    let mut msg_attr = serde_json::json!({
+        "channel_id": "555",
+        "guild_id": "777",
+        "author": { "id": "42", "username": "alice", "bot": false }
+    });
+    assert!(!ta.on_incoming_message(&mut msg_attr, &ctx_ta));
+    assert!(msg_attr.get("phencord_theme_attrs").is_none());
+    assert!(ta.semantic_overrides(&ctx_ta).is_empty());
+    assert!(ta.dynamic_css(&ctx_ta).unwrap().contains("--vc-theme-attributes: 1;"));
+}
+
+#[test]
+fn on_enable_and_on_disable_apply_and_clear_all_theme_overrides_cleanly() {
+    let _guard = crate::plugins::api::THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let eng = ThemeEngine::global();
+    eng.clear_plugin_overrides();
+
+    let list = plugins();
+    let cfg = PhencordConfig::default();
+
+    for plugin in &list {
+        let ctx = PluginContext::new(plugin.spec(), &cfg);
+        let expects_tokens = !plugin.semantic_overrides(&ctx).is_empty()
+            || plugin.dynamic_css(&ctx).is_some_and(|css| {
+                !phencord_themes::css::parse_theme_css(&css, phencord_themes::ThemeMode::Dark)
+                    .semantic_colors
+                    .is_empty()
+            });
+        plugin.on_enable(&ctx);
+        assert_eq!(
+            eng.has_active_tokens(),
+            expects_tokens,
+            "{} unexpected has_active_tokens() state on enable",
+            plugin.spec().id
+        );
+        assert_eq!(
+            eng.plugin_override_count(),
+            1,
+            "{} expected exactly 1 active override entry",
+            plugin.spec().id
+        );
+
+        plugin.on_disable(&ctx);
+        assert_eq!(
+            eng.plugin_override_count(),
+            0,
+            "{} failed to clear overrides on disable",
+            plugin.spec().id
+        );
+        assert!(
+            !eng.has_active_tokens(),
+            "{} left stale active tokens after disable",
+            plugin.spec().id
+        );
+    }
+
+    // Enable all 10 simultaneously, verify palette contains key tokens, then disable all 10.
+    for plugin in &list {
+        let ctx = PluginContext::new(plugin.spec(), &cfg);
+        plugin.on_enable(&ctx);
+    }
+    assert_eq!(eng.plugin_override_count(), 10);
+    let pal = eng.effective_palette(None);
+    assert!(pal.contains_key("background-base-low"));
+    assert!(pal.contains_key("status-positive"));
+
+    for plugin in &list {
+        let ctx = PluginContext::new(plugin.spec(), &cfg);
+        plugin.on_disable(&ctx);
+    }
+    assert_eq!(eng.plugin_override_count(), 0);
+    assert!(!eng.has_active_tokens());
+}

@@ -20,7 +20,16 @@ use wry::http::{header::CONTENT_TYPE, Request, Response, StatusCode};
 use wry::WebViewBuilder;
 
 const INSTALLER_HTML: &str = include_str!("installer.html");
+const INSTALLER_CSS: &str = include_str!("installer.css");
+const INSTALLER_JS: &str = include_str!("installer.js");
 const ICON_128_PNG: &[u8] = include_bytes!("../../../assets/phencord-128.png");
+
+fn render_installer_html(icon_uri: &str) -> String {
+    INSTALLER_HTML
+        .replace("__PHENCORD_INSTALLER_CSS__", INSTALLER_CSS.trim_end_matches(['\r', '\n']))
+        .replace("__PHENCORD_INSTALLER_JS__", INSTALLER_JS.trim_end_matches(['\r', '\n']))
+        .replace("__PHENCORD_ICON_DATA_URI__", icon_uri)
+}
 
 static MUTATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -348,11 +357,7 @@ fn main() -> Result<()> {
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(ICON_128_PNG)
     );
-    let html_bytes = Arc::new(
-        INSTALLER_HTML
-            .replace("__PHENCORD_ICON_DATA_URI__", &icon_uri)
-            .into_bytes(),
-    );
+    let html_bytes = Arc::new(render_installer_html(&icon_uri).into_bytes());
 
     // On Windows, store WebView2 user data inside LocalAppData/Phencord/cache instead of
     // creating a `<exe>.WebView2` folder beside the standalone installer executable.
@@ -467,7 +472,12 @@ mod tests {
 
     #[test]
     fn installer_html_has_csp_and_zero_inner_html() {
-        assert!(INSTALLER_HTML.contains("Content-Security-Policy"));
+        let rendered = render_installer_html("data:image/png;base64,");
+        assert!(rendered.contains("Content-Security-Policy"));
+        assert!(!rendered.contains("__PHENCORD_INSTALLER_CSS__"));
+        assert!(!rendered.contains("__PHENCORD_INSTALLER_JS__"));
+        assert!(!rendered.contains("innerHTML"));
         assert!(!INSTALLER_HTML.contains("innerHTML"));
+        assert!(!INSTALLER_JS.contains("innerHTML"));
     }
 }

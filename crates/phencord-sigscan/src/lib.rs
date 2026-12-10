@@ -9,6 +9,7 @@ pub mod image;
 pub mod locate;
 pub mod locate_fakenitro;
 pub mod locate_gpui;
+pub mod locate_plugins;
 pub mod locate_settings;
 pub mod macho;
 pub mod patcher;
@@ -21,4 +22,5 @@ pub use locate::{
 };
 pub use locate_fakenitro::FakeNitroSigs;
 pub use locate_gpui::{GpuiSigs, StyleOffsets};
+pub use locate_plugins::{CodePatch, PluginHookSigs};
 pub use locate_settings::{SettingsIcons, SettingsSigs, VisibilityGuardSig};

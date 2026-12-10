@@ -1,0 +1,359 @@
+mod download;
+mod semver;
+#[cfg(test)]
+mod tests;
+
+use std::io::Read as _;
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+pub use download::{
+    download_verified_release_asset, parse_checksums, validate_github_repo, validate_github_url,
+    verify_bytes_sha256,
+};
+pub use semver::is_newer_semver;
+
+use semver::{is_nightly_tag, parse_semver, SemVer};
+
+const MAX_RELEASE_JSON_BYTES: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+    Nightly,
+}
+
+impl UpdateChannel {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "nightly" | "canary" | "dev" => Self::Nightly,
+            "beta" | "alpha" | "prerelease" | "pre" | "rc" => Self::Beta,
+            _ => Self::Stable,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+            Self::Nightly => "nightly",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "Stable",
+            Self::Beta => "Beta",
+            Self::Nightly => "Nightly",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReleaseInfo {
+    pub version: String,
+    pub tag_name: String,
+    pub html_url: String,
+    pub body: String,
+    pub prerelease: bool,
+    pub channel: UpdateChannel,
+    pub commit: Option<String>,
+    pub published_at: Option<String>,
+    pub platform_asset_name: Option<String>,
+    pub platform_asset_url: Option<String>,
+    pub checksums_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    #[serde(default)]
+    name: String,
+    html_url: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+pub fn expected_release_asset_pattern() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "macos-universal"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows-x86_64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows-aarch64"
+    }
+    #[cfg(all(unix, not(target_os = "macos"), target_arch = "x86_64"))]
+    {
+        "linux-x86_64"
+    }
+    #[cfg(all(unix, not(target_os = "macos"), target_arch = "aarch64"))]
+    {
+        "linux-aarch64"
+    }
+}
+
+fn build_http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(15))
+        .redirects(0)
+        .user_agent(concat!("Phencord/", env!("CARGO_PKG_VERSION")))
+        .build()
+}
+
+/// Extracts a 7..40 hex commit SHA from nightly release metadata (`Commit: <sha>` in body
+/// or `(<sha>)` / `nightly-<sha>` in release name or tag).
+pub fn extract_nightly_commit(tag_name: &str, name: &str, body: &str) -> Option<String> {
+    for line in body.lines() {
+        let trimmed = line.trim();
+        let rest = trimmed
+            .strip_prefix("Commit:")
+            .or_else(|| trimmed.strip_prefix("commit:"))
+            .or_else(|| trimmed.strip_prefix("- Commit:"))
+            .map(str::trim);
+        if let Some(val) = rest {
+            let tok = val
+                .trim_matches('`')
+                .split(|c: char| !c.is_ascii_hexdigit())
+                .next()
+                .unwrap_or("");
+            if tok.len() >= 7 && tok.len() <= 40 {
+                return Some(tok[..7].to_ascii_lowercase());
+            }
+        }
+    }
+    for source in [name, tag_name] {
+        for raw_tok in source.split(|c: char| !c.is_ascii_hexdigit()) {
+            if raw_tok.len() >= 7
+                && raw_tok.len() <= 40
+                && raw_tok.bytes().any(|b| b.is_ascii_alphabetic())
+            {
+                return Some(raw_tok[..7].to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+fn gh_release_to_info(gh: GhRelease, channel: UpdateChannel) -> Result<ReleaseInfo> {
+    validate_github_url(&gh.html_url)?;
+
+    let commit = if channel == UpdateChannel::Nightly {
+        extract_nightly_commit(&gh.tag_name, &gh.name, &gh.body)
+    } else {
+        None
+    };
+
+    let version = if channel == UpdateChannel::Nightly {
+        if parse_semver(&gh.tag_name).is_some() {
+            gh.tag_name.trim_start_matches(['v', 'V']).to_owned()
+        } else if let Some(ref sha) = commit {
+            format!("nightly-{sha}")
+        } else if let Some(ref pub_at) = gh.published_at {
+            let date = pub_at.split('T').next().unwrap_or("latest");
+            format!("nightly-{date}")
+        } else {
+            gh.tag_name.clone()
+        }
+    } else {
+        gh.tag_name.trim_start_matches(['v', 'V']).to_owned()
+    };
+
+    let pat = expected_release_asset_pattern();
+    let mut platform_asset_name = None;
+    let mut platform_asset_url = None;
+    let mut checksums_url = None;
+
+    for a in gh.assets {
+        if a.name == "checksums.sha256" {
+            validate_github_url(&a.browser_download_url)?;
+            checksums_url = Some(a.browser_download_url);
+        } else if a.name.contains(pat) && !a.name.ends_with(".sha256") {
+            validate_github_url(&a.browser_download_url)?;
+            // Prefer standalone installer binaries on macOS/Windows/Linux when available alongside archives.
+            let is_preferred = platform_asset_name.is_none()
+                || a.name.ends_with(".dmg")
+                || a.name.ends_with(".exe")
+                || (a.name.starts_with("PhencordInstaller-") && !a.name.ends_with(".tar.gz"));
+            if is_preferred {
+                platform_asset_name = Some(a.name);
+                platform_asset_url = Some(a.browser_download_url);
+            }
+        }
+    }
+
+    Ok(ReleaseInfo {
+        version,
+        tag_name: gh.tag_name,
+        html_url: gh.html_url,
+        body: gh.body,
+        prerelease: gh.prerelease,
+        channel,
+        commit,
+        published_at: gh.published_at,
+        platform_asset_name,
+        platform_asset_url,
+        checksums_url,
+    })
+}
+
+fn select_beta_release(releases: Vec<GhRelease>) -> Option<GhRelease> {
+    releases
+        .into_iter()
+        .filter(|r| !r.draft && !is_nightly_tag(&r.tag_name))
+        .filter_map(|r| {
+            let sv = parse_semver(&r.tag_name)?;
+            Some((sv, r))
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, r)| r)
+}
+
+fn select_nightly_release(releases: Vec<GhRelease>) -> Option<GhRelease> {
+    let mut best_semver: Option<(SemVer, GhRelease)> = None;
+    let mut legacy_fallback: Option<GhRelease> = None;
+
+    for r in releases
+        .into_iter()
+        .filter(|r| !r.draft && is_nightly_tag(&r.tag_name))
+    {
+        if let Some(sv) = parse_semver(&r.tag_name) {
+            let replace = best_semver.as_ref().is_none_or(|(cur, _)| sv > *cur);
+            if replace {
+                best_semver = Some((sv, r));
+            }
+        } else if legacy_fallback.is_none() {
+            legacy_fallback = Some(r);
+        }
+    }
+
+    best_semver.map(|(_, r)| r).or(legacy_fallback)
+}
+
+/// Returns `true` when `rel` represents a newer build for `channel` than the running binary.
+pub fn is_update_available(
+    current_version: &str,
+    current_commit: &str,
+    current_build_channel: &str,
+    channel: UpdateChannel,
+    rel: &ReleaseInfo,
+) -> bool {
+    match channel {
+        UpdateChannel::Nightly => {
+            if !current_build_channel.eq_ignore_ascii_case("nightly") {
+                return true;
+            }
+            match (rel.commit.as_deref(), current_commit.trim()) {
+                (Some(remote), local) if !local.is_empty() => {
+                    let r = &remote[..remote.len().min(7)];
+                    let l = &local[..local.len().min(7)];
+                    !r.eq_ignore_ascii_case(l)
+                }
+                _ => true,
+            }
+        }
+        UpdateChannel::Stable => {
+            if current_build_channel.eq_ignore_ascii_case("nightly")
+                || current_build_channel.eq_ignore_ascii_case("beta")
+            {
+                return true;
+            }
+            is_newer_semver(current_version, &rel.version)
+        }
+        UpdateChannel::Beta => {
+            if current_build_channel.eq_ignore_ascii_case("nightly") {
+                return true;
+            }
+            is_newer_semver(current_version, &rel.version)
+        }
+    }
+}
+
+/// Fetches the latest GitHub release metadata for `owner/repo` on the requested `channel`.
+pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> {
+    validate_github_repo(repo)?;
+    let agent = build_http_agent();
+
+    match channel {
+        UpdateChannel::Stable => {
+            let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+            let resp = agent
+                .get(&url)
+                .set("Accept", "application/vnd.github+json")
+                .call()
+                .with_context(|| format!("GitHub stable release check failed for {repo}"))?;
+            if !(200..300).contains(&resp.status()) {
+                bail!("GitHub release check returned HTTP {}", resp.status());
+            }
+            let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
+            let gh: GhRelease = serde_json::from_reader(limited)
+                .context("failed to parse GitHub release JSON (or response exceeded 1 MiB)")?;
+            gh_release_to_info(gh, UpdateChannel::Stable)
+        }
+        UpdateChannel::Beta => {
+            let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+            let resp = agent
+                .get(&url)
+                .set("Accept", "application/vnd.github+json")
+                .call()
+                .with_context(|| format!("GitHub beta release check failed for {repo}"))?;
+            if !(200..300).contains(&resp.status()) {
+                bail!("GitHub beta release check returned HTTP {}", resp.status());
+            }
+            let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
+            let releases: Vec<GhRelease> = serde_json::from_reader(limited)
+                .context("failed to parse GitHub releases list (or response exceeded 1 MiB)")?;
+            let best = select_beta_release(releases)
+                .context("no published beta or stable SemVer release found on GitHub")?;
+            gh_release_to_info(best, UpdateChannel::Beta)
+        }
+        UpdateChannel::Nightly => {
+            let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+            let resp = agent
+                .get(&url)
+                .set("Accept", "application/vnd.github+json")
+                .call()
+                .with_context(|| format!("GitHub nightly release check failed for {repo}"))?;
+            if !(200..300).contains(&resp.status()) {
+                bail!(
+                    "GitHub nightly release check returned HTTP {}",
+                    resp.status()
+                );
+            }
+            let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
+            let releases: Vec<GhRelease> = serde_json::from_reader(limited)
+                .context("failed to parse GitHub releases list (or response exceeded 1 MiB)")?;
+            let best = select_nightly_release(releases)
+                .context("no published nightly release found on GitHub")?;
+            gh_release_to_info(best, UpdateChannel::Nightly)
+        }
+    }
+}
+
+/// Fetches the latest stable GitHub release metadata for `owner/repo`.
+pub fn check_latest_release(repo: &str) -> Result<ReleaseInfo> {
+    check_release(repo, UpdateChannel::Stable)
+}

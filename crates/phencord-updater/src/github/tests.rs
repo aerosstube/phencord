@@ -1,0 +1,220 @@
+use super::*;
+
+#[test]
+fn compares_semver_and_parses_checksums() {
+    assert!(is_newer_semver("0.1.0", "0.2.0"));
+    assert!(is_newer_semver("0.1.0", "v0.1.1"));
+    assert!(!is_newer_semver("0.2.0", "0.1.9"));
+    assert!(!is_newer_semver("0.1.0", "0.1.0"));
+
+    let sha = "a".repeat(64);
+    let parsed = parse_checksums(&format!("{sha}  Phencord-macos-universal.tar.gz\n"));
+    assert_eq!(parsed.get("Phencord-macos-universal.tar.gz"), Some(&sha));
+}
+
+#[test]
+fn semver_handles_prerelease_and_build_metadata() {
+    // Prerelease < stable
+    assert!(is_newer_semver("0.1.0-rc.1", "0.1.0"));
+    assert!(!is_newer_semver("0.1.0", "0.1.0-rc.1"));
+
+    // Prerelease ordering: numeric vs lexical & alpha < beta < rc
+    assert!(is_newer_semver("0.1.0-alpha.1", "0.1.0-beta.1"));
+    assert!(is_newer_semver("0.1.0-rc.2", "0.1.0-rc.10"));
+    assert!(is_newer_semver("0.1.0-alpha", "0.1.0-alpha.1"));
+    assert!(is_newer_semver("0.1.0-1", "0.1.0-alpha"));
+
+    // Build metadata ignored
+    assert!(!is_newer_semver("0.1.0+build.1", "0.1.0+build.2"));
+    assert!(!is_newer_semver("0.1.0+build.2", "0.1.0+build.1"));
+    assert!(is_newer_semver("0.1.0-rc.1+sha.aaa", "0.1.0+sha.bbb"));
+    assert!(!is_newer_semver("0.1.0+sha.bbb", "0.1.0-rc.1+sha.aaa"));
+
+    // Malformed inputs
+    assert!(!is_newer_semver("0.1.0-", "0.1.0"));
+    assert!(!is_newer_semver("0.1.0+", "0.1.0"));
+    assert!(!is_newer_semver("0.1.0.1", "0.2.0"));
+}
+
+#[test]
+fn validates_github_repo_slugs() {
+    assert!(validate_github_repo("phencord/phencord").is_ok());
+    assert!(validate_github_repo("my-org_1/repo.rs").is_ok());
+
+    for bad in [
+        "",
+        "phencord",
+        "a/b/c",
+        "../evil",
+        "evil/..",
+        "./repo",
+        "owner/.",
+        "owner/repo?foo=bar",
+        "owner/repo#frag",
+        "owner/repo with space",
+        "owner/repo\nX-Injected: 1",
+        "/repo",
+        "owner/",
+    ] {
+        assert!(
+            validate_github_repo(bad).is_err(),
+            "expected repo slug {bad:?} to be rejected"
+        );
+    }
+}
+
+#[test]
+fn validates_github_release_urls() {
+    assert!(validate_github_url("https://github.com/phencord/phencord/releases/tag/v0.1.0").is_ok());
+    assert!(validate_github_url(
+        "https://objects.githubusercontent.com/github-production-release-asset/123"
+    )
+    .is_ok());
+    assert!(
+        validate_github_url("https://release-assets.githubusercontent.com/file.tar.gz").is_ok()
+    );
+
+    for bad in [
+        "http://github.com/phencord/phencord",
+        "https://evil.com/phencord/phencord",
+        "https://github.com.evil.com/release",
+        "https://github.com@evil.com/release",
+        "https://github.com:444/release",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://github.com/a b",
+    ] {
+        assert!(
+            validate_github_url(bad).is_err(),
+            "expected URL {bad:?} to be rejected"
+        );
+    }
+}
+
+#[test]
+fn channel_parsing_and_beta_selection_skip_drafts_and_nightly() {
+    assert_eq!(UpdateChannel::parse("stable"), UpdateChannel::Stable);
+    assert_eq!(UpdateChannel::parse("beta"), UpdateChannel::Beta);
+    assert_eq!(UpdateChannel::parse("alpha"), UpdateChannel::Beta);
+    assert_eq!(UpdateChannel::parse("prerelease"), UpdateChannel::Beta);
+    assert_eq!(UpdateChannel::parse("nightly"), UpdateChannel::Nightly);
+    assert_eq!(UpdateChannel::parse("unknown"), UpdateChannel::Stable);
+
+    let mk = |tag: &str, draft: bool, pre: bool| GhRelease {
+        tag_name: tag.to_owned(),
+        name: tag.to_owned(),
+        html_url: format!("https://github.com/phencord/phencord/releases/tag/{tag}"),
+        body: String::new(),
+        draft,
+        prerelease: pre,
+        published_at: None,
+        assets: Vec::new(),
+    };
+
+    let chosen = select_beta_release(vec![
+        mk("nightly", false, true),
+        mk("v0.1.1-nightly.20261210.15", false, true),
+        mk("v0.2.0-beta.1", true, true),
+        mk("v0.1.0-alpha.2", false, true),
+        mk("v0.1.0-beta.1", false, true),
+        mk("v0.1.0-beta.3", false, true),
+    ])
+    .expect("should select highest non-draft SemVer release");
+    assert_eq!(chosen.tag_name, "v0.1.0-beta.3");
+
+    let chosen_nightly = select_nightly_release(vec![
+        mk("nightly", false, true),
+        mk("v0.1.0", false, false),
+        mk("v0.1.0-beta.3", false, true),
+        mk("v0.1.1-nightly.20261210.2", false, true),
+        mk("v0.1.1-nightly.20261210.10", false, true),
+        mk("v0.1.1-nightly.20261211.1", true, true),
+    ])
+    .expect("should select highest non-draft versioned nightly release");
+    assert_eq!(chosen_nightly.tag_name, "v0.1.1-nightly.20261210.10");
+
+    let legacy_nightly = select_nightly_release(vec![
+        mk("v0.1.0", false, false),
+        mk("nightly", false, true),
+    ])
+    .expect("should fall back to legacy nightly tag");
+    assert_eq!(legacy_nightly.tag_name, "nightly");
+}
+
+#[test]
+fn nightly_commit_extraction_and_update_detection() {
+    assert_eq!(
+        extract_nightly_commit("nightly", "Phencord Nightly", "Commit: `a1b2c3d4e5f6`"),
+        Some("a1b2c3d".to_owned())
+    );
+    assert_eq!(
+        extract_nightly_commit(
+            "v0.1.1-nightly.20261210.15",
+            "Phencord Nightly 0.1.1-nightly.20261210.15 (deadbeef1234)",
+            ""
+        ),
+        Some("deadbee".to_owned())
+    );
+
+    let nightly_rel = ReleaseInfo {
+        version: "nightly-deadbee".to_owned(),
+        tag_name: "nightly".to_owned(),
+        html_url: "https://github.com/phencord/phencord/releases/tag/nightly".to_owned(),
+        body: String::new(),
+        prerelease: true,
+        channel: UpdateChannel::Nightly,
+        commit: Some("deadbee".to_owned()),
+        published_at: Some("2026-12-10T03:00:00Z".to_owned()),
+        platform_asset_name: None,
+        platform_asset_url: None,
+        checksums_url: None,
+    };
+    assert!(!is_update_available(
+        "0.1.0",
+        "deadbee",
+        "nightly",
+        UpdateChannel::Nightly,
+        &nightly_rel
+    ));
+    assert!(is_update_available(
+        "0.1.0",
+        "1234567",
+        "nightly",
+        UpdateChannel::Nightly,
+        &nightly_rel
+    ));
+    assert!(is_update_available(
+        "0.1.0",
+        "deadbee",
+        "stable",
+        UpdateChannel::Nightly,
+        &nightly_rel
+    ));
+    let stable_rel = ReleaseInfo {
+        version: "1.0.0".to_owned(),
+        tag_name: "v1.0.0".to_owned(),
+        html_url: "https://github.com/phencord/phencord/releases/tag/v1.0.0".to_owned(),
+        body: String::new(),
+        prerelease: false,
+        channel: UpdateChannel::Stable,
+        commit: None,
+        published_at: None,
+        platform_asset_name: None,
+        platform_asset_url: None,
+        checksums_url: None,
+    };
+    assert!(is_update_available(
+        "1.0.0",
+        "deadbee",
+        "nightly",
+        UpdateChannel::Stable,
+        &stable_rel
+    ));
+    assert!(!is_update_available(
+        "1.0.0",
+        "deadbee",
+        "stable",
+        UpdateChannel::Stable,
+        &stable_rel
+    ));
+}

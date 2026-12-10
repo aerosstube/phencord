@@ -1,0 +1,286 @@
+//! Strictly lazy boot initialization, hot-reload synchronization, and restart-banner tracking.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
+
+use phencord_common::PhencordConfig;
+
+use super::api::{HookCaps, PluginContext};
+use super::fakenitro;
+use super::registry::{
+    canonical_plugin_id, collect_active_indices, compute_desired_active, expand_dependencies,
+    is_enabled, FAKENITRO_SPEC, REGISTRY,
+};
+
+pub(super) struct ManagerState {
+    boot_initialized: bool,
+    boot_enabled: HashSet<&'static str>,
+    active: HashSet<&'static str>,
+    /// Active plugins sorted stably by registration index for deterministic dispatch.
+    pub(super) active_outgoing: Vec<usize>,
+    pub(super) active_edit: Vec<usize>,
+    pub(super) active_incoming: Vec<usize>,
+    pub(super) active_gateway: Vec<usize>,
+    pub(super) last_config: Arc<PhencordConfig>,
+}
+
+impl Default for ManagerState {
+    fn default() -> Self {
+        Self {
+            boot_initialized: false,
+            boot_enabled: HashSet::new(),
+            active: HashSet::new(),
+            active_outgoing: Vec::new(),
+            active_edit: Vec::new(),
+            active_incoming: Vec::new(),
+            active_gateway: Vec::new(),
+            last_config: Arc::new(PhencordConfig::default()),
+        }
+    }
+}
+
+pub(super) static STATE: LazyLock<RwLock<ManagerState>> =
+    LazyLock::new(|| RwLock::new(ManagerState::default()));
+static APPLY_LOCK: Mutex<()> = Mutex::new(());
+static ACTIVE_CAPS_MASK: AtomicU32 = AtomicU32::new(0);
+
+/// Returns whether a plugin ID is currently active in RAM.
+#[allow(dead_code)]
+pub fn is_active(id: &str) -> bool {
+    let cid = canonical_plugin_id(id);
+    if cid == FAKENITRO_SPEC.id {
+        return fakenitro::was_hooked_at_boot();
+    }
+    STATE
+        .read()
+        .map(|st| st.active.contains(cid))
+        .unwrap_or(false)
+}
+
+/// Returns the number of currently active (enabled) native plugins (excluding FakeNitro).
+#[allow(dead_code)]
+pub fn active_count() -> usize {
+    STATE.read().map(|st| st.active.len()).unwrap_or(0)
+}
+
+/// Fast lock-free check whether any currently active native plugin subscribes to `cap`.
+#[inline]
+pub fn has_active_cap(cap: HookCaps) -> bool {
+    (ACTIVE_CAPS_MASK.load(Ordering::Acquire) & cap.0) != 0
+}
+
+/// Boot-time lazy initialization: enables ONLY plugins enabled in `cfg` (plus required ones),
+/// attaches ONLY the native hook capabilities requested by enabled plugins, and records the
+/// boot snapshot so toggling `requires_restart` plugins triggers the amber restart banner.
+pub fn init_at_boot(cfg: &PhencordConfig) {
+    let _apply_guard = APPLY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    init_at_boot_locked(cfg);
+}
+
+fn init_at_boot_locked(cfg: &PhencordConfig) {
+    let desired = compute_desired_active(cfg);
+
+    // Invoke `on_enable` BEFORE publishing enabled indices into `st.active_*` so no concurrent
+    // dispatch can observe a half-initialized plugin.
+    for p in &REGISTRY.plugins {
+        let spec = p.spec();
+        if desired.contains(spec.id) {
+            let ctx = PluginContext::new(spec, cfg);
+            p.on_enable(&ctx);
+        }
+    }
+
+    let buckets = collect_active_indices(&desired);
+    let caps = buckets.caps;
+    {
+        let mut st = STATE.write().unwrap_or_else(PoisonError::into_inner);
+        st.boot_initialized = true;
+        st.boot_enabled = desired.clone();
+        st.active = desired.clone();
+        st.active_outgoing = buckets.outgoing;
+        st.active_edit = buckets.edit;
+        st.active_incoming = buckets.incoming;
+        st.active_gateway = buckets.gateway;
+        st.last_config = Arc::new(cfg.clone());
+    }
+    ACTIVE_CAPS_MASK.store(caps.0, Ordering::Release);
+
+    // Attach ONLY the native hooks required by enabled plugins (plus FakeNitro if enabled).
+    let mut total_bus_caps = caps;
+    if cfg.fake_nitro.enabled {
+        total_bus_caps = total_bus_caps.union(
+            HookCaps::OUTGOING_MESSAGE
+                .union(HookCaps::EDIT_MESSAGE)
+                .union(HookCaps::INCOMING_MESSAGE),
+        );
+    }
+    #[cfg(not(test))]
+    if !total_bus_caps.is_empty() {
+        unsafe {
+            crate::plugin_bus::ensure_caps(total_bus_caps);
+        }
+    }
+
+    let total = REGISTRY.plugins.len() + 1;
+    let enabled_total = desired.len() + usize::from(cfg.fake_nitro.enabled);
+    log::info!(
+        "plugins: lazy boot complete ({total} native plugins registered, {enabled_total} active, {} skipped with 0 hooks, caps={:#x})",
+        total.saturating_sub(enabled_total),
+        total_bus_caps.0
+    );
+}
+
+/// Synchronizes live enabled/disabled transitions and settings changes when `config.json` updates.
+/// Hot-reload plugins (`requires_restart == false`) activate/deactivate immediately and attach
+/// hooks lazily on demand; restart-required plugins stay in their boot state until relaunch.
+pub fn apply_config(cfg: &PhencordConfig) {
+    let _apply_guard = APPLY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let (next_active, to_enable, to_disable, to_refresh) = {
+        let mut st = STATE.write().unwrap_or_else(PoisonError::into_inner);
+
+        if !st.boot_initialized {
+            drop(st);
+            init_at_boot_locked(cfg);
+            return;
+        }
+
+        // Compute effective non-dependency roots first so `_api/*` dependencies stay strictly
+        // synchronized with plugins that are actually active (respecting `requires_restart`).
+        let mut effective_roots: HashSet<&'static str> = HashSet::new();
+        for p in &REGISTRY.plugins {
+            let spec = p.spec();
+            if spec.id.starts_with("_api/") && !spec.required {
+                continue;
+            }
+            let effective_on = if !spec.requires_restart {
+                is_enabled(cfg, spec)
+            } else {
+                st.active.contains(spec.id)
+            };
+            if effective_on {
+                effective_roots.insert(spec.id);
+            }
+        }
+        let next_active = expand_dependencies(effective_roots);
+
+        let mut to_enable: Vec<usize> = Vec::new();
+        let mut to_disable: Vec<usize> = Vec::new();
+        let mut to_refresh: Vec<usize> = Vec::new();
+
+        for (idx, p) in REGISTRY.plugins.iter().enumerate() {
+            let spec = p.spec();
+            let want = next_active.contains(spec.id);
+            let is_on = st.active.contains(spec.id);
+
+            if want && !is_on {
+                to_enable.push(idx);
+            } else if !want && is_on {
+                to_disable.push(idx);
+            } else if is_on && want {
+                let prev_settings = st.last_config.plugin_settings.get(spec.id);
+                let next_settings = cfg.plugin_settings.get(spec.id);
+                if prev_settings != next_settings {
+                    to_refresh.push(idx);
+                }
+            }
+        }
+
+        // Remove disabled plugins from `st.active_*` BEFORE calling `on_disable`, and hold off
+        // inserting newly enabled plugins until AFTER their `on_enable` completes.
+        if !to_disable.is_empty() {
+            for &idx in &to_disable {
+                st.active.remove(REGISTRY.plugins[idx].spec().id);
+            }
+            let kept = collect_active_indices(&st.active);
+            st.active_outgoing = kept.outgoing;
+            st.active_edit = kept.edit;
+            st.active_incoming = kept.incoming;
+            st.active_gateway = kept.gateway;
+            ACTIVE_CAPS_MASK.store(kept.caps.0, Ordering::Release);
+        }
+        st.last_config = Arc::new(cfg.clone());
+
+        (next_active, to_enable, to_disable, to_refresh)
+    };
+
+    for idx in to_disable {
+        let p = &REGISTRY.plugins[idx];
+        let ctx = PluginContext::new(p.spec(), cfg);
+        p.on_disable(&ctx);
+    }
+    for idx in &to_enable {
+        let p = &REGISTRY.plugins[*idx];
+        let ctx = PluginContext::new(p.spec(), cfg);
+        p.on_enable(&ctx);
+    }
+    for idx in to_refresh {
+        let p = &REGISTRY.plugins[idx];
+        let ctx = PluginContext::new(p.spec(), cfg);
+        p.on_settings_changed(&ctx);
+    }
+
+    let new_caps = {
+        let mut st = STATE.write().unwrap_or_else(PoisonError::into_inner);
+        st.active = next_active;
+        let buckets = collect_active_indices(&st.active);
+        st.active_outgoing = buckets.outgoing;
+        st.active_edit = buckets.edit;
+        st.active_incoming = buckets.incoming;
+        st.active_gateway = buckets.gateway;
+        buckets.caps
+    };
+
+    ACTIVE_CAPS_MASK.store(new_caps.0, Ordering::Release);
+
+    #[cfg(not(test))]
+    {
+        let mut bus_caps = new_caps;
+        if cfg.fake_nitro.enabled && fakenitro::was_hooked_at_boot() {
+            bus_caps = bus_caps.union(
+                HookCaps::OUTGOING_MESSAGE
+                    .union(HookCaps::EDIT_MESSAGE)
+                    .union(HookCaps::INCOMING_MESSAGE),
+            );
+        }
+        unsafe {
+            crate::plugin_bus::ensure_caps(bus_caps);
+        }
+    }
+}
+
+/// Returns `true` if `FakeNitro` or any `requires_restart` native plugin's enabled state differs
+/// from its boot-time state (drives the amber `Restart required!` banner in Plugins UI).
+pub fn needs_restart(cfg: &PhencordConfig) -> bool {
+    if cfg.fake_nitro.enabled != fakenitro::was_hooked_at_boot() {
+        return true;
+    }
+    let Ok(st) = STATE.read() else {
+        return false;
+    };
+    if !st.boot_initialized {
+        return false;
+    }
+    for p in &REGISTRY.plugins {
+        let spec = p.spec();
+        if spec.requires_restart && !spec.required && !spec.hidden {
+            let want = is_enabled(cfg, spec);
+            let was = st.boot_enabled.contains(spec.id);
+            if want != was {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub fn reset_for_tests() {
+    if let Ok(mut st) = STATE.write() {
+        *st = ManagerState::default();
+    }
+    ACTIVE_CAPS_MASK.store(0, Ordering::Release);
+    super::api::clear_current_user_id_for_tests();
+    phencord_themes::ThemeEngine::global().clear_plugin_overrides();
+}

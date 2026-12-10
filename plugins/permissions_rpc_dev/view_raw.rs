@@ -1,0 +1,300 @@
+//! ViewRaw JSON inspection plugin and sensitive field redactor.
+
+use std::collections::VecDeque;
+use std::sync::{LazyLock, PoisonError, RwLock};
+
+use serde_json::{Map, Value};
+
+use crate::plugins::api::{
+    HookCaps, NativePlugin, PluginContext, PluginSpec, SelectChoice, SettingDef, SettingKind,
+};
+
+// ============================================================================
+// 28. ViewRaw
+// ============================================================================
+
+const VIEW_RAW_CLICK_OPTIONS: &[SelectChoice] = &[
+    SelectChoice {
+        label: "Left Click to view the raw content.",
+        value: "Left",
+    },
+    SelectChoice {
+        label: "Right click to view the raw content.",
+        value: "Right",
+    },
+];
+
+const VIEW_RAW_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "clickMethod",
+        label: "Click Method",
+        description: "Change the button to view the raw content/data of any message.",
+        kind: SettingKind::Select {
+            default: "Left",
+            options: VIEW_RAW_CLICK_OPTIONS,
+        },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "messageContextMenu",
+        label: "Message Context Menu",
+        description: "Show in message context menu",
+        kind: SettingKind::Bool { default: false },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "sortKeys",
+        label: "Sort Keys",
+        description: "Alphabetically sort the keys of the raw data.",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "stripSensitiveData",
+        label: "Strip Sensitive Data",
+        description: "Remove sensitive data from the raw data, such as your email and phone number.",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "showRawMessage",
+        label: "Show Raw Message",
+        description: "Allow viewing raw JSON data of messages",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "showRawGuild",
+        label: "Show Raw Guild",
+        description: "Allow viewing raw JSON data of servers",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "showRawUser",
+        label: "Show Raw User",
+        description: "Allow viewing raw JSON data of users",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+];
+
+const VIEW_RAW_SPEC: PluginSpec = PluginSpec {
+    id: "viewRaw",
+    name: "ViewRaw",
+    description: "Copy and view the raw content/data of any message, channel or guild",
+    authors: &["aerosstube"],
+    tags: &["Chat", "Developers"],
+    required: false,
+    hidden: false,
+    requires_restart: false,
+    default_enabled: false,
+    dependencies: &[],
+    capabilities: HookCaps::INCOMING_MESSAGE.union(HookCaps::DYNAMIC_THEME),
+    settings: VIEW_RAW_SETTINGS,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum RawInspectKind {
+    Message,
+    Guild,
+    User,
+}
+
+const MAX_RAW_MESSAGE_CACHE_ENTRIES: usize = 64;
+const MAX_RAW_MESSAGE_COMPACT_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Debug)]
+struct CachedRawMessage {
+    id: String,
+    compact_json: String,
+    sort_keys: bool,
+    strip_sensitive: bool,
+}
+
+static RAW_MESSAGE_CACHE: LazyLock<RwLock<VecDeque<CachedRawMessage>>> =
+    LazyLock::new(|| RwLock::new(VecDeque::new()));
+
+fn is_sensitive_json_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "email"
+            | "phone"
+            | "token"
+            | "access_token"
+            | "refresh_token"
+            | "webhook_token"
+            | "authorization"
+            | "cookie"
+            | "cookies"
+            | "session_id"
+            | "backup_codes"
+            | "totp"
+            | "billing"
+            | "payment"
+            | "password"
+            | "secret"
+            | "mfa_enabled"
+            | "authenticator_types"
+            | "personal_connection_id"
+            | "analytics_token"
+            | "ip"
+    )
+}
+
+/// Recursively strips sensitive personal fields (email, phone, tokens, etc.) from a JSON value.
+pub fn strip_sensitive_json(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (k, v) in map {
+                if !is_sensitive_json_key(k) {
+                    out.insert(k.clone(), strip_sensitive_json(v));
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(strip_sensitive_json).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Recursively sorts all JSON object keys alphabetically.
+pub fn sort_json_keys(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut out = Map::new();
+            for k in keys {
+                if let Some(v) = map.get(k) {
+                    out.insert(k.clone(), sort_json_keys(v));
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(sort_json_keys).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Formats a pretty-printed raw JSON inspection string honoring `sortKeys` and `stripSensitiveData`.
+pub fn format_raw_json(value: &Value, sort_keys: bool, strip_sensitive: bool) -> String {
+    let mut processed = if strip_sensitive {
+        strip_sensitive_json(value)
+    } else {
+        value.clone()
+    };
+    if sort_keys {
+        processed = sort_json_keys(&processed);
+    }
+    serde_json::to_string_pretty(&processed).unwrap_or_else(|_| "{}".to_owned())
+}
+
+/// Formats raw JSON inspection for a Discord message, guild, or user object honoring all
+/// `ViewRaw` settings (`showRawMessage`, `showRawGuild`, `showRawUser`, `sortKeys`, `stripSensitiveData`).
+pub fn inspect_raw_object(
+    kind: RawInspectKind,
+    value: &Value,
+    ctx: &PluginContext<'_>,
+) -> Option<String> {
+    let allowed = match kind {
+        RawInspectKind::Message => ctx.bool("showRawMessage"),
+        RawInspectKind::Guild => ctx.bool("showRawGuild"),
+        RawInspectKind::User => ctx.bool("showRawUser"),
+    };
+    if !allowed {
+        return None;
+    }
+    Some(format_raw_json(
+        value,
+        ctx.bool("sortKeys"),
+        ctx.bool("stripSensitiveData"),
+    ))
+}
+
+/// Lazily formats the most recent raw JSON captured for `message_id`.
+pub fn cached_raw_message(message_id: &str) -> Option<String> {
+    let entry = RAW_MESSAGE_CACHE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .rev()
+        .find(|e| e.id == message_id)
+        .cloned()?;
+    let parsed: Value = serde_json::from_str(&entry.compact_json).ok()?;
+    Some(format_raw_json(
+        &parsed,
+        entry.sort_keys,
+        entry.strip_sensitive,
+    ))
+}
+
+pub(super) struct ViewRawPlugin;
+
+impl NativePlugin for ViewRawPlugin {
+    fn spec(&self) -> &'static PluginSpec {
+        &VIEW_RAW_SPEC
+    }
+
+    fn on_disable(&self, ctx: &PluginContext<'_>) {
+        RAW_MESSAGE_CACHE
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        ctx.clear_css();
+    }
+
+    fn dynamic_css(&self, ctx: &PluginContext<'_>) -> Option<String> {
+        let click = match ctx.str("clickMethod") {
+            "Right" => "right",
+            _ => "left",
+        };
+        let ctx_menu = usize::from(ctx.bool("messageContextMenu"));
+        Some(format!(
+            "/* Phencord: ViewRaw (click={click}, contextMenu={ctx_menu}) */\n\
+             :root {{\n\
+               --phencord-viewraw-click: \"{click}\";\n\
+               --phencord-viewraw-context-menu: {ctx_menu};\n\
+             }}\n\
+             .phencord-viewraw-modal pre {{\n\
+               font-family: var(--font-code);\n\
+               white-space: pre-wrap;\n\
+               word-break: break-word;\n\
+             }}\n"
+        ))
+    }
+
+    fn on_incoming_message(&self, msg: &mut Value, ctx: &PluginContext<'_>) -> bool {
+        if !ctx.bool("showRawMessage") {
+            return false;
+        }
+        let Some(id) = msg
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+        else {
+            return false;
+        };
+        // Store compact JSON lazily on the hot path; sorting/stripping/pretty-printing happen
+        // only on demand when the user opens View Raw.
+        if let Ok(compact_json) = serde_json::to_string(msg) {
+            if compact_json.len() <= MAX_RAW_MESSAGE_COMPACT_BYTES {
+                let mut ring = RAW_MESSAGE_CACHE
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if ring.len() >= MAX_RAW_MESSAGE_CACHE_ENTRIES {
+                    ring.pop_front();
+                }
+                ring.push_back(CachedRawMessage {
+                    id: id.to_owned(),
+                    compact_json,
+                    sort_keys: ctx.bool("sortKeys"),
+                    strip_sensitive: ctx.bool("stripSensitiveData"),
+                });
+            }
+        }
+        false
+    }
+}

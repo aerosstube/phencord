@@ -1,0 +1,284 @@
+//! Cross-platform (`aarch64` & `x86_64`) signature locators for native Phencord plugins:
+//! - Sound command dispatcher (`SecretRingToneEnabler`, `NotificationVolume`, `OnePingPerDM`)
+//! - Voice user/stream volume setter & 200% clamp patch (`VolumeBooster`)
+//! - Call idle auto-disconnect future poll (`DisableCallIdle`)
+//! - Wildcard Gateway dispatch observer (`RelationshipNotifier`, `VcNarrator`, `CallTimer`, etc.)
+//! - Wave 2 UI hooks: `AlwaysExpandRoles`, `NoTypingAnimation`, `LoadingQuotes`, `NoMosaic`
+
+mod audio_voice;
+#[cfg(test)]
+mod tests;
+mod ui_quotes_mosaic;
+mod ui_roles_typing;
+
+use std::collections::{BTreeSet, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::image::{BinaryImage, CodeRef};
+
+/// Reversible in-memory code patch located dynamically in the Discord Phoenix binary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodePatch {
+    /// Instruction RVA relative to `base_va`.
+    pub rva: u64,
+    /// Original instruction bytes expected at `rva` before patching.
+    pub orig_bytes: Vec<u8>,
+    /// Replacement instruction bytes written when the feature is enabled.
+    pub patch_bytes: Vec<u8>,
+}
+
+/// Dynamically located RVAs & patch sites powering native audio, voice, call, and Gateway plugins.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PluginHookSigs {
+    /// Sound command channel sender `send_sound_cmd(sret, channel, cmd: *mut SoundCmd) -> sret`.
+    /// Powers `SecretRingToneEnabler`, `NotificationVolume`, and `OnePingPerDM`.
+    pub sound_cmd_send_rva: Option<u64>,
+    /// Per-user/stream voice volume setter `set_user_volume(this, is_stream, user_id, volume_f32)`.
+    /// Powers `VolumeBooster`.
+    pub set_user_volume_rva: Option<u64>,
+    /// Optional 4-byte clamp patch inside `set_user_volume` lifting the hardcoded `200.0%` ceiling
+    /// so `VolumeBooster` can apply up to `1000.0%` (`5x`).
+    pub volume_clamp_patch: Option<CodePatch>,
+    /// Async `Future::poll(self, cx) -> Poll<()>` for `"call_idle_disconnect"`.
+    /// Powers `DisableCallIdle`.
+    pub call_idle_poll_rva: Option<u64>,
+    /// Exact 9-argument wildcard Gateway observer dispatcher (`event_name`, `payload_json`).
+    /// Powers `RelationshipNotifier`, `VcNarrator`, `CallTimer`, `UserVoiceShow`, etc.
+    pub gateway_dispatch_rva: Option<u64>,
+    /// Voice channel join guard `should_skip_voice_join(window, channel_id, flag, app) -> bool`.
+    /// Powers `VoiceChatDoubleClick` (`vcDoubleClick`).
+    pub voice_join_guard_rva: Option<u64>,
+    /// User Settings page visibility gate `is_page_visible(page: u8, flags: u64) -> bool`.
+    /// Powers `Experiments` (unlocks Discord's native Experiments, Build Overrides, and Developer Options tabs).
+    pub experiments_page_vis_rva: Option<u64>,
+    /// Outbound Gateway `PresenceUpdate` serializer `to_value(sret, presence: &PresenceUpdate) -> sret`.
+    /// Powers `CustomIdle`, `IgnoreActivities`, `AutoDndWhilePlaying`, and `GameActivityToggle`.
+    pub presence_update_rva: Option<u64>,
+    /// Profile popout roles slice/truncation builder
+    /// `compute_visible_roles(sret, roles_ptr, roles_len, limit, width_f32, expanded_bool) -> sret`.
+    /// Powers `AlwaysExpandRoles`.
+    #[serde(default)]
+    pub expand_roles_rva: Option<u64>,
+    /// Reversible patch disabling `evaluate_animation` in chat typing dots (`TypingDots::render_dots`).
+    /// Powers `NoTypingAnimation`.
+    #[serde(default)]
+    pub typing_dots_anim_patch: Option<CodePatch>,
+    /// Reversible patch disabling `evaluate_animation` in avatar/list typing dots (`typing-dots-leaf`).
+    /// Powers `NoTypingAnimation`.
+    #[serde(default)]
+    pub typing_dots_leaf_anim_patch: Option<CodePatch>,
+    /// Native i18n static-string translator `translate_i18n(sret, key_ptr, key_len, hash, fallback) -> sret`.
+    /// Powers `LoadingQuotes`.
+    #[serde(default)]
+    pub translate_i18n_rva: Option<u64>,
+    /// Reversible branch patch in `LoadingView::render` routing all 58 loading quote slots through
+    /// the plain-text `POLLS_MARKETING_EASTER_EGG_LOADING_LINE` `translate_i18n` call.
+    /// Powers `LoadingQuotes`.
+    #[serde(default)]
+    pub loading_quote_branch_patch: Option<CodePatch>,
+    /// Media attachment mosaic grid layout builder
+    /// `compute_mosaic_layout(sret, ratios_ptr, ratios_len, max_width_f32) -> sret`.
+    /// Powers `NoMosaic`.
+    #[serde(default)]
+    pub mosaic_layout_rva: Option<u64>,
+    /// Single-item full-width mosaic row builder
+    /// `build_single_item_row(sret, ctx: &SingleRowCtx) -> sret`.
+    /// Used by `NoMosaic` to stack each attachment cleanly with Discord's own allocator.
+    #[serde(default)]
+    pub mosaic_single_row_rva: Option<u64>,
+    /// `RawVec::<MosaicRow>::grow_one(raw_vec)` (`elem_size = 0x20`).
+    /// Used by `NoMosaic` to grow the output `Vec<MosaicRow>` using Discord's own allocator.
+    #[serde(default)]
+    pub mosaic_row_grow_rva: Option<u64>,
+}
+
+/// Collects `core::panic::Location` descriptor slots pointing to source files ending in `suffix`.
+///
+/// Matches by exact string end VA (`ptr + len == hit_va + suffix.len()`) so adjacent non-NUL
+/// Rust `&str` literals in `.rodata`/`.rdata` never break path boundary detection.
+pub(crate) fn find_location_slots_by_suffix(
+    img: &BinaryImage<'_>,
+    suffix: &[u8],
+) -> HashSet<u64> {
+    const MAX_SOURCE_PATH_LEN: u64 = 512;
+
+    let suffix_len = suffix.len() as u64;
+    if suffix_len == 0 {
+        return HashSet::new();
+    }
+
+    let end_vas: HashSet<u64> = img
+        .find_bytes_in_rodata(suffix)
+        .into_iter()
+        .filter_map(|hit_va| hit_va.checked_add(suffix_len))
+        .collect();
+    if end_vas.is_empty() {
+        return HashSet::new();
+    }
+
+    let mut out = HashSet::new();
+    for sec in &img.data {
+        let align_pad = ((8 - (sec.va % 8)) % 8) as usize;
+        let bytes = sec.bytes;
+        if bytes.len() < align_pad + 16 {
+            continue;
+        }
+        let mut off = align_pad;
+        while off + 16 <= bytes.len() {
+            let len_val = u64::from_le_bytes(bytes[off + 8..off + 16].try_into().unwrap());
+            if (suffix_len..=MAX_SOURCE_PATH_LEN).contains(&len_val) {
+                let raw_ptr = u64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
+                if let Some(decoded) = img.decode_pointer(raw_ptr) {
+                    if decoded
+                        .checked_add(len_val)
+                        .is_some_and(|end_va| end_vas.contains(&end_va))
+                    {
+                        let slot = sec.va + off as u64;
+                        if img.is_location_at(slot) {
+                            out.insert(slot);
+                        }
+                    }
+                }
+            }
+            off += 8;
+        }
+    }
+    out
+}
+
+/// Locates all native plugin hooks using the shared single-pass code-reference list.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn locate_plugin_hooks_from_refs(
+    img: &BinaryImage<'_>,
+    call_ringing_beat_vas: &HashSet<u64>,
+    call_idle_vas: &HashSet<u64>,
+    presence_update_vas: &HashSet<u64>,
+    user_volume_slots: &HashSet<u64>,
+    voice_joins_slots: &HashSet<u64>,
+    roles_list_vas: &HashSet<u64>,
+    typing_dots_vas: &HashSet<u64>,
+    typing_dots_leaf_vas: &HashSet<u64>,
+    loading_dyk_vas: &HashSet<u64>,
+    embed_audio_hidden_vas: &HashSet<u64>,
+    dispatch_observer_rvas: &[u64],
+    visibility_guard_cmp_rva: Option<u64>,
+    translate_rva: Option<u64>,
+    all_refs: &[CodeRef],
+) -> Result<PluginHookSigs, String> {
+    let mut ringtone_funcs = BTreeSet::new();
+    let mut call_idle_funcs = BTreeSet::new();
+    let mut presence_update_funcs = BTreeSet::new();
+    let mut user_vol_funcs = BTreeSet::new();
+    let mut voice_join_funcs = BTreeSet::new();
+    let mut roles_list_funcs = BTreeSet::new();
+    let mut typing_dots_funcs = BTreeSet::new();
+    let mut typing_dots_leaf_funcs = BTreeSet::new();
+    let mut loading_dyk_refs: Vec<(u64, u64, u64)> = Vec::new();
+    let mut mosaic_parent_funcs = BTreeSet::new();
+
+    for r in all_refs {
+        let Some(range) = img.find_function(r.insn_va) else {
+            continue;
+        };
+        if call_ringing_beat_vas.contains(&r.target_va) {
+            ringtone_funcs.insert((range.start, range.end));
+        }
+        if call_idle_vas.contains(&r.target_va) {
+            call_idle_funcs.insert((range.start, range.end));
+        }
+        if presence_update_vas.contains(&r.target_va) {
+            presence_update_funcs.insert((range.start, range.end));
+        }
+        if user_volume_slots.contains(&r.target_va) {
+            user_vol_funcs.insert((range.start, range.end));
+        }
+        if voice_joins_slots.contains(&r.target_va) {
+            voice_join_funcs.insert((range.start, range.end));
+        }
+        if roles_list_vas.contains(&r.target_va) {
+            roles_list_funcs.insert((range.start, range.end));
+        }
+        if typing_dots_vas.contains(&r.target_va) {
+            typing_dots_funcs.insert((range.start, range.end));
+        }
+        if typing_dots_leaf_vas.contains(&r.target_va) {
+            typing_dots_leaf_funcs.insert((range.start, range.end));
+        }
+        if loading_dyk_vas.contains(&r.target_va) {
+            loading_dyk_refs.push((r.insn_va, range.start, range.end));
+        }
+        if embed_audio_hidden_vas.contains(&r.target_va) {
+            mosaic_parent_funcs.insert((range.start, range.end));
+        }
+    }
+
+    let sound_cmd_send_rva = audio_voice::locate_sound_cmd_send(img, &ringtone_funcs);
+    let (set_user_volume_rva, volume_clamp_patch) =
+        audio_voice::locate_set_user_volume(img, &user_vol_funcs);
+    let call_idle_poll_rva = audio_voice::locate_call_idle_poll(img, &call_idle_funcs);
+    let gateway_dispatch_rva = audio_voice::locate_gateway_dispatch(img, dispatch_observer_rvas);
+    let voice_join_guard_rva = audio_voice::locate_voice_join_guard(img, &voice_join_funcs);
+    let experiments_page_vis_rva = visibility_guard_cmp_rva.and_then(|cmp_rva| {
+        let fr = img.find_function(img.base_va + cmp_rva)?;
+        // Ensure prologue does not collide with `settings.rs` guard patch (`>= 0x20` bytes after start).
+        if (img.base_va + cmp_rva).saturating_sub(fr.start) >= 0x20 {
+            Some(img.va_to_rva(fr.start))
+        } else {
+            None
+        }
+    });
+
+    let presence_update_rva = presence_update_funcs
+        .iter()
+        .find(|&&(s, e)| (0x100..=0x600).contains(&e.saturating_sub(s)))
+        .map(|&(s, _)| img.va_to_rva(s));
+
+    let expand_roles_rva = ui_roles_typing::locate_expand_roles(img, &roles_list_funcs);
+    let (typing_dots_anim_patch, typing_dots_leaf_anim_patch) =
+        ui_roles_typing::locate_typing_dots_anim_patches(
+            img,
+            &typing_dots_funcs,
+            &typing_dots_leaf_funcs,
+        );
+    let translate_i18n_rva = translate_rva;
+    let loading_quote_branch_patch =
+        ui_quotes_mosaic::locate_loading_quote_branch_patch(img, &loading_dyk_refs);
+    let (mosaic_layout_rva, mosaic_single_row_rva, mosaic_row_grow_rva) =
+        ui_quotes_mosaic::locate_mosaic_hooks(img, &mosaic_parent_funcs);
+
+    if sound_cmd_send_rva.is_none()
+        && set_user_volume_rva.is_none()
+        && call_idle_poll_rva.is_none()
+        && gateway_dispatch_rva.is_none()
+        && voice_join_guard_rva.is_none()
+        && experiments_page_vis_rva.is_none()
+        && presence_update_rva.is_none()
+        && expand_roles_rva.is_none()
+        && typing_dots_anim_patch.is_none()
+        && typing_dots_leaf_anim_patch.is_none()
+        && translate_i18n_rva.is_none()
+        && mosaic_layout_rva.is_none()
+    {
+        return Err("no native plugin hook targets resolved".to_owned());
+    }
+
+    Ok(PluginHookSigs {
+        sound_cmd_send_rva,
+        set_user_volume_rva,
+        volume_clamp_patch,
+        call_idle_poll_rva,
+        gateway_dispatch_rva,
+        voice_join_guard_rva,
+        experiments_page_vis_rva,
+        presence_update_rva,
+        expand_roles_rva,
+        typing_dots_anim_patch,
+        typing_dots_leaf_anim_patch,
+        translate_i18n_rva,
+        loading_quote_branch_patch,
+        mosaic_layout_rva,
+        mosaic_single_row_rva,
+        mosaic_row_grow_rva,
+    })
+}

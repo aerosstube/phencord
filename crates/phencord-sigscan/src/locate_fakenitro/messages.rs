@@ -1,0 +1,237 @@
+//! FakeNitro outgoing/incoming message serialization, edit, JSON helper, and typing locators.
+
+use std::collections::{BTreeMap, HashSet};
+
+use crate::func_decode::{self, StepOp};
+use crate::image::{Arch, BinaryImage};
+
+use super::{follow_tail_jumps, FakeNitroSigs};
+
+/// 4b. Outgoing `CreateMessage` / `ScheduledMessage` `serde_json::to_value` + `parse_json_value`.
+pub(super) fn locate_outgoing_json_helpers(
+    img: &BinaryImage<'_>,
+    create_ser_va: Option<u64>,
+    sched_ser_va: Option<u64>,
+    caller_hits: &[(u64, u64)],
+    sigs: &mut FakeNitroSigs,
+) {
+    let mut create_to_val_va: Option<u64> = None;
+    let mut sched_to_val_va: Option<u64> = None;
+    for &(site, dst) in caller_hits {
+        let Some(caller_range) = img.find_function(site) else {
+            continue;
+        };
+        if Some(dst) == create_ser_va && create_to_val_va.is_none() {
+            create_to_val_va = Some(caller_range.start);
+            sigs.create_message_to_value_rva = Some(img.va_to_rva(caller_range.start));
+        }
+        if Some(dst) == sched_ser_va && sched_to_val_va.is_none() {
+            sched_to_val_va = Some(caller_range.start);
+            sigs.sched_message_to_value_rva = Some(img.va_to_rva(caller_range.start));
+        }
+    }
+
+    // `parse_json_value` is called inside `create_message_to_value` after `create_ser_va`.
+    // It is distinguished from REST error/drop helpers by:
+    //  - being outside the local REST crate (`abs_diff > 0x200000` from `create_to_val_va`),
+    //  - having a real function body (`size >= 0x40`, not an outlined stub),
+    //  - and NOT being the unwind resume stub at the very end of the function.
+    if let (Some(ctv_va), Some(cser_va)) = (create_to_val_va, create_ser_va) {
+        if let Some(range) = img.find_function(ctv_va) {
+            let calls = func_decode::func_calls(img, range.start, range.end);
+            let ser_idx = calls
+                .iter()
+                .position(|&(_, c)| follow_tail_jumps(img, c, 3) == cser_va);
+            if let Some(idx) = ser_idx {
+                let mut sched_targets: HashSet<u64> = HashSet::new();
+                if let Some(stv_va) = sched_to_val_va {
+                    if let Some(srange) = img.find_function(stv_va) {
+                        for (_, c) in func_decode::func_calls(img, srange.start, srange.end) {
+                            sched_targets.insert(follow_tail_jumps(img, c, 3));
+                        }
+                    }
+                }
+                for &(_, c) in &calls[idx + 1..] {
+                    let dst = follow_tail_jumps(img, c, 3);
+                    if dst.abs_diff(ctv_va) <= 0x200000 {
+                        continue;
+                    }
+                    let Some(dr) = img.find_function(dst) else {
+                        continue;
+                    };
+                    let dsz = dr.end.saturating_sub(dr.start);
+                    if !(0x40..=0x400).contains(&dsz) {
+                        continue;
+                    }
+                    if !sched_targets.is_empty() && !sched_targets.contains(&dst) {
+                        continue;
+                    }
+                    // Verify it does not end in `_Unwind_Resume` (i.e. has a `Ret` instruction).
+                    let dsteps = func_decode::decode_func(img, dr.start, dr.end);
+                    let has_ret = dsteps.iter().any(|s| matches!(s.op, StepOp::Ret));
+                    if has_ret {
+                        sigs.parse_json_value_rva = Some(img.va_to_rva(dst));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 5. `EditMessage` (`PATCH /channels/{id}/messages/{id}`):
+///    `edit_message_poll_rva` references both `"\n/channels/\xc0\n/messages/\xc0\x00"` and
+///    `"allowed_mentions"`. Inside it, the `"content"` key (`0x6f63` = `"co"`, `0x6574` = `"te"`)
+///    is immediately followed by `bl serde_json::to_value::<&String>` which tail-jumps to
+///    `json_str_to_value_rva` (`(sret, ptr, len)`).
+pub(super) fn locate_edit_message_helpers(
+    img: &BinaryImage<'_>,
+    edit_hits: &BTreeMap<u64, u8>,
+    sigs: &mut FakeNitroSigs,
+) {
+    let Some((&edit_va, _)) = edit_hits.iter().find(|(_, &mask)| mask == 0b11) else {
+        return;
+    };
+    sigs.edit_message_poll_rva = Some(img.va_to_rva(edit_va));
+    let Some(erange) = img.find_function(edit_va) else {
+        return;
+    };
+    let steps = func_decode::decode_func(img, erange.start, erange.end);
+    // Look for `"content"` inline literal (`0x6f63` / `0x6574` on arm64, `0x746e6f63` on x64)
+    // or a `.rodata` reference to `"content"` (MSVC/LLVM x64), then inspect following calls
+    // for `serde_json::to_value::<&String>` tail-jumping to `json_str_to_value_rva`.
+    'edit_search: for (i, s) in steps.iter().enumerate() {
+        let is_content_lit = match s.op {
+            StepOp::MovImm { value, .. } => {
+                value == 0x6f63 || value == 0x746e_6f63 || value == 0x746e_6574
+            }
+            StepOp::Store { imm: Some(v), .. } => v == 0x746e_6f63 || v == 0x746e_6574,
+            StepOp::Addr { target, .. } => img.read_va(target, 7) == Some(b"content"),
+            _ => false,
+        };
+        if !is_content_lit {
+            continue;
+        }
+        let window_end = (i + 20).min(steps.len());
+        for st in &steps[i + 1..window_end] {
+            let StepOp::Call { target: call_dst } = st.op else {
+                continue;
+            };
+            let resolved = follow_tail_jumps(img, call_dst, 4);
+            let Some(rr) = img.find_function(resolved) else {
+                continue;
+            };
+            let rsz = rr.end.saturating_sub(rr.start);
+            if !(0x18..=0x80).contains(&rsz) {
+                continue;
+            }
+            if img.arch == Arch::X64 {
+                // Skip `String::from("content")`; `json_str_to_value` sets `Value::String`
+                // discriminant (`0x8000_0000_0000_0003`) or is reached via `&String -> &str` thunk.
+                let rsteps = func_decode::decode_func(img, rr.start, rr.end);
+                let writes_str_tag = rsteps.iter().any(|rs| {
+                    matches!(
+                        rs.op,
+                        StepOp::MovImm {
+                            value: 0x8000_0000_0000_0003,
+                            ..
+                        } | StepOp::Store {
+                            imm: Some(0x8000_0000_0000_0003),
+                            ..
+                        }
+                    )
+                });
+                if !writes_str_tag && resolved == call_dst {
+                    continue;
+                }
+            }
+            sigs.json_str_to_value_rva = Some(img.va_to_rva(resolved));
+            break 'edit_search;
+        }
+    }
+}
+
+/// 6. Incoming `Message` JSON parser (`from_str_message_rva`):
+///    Anchored on `"Messagemembertimestamp"` (unique `"Message"` struct name descriptor in serde),
+///    taking `(sret, ptr, len, a2, a3, a4)` and storing `0x80` (serde_json recursion limit = 128).
+pub(super) fn locate_incoming_message_parser(
+    img: &BinaryImage<'_>,
+    msg_deser_fns: &HashSet<u64>,
+    sigs: &mut FakeNitroSigs,
+) {
+    for &va in msg_deser_fns {
+        if let Some(r) = img.find_function(va) {
+            let sz = r.end.saturating_sub(r.start);
+            if (0x80..=0x300).contains(&sz) {
+                let steps = func_decode::decode_func(img, r.start, r.end);
+                let has_rec_limit = steps.iter().take(35).any(|s| {
+                    matches!(
+                        s.op,
+                        StepOp::MovImm { value: 0x80, .. }
+                            | StepOp::Store {
+                                imm: Some(0x80),
+                                ..
+                            }
+                    )
+                });
+                if has_rec_limit {
+                    sigs.from_str_message_rva = Some(img.va_to_rva(va));
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// 8. Outbound typing trigger (`trigger_typing_rva`, used by `SilentTyping`):
+///    Walk from the unique `"\n/channels/\xc0\x07/typing\x00"` Future::poll body -> its
+///    vtable slot (`vtable + 0x18`) in `.rdata`/`.data` -> the single `trigger_typing`
+///    function that spawns the task (`fn(client, flag, channel_id, ...) -> ()`).
+pub(super) fn locate_trigger_typing(
+    img: &BinaryImage<'_>,
+    typing_poll_fns: &HashSet<u64>,
+    sigs: &mut FakeNitroSigs,
+) {
+    if typing_poll_fns.is_empty() {
+        return;
+    }
+    let mut vtable_bases = HashSet::new();
+    for sec in &img.data {
+        let align_pad = ((8 - (sec.va % 8)) % 8) as usize;
+        let bytes = sec.bytes;
+        if bytes.len() < align_pad + 8 {
+            continue;
+        }
+        let mut off = align_pad;
+        while off + 8 <= bytes.len() {
+            let raw = u64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
+            if img
+                .decode_pointer(raw)
+                .is_some_and(|d| typing_poll_fns.contains(&d))
+            {
+                let slot_va = sec.va + off as u64;
+                if slot_va >= 0x18 {
+                    vtable_bases.insert(slot_va - 0x18);
+                }
+            }
+            off += 8;
+        }
+    }
+    for rel in &img.relocs {
+        if typing_poll_fns.contains(&rel.target_va) && rel.va >= 0x18 && rel.va % 8 == 0 {
+            vtable_bases.insert(rel.va - 0x18);
+        }
+    }
+    if !vtable_bases.is_empty() {
+        let vt_refs = crate::locate::find_code_refs(img, &vtable_bases);
+        for r in vt_refs {
+            let Some(range) = img.find_function(r.insn_va) else {
+                continue;
+            };
+            if range.end.saturating_sub(range.start) >= 0x100 {
+                sigs.trigger_typing_rva = Some(img.va_to_rva(range.start));
+                break;
+            }
+        }
+    }
+}

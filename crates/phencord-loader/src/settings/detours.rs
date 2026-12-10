@@ -1,0 +1,388 @@
+//! Runtime detours & click callbacks for User Settings overlay, section, sidebar, and titles.
+
+use std::ffi::c_void;
+use std::ptr;
+use std::sync::atomic::Ordering;
+
+use crate::gpui::{self, RawAnyElement, RcFnVtbl, Scratch, SharedString, Tab};
+
+use super::lifecycle::{capture_entity, capture_window, notify_app, refresh_window};
+use super::{
+    Heading, Mode, PushFn, RawDeferred, RawVecAnyElement, Rows, Untranslated, AFTER_EXPERIENCE,
+    MAX_CLOSURE, MAX_ENTRY, MODAL_DEFERRED_PRIORITY, MODE, NEXT_CATEGORY, NO_PAGE, OPEN,
+    ORIG_HEADING, ORIG_OVERLAY, ORIG_PAGE_CHANGED, ORIG_PUSH, ORIG_SECTION, ORIG_SELECT,
+    ORIG_SELECTED, ORIG_SIDEBAR, ORIG_TITLE_HELPER, OVERLAY_DEFERRED_INTO_ANY, OVERLAY_MARK_MODAL,
+    OVERLAY_VEC_PUSH, OVERLAY_WITH_LAYER_PRIORITY, PAGE_OFFSET, PENDING, PHOENIX_PAGE, ROWS,
+    SECTION_KEY, SECTION_TEXT, SELECTING, SETTER, SETTINGS_WINDOW_PTR, TITLE, TITLE_PAGE, UNSELECT,
+    UNTITLED,
+};
+
+pub(super) unsafe extern "C" fn overlay_detour(
+    sret: *mut RawVecAnyElement,
+    self_ptr: *mut c_void,
+    viewport: *const c_void,
+    layer_mask: u32,
+    window: *mut c_void,
+    cx: *mut c_void,
+) -> *mut RawVecAnyElement {
+    let Some(orig) = ORIG_OVERLAY.get().copied() else {
+        return sret;
+    };
+    unsafe { orig(sret, self_ptr, viewport, layer_mask, window, cx) };
+    if sret.is_null() {
+        return sret;
+    }
+    // Only overlay on the exact Discord window that hosts User Settings (never popout windows).
+    let settings_win = SETTINGS_WINDOW_PTR.load(Ordering::Acquire);
+    if settings_win != 0 && window as usize != settings_win {
+        return sret;
+    }
+    // If User Settings itself closed (`len == 0`), always clear open state, invalidate
+    // the cached window pointer, blur native keyboard capture, and dismiss any modal.
+    let len = unsafe { (*sret).len };
+    if len == 0 {
+        OPEN.store(false, Ordering::Release);
+        SETTINGS_WINDOW_PTR.store(0, Ordering::Release);
+        crate::native_input::blur();
+        if gpui::has_active_modal() {
+            gpui::close_modal_immediate();
+        }
+        return sret;
+    }
+    if !OPEN.load(Ordering::Acquire) || !gpui::has_active_modal() {
+        return sret;
+    }
+    if let (Some(push_any), Some(deferred_into_any)) = (
+        OVERLAY_VEC_PUSH.get().copied(),
+        OVERLAY_DEFERRED_INTO_ANY.get().copied(),
+    ) {
+        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            gpui::build_modal_overlay_element,
+        ));
+        if let Ok(Some(mut elem)) = built {
+            // Wrap identically to Discord's own `overlay_detour` (`MaybeMarkModalLayer(1)` +
+            // `WithLayerPriority(MODAL_DEFERRED_PRIORITY + 1)`) so native `Mana::Select` popovers
+            // (`PopoverAnchor::prepaint`) and tooltips compute a deferred priority strictly ABOVE
+            // our modal layer instead of falling back behind it.
+            if let Some(mark_modal) = OVERLAY_MARK_MODAL.get().copied() {
+                let mut wrapped = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
+                unsafe {
+                    mark_modal(wrapped.as_mut_ptr(), 1, &raw mut elem);
+                    elem = wrapped.assume_init();
+                }
+            }
+            if let Some(with_prio) = OVERLAY_WITH_LAYER_PRIORITY.get().copied() {
+                let mut wrapped = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
+                unsafe {
+                    with_prio(
+                        wrapped.as_mut_ptr(),
+                        MODAL_DEFERRED_PRIORITY + 1,
+                        &raw mut elem,
+                    );
+                    elem = wrapped.assume_init();
+                }
+            }
+            let mut def = RawDeferred {
+                child: elem,
+                priority: MODAL_DEFERRED_PRIORITY,
+            };
+            let mut deferred_any = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
+            unsafe {
+                deferred_into_any(deferred_any.as_mut_ptr(), &raw mut def);
+                let mut deferred_any = deferred_any.assume_init();
+                push_any(sret, &raw mut deferred_any);
+            }
+        }
+    }
+    sret
+}
+
+pub(super) unsafe extern "C" fn section_detour(
+    sret: *mut RawAnyElement,
+    host_state: *mut c_void,
+    host_data: *mut c_void,
+    host_vtable: *const c_void,
+    window: *mut c_void,
+    cx: *mut c_void,
+) -> *mut RawAnyElement {
+    capture_window(window);
+    unsafe { capture_entity(cx) };
+    if !host_state.is_null() && !sret.is_null() {
+        let offset = PAGE_OFFSET.load(Ordering::Acquire);
+        let page = unsafe { *host_state.cast::<u8>().add(offset) };
+        let show = match MODE.get().copied() {
+            Some(Mode::Entry) => OPEN.load(Ordering::Acquire),
+            Some(Mode::TakeOver) => {
+                let is_phoenix = page == PHOENIX_PAGE;
+                OPEN.store(is_phoenix, Ordering::Release);
+                if !is_phoenix {
+                    crate::native_input::blur();
+                }
+                is_phoenix
+            }
+            None => false,
+        };
+        if show {
+            let rendered =
+                std::panic::catch_unwind(|| gpui::render_phencord_page(sret)).unwrap_or(false);
+            if rendered {
+                return sret;
+            }
+        }
+    }
+    let Some(orig) = ORIG_SECTION.get().copied() else {
+        return sret;
+    };
+    unsafe { orig(sret, host_state, host_data, host_vtable, window, cx) }
+}
+
+pub(super) unsafe extern "C" fn sidebar_detour(
+    sret: *mut RawAnyElement,
+    host_state: *mut c_void,
+    host_data: *mut c_void,
+    window: *mut c_void,
+    cx: *mut c_void,
+) -> *mut RawAnyElement {
+    capture_window(window);
+    unsafe { capture_entity(cx) };
+    let Some(orig) = ORIG_SIDEBAR.get().copied() else {
+        return sret;
+    };
+    AFTER_EXPERIENCE.set(false);
+    NEXT_CATEGORY.set(ptr::null_mut());
+
+    if PENDING.swap(false, Ordering::AcqRel) && !host_state.is_null() && !cx.is_null() {
+        if let Some(setter) = SETTER.get().copied() {
+            let offset = PAGE_OFFSET.load(Ordering::Acquire);
+            let cur_page = unsafe { *host_state.cast::<u8>().add(offset) };
+            if cur_page != PHOENIX_PAGE {
+                SELECTING.set(true);
+                unsafe { setter(host_state, PHOENIX_PAGE, cx) };
+                SELECTING.set(false);
+            }
+        }
+    }
+
+    let open = OPEN.load(Ordering::Acquire);
+    UNSELECT.store(open, Ordering::Release);
+    let out = unsafe { orig(sret, host_state, host_data, window, cx) };
+    UNSELECT.store(false, Ordering::Release);
+    out
+}
+
+pub(super) unsafe extern "C" fn selected_detour(page: u8) -> u8 {
+    if UNSELECT.load(Ordering::Acquire) {
+        return NO_PAGE;
+    }
+    let Some(orig) = ORIG_SELECTED.get().copied() else {
+        return page;
+    };
+    unsafe { orig(page) }
+}
+
+pub(super) unsafe extern "C" fn page_changed_detour(state: *mut c_void, cx: *mut c_void) -> usize {
+    if !SELECTING.get() {
+        OPEN.store(false, Ordering::Release);
+        crate::native_input::blur();
+        gpui::close_modal_immediate();
+        gpui::clear_notice();
+    }
+    let Some(orig) = ORIG_PAGE_CHANGED.get().copied() else {
+        return 0;
+    };
+    unsafe { orig(state, cx) }
+}
+
+pub(super) unsafe extern "C" fn select_detour(
+    state: *mut c_void,
+    page: usize,
+    cx: *mut c_void,
+    spare: usize,
+) -> usize {
+    PENDING.store(false, Ordering::Release);
+    if OPEN.swap(false, Ordering::AcqRel) {
+        crate::native_input::blur();
+        gpui::close_modal_immediate();
+        gpui::clear_notice();
+        if !cx.is_null() {
+            let app = unsafe { *(cx.cast::<*mut c_void>()) };
+            notify_app(app);
+        }
+    }
+    let Some(orig) = ORIG_SELECT.get().copied() else {
+        return 0;
+    };
+    unsafe { orig(state, page, cx, spare) }
+}
+
+pub(super) unsafe extern "C" fn heading_detour(out: *mut u8, heading: *const Heading) -> *mut u8 {
+    let Some(orig) = ORIG_HEADING.get().copied() else {
+        return out;
+    };
+    let res = unsafe { orig(out, heading) };
+    if let Some(group) = ROWS.get().and_then(|r| r.group.as_ref()) {
+        if heading as usize == group.after {
+            AFTER_EXPERIENCE.set(true);
+        } else if AFTER_EXPERIENCE.replace(false) {
+            NEXT_CATEGORY.set(out);
+        }
+    }
+    res
+}
+
+pub(super) unsafe extern "C" fn push_detour(list: *mut c_void, entry: *mut u8) {
+    let Some(orig) = ORIG_PUSH.get().copied() else {
+        return;
+    };
+    if let Some(rows) = ROWS.get() {
+        let should_insert = if rows.group.is_some() {
+            let next = NEXT_CATEGORY.get() == entry;
+            if next {
+                NEXT_CATEGORY.set(ptr::null_mut());
+            }
+            next
+        } else {
+            let vt = unsafe {
+                entry
+                    .add(rows.click_offset)
+                    .cast::<usize>()
+                    .read_unaligned()
+            };
+            vt == rows.click_vtable
+        };
+        if should_insert {
+            let _ = std::panic::catch_unwind(|| push_phencord_entries(orig, list, rows));
+        }
+    }
+    unsafe { orig(list, entry) };
+}
+
+fn push_phencord_entries(push: PushFn, list: *mut c_void, rows: &Rows) {
+    if let Some(group) = &rows.group {
+        // 1. Category heading: "Phencord Settings"
+        let mut entry = Scratch::<MAX_ENTRY>::zeroed();
+        let heading = Heading {
+            kind: group.kind,
+            key: SECTION_KEY.as_ptr().cast(),
+            key_len: SECTION_KEY.count_bytes(),
+            text: SECTION_TEXT.as_ptr().cast(),
+            text_len: SECTION_TEXT.count_bytes(),
+            hash: 0x5048_454e_434f_5244,
+        };
+        unsafe {
+            (group.heading)(entry.as_mut_ptr(), &raw const heading);
+            push(list, entry.as_mut_ptr());
+        }
+
+        // 2. Six native sidebar rows (Vencord-style).
+        for ((tab, icon), click) in Tab::ALL.into_iter().zip(group.icons).zip(&group.clicks) {
+            push_row(push, list, rows, tab, icon, click);
+        }
+
+        // 3. Native separator after our category.
+        let mut sep = Scratch::<MAX_ENTRY>::zeroed();
+        sep.put(0, group.separator);
+        unsafe { push(list, sep.as_mut_ptr()) };
+    } else {
+        push_row(push, list, rows, Tab::General, rows.icon, &rows.click);
+    }
+}
+
+fn push_row(push: PushFn, list: *mut c_void, rows: &Rows, tab: Tab, icon: u16, click: &RcFnVtbl) {
+    let id = tab.id();
+    let mut entry = Scratch::<MAX_ENTRY>::zeroed();
+    let closure = Scratch::<MAX_CLOSURE>::zeroed();
+    let label = SharedString::from_static(tab.sidebar_label());
+    let selected =
+        OPEN.load(Ordering::Acquire) && (rows.group.is_none() || gpui::selected_tab() == tab);
+    unsafe {
+        (rows.row)(
+            entry.as_mut_ptr(),
+            id.as_ptr(),
+            id.len(),
+            &raw const label,
+            icon,
+            selected,
+            false,
+            closure.as_ptr(),
+        );
+        entry.put(rows.click_offset, ptr::from_ref(click));
+        push(list, entry.as_mut_ptr());
+    }
+}
+
+/// Sidebar row click closure (`Rc<dyn Fn(&mut Window, &mut App)>` - 3 args: self, window, app).
+pub(super) unsafe extern "C" fn page_clicked<const PAGE: usize>(
+    _self: *const u64,
+    window: *mut c_void,
+    app: *mut c_void,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        gpui::select_tab(Tab::ALL[PAGE]);
+        PENDING.store(true, Ordering::Release);
+        OPEN.store(true, Ordering::Release);
+        notify_app(app);
+        refresh_window(window);
+    });
+}
+
+pub(super) unsafe extern "C" fn entry_clicked(
+    _self: *const u64,
+    window: *mut c_void,
+    app: *mut c_void,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        crate::native_input::blur();
+        PENDING.store(true, Ordering::Release);
+        OPEN.store(true, Ordering::Release);
+        notify_app(app);
+        refresh_window(window);
+    });
+}
+
+pub(super) unsafe extern "C" fn title_helper_detour(
+    sret: *mut c_void,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> *mut c_void {
+    let Some(orig) = ORIG_TITLE_HELPER.get().copied() else {
+        return sret;
+    };
+    if OPEN.load(Ordering::Acquire) {
+        let page = a0.to_le_bytes()[0];
+        TITLE_PAGE.store(u16::from(page), Ordering::Release);
+    }
+    let out = unsafe { orig(sret, a0, a1, a2, a3) };
+    TITLE_PAGE.store(UNTITLED, Ordering::Release);
+    out
+}
+
+pub(super) unsafe extern "C" fn page_name_detour(sret: *mut c_void, page: u8) -> *mut c_void {
+    let Some(title) = TITLE.get() else {
+        return sret;
+    };
+    if u16::from(page) == TITLE_PAGE.load(Ordering::Acquire) {
+        const HASH_BASE: u64 = 0x5048_454e_434f_5200;
+        let tab = gpui::selected_tab();
+        let key = tab.id();
+        let name = tab.header_title();
+        let default = Untranslated {
+            text: name.as_ptr(),
+            len: name.len(),
+            one: 1,
+            zero: 0,
+        };
+        return unsafe {
+            (title.translate)(
+                sret,
+                key.as_ptr(),
+                key.len(),
+                HASH_BASE + tab as u64,
+                &raw const default,
+            )
+        };
+    }
+    unsafe { (title.page_name)(sret, page) }
+}

@@ -994,22 +994,16 @@ mod tests {
         fs::create_dir_all(&dest).unwrap();
         fs::write(dest.join("old.txt"), "old-version").unwrap();
 
-        let mut entries = vec![
+        let entries = vec![
             raw_tar_entry("delta_manifest.json", b'0', "", b"{}", 0o644),
             raw_tar_entry("files/", b'5', "", b"", 0o755),
             raw_tar_entry("files/bin/", b'5', "", b"", 0o755),
             raw_tar_entry("files/bin/app", b'0', "", b"hello-phoenix", 0o755),
             raw_tar_entry("files/sub/", b'5', "", b"", 0o755),
+            // Creating file symlinks on Windows requires elevated/Developer Mode privileges.
+            #[cfg(unix)]
+            raw_tar_entry("files/sub/link", b'2', "../bin/app", b"", 0o777),
         ];
-        // Creating file symlinks on Windows requires elevated/Developer Mode privileges.
-        #[cfg(unix)]
-        entries.push(raw_tar_entry(
-            "files/sub/link",
-            b'2',
-            "../bin/app",
-            b"",
-            0o777,
-        ));
         let tar_bytes = finish_tar(&entries);
         let compressed = compress_brotli(&tar_bytes);
         let sha = sha256_hex(&compressed);

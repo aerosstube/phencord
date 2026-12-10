@@ -32,7 +32,7 @@ jobs:
 
   build-macos:
     needs: [meta]
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       PHENCORD_BUILD_CHANNEL: nightly
       PHENCORD_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}

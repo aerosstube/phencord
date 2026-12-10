@@ -1,0 +1,79 @@
+# Phencord installer for Windows (x86_64 and arm64).
+$ErrorActionPreference = "Stop"
+
+# Enforce TLS 1.2+ (and TLS 1.3 when supported by the .NET runtime).
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
+
+$Repo = if ($env:PHENCORD_REPO) { $env:PHENCORD_REPO } else { "aerosstube/phencord" }
+if ($Repo -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' -or $Repo -match '(^|/)\.\.?(/|$)') {
+    throw "Invalid PHENCORD_REPO: $Repo"
+}
+
+$Arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "aarch64" } else { "x86_64" }
+$Asset = "phencord-windows-$Arch.zip"
+$Channel = if ($env:PHENCORD_CHANNEL) { $env:PHENCORD_CHANNEL.ToLower() } else { "stable" }
+switch ($Channel) {
+    "stable" { $Base = "https://github.com/$Repo/releases/latest/download" }
+    "nightly" { $Base = "https://github.com/$Repo/releases/download/nightly" }
+    "beta" {
+        $Releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=30" -Headers @{ Accept = "application/vnd.github+json" }
+        $Match = $Releases | Where-Object { -not $_.draft -and $_.tag_name -ne "nightly" -and $_.tag_name -match '^v\d+\.\d+\.\d+' } | Select-Object -First 1
+        if (-not $Match) { throw "No published beta/stable SemVer release found in $Repo." }
+        $Base = "https://github.com/$Repo/releases/download/$($Match.tag_name)"
+    }
+    default { throw "Invalid PHENCORD_CHANNEL: $Channel (expected stable, beta, or nightly)" }
+}
+
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("phencord-install-" + [System.Guid]::NewGuid())
+New-Item -ItemType Directory -Path $Tmp | Out-Null
+
+try {
+    Write-Host "Downloading $Asset ($Channel) and checksums.sha256..."
+    $ZipPath = Join-Path $Tmp $Asset
+    $SumsPath = Join-Path $Tmp "checksums.sha256"
+    Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $ZipPath -UseBasicParsing
+    Invoke-WebRequest -Uri "$Base/checksums.sha256" -OutFile $SumsPath -UseBasicParsing
+
+    $EscapedAsset = [regex]::Escape($Asset)
+    $Line = Get-Content $SumsPath | Where-Object { $_ -match "^[0-9a-fA-F]{64}\s+\*?$EscapedAsset$" } | Select-Object -First 1
+    if (-not $Line) { throw "Checksum entry for $Asset not found." }
+    $Expected = ($Line -split "\s+")[0].ToLower()
+    $Actual = (Get-FileHash -Algorithm SHA256 -Path $ZipPath).Hash.ToLower()
+    if ($Expected -ne $Actual) { throw "SHA-256 mismatch: expected $Expected, got $Actual" }
+
+    $Stage = Join-Path $Tmp "extract"
+    New-Item -ItemType Directory -Path $Stage | Out-Null
+    Expand-Archive -Path $ZipPath -DestinationPath $Stage -Force
+
+    foreach ($Required in @("phencord.exe", "phencord.dll")) {
+        if (-not (Test-Path (Join-Path $Stage $Required) -PathType Leaf)) {
+            throw "Extracted archive is missing $Required."
+        }
+    }
+
+    $Dest = Join-Path $env:LOCALAPPDATA "Phencord\bin"
+    New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+    Copy-Item -Path (Join-Path $Stage "*") -Destination $Dest -Recurse -Force
+
+    & (Join-Path $Dest "phencord.exe") init
+
+    $Shell = New-Object -ComObject WScript.Shell
+    $StartMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+    $Shortcut = $Shell.CreateShortcut((Join-Path $StartMenu "Phencord.lnk"))
+    $Shortcut.TargetPath = Join-Path $Dest "phencord.exe"
+    $Shortcut.Arguments = "run"
+    $Shortcut.Save()
+
+    $SafeShortcut = $Shell.CreateShortcut((Join-Path $StartMenu "Phencord (Safe Mode).lnk"))
+    $SafeShortcut.TargetPath = Join-Path $Dest "phencord.exe"
+    $SafeShortcut.Arguments = "safe"
+    $SafeShortcut.Save()
+
+    Write-Host "Phencord installed to $Dest and added to Start Menu."
+} finally {
+    Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
+}

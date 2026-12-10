@@ -1,0 +1,525 @@
+{
+  ".github/workflows/nightly.yml": {
+    "mtime": 1796897643.1294184,
+    "seen": 1796897900.77705,
+    "ast_hash": "64b5a4e2331b412c46a02ba1ed422e50",
+    "semantic_hash": "64b5a4e2331b412c46a02ba1ed422e50"
+  },
+  ".github/workflows/release.yml": {
+    "mtime": 1796897643.0920053,
+    "seen": 1796897900.777119,
+    "ast_hash": "c574cf5a3e0f8e7e7c99004787771bda",
+    "semantic_hash": "c574cf5a3e0f8e7e7c99004787771bda"
+  },
+  "Cargo.toml": {
+    "mtime": 1796827663.0,
+    "seen": 1796897900.777143,
+    "ast_hash": "af0de79ebb9ed5806e864dc8519546f6",
+    "semantic_hash": "af0de79ebb9ed5806e864dc8519546f6",
+    "ast_empty": true
+  },
+  "crates/phencord-backdrop/Cargo.toml": {
+    "mtime": 1796809254.0,
+    "seen": 1796897900.777144,
+    "ast_hash": "6d5bc0fcbd0cac26f6b0bce33ec3a7dd",
+    "semantic_hash": "6d5bc0fcbd0cac26f6b0bce33ec3a7dd"
+  },
+  "crates/phencord-backdrop/build.rs": {
+    "mtime": 1796808882.0,
+    "seen": 1796897900.77717,
+    "ast_hash": "4f9c879be8e495f420541c13137ef20e",
+    "semantic_hash": "4f9c879be8e495f420541c13137ef20e"
+  },
+  "crates/phencord-backdrop/src/lib.rs": {
+    "mtime": 1796893371.6368225,
+    "seen": 1796897900.77719,
+    "ast_hash": "c0e3768d224145f94c4a01162fd80442",
+    "semantic_hash": "c0e3768d224145f94c4a01162fd80442"
+  },
+  "crates/phencord-backdrop/src/linux.rs": {
+    "mtime": 1796808882.0,
+    "seen": 1796897900.777211,
+    "ast_hash": "185745b3273eb65d122d0e4f521ca144",
+    "semantic_hash": "185745b3273eb65d122d0e4f521ca144"
+  },
+  "crates/phencord-backdrop/src/macos.rs": {
+    "mtime": 1796893312.1742053,
+    "seen": 1796897900.777232,
+    "ast_hash": "2c779b879f74f948551c4b15c5be07cb",
+    "semantic_hash": "2c779b879f74f948551c4b15c5be07cb"
+  },
+  "crates/phencord-backdrop/src/picture.rs": {
+    "mtime": 1796893214.9882255,
+    "seen": 1796897900.7772532,
+    "ast_hash": "dff469f89b3f4f5caa329db8c76fd8c7",
+    "semantic_hash": "dff469f89b3f4f5caa329db8c76fd8c7"
+  },
+  "crates/phencord-backdrop/src/toast.rs": {
+    "mtime": 1796893362.0382018,
+    "seen": 1796897900.777272,
+    "ast_hash": "9a24b9fa9b99aacdae8e66a109d1f6b4",
+    "semantic_hash": "9a24b9fa9b99aacdae8e66a109d1f6b4"
+  },
+  "crates/phencord-backdrop/src/windows.rs": {
+    "mtime": 1796808882.0,
+    "seen": 1796897900.777292,
+    "ast_hash": "bbeec81b80f317b4c148bc7898ac6fdb",
+    "semantic_hash": "bbeec81b80f317b4c148bc7898ac6fdb"
+  },
+  "crates/phencord-common/Cargo.toml": {
+    "mtime": 1796808292.0,
+    "seen": 1796897900.777312,
+    "ast_hash": "d384c1751d1e0397991bf320090a786d",
+    "semantic_hash": "d384c1751d1e0397991bf320090a786d"
+  },
+  "crates/phencord-common/src/config.rs": {
+    "mtime": 1796898806.0171976,
+    "seen": 1796898871.5773811,
+    "ast_hash": "548d81efd30343369d0287661aa20b02",
+    "semantic_hash": "548d81efd30343369d0287661aa20b02"
+  },
+  "crates/phencord-common/src/health.rs": {
+    "mtime": 1796808292.0,
+    "seen": 1796897900.777354,
+    "ast_hash": "5026e5a4eaa0feb2af7accb748eab511",
+    "semantic_hash": "5026e5a4eaa0feb2af7accb748eab511"
+  },
+  "crates/phencord-common/src/lib.rs": {
+    "mtime": 1796809920.0,
+    "seen": 1796897900.777374,
+    "ast_hash": "8b1cc76ae7036f8f1a5e85a89e2139e7",
+    "semantic_hash": "8b1cc76ae7036f8f1a5e85a89e2139e7"
+  },
+  "crates/phencord-common/src/logging.rs": {
+    "mtime": 1796893307.0551805,
+    "seen": 1796897900.7773938,
+    "ast_hash": "8c6f4c97b534870a39beb47a7827d4d1",
+    "semantic_hash": "8c6f4c97b534870a39beb47a7827d4d1"
+  },
+  "crates/phencord-common/src/paths.rs": {
+    "mtime": 1796893254.7185948,
+    "seen": 1796897900.7774148,
+    "ast_hash": "26af5ff02d2cabcc0dd202466dfe2d3a",
+    "semantic_hash": "26af5ff02d2cabcc0dd202466dfe2d3a"
+  },
+  "crates/phencord-hook/Cargo.toml": {
+    "mtime": 1796808356.0,
+    "seen": 1796897900.777438,
+    "ast_hash": "c44b2e46d5094bda4238fd768979cf29",
+    "semantic_hash": "c44b2e46d5094bda4238fd768979cf29"
+  },
+  "crates/phencord-hook/src/arm64.rs": {
+    "mtime": 1796893525.760419,
+    "seen": 1796897900.777462,
+    "ast_hash": "809ed1f792b01a72118b804d868233ca",
+    "semantic_hash": "809ed1f792b01a72118b804d868233ca"
+  },
+  "crates/phencord-hook/src/lib.rs": {
+    "mtime": 1796893545.9842668,
+    "seen": 1796897900.777482,
+    "ast_hash": "15ca6a13c4ed550b87aa6bd104fb2bf4",
+    "semantic_hash": "15ca6a13c4ed550b87aa6bd104fb2bf4"
+  },
+  "crates/phencord-hook/src/memory.rs": {
+    "mtime": 1796893481.5012271,
+    "seen": 1796897900.777505,
+    "ast_hash": "0d761020405bc6494ee79a391df4d690",
+    "semantic_hash": "0d761020405bc6494ee79a391df4d690"
+  },
+  "crates/phencord-hook/src/x64.rs": {
+    "mtime": 1796893545.935755,
+    "seen": 1796897900.777537,
+    "ast_hash": "096733ffab2f01f9a711d5200bd82499",
+    "semantic_hash": "096733ffab2f01f9a711d5200bd82499"
+  },
+  "crates/phencord-installer/Cargo.toml": {
+    "mtime": 1796897590.6748703,
+    "seen": 1796897900.777569,
+    "ast_hash": "c456cb8bfced41be08aaec6670ec0bcb",
+    "semantic_hash": "c456cb8bfced41be08aaec6670ec0bcb"
+  },
+  "crates/phencord-installer/build.rs": {
+    "mtime": 1796897548.5734181,
+    "seen": 1796897900.777591,
+    "ast_hash": "dbf3527becee9e7c96672b74d1402f2d",
+    "semantic_hash": "dbf3527becee9e7c96672b74d1402f2d"
+  },
+  "crates/phencord-installer/src/actions.rs": {
+    "mtime": 1796898575.5498564,
+    "seen": 1796898871.577875,
+    "ast_hash": "d5502ba102610020d5f6d64bbabe7749",
+    "semantic_hash": "d5502ba102610020d5f6d64bbabe7749"
+  },
+  "crates/phencord-installer/src/main.rs": {
+    "mtime": 1796897585.2050037,
+    "seen": 1796897900.7776299,
+    "ast_hash": "0726cf2025d6c9ca534633e56987cc63",
+    "semantic_hash": "0726cf2025d6c9ca534633e56987cc63"
+  },
+  "crates/phencord-launcher/Cargo.toml": {
+    "mtime": 1796810030.0,
+    "seen": 1796897900.777649,
+    "ast_hash": "ad10807114677224307d25474c8d1360",
+    "semantic_hash": "ad10807114677224307d25474c8d1360"
+  },
+  "crates/phencord-launcher/build.rs": {
+    "mtime": 1796897548.6063693,
+    "seen": 1796897900.777672,
+    "ast_hash": "4357d93b5f32cfc9bc496eeaa573eb91",
+    "semantic_hash": "4357d93b5f32cfc9bc496eeaa573eb91"
+  },
+  "crates/phencord-launcher/src/main.rs": {
+    "mtime": 1796897548.5447412,
+    "seen": 1796897900.777691,
+    "ast_hash": "7d129c3f42a67b5d6b1938121e667a55",
+    "semantic_hash": "7d129c3f42a67b5d6b1938121e667a55"
+  },
+  "crates/phencord-launcher/src/platform.rs": {
+    "mtime": 1796893734.3604538,
+    "seen": 1796897900.7777128,
+    "ast_hash": "386f40ffffa3ca59b48273d83cba9950",
+    "semantic_hash": "386f40ffffa3ca59b48273d83cba9950"
+  },
+  "crates/phencord-loader/Cargo.toml": {
+    "mtime": 1796826711.0,
+    "seen": 1796897900.777733,
+    "ast_hash": "4bdb80cd7e32cb3ce18774aa6f10f3f3",
+    "semantic_hash": "4bdb80cd7e32cb3ce18774aa6f10f3f3"
+  },
+  "crates/phencord-loader/build.rs": {
+    "mtime": 1796811381.0,
+    "seen": 1796897900.777753,
+    "ast_hash": "1d4a7c7ba2a11154c85a0be3389db2d3",
+    "semantic_hash": "1d4a7c7ba2a11154c85a0be3389db2d3"
+  },
+  "crates/phencord-loader/src/gpui.rs": {
+    "mtime": 1796898805.9752572,
+    "seen": 1796898871.578182,
+    "ast_hash": "f213b7edcf1d6be83890044eb40d1a67",
+    "semantic_hash": "f213b7edcf1d6be83890044eb40d1a67"
+  },
+  "crates/phencord-loader/src/lib.rs": {
+    "mtime": 1796897494.7486668,
+    "seen": 1796897900.777798,
+    "ast_hash": "42e089ddd99080137c4564ac65dbbab5",
+    "semantic_hash": "42e089ddd99080137c4564ac65dbbab5"
+  },
+  "crates/phencord-loader/src/native_input.rs": {
+    "mtime": 1796893555.2025232,
+    "seen": 1796897900.777817,
+    "ast_hash": "b1589eb4c2eda90404cc2569745bc8d1",
+    "semantic_hash": "b1589eb4c2eda90404cc2569745bc8d1"
+  },
+  "crates/phencord-loader/src/plugin_bus.rs": {
+    "mtime": 1796893312.006185,
+    "seen": 1796897900.777837,
+    "ast_hash": "17178fcae949b146240403842dd87c26",
+    "semantic_hash": "17178fcae949b146240403842dd87c26"
+  },
+  "crates/phencord-loader/src/plugins.rs": {
+    "mtime": 1796894858.2400048,
+    "seen": 1796897900.7778602,
+    "ast_hash": "357a9318979cb2bd4cbd782a52946173",
+    "semantic_hash": "357a9318979cb2bd4cbd782a52946173"
+  },
+  "crates/phencord-loader/src/settings.rs": {
+    "mtime": 1796893389.0737183,
+    "seen": 1796897900.77788,
+    "ast_hash": "9c5b188cff41bf2d8028ab31c2e90c87",
+    "semantic_hash": "9c5b188cff41bf2d8028ab31c2e90c87"
+  },
+  "crates/phencord-loader/src/theme_hook.rs": {
+    "mtime": 1796893579.7034373,
+    "seen": 1796897900.777903,
+    "ast_hash": "4a86ed6d67bc9bafffd4544407b4bab7",
+    "semantic_hash": "4a86ed6d67bc9bafffd4544407b4bab7"
+  },
+  "crates/phencord-runtime/Cargo.toml": {
+    "mtime": 1796809025.0,
+    "seen": 1796897900.7779222,
+    "ast_hash": "8481691fe060a886d64f1f2096b21a1e",
+    "semantic_hash": "8481691fe060a886d64f1f2096b21a1e"
+  },
+  "crates/phencord-runtime/src/lib.rs": {
+    "mtime": 1796894059.4393508,
+    "seen": 1796897900.77794,
+    "ast_hash": "6659babd4798cca85827df40c7ab2731",
+    "semantic_hash": "6659babd4798cca85827df40c7ab2731"
+  },
+  "crates/phencord-runtime/src/plugin.rs": {
+    "mtime": 1796808997.0,
+    "seen": 1796897900.777963,
+    "ast_hash": "6cc587b3011b42a6570dc5d4983b6516",
+    "semantic_hash": "6cc587b3011b42a6570dc5d4983b6516"
+  },
+  "crates/phencord-sigscan/Cargo.toml": {
+    "mtime": 1796811381.0,
+    "seen": 1796897900.777983,
+    "ast_hash": "03f2df68db9649661218f9774130516f",
+    "semantic_hash": "03f2df68db9649661218f9774130516f"
+  },
+  "crates/phencord-sigscan/src/arch_arm64.rs": {
+    "mtime": 1796893831.4414873,
+    "seen": 1796897900.778002,
+    "ast_hash": "3ae60be13bfa73174c069eb87acec373",
+    "semantic_hash": "3ae60be13bfa73174c069eb87acec373"
+  },
+  "crates/phencord-sigscan/src/arch_x64.rs": {
+    "mtime": 1796808636.0,
+    "seen": 1796897900.7780218,
+    "ast_hash": "ca378778233ec5d3b7745db2288aecdb",
+    "semantic_hash": "ca378778233ec5d3b7745db2288aecdb"
+  },
+  "crates/phencord-sigscan/src/elf.rs": {
+    "mtime": 1796893596.7332132,
+    "seen": 1796897900.7780411,
+    "ast_hash": "c1bd79174fa5ff09000404a9e0a61a58",
+    "semantic_hash": "c1bd79174fa5ff09000404a9e0a61a58"
+  },
+  "crates/phencord-sigscan/src/func_decode.rs": {
+    "mtime": 1796893831.493216,
+    "seen": 1796897900.7780612,
+    "ast_hash": "a4c6cbf441c8d6435e33241d6420a150",
+    "semantic_hash": "a4c6cbf441c8d6435e33241d6420a150"
+  },
+  "crates/phencord-sigscan/src/image.rs": {
+    "mtime": 1796812724.0,
+    "seen": 1796897900.778084,
+    "ast_hash": "d57c546cf7577895fe869684687c22f0",
+    "semantic_hash": "d57c546cf7577895fe869684687c22f0"
+  },
+  "crates/phencord-sigscan/src/lib.rs": {
+    "mtime": 1796819702.0,
+    "seen": 1796897900.778103,
+    "ast_hash": "bc44df8c5388d58659a0ad955a4a8c5c",
+    "semantic_hash": "bc44df8c5388d58659a0ad955a4a8c5c"
+  },
+  "crates/phencord-sigscan/src/locate.rs": {
+    "mtime": 1796890116.6618574,
+    "seen": 1796897900.778122,
+    "ast_hash": "ac0bf070bbf16e242691957091203e20",
+    "semantic_hash": "ac0bf070bbf16e242691957091203e20"
+  },
+  "crates/phencord-sigscan/src/locate_fakenitro.rs": {
+    "mtime": 1796893831.5242,
+    "seen": 1796897900.778141,
+    "ast_hash": "c1f727a700dac4f45e9dd248a1e39a72",
+    "semantic_hash": "c1f727a700dac4f45e9dd248a1e39a72"
+  },
+  "crates/phencord-sigscan/src/locate_gpui.rs": {
+    "mtime": 1796893831.568291,
+    "seen": 1796897900.7781608,
+    "ast_hash": "5febbb306498ee52f57143dba35132dc",
+    "semantic_hash": "5febbb306498ee52f57143dba35132dc"
+  },
+  "crates/phencord-sigscan/src/locate_settings.rs": {
+    "mtime": 1796893814.9112916,
+    "seen": 1796897900.778181,
+    "ast_hash": "eaa766e325ca8df8cf3349a5752b276f",
+    "semantic_hash": "eaa766e325ca8df8cf3349a5752b276f"
+  },
+  "crates/phencord-sigscan/src/macho.rs": {
+    "mtime": 1796893654.7536871,
+    "seen": 1796897900.778202,
+    "ast_hash": "4e01564c349cb0fc21d92064e36d6ee8",
+    "semantic_hash": "4e01564c349cb0fc21d92064e36d6ee8"
+  },
+  "crates/phencord-sigscan/src/patcher.rs": {
+    "mtime": 1796898575.5882397,
+    "seen": 1796898871.5791218,
+    "ast_hash": "734d738001386978e49d21c3ea43a2dc",
+    "semantic_hash": "734d738001386978e49d21c3ea43a2dc"
+  },
+  "crates/phencord-sigscan/src/pe.rs": {
+    "mtime": 1796893692.016403,
+    "seen": 1796897900.778249,
+    "ast_hash": "ef440a074e2e6ba0d054225141d37e4a",
+    "semantic_hash": "ef440a074e2e6ba0d054225141d37e4a"
+  },
+  "crates/phencord-themes/Cargo.toml": {
+    "mtime": 1796808956.0,
+    "seen": 1796897900.778272,
+    "ast_hash": "af0db7159946b6d9818c78ce27b5fc2d",
+    "semantic_hash": "af0db7159946b6d9818c78ce27b5fc2d"
+  },
+  "crates/phencord-themes/src/aliases.rs": {
+    "mtime": 1796808821.0,
+    "seen": 1796897900.778291,
+    "ast_hash": "c20e9eb8c32af1c03a13b88c0972c058",
+    "semantic_hash": "c20e9eb8c32af1c03a13b88c0972c058"
+  },
+  "crates/phencord-themes/src/color.rs": {
+    "mtime": 1796893896.0384364,
+    "seen": 1796897900.778315,
+    "ast_hash": "4b0360112ba163409a082ffb48a520ef",
+    "semantic_hash": "4b0360112ba163409a082ffb48a520ef"
+  },
+  "crates/phencord-themes/src/css.rs": {
+    "mtime": 1796893950.001098,
+    "seen": 1796897900.778337,
+    "ast_hash": "4912667bb892e92e487a0199add6e3b8",
+    "semantic_hash": "4912667bb892e92e487a0199add6e3b8"
+  },
+  "crates/phencord-themes/src/engine.rs": {
+    "mtime": 1796893962.012635,
+    "seen": 1796897900.778359,
+    "ast_hash": "cc1693ca00165c8194f212b84324787c",
+    "semantic_hash": "cc1693ca00165c8194f212b84324787c"
+  },
+  "crates/phencord-themes/src/lib.rs": {
+    "mtime": 1796808821.0,
+    "seen": 1796897900.778378,
+    "ast_hash": "c9b280788b80111337f29d25a22f8e27",
+    "semantic_hash": "c9b280788b80111337f29d25a22f8e27"
+  },
+  "crates/phencord-updater/Cargo.toml": {
+    "mtime": 1796810197.0,
+    "seen": 1796897900.778398,
+    "ast_hash": "27aab1671086c94f5d422ca4b5734fb8",
+    "semantic_hash": "27aab1671086c94f5d422ca4b5734fb8"
+  },
+  "crates/phencord-updater/build.rs": {
+    "mtime": 1796897412.6770852,
+    "seen": 1796897900.778422,
+    "ast_hash": "8a75f9e06a734bba3b9d66e3c311e637",
+    "semantic_hash": "8a75f9e06a734bba3b9d66e3c311e637"
+  },
+  "crates/phencord-updater/src/github.rs": {
+    "mtime": 1796897456.1781533,
+    "seen": 1796897900.7784462,
+    "ast_hash": "ea7ed2d07dd47713c4302625e951a227",
+    "semantic_hash": "ea7ed2d07dd47713c4302625e951a227"
+  },
+  "crates/phencord-updater/src/lib.rs": {
+    "mtime": 1796897456.2098186,
+    "seen": 1796897900.77848,
+    "ast_hash": "af3af45e7295b8b22f4788670d023d7d",
+    "semantic_hash": "af3af45e7295b8b22f4788670d023d7d"
+  },
+  "crates/phencord-updater/src/phoenix.rs": {
+    "mtime": 1796893722.2465792,
+    "seen": 1796897900.778504,
+    "ast_hash": "ca8a74e7592f24c8d915daedd59e09a3",
+    "semantic_hash": "ca8a74e7592f24c8d915daedd59e09a3"
+  },
+  "plugins/api.rs": {
+    "mtime": 1796894668.3801003,
+    "seen": 1796897900.778523,
+    "ast_hash": "b5f11ab503f9f61e1b0dbdb52a8977ba",
+    "semantic_hash": "b5f11ab503f9f61e1b0dbdb52a8977ba"
+  },
+  "plugins/chat_input/mod.rs": {
+    "mtime": 1796898805.9103231,
+    "seen": 1796898871.579699,
+    "ast_hash": "d6abfd4b767541dd8ce37ef9e6f00956",
+    "semantic_hash": "d6abfd4b767541dd8ce37ef9e6f00956"
+  },
+  "plugins/core_api/mod.rs": {
+    "mtime": 1796898805.9108107,
+    "seen": 1796898871.579722,
+    "ast_hash": "743128474cbcbaa37530719b1872217c",
+    "semantic_hash": "743128474cbcbaa37530719b1872217c"
+  },
+  "plugins/css_theming/mod.rs": {
+    "mtime": 1796898805.9110923,
+    "seen": 1796898871.579743,
+    "ast_hash": "bd30ffcc5e289d5f2d17d7124f7d8a25",
+    "semantic_hash": "bd30ffcc5e289d5f2d17d7124f7d8a25"
+  },
+  "plugins/fakenitro/mod.rs": {
+    "mtime": 1796892985.6780918,
+    "seen": 1796897900.7786088,
+    "ast_hash": "0763dd7d0acd7220b3428ca027c6dd7a",
+    "semantic_hash": "0763dd7d0acd7220b3428ca027c6dd7a"
+  },
+  "plugins/message_pipeline/mod.rs": {
+    "mtime": 1796898805.9117694,
+    "seen": 1796898871.579803,
+    "ast_hash": "fab3b174fffecbe90403413fb8868a37",
+    "semantic_hash": "fab3b174fffecbe90403413fb8868a37"
+  },
+  "plugins/network_urls/mod.rs": {
+    "mtime": 1796898805.9121377,
+    "seen": 1796898871.5798242,
+    "ast_hash": "c4bc6ffc6a7a32041c635528ffcd1a7a",
+    "semantic_hash": "c4bc6ffc6a7a32041c635528ffcd1a7a"
+  },
+  "plugins/notifications_state/mod.rs": {
+    "mtime": 1796898805.91234,
+    "seen": 1796898871.579843,
+    "ast_hash": "2643e0ce3f045065bb2cce530941e458",
+    "semantic_hash": "2643e0ce3f045065bb2cce530941e458"
+  },
+  "plugins/permissions_rpc_dev/mod.rs": {
+    "mtime": 1796898805.9126763,
+    "seen": 1796898871.579863,
+    "ast_hash": "8ac69199e9909a0722f146662c3d156a",
+    "semantic_hash": "8ac69199e9909a0722f146662c3d156a"
+  },
+  "plugins/ui_rendering_a/mod.rs": {
+    "mtime": 1796898805.9131346,
+    "seen": 1796898871.579883,
+    "ast_hash": "51873dec9a8f3e4b2f3f1a01212e844b",
+    "semantic_hash": "51873dec9a8f3e4b2f3f1a01212e844b"
+  },
+  "plugins/ui_rendering_b/mod.rs": {
+    "mtime": 1796898805.9134521,
+    "seen": 1796898871.579906,
+    "ast_hash": "17f265db21c93a9c5dea9fce6fecce48",
+    "semantic_hash": "17f265db21c93a9c5dea9fce6fecce48"
+  },
+  "plugins/voice_audio/mod.rs": {
+    "mtime": 1796898805.9138765,
+    "seen": 1796898871.579925,
+    "ast_hash": "02c52b44bb57d24d74dadd1fa6201671",
+    "semantic_hash": "02c52b44bb57d24d74dadd1fa6201671"
+  },
+  "scripts/create-dmg.sh": {
+    "mtime": 1796896832.2657776,
+    "seen": 1796897900.7787561,
+    "ast_hash": "101671e5ee466623c9a4aea94170109c",
+    "semantic_hash": "101671e5ee466623c9a4aea94170109c"
+  },
+  "scripts/gen-dmg-background.m": {
+    "mtime": 1796896713.2131562,
+    "seen": 1796897900.778774,
+    "ast_hash": "15a10e77ef551856720c7082896bb58b",
+    "semantic_hash": "15a10e77ef551856720c7082896bb58b"
+  },
+  "scripts/install.ps1": {
+    "mtime": 1796898806.1187186,
+    "seen": 1796898871.580029,
+    "ast_hash": "73c8842d398e530c8cbc832f0e5229f9",
+    "semantic_hash": "73c8842d398e530c8cbc832f0e5229f9"
+  },
+  "scripts/install.sh": {
+    "mtime": 1796898806.0878427,
+    "seen": 1796898871.5800471,
+    "ast_hash": "c0bf4d6e949e45f2b3f41c099b502371",
+    "semantic_hash": "c0bf4d6e949e45f2b3f41c099b502371"
+  },
+  "scripts/package-linux.sh": {
+    "mtime": 1796897643.0635478,
+    "seen": 1796897900.778831,
+    "ast_hash": "085329a4e47ab223d26380c74ed68307",
+    "semantic_hash": "085329a4e47ab223d26380c74ed68307"
+  },
+  "scripts/package-macos.sh": {
+    "mtime": 1796896630.7248929,
+    "seen": 1796897900.778851,
+    "ast_hash": "5f5e8a7decbf3d370e752fa689951aa9",
+    "semantic_hash": "5f5e8a7decbf3d370e752fa689951aa9"
+  },
+  "scripts/package-windows.ps1": {
+    "mtime": 1796897643.0287585,
+    "seen": 1796897900.778867,
+    "ast_hash": "b8f7c53cf88954294453993136a66647",
+    "semantic_hash": "b8f7c53cf88954294453993136a66647"
+  },
+  "scripts/refresh-graph.sh": {
+    "mtime": 1796897976.0086896,
+    "seen": 1796897987.694228,
+    "ast_hash": "b58577a248c379d4801e8e8577f18b06",
+    "semantic_hash": "b58577a248c379d4801e8e8577f18b06"
+  }
+}

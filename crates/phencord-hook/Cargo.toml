@@ -1,0 +1,12 @@
+[package]
+name = "phencord-hook"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+iced-x86.workspace = true

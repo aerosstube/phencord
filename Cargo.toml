@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/phencord-common",
+    "crates/phencord-hook",
+    "crates/phencord-sigscan",
+    "crates/phencord-themes",
+    "crates/phencord-backdrop",
+    "crates/phencord-runtime",
+    "crates/phencord-updater",
+    "crates/phencord-loader",
+    "crates/phencord-launcher",
+    "crates/phencord-installer",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+base64 = "0.22"
+brotli = { version = "7", default-features = false, features = ["std"] }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "code_asm"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+libc = "0.2"
+log = "0.4"
+memchr = "2"
+notify = "6"
+rquickjs = { version = "0.9", features = ["bindgen", "classes", "array-buffer"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tao = "0.30"
+tar = "0.4"
+thiserror = "2"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+wry = "0.47"
+
+phencord-common = { path = "crates/phencord-common" }
+phencord-hook = { path = "crates/phencord-hook" }
+phencord-sigscan = { path = "crates/phencord-sigscan" }
+phencord-themes = { path = "crates/phencord-themes" }
+phencord-backdrop = { path = "crates/phencord-backdrop" }
+phencord-runtime = { path = "crates/phencord-runtime" }
+phencord-updater = { path = "crates/phencord-updater" }
+
+[profile.release]
+lto = "thin"
+strip = true
+opt-level = "s"
+codegen-units = 1

@@ -1,0 +1,23 @@
+[package]
+name = "phencord-loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "phencord"
+crate-type = ["cdylib"]
+
+[dependencies]
+log.workspace = true
+notify.workspace = true
+phencord-backdrop.workspace = true
+phencord-common.workspace = true
+phencord-hook.workspace = true
+phencord-runtime.workspace = true
+phencord-sigscan.workspace = true
+phencord-themes.workspace = true
+phencord-updater.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true

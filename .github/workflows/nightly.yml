@@ -1,0 +1,212 @@
+name: Nightly
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "README.md"
+      - "**/*.md"
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.info.outputs.commit }}
+      date: ${{ steps.info.outputs.date }}
+    steps:
+      - id: info
+        run: |
+          echo "commit=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: [meta]
+    runs-on: macos-14
+    env:
+      PHENCORD_BUILD_CHANNEL: nightly
+      PHENCORD_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build arm64 and Intel x86_64 binaries
+        run: |
+          cargo build --release --target aarch64-apple-darwin -p phencord-launcher -p phencord-loader -p phencord-installer
+          cargo build --release --target x86_64-apple-darwin -p phencord-launcher -p phencord-loader -p phencord-installer
+      - name: Package universal Phencord Installer.app, Phencord.app and DMG
+        run: |
+          VERSION="$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          mkdir -p "dist/Phencord Installer.app/Contents/MacOS" "dist/Phencord Installer.app/Contents/Resources" dist/Phencord.app/Contents/MacOS dist/Phencord.app/Contents/Resources
+          cp assets/Phencord.icns dist/Phencord.app/Contents/Resources/Phencord.icns
+          cp assets/Phencord.icns "dist/Phencord Installer.app/Contents/Resources/Phencord.icns"
+          lipo -create \
+            target/aarch64-apple-darwin/release/phencord \
+            target/x86_64-apple-darwin/release/phencord \
+            -output dist/Phencord.app/Contents/MacOS/phencord-bin
+          lipo -create \
+            target/aarch64-apple-darwin/release/libphencord.dylib \
+            target/x86_64-apple-darwin/release/libphencord.dylib \
+            -output dist/Phencord.app/Contents/MacOS/libphencord.dylib
+          lipo -create \
+            target/aarch64-apple-darwin/release/phencord-installer \
+            target/x86_64-apple-darwin/release/phencord-installer \
+            -output "dist/Phencord Installer.app/Contents/MacOS/phencord-installer"
+          cp dist/Phencord.app/Contents/MacOS/phencord-bin "dist/Phencord Installer.app/Contents/MacOS/phencord"
+          cp dist/Phencord.app/Contents/MacOS/libphencord.dylib "dist/Phencord Installer.app/Contents/MacOS/libphencord.dylib"
+          cat <<'EOF' > dist/Phencord.app/Contents/MacOS/phencord-app
+          #!/bin/sh
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          exec "$DIR/phencord-bin" run --dylib "$DIR/libphencord.dylib"
+          EOF
+          chmod +x dist/Phencord.app/Contents/MacOS/phencord-app dist/Phencord.app/Contents/MacOS/phencord-bin dist/Phencord.app/Contents/MacOS/libphencord.dylib "dist/Phencord Installer.app/Contents/MacOS/phencord-installer" "dist/Phencord Installer.app/Contents/MacOS/phencord" "dist/Phencord Installer.app/Contents/MacOS/libphencord.dylib"
+          cat <<EOF > dist/Phencord.app/Contents/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>phencord-app</string>
+            <key>CFBundleIconFile</key><string>Phencord</string>
+            <key>CFBundleIdentifier</key><string>dev.phencord.launcher</string>
+            <key>CFBundleName</key><string>Phencord</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}-nightly</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          EOF
+          cat <<EOF > "dist/Phencord Installer.app/Contents/Info.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>phencord-installer</string>
+            <key>CFBundleIconFile</key><string>Phencord</string>
+            <key>CFBundleIdentifier</key><string>dev.phencord.installer</string>
+            <key>CFBundleName</key><string>Phencord Installer</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}-nightly</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          EOF
+          codesign --force --deep --sign - dist/Phencord.app
+          codesign --verify --deep --strict dist/Phencord.app
+          codesign --force --deep --sign - "dist/Phencord Installer.app"
+          codesign --verify --deep --strict "dist/Phencord Installer.app"
+          chmod +x scripts/create-dmg.sh
+          ./scripts/create-dmg.sh "dist/Phencord Installer.app" "dist/Phencord-Installer.dmg" "Phencord Installer"
+          tar -czf dist/Phencord-macos-universal.tar.gz -C dist Phencord.app "Phencord Installer.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: |
+            dist/Phencord-macos-universal.tar.gz
+            dist/Phencord-Installer.dmg
+
+  build-windows:
+    needs: [meta]
+    strategy:
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x86_64
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PHENCORD_BUILD_CHANNEL: nightly
+      PHENCORD_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build standalone PhencordInstaller.exe and Windows zip
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: |
+            dist/PhencordInstaller-windows-${{ matrix.arch }}.exe
+            dist/phencord-windows-${{ matrix.arch }}.zip
+
+  build-linux:
+    needs: [meta]
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PHENCORD_BUILD_CHANNEL: nightly
+      PHENCORD_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install WebKitGTK dev libraries for GUI installer
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build standalone PhencordInstaller and Linux archive
+        run: |
+          chmod +x scripts/package-linux.sh
+          ./scripts/package-linux.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/PhencordInstaller-linux-${{ matrix.arch }}
+            dist/phencord-linux-${{ matrix.arch }}.tar.gz
+
+  publish-nightly:
+    needs: [meta, build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+      - name: Generate checksums.sha256
+        run: |
+          cd release-files
+          sha256sum * > checksums.sha256
+      - name: Move rolling nightly tag to current commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f nightly "${GITHUB_SHA}"
+          git push -f origin refs/tags/nightly
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: "Phencord Nightly (${{ needs.meta.outputs.date }} · ${{ needs.meta.outputs.commit }})"
+          prerelease: true
+          make_latest: "false"
+          body: |
+            Automated rolling nightly build from `main`.
+
+            - Commit: `${{ github.sha }}`
+            - Built: `${{ needs.meta.outputs.date }}` (UTC)
+            - Channel: `nightly`
+
+            macOS: download `Phencord-Installer.dmg`.
+            Windows: download standalone `PhencordInstaller-windows-x86_64.exe` (or `aarch64`).
+            Linux: download standalone `PhencordInstaller-linux-x86_64` (or `aarch64`).
+          files: release-files/*

@@ -1,0 +1,20 @@
+---
+description: Core Phencord architecture, graphify navigation, and safety invariants for Cursor agents
+globs:
+alwaysApply: true
+---
+
+# Phencord Cursor Rules
+
+Read `@AGENTS.md` for full repository conventions, architecture, and build commands.
+
+## Knowledge Graph First
+- Check `@graphify-out/GRAPH_REPORT.md` or run `graphify query "<topic>"` / `graphify explain "<symbol>"` / `graphify affected "<symbol>"` before broad grep/glob scans across the workspace.
+- Refresh the graph after structural code or Cargo changes with `./scripts/refresh-graph.sh`.
+
+## Hard Safety Rules
+- **NEVER** re-sign `/Applications/Discord Development.app` or run `phencord install` against an already-patched dev install (breaks CDHash and triggers macOS Keychain `SecurityAgent`). Hot-swap only `libphencord.dylib` and verify `SECURITY_AGENT=false`.
+- **NEVER** touch `/Applications/Discord.app` or `~/Library/Application Support/Vencord`.
+- Always use `InlineHook::attach_into` / `attach_sret_into` for atomic trampoline publication before patching prologues.
+- Keep zero `innerHTML` in `crates/phencord-installer/src/installer.html`, keep `https://` + SSRF guards + SHA-256-before-extraction in updater/cloud code, and keep hot message hooks free of synchronous disk I/O.
+- Before finishing changes, run `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.

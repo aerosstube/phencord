@@ -142,7 +142,18 @@ rm -rf "$MOUNT_DIR/.fseventsd" "$MOUNT_DIR/.Trashes" "$MOUNT_DIR/.Spotlight-V100
 sync
 sleep 1
 
-hdiutil detach "$DEV_NODE" >/dev/null 2>&1 || hdiutil detach "$MOUNT_DIR" -force >/dev/null
+for _attempt in 1 2 3 4 5; do
+  if [ ! -d "$MOUNT_DIR" ] && ! hdiutil info | grep -Fq "$DEV_NODE"; then
+    break
+  fi
+  if hdiutil detach "$DEV_NODE" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+if [ -d "$MOUNT_DIR" ] || hdiutil info | grep -Fq "$DEV_NODE"; then
+  hdiutil detach "$DEV_NODE" -force >/dev/null 2>&1 || true
+fi
 DEV_NODE=""
 MOUNT_DIR=""
 

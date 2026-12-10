@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::fs;
 use std::io::Read as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, RwLock};
@@ -895,6 +895,7 @@ pub fn has_active_modal() -> bool {
         .is_some()
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn has_open_modal() -> bool {
     matches!(
         *OPEN_PLUGIN_MODAL
@@ -1552,7 +1553,7 @@ fn relaunch_discord() {
             .and_then(|p| {
                 p.ancestors()
                     .find(|a| a.extension().and_then(|e| e.to_str()) == Some("app"))
-                    .map(Path::to_path_buf)
+                    .map(std::path::Path::to_path_buf)
             })
             .unwrap_or_else(|| PathBuf::from("/Applications/Discord Development.app"));
         let _ = Command::new("/bin/sh")

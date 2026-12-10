@@ -308,6 +308,7 @@ fn invalidate_cached_window() {
     crate::native_input::blur();
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 unsafe fn window_invalidator_unborrowed(window: *mut c_void) -> bool {
     if window.is_null() {
         return false;
@@ -406,6 +407,7 @@ pub fn notify_app(app: *mut c_void) {
 
 /// Refreshes both the User Settings entity and the outer GPUI `Window` from the main thread
 /// (used by native OS keyboard input hooks where no `window`/`app` argument is passed).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn refresh_cached_ui() {
     if !is_open() {
         return;

@@ -257,7 +257,7 @@ pub unsafe fn parse_live_main() -> Result<BinaryImage<'static>, ParseError> {
     ) -> libc::c_int {
         let info = unsafe { &*info };
         let out = unsafe { &mut *(data as *mut u64) };
-        *out = info.dlpi_addr as u64;
+        *out = info.dlpi_addr;
         1 // stop on first entry (main executable)
     }
     unsafe {

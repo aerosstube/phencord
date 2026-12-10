@@ -137,7 +137,7 @@ Phencord ships three channels via GitHub Actions:
 
 - **Stable** (`vX.Y.Z`) — tested tagged releases marked as `Latest`.
 - **Beta** (`vX.Y.Z-beta.N` / `alpha` / `rc`) — versioned prereleases for testing new features ahead of stable.
-- **Nightly** (`nightly`) — rolling prerelease automatically rebuilt from `main` and daily at `03:00 UTC`.
+- **Nightly** (`vX.Y.Z-nightly.YYYYMMDD.<run>`) — automated prereleases built from `main` and daily at `03:00 UTC`.
 
 You can switch channels anytime in Discord under **User Settings → Phencord → Updater → Release Channel**.
 

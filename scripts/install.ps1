@@ -15,15 +15,65 @@ if ($Repo -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' -or $Repo -match '(^|/)\
 
 $Arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "aarch64" } else { "x86_64" }
 $Asset = "phencord-windows-$Arch.zip"
-$Channel = if ($env:PHENCORD_CHANNEL) { $env:PHENCORD_CHANNEL.ToLower() } else { "stable" }
+$RequestedChannel = if ($env:PHENCORD_CHANNEL) { $env:PHENCORD_CHANNEL.ToLower() } else { "" }
+$Channel = if ($RequestedChannel) { $RequestedChannel } else { "stable" }
+
+function Get-GitHubReleases {
+    Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=30" -Headers @{ Accept = "application/vnd.github+json" }
+}
+
+function Find-BetaTag($Releases) {
+    $Match = $Releases | Where-Object {
+        -not $_.draft -and $_.tag_name -ne "nightly" -and $_.tag_name -match '^v\d+\.\d+\.\d+' -and $_.tag_name -notmatch '-nightly(\.|$)'
+    } | Select-Object -First 1
+    if ($Match) { return $Match.tag_name }
+    return $null
+}
+
+function Find-NightlyTag($Releases) {
+    $Match = $Releases | Where-Object {
+        -not $_.draft -and $_.tag_name -match '^v\d+\.\d+\.\d+-nightly(\.|$)'
+    } | Select-Object -First 1
+    if ($Match) { return $Match.tag_name }
+    $Legacy = $Releases | Where-Object { -not $_.draft -and $_.tag_name -eq "nightly" } | Select-Object -First 1
+    if ($Legacy) { return $Legacy.tag_name }
+    return $null
+}
+
 switch ($Channel) {
-    "stable" { $Base = "https://github.com/$Repo/releases/latest/download" }
-    "nightly" { $Base = "https://github.com/$Repo/releases/download/nightly" }
+    "stable" {
+        $Base = "https://github.com/$Repo/releases/latest/download"
+        if (-not $RequestedChannel) {
+            try {
+                Invoke-WebRequest -Uri "$Base/checksums.sha256" -Method Head -UseBasicParsing | Out-Null
+            } catch {
+                $Releases = Get-GitHubReleases
+                $BetaTag = Find-BetaTag $Releases
+                if ($BetaTag) {
+                    $Channel = "beta ($BetaTag)"
+                    $Base = "https://github.com/$Repo/releases/download/$BetaTag"
+                } else {
+                    $NightlyTag = Find-NightlyTag $Releases
+                    if (-not $NightlyTag) { throw "No published release found in $Repo." }
+                    $Channel = "nightly ($NightlyTag)"
+                    $Base = "https://github.com/$Repo/releases/download/$NightlyTag"
+                }
+                Write-Host "No stable release published yet; falling back to $Channel..."
+            }
+        }
+    }
+    "nightly" {
+        $Releases = Get-GitHubReleases
+        $Tag = Find-NightlyTag $Releases
+        if (-not $Tag) { throw "No published nightly release found in $Repo." }
+        $Channel = "nightly ($Tag)"
+        $Base = "https://github.com/$Repo/releases/download/$Tag"
+    }
     "beta" {
-        $Releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=30" -Headers @{ Accept = "application/vnd.github+json" }
-        $Match = $Releases | Where-Object { -not $_.draft -and $_.tag_name -ne "nightly" -and $_.tag_name -match '^v\d+\.\d+\.\d+' } | Select-Object -First 1
-        if (-not $Match) { throw "No published beta/stable SemVer release found in $Repo." }
-        $Base = "https://github.com/$Repo/releases/download/$($Match.tag_name)"
+        $Releases = Get-GitHubReleases
+        $Tag = Find-BetaTag $Releases
+        if (-not $Tag) { throw "No published beta/stable SemVer release found in $Repo." }
+        $Base = "https://github.com/$Repo/releases/download/$Tag"
     }
     default { throw "Invalid PHENCORD_CHANNEL: $Channel (expected stable, beta, or nightly)" }
 }

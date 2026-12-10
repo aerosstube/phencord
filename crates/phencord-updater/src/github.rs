@@ -321,6 +321,19 @@ pub fn extract_nightly_commit(tag_name: &str, name: &str, body: &str) -> Option<
     None
 }
 
+fn is_nightly_tag(tag: &str) -> bool {
+    let trimmed = tag.trim();
+    if trimmed.eq_ignore_ascii_case("nightly") {
+        return true;
+    }
+    parse_semver(trimmed)
+        .and_then(|sv| sv.prerelease)
+        .and_then(|idents| idents.into_iter().next())
+        .is_some_and(|first| {
+            matches!(first, PreIdent::AlphaNum(ref s) if s.eq_ignore_ascii_case("nightly"))
+        })
+}
+
 fn gh_release_to_info(gh: GhRelease, channel: UpdateChannel) -> Result<ReleaseInfo> {
     validate_github_url(&gh.html_url)?;
 
@@ -331,7 +344,9 @@ fn gh_release_to_info(gh: GhRelease, channel: UpdateChannel) -> Result<ReleaseIn
     };
 
     let version = if channel == UpdateChannel::Nightly {
-        if let Some(ref sha) = commit {
+        if parse_semver(&gh.tag_name).is_some() {
+            gh.tag_name.trim_start_matches(['v', 'V']).to_owned()
+        } else if let Some(ref sha) = commit {
             format!("nightly-{sha}")
         } else if let Some(ref pub_at) = gh.published_at {
             let date = pub_at.split('T').next().unwrap_or("latest");
@@ -340,7 +355,7 @@ fn gh_release_to_info(gh: GhRelease, channel: UpdateChannel) -> Result<ReleaseIn
             gh.tag_name.clone()
         }
     } else {
-        gh.tag_name.trim_start_matches('v').to_owned()
+        gh.tag_name.trim_start_matches(['v', 'V']).to_owned()
     };
 
     let pat = expected_release_asset_pattern();
@@ -383,13 +398,31 @@ fn gh_release_to_info(gh: GhRelease, channel: UpdateChannel) -> Result<ReleaseIn
 fn select_beta_release(releases: Vec<GhRelease>) -> Option<GhRelease> {
     releases
         .into_iter()
-        .filter(|r| !r.draft && !r.tag_name.eq_ignore_ascii_case("nightly"))
+        .filter(|r| !r.draft && !is_nightly_tag(&r.tag_name))
         .filter_map(|r| {
             let sv = parse_semver(&r.tag_name)?;
             Some((sv, r))
         })
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(_, r)| r)
+}
+
+fn select_nightly_release(releases: Vec<GhRelease>) -> Option<GhRelease> {
+    let mut best_semver: Option<(SemVer, GhRelease)> = None;
+    let mut legacy_fallback: Option<GhRelease> = None;
+
+    for r in releases.into_iter().filter(|r| !r.draft && is_nightly_tag(&r.tag_name)) {
+        if let Some(sv) = parse_semver(&r.tag_name) {
+            let replace = best_semver.as_ref().is_none_or(|(cur, _)| sv > *cur);
+            if replace {
+                best_semver = Some((sv, r));
+            }
+        } else if legacy_fallback.is_none() {
+            legacy_fallback = Some(r);
+        }
+    }
+
+    best_semver.map(|(_, r)| r).or(legacy_fallback)
 }
 
 /// Returns `true` when `rel` represents a newer build for `channel` than the running binary.
@@ -459,7 +492,7 @@ pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> 
             gh_release_to_info(best, UpdateChannel::Beta)
         }
         UpdateChannel::Nightly => {
-            let url = format!("https://api.github.com/repos/{repo}/releases/tags/nightly");
+            let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
             let resp = agent
                 .get(&url)
                 .set("Accept", "application/vnd.github+json")
@@ -469,12 +502,11 @@ pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> 
                 bail!("GitHub nightly release check returned HTTP {}", resp.status());
             }
             let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
-            let gh: GhRelease = serde_json::from_reader(limited)
-                .context("failed to parse GitHub nightly release JSON")?;
-            if gh.draft {
-                bail!("GitHub nightly release is currently a draft");
-            }
-            gh_release_to_info(gh, UpdateChannel::Nightly)
+            let releases: Vec<GhRelease> = serde_json::from_reader(limited)
+                .context("failed to parse GitHub releases list (or response exceeded 1 MiB)")?;
+            let best = select_nightly_release(releases)
+                .context("no published nightly release found on GitHub")?;
+            gh_release_to_info(best, UpdateChannel::Nightly)
         }
     }
 }
@@ -631,6 +663,7 @@ mod tests {
 
         let chosen = select_beta_release(vec![
             mk("nightly", false, true),
+            mk("v0.1.1-nightly.20261210.15", false, true),
             mk("v0.2.0-beta.1", true, true),
             mk("v0.1.0-alpha.2", false, true),
             mk("v0.1.0-beta.1", false, true),
@@ -638,6 +671,24 @@ mod tests {
         ])
         .expect("should select highest non-draft SemVer release");
         assert_eq!(chosen.tag_name, "v0.1.0-beta.3");
+
+        let chosen_nightly = select_nightly_release(vec![
+            mk("nightly", false, true),
+            mk("v0.1.0", false, false),
+            mk("v0.1.0-beta.3", false, true),
+            mk("v0.1.1-nightly.20261210.2", false, true),
+            mk("v0.1.1-nightly.20261210.10", false, true),
+            mk("v0.1.1-nightly.20261211.1", true, true),
+        ])
+        .expect("should select highest non-draft versioned nightly release");
+        assert_eq!(chosen_nightly.tag_name, "v0.1.1-nightly.20261210.10");
+
+        let legacy_nightly = select_nightly_release(vec![
+            mk("v0.1.0", false, false),
+            mk("nightly", false, true),
+        ])
+        .expect("should fall back to legacy nightly tag");
+        assert_eq!(legacy_nightly.tag_name, "nightly");
     }
 
     #[test]
@@ -647,7 +698,11 @@ mod tests {
             Some("a1b2c3d".to_owned())
         );
         assert_eq!(
-            extract_nightly_commit("nightly", "Phencord Nightly (2026-12-10 deadbee)", ""),
+            extract_nightly_commit(
+                "v0.1.1-nightly.20261210.15",
+                "Phencord Nightly 0.1.1-nightly.20261210.15 (deadbeef1234)",
+                ""
+            ),
             Some("deadbee".to_owned())
         );
 

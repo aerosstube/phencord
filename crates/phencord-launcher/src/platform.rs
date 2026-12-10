@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::{bail, Result};
 use phencord_common::PhencordPaths;
 
 pub fn loader_filename() -> &'static str {
@@ -393,7 +395,7 @@ pub fn launch_with_loader(
         if k32.is_null() {
             bail!("GetModuleHandleW(kernel32.dll) failed");
         }
-        GetProcAddress(k32, b"LoadLibraryW\0".as_ptr())
+        GetProcAddress(k32, c"LoadLibraryW".as_ptr().cast::<u8>())
     };
     if load_lib.is_null() {
         bail!("failed to resolve kernel32!LoadLibraryW");
@@ -459,11 +461,10 @@ pub fn uninstall(paths: &PhencordPaths) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn uninstall_skips_home_path_when_home_unset_or_empty() {
         assert_eq!(
@@ -483,7 +484,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn launch_with_loader_requires_directory_app_bundle() {
         let root = std::env::temp_dir().join(format!(

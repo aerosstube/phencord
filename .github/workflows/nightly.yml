@@ -23,13 +23,71 @@ jobs:
     if: github.repository == 'aerosstube/phencord' && (github.event_name == 'schedule' || github.actor == 'aerosstube')
     runs-on: ubuntu-latest
     outputs:
+      base_version: ${{ steps.info.outputs.base_version }}
+      version: ${{ steps.info.outputs.version }}
+      tag: ${{ steps.info.outputs.tag }}
+      release_name: ${{ steps.info.outputs.release_name }}
       commit: ${{ steps.info.outputs.commit }}
+      short_sha: ${{ steps.info.outputs.short_sha }}
       date: ${{ steps.info.outputs.date }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: Cargo.toml
       - id: info
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_STARTED_AT: ${{ github.run_started_at }}
         run: |
-          echo "commit=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import datetime
+          import os
+          import re
+          from pathlib import Path
+
+          cargo = Path("Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(
+              r'^\[workspace\.package\][^\[]*?^version\s*=\s*"([^"]+)"',
+              cargo,
+              re.MULTILINE | re.DOTALL,
+          )
+          if not m:
+              raise SystemExit("Could not find [workspace.package] version in Cargo.toml")
+
+          raw_version = re.sub(r"[-+].*$", "", m.group(1).strip())
+          vm = re.match(r"^(\d+)\.(\d+)\.(\d+)$", raw_version)
+          if not vm:
+              raise SystemExit(f"Invalid Cargo.toml version: {m.group(1)!r}")
+
+          major, minor, patch = (int(vm.group(1)), int(vm.group(2)), int(vm.group(3)))
+          base_version = f"{major}.{minor}.{patch + 1}"
+
+          started = os.environ.get("RUN_STARTED_AT", "").strip()
+          if started:
+              dt = datetime.datetime.fromisoformat(started.replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
+          else:
+              dt = datetime.datetime.now(datetime.timezone.utc)
+          date_compact = dt.strftime("%Y%m%d")
+          date_iso = dt.strftime("%Y-%m-%d")
+
+          run_number = os.environ["RUN_NUMBER"].strip()
+          sha = os.environ["GITHUB_SHA"].strip()
+          short_sha = sha[:12]
+          commit = sha[:7]
+
+          version = f"{base_version}-nightly.{date_compact}.{run_number}"
+          tag = f"v{version}"
+          release_name = f"Phencord Nightly {version} ({short_sha})"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"base_version={base_version}\n")
+              out.write(f"version={version}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"release_name={release_name}\n")
+              out.write(f"commit={commit}\n")
+              out.write(f"short_sha={short_sha}\n")
+              out.write(f"date={date_iso}\n")
+          PY
 
   test:
     needs: [meta]
@@ -64,8 +122,9 @@ jobs:
           cargo build --release --target aarch64-apple-darwin -p phencord-launcher -p phencord-loader -p phencord-installer
           cargo build --release --target x86_64-apple-darwin -p phencord-launcher -p phencord-loader -p phencord-installer
       - name: Package universal Phencord Installer.app, Phencord.app and DMG
+        env:
+          NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          VERSION="$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
           mkdir -p "dist/Phencord Installer.app/Contents/MacOS" "dist/Phencord Installer.app/Contents/Resources" dist/Phencord.app/Contents/MacOS dist/Phencord.app/Contents/Resources
           cp assets/Phencord.icns dist/Phencord.app/Contents/Resources/Phencord.icns
           cp assets/Phencord.icns "dist/Phencord Installer.app/Contents/Resources/Phencord.icns"
@@ -98,7 +157,7 @@ jobs:
             <key>CFBundleIdentifier</key><string>dev.phencord.launcher</string>
             <key>CFBundleName</key><string>Phencord</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>${VERSION}-nightly</string>
+            <key>CFBundleShortVersionString</key><string>${NIGHTLY_VERSION}</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           EOF
@@ -111,7 +170,7 @@ jobs:
             <key>CFBundleIdentifier</key><string>dev.phencord.installer</string>
             <key>CFBundleName</key><string>Phencord Installer</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>${VERSION}-nightly</string>
+            <key>CFBundleShortVersionString</key><string>${NIGHTLY_VERSION}</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           EOF
@@ -212,34 +271,70 @@ jobs:
           sha256sum * > checksums.sha256
       - name: Generate nightly changelog
         env:
+          CUR_TAG: ${{ needs.meta.outputs.tag }}
+          CUR_VERSION: ${{ needs.meta.outputs.version }}
           BUILD_DATE: ${{ needs.meta.outputs.date }}
         run: |
           git fetch --tags --force >/dev/null 2>&1 || true
-          BASE_REF="$(git tag --list 'v*' --sort=-version:refname | head -n 1 || true)"
-          PREV_NIGHTLY="$(git rev-parse --verify refs/tags/nightly 2>/dev/null || true)"
+          PREV_TAG="$(python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          cur_tag = os.environ["CUR_TAG"]
+          tags = [
+              t.strip()
+              for t in subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
+              if t.strip()
+          ]
+
+          nightly_re = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)$")
+          stable_re = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+          cm = nightly_re.match(cur_tag)
+          cur_key = tuple(int(x) for x in cm.groups()) if cm else None
+
+          nightly_candidates = []
+          for t in tags:
+              m = nightly_re.match(t)
+              if not m:
+                  continue
+              key = tuple(int(x) for x in m.groups())
+              if cur_key is None or key < cur_key:
+                  nightly_candidates.append((key, t))
+
+          if nightly_candidates:
+              nightly_candidates.sort(reverse=True)
+              print(nightly_candidates[0][1])
+          else:
+              stable_candidates = []
+              for t in tags:
+                  m = stable_re.match(t)
+                  if m:
+                      stable_candidates.append((tuple(int(x) for x in m.groups()), t))
+              if stable_candidates:
+                  stable_candidates.sort(reverse=True)
+                  print(stable_candidates[0][1])
+          PY
+          )"
           {
-            echo "Automated rolling nightly build from \`main\`."
+            echo "Automated nightly build \`${CUR_VERSION}\` from \`main\`."
             echo ""
             echo "## What's Changed"
             echo ""
-            if [ -n "$BASE_REF" ]; then
-              CHANGES="$(git log --no-merges -n 30 --pretty=format:"- %s (\`%h\`)" "${BASE_REF}..HEAD")"
-            elif [ -n "$PREV_NIGHTLY" ] && [ "$PREV_NIGHTLY" != "$GITHUB_SHA" ]; then
-              CHANGES="$(git log --no-merges -n 30 --pretty=format:"- %s (\`%h\`)" "${PREV_NIGHTLY}..HEAD")"
+            if [ -n "$PREV_TAG" ]; then
+              CHANGES="$(git log --no-merges -n 50 --pretty=format:"- %s (\`%h\`)" "${PREV_TAG}..HEAD")"
             else
-              CHANGES="$(git log --no-merges -n 20 --pretty=format:"- %s (\`%h\`)" HEAD)"
+              CHANGES="$(git log --no-merges -n 25 --pretty=format:"- %s (\`%h\`)" HEAD)"
             fi
             if [ -n "$CHANGES" ]; then
               printf '%s\n' "$CHANGES"
             else
-              echo "- Rolling rebuild at \`${GITHUB_SHA::7}\`"
+              echo "- Nightly rebuild at \`${GITHUB_SHA::7}\`"
             fi
             echo ""
-            if [ -n "$BASE_REF" ]; then
-              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${GITHUB_SHA::7}"
-              echo ""
-            elif [ -n "$PREV_NIGHTLY" ] && [ "$PREV_NIGHTLY" != "$GITHUB_SHA" ]; then
-              echo "**Since Previous Nightly**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_NIGHTLY::7}...${GITHUB_SHA::7}"
+            if [ -n "$PREV_TAG" ]; then
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${CUR_TAG}"
               echo ""
             fi
             echo "## Downloads"
@@ -270,29 +365,13 @@ jobs:
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- Built: \`${BUILD_DATE}\` (UTC) · Channel: \`nightly\` · Verify with \`checksums.sha256\`."
           } > nightly-notes.md
-      - name: Move rolling nightly tag to current commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f nightly "${GITHUB_SHA}"
-          git push -f origin refs/tags/nightly
-      - name: Remove stale assets from rolling nightly release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view nightly --json assets --jq '.assets[].name' >/tmp/old_assets.txt 2>/dev/null; then
-            while IFS= read -r name; do
-              [ -n "$name" ] || continue
-              if [ ! -f "release-files/$name" ]; then
-                gh release delete-asset nightly "$name" --yes || true
-              fi
-            done < /tmp/old_assets.txt
-          fi
       - uses: softprops/action-gh-release@v3
         with:
-          tag_name: nightly
-          name: "Phencord Nightly (${{ needs.meta.outputs.date }} · ${{ needs.meta.outputs.commit }})"
+          tag_name: ${{ needs.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.meta.outputs.release_name }}
           prerelease: true
           make_latest: "false"
           body_path: nightly-notes.md
           files: release-files/*
+          fail_on_unmatched_files: true

@@ -3,7 +3,8 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - "v*.*.*"
+      - "!v*-nightly.*"
   workflow_dispatch:
     inputs:
       tag:
@@ -250,7 +251,7 @@ jobs:
           CUR_CHANNEL: ${{ needs.meta.outputs.channel }}
         run: |
           git fetch --tags --force >/dev/null 2>&1 || true
-          PREV_TAG="$(git tag --list 'v*' --sort=-version:refname | grep -Fxv "$CUR_TAG" | head -n 1 || true)"
+          PREV_TAG="$(git tag --list 'v*' --sort=-version:refname | grep -Ev -- '-nightly(\.|$)' | grep -Fxv "$CUR_TAG" | head -n 1 || true)"
           {
             echo "## What's Changed"
             echo ""
@@ -299,8 +300,10 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: "Phencord ${{ needs.meta.outputs.tag }}"
           prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
           make_latest: ${{ needs.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
           body_path: release-notes.md
           files: release-files/*
+          fail_on_unmatched_files: true

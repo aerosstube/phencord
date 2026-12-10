@@ -38,13 +38,28 @@ esac
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-find_beta_tag() {
+fetch_release_tags() {
   curl --proto '=https' --tlsv1.2 -fsSL -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$REPO/releases?per_page=30" 2>/dev/null | \
     grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | \
-    sed -E 's/.*"([^"]+)"$/\1/' | \
+    sed -E 's/.*"([^"]+)"$/\1/' || true
+}
+
+find_beta_tag() {
+  fetch_release_tags | \
     grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | \
+    grep -Ev -- '-nightly(\.|$)' | \
     head -n 1 || true
+}
+
+find_nightly_tag() {
+  TAGS="$(fetch_release_tags)"
+  VER_TAG="$(printf '%s\n' "$TAGS" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly(\.|$)' | head -n 1 || true)"
+  if [ -n "$VER_TAG" ]; then
+    printf '%s\n' "$VER_TAG"
+  elif printf '%s\n' "$TAGS" | grep -Fxq 'nightly'; then
+    printf '%s\n' "nightly"
+  fi
 }
 
 REQUESTED_CHANNEL="${PHENCORD_CHANNEL:-}"
@@ -63,15 +78,26 @@ case "$CHANNEL" in
           CHANNEL="beta ($BETA_TAG)"
           BASE="https://github.com/$REPO/releases/download/$BETA_TAG"
         else
-          CHANNEL="nightly"
-          BASE="https://github.com/$REPO/releases/download/nightly"
+          NIGHTLY_TAG="$(find_nightly_tag)"
+          if [ -z "$NIGHTLY_TAG" ]; then
+            echo "No published release found in $REPO" >&2
+            exit 1
+          fi
+          CHANNEL="nightly ($NIGHTLY_TAG)"
+          BASE="https://github.com/$REPO/releases/download/$NIGHTLY_TAG"
         fi
         echo "No stable release published yet; falling back to $CHANNEL..."
       fi
     fi
     ;;
   nightly)
-    BASE="https://github.com/$REPO/releases/download/nightly"
+    TAG="$(find_nightly_tag)"
+    if [ -z "$TAG" ]; then
+      echo "No published nightly release found in $REPO" >&2
+      exit 1
+    fi
+    CHANNEL="nightly ($TAG)"
+    BASE="https://github.com/$REPO/releases/download/$TAG"
     ;;
   beta)
     TAG="$(find_beta_tag)"

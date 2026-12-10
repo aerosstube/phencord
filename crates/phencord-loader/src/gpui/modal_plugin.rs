@@ -63,14 +63,18 @@ fn build_native_plugin_popup_card(
     }
     modal = b.push_div(modal, header);
 
-    // Scrollable body: Authors + Auto-generated Native Settings + Reset to Defaults
+    // Scrollable body: Support warning (if not working yet) + Authors + Native Settings + Reset
     let mut body = b.scroll_v_stack(&format!("pc-np-scroll-{}", spec.id), 14.0, 18.0, 24.0);
+    let support = crate::plugins::plugin_support(spec.id);
+    if let Some((title, desc)) = support.modal_notice() {
+        body = b.push_div(body, b.warning_card(Some(title), desc));
+    }
     body = b.push_div(
         body,
         b.authors_section_for(&format!("pc-np-{}", spec.id), spec.authors),
     );
 
-    if spec.requires_restart {
+    if spec.requires_restart && support.is_working() {
         body = b.push_div(
             body,
             b.muted_text("Toggling this plugin requires restarting Discord to apply."),

@@ -231,6 +231,8 @@ unsafe extern "C" fn select_callback(
         match action {
             Action::SelectPluginFilter => {
                 let next = match val {
+                    "working" => PluginFilter::Working,
+                    "not_working" => PluginFilter::NotWorking,
                     "enabled" => PluginFilter::Enabled,
                     "disabled" => PluginFilter::Disabled,
                     _ => PluginFilter::All,

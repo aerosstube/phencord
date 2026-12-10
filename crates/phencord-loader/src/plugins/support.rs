@@ -1,0 +1,110 @@
+//! Native Discord Phoenix runtime support status classification for built-in plugins.
+//!
+//! Tracks which visible Vencord-ported plugins do not yet have a native GPUI hook or target
+//! Electron/React/paywall features unavailable on Discord Phoenix so the Plugins UI marks them
+//! clearly instead of silently showing empty toggles.
+
+use super::registry::canonical_plugin_id;
+
+/// Runtime support tier for a built-in Phencord plugin on Discord Phoenix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginSupport {
+    /// Works natively on Discord Phoenix (binary/bus/OS/UI/ManaTheme hook).
+    Native,
+    /// No native Discord Phoenix GPUI hook yet (CSS/config placeholder only).
+    NotYetWorking,
+    /// Targets Electron/Chromium/React DevTools or an intentionally unsupported bypass.
+    UnsupportedOnPhoenix,
+}
+
+impl PluginSupport {
+    /// Returns `true` when the plugin has an active native implementation on Discord Phoenix.
+    pub const fn is_working(self) -> bool {
+        matches!(self, Self::Native)
+    }
+
+    /// Short badge text rendered on plugin cards for non-working plugins.
+    pub const fn card_badge(self) -> Option<&'static str> {
+        match self {
+            Self::Native => None,
+            Self::NotYetWorking => Some("Not working yet"),
+            Self::UnsupportedOnPhoenix => Some("Unsupported on Phoenix"),
+        }
+    }
+
+    /// Detailed warning card `(title, body)` rendered inside the plugin info/settings modal.
+    pub const fn modal_notice(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Native => None,
+            Self::NotYetWorking => Some((
+                "Not working yet",
+                "This plugin does not have a native Discord Phoenix GPUI hook yet, so enabling it will not change the Discord interface.",
+            )),
+            Self::UnsupportedOnPhoenix => Some((
+                "Unsupported on Discord Phoenix",
+                "This plugin targets Electron/React DevTools or an intentionally unsupported bypass and has no effect on Discord Phoenix.",
+            )),
+        }
+    }
+}
+
+/// Plugins that target Electron/Chromium/React DevTools or intentionally unsupported bypasses.
+pub const UNSUPPORTED_ON_PHOENIX_IDS: &[&str] = &[
+    "consoleJanitor",
+    "consoleShortcuts",
+    "f8break",
+    "noDevtoolsWarning",
+    "permissionFreeWill",
+    "reactErrorDecoder",
+    "spotifyCrack",
+];
+
+/// UI plugins that currently only emit CSS/config without a native Discord Phoenix GPUI hook.
+pub const NOT_YET_WORKING_IDS: &[&str] = &[
+    "accountPanelServerProfile",
+    "betterFolders",
+    "betterGifPicker",
+    "betterRoleContext",
+    "betterRoleDot",
+    "betterSearch",
+    "betterUploadButton",
+    "biggerStreamPreview",
+    "favEmojiFirst",
+    "forceOwnerCrown",
+    "fullSearchContext",
+    "imageZoom",
+    "ircColors",
+    "jumpToTop",
+    "mentionAvatars",
+    "moreQuickReactions",
+    "mutedServersActivityBadge",
+    "noOnboardingDelay",
+    "noPendingCount",
+    "noServerEmojis",
+    "oneko",
+    "overrideForumDefaults",
+    "pauseInvitesForever",
+    "pictureInPicture",
+    "plainFolderIcon",
+    "readAllNotificationsButton",
+    "roleColorEverywhere",
+    "showAllMessageButtons",
+    "showHiddenChannels",
+    "showHiddenThings",
+    "sortFriendRequests",
+    "themeAttributes",
+    "typingTweaks",
+    "unlockedAvatarZoom",
+];
+
+/// Returns the current Discord Phoenix native support status for `plugin_id`.
+pub fn plugin_support(plugin_id: &str) -> PluginSupport {
+    let cid = canonical_plugin_id(plugin_id);
+    if UNSUPPORTED_ON_PHOENIX_IDS.contains(&cid) {
+        return PluginSupport::UnsupportedOnPhoenix;
+    }
+    if NOT_YET_WORKING_IDS.contains(&cid) {
+        return PluginSupport::NotYetWorking;
+    }
+    PluginSupport::Native
+}

@@ -56,6 +56,7 @@ pub mod permissions_rpc_dev;
 mod dispatch;
 mod lifecycle;
 mod registry;
+mod support;
 #[cfg(test)]
 mod tests_inventory;
 #[cfg(test)]
@@ -79,3 +80,4 @@ pub use registry::{is_no_f1_active, is_no_middle_click_paste_active};
 pub use registry::{
     all_specs_including_fakenitro, canonical_plugin_id, find_spec, is_enabled, FAKENITRO_SPEC,
 };
+pub use support::{plugin_support, PluginSupport};

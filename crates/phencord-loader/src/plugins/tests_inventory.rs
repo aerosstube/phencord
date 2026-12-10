@@ -269,3 +269,64 @@ fn legacy_aliases_resolve_cleanly_in_canonical_id_find_spec_and_is_enabled() {
     cfg.plugins.insert("silentTyping".to_owned(), false);
     assert!(!is_enabled(&cfg, st_spec));
 }
+
+#[test]
+fn plugin_support_lists_are_valid_disjoint_and_accurate() {
+    use std::collections::HashMap;
+
+    use crate::plugins::api::PluginSpec;
+
+    use super::support::{NOT_YET_WORKING_IDS, UNSUPPORTED_ON_PHOENIX_IDS};
+
+    let all = all_specs_including_fakenitro();
+    let by_id: HashMap<&str, &PluginSpec> = all.iter().map(|s| (s.id, *s)).collect();
+
+    let mut seen = HashSet::new();
+    for &id in UNSUPPORTED_ON_PHOENIX_IDS {
+        let spec = by_id
+            .get(id)
+            .unwrap_or_else(|| panic!("unknown plugin id in UNSUPPORTED_ON_PHOENIX_IDS: {id}"));
+        assert!(!spec.required && !spec.hidden, "unexpected core/hidden id {id}");
+        assert!(seen.insert(id), "duplicate plugin id in support lists: {id}");
+        assert_eq!(plugin_support(id), PluginSupport::UnsupportedOnPhoenix);
+        assert!(!plugin_support(id).is_working());
+        assert!(plugin_support(id).card_badge().is_some());
+        assert!(plugin_support(id).modal_notice().is_some());
+    }
+
+    for &id in NOT_YET_WORKING_IDS {
+        let spec = by_id
+            .get(id)
+            .unwrap_or_else(|| panic!("unknown plugin id in NOT_YET_WORKING_IDS: {id}"));
+        assert!(!spec.required && !spec.hidden, "unexpected core/hidden id {id}");
+        assert!(seen.insert(id), "duplicate/overlapping plugin id in support lists: {id}");
+        assert_eq!(plugin_support(id), PluginSupport::NotYetWorking);
+        assert!(!plugin_support(id).is_working());
+        assert_eq!(plugin_support(id).card_badge(), Some("Not working yet"));
+        assert!(plugin_support(id).modal_notice().is_some());
+    }
+
+    // Spot-check genuinely working native plugins (Wave 1 + Wave 2 + core hooks).
+    for id in [
+        "fakeNitro",
+        "fakenitro",
+        "silentTyping",
+        "volumeBooster",
+        "alwaysExpandRoles",
+        "noTypingAnimation",
+        "loadingQuotes",
+        "noMosaic",
+        "noF1",
+        "noMiddleClickPaste",
+        "noSystemBadge.discordDesktop",
+        "openInApp",
+        "spotifyControls",
+        "customRPC",
+        "customIdle",
+    ] {
+        assert_eq!(plugin_support(id), PluginSupport::Native, "{id} should be Native");
+        assert!(plugin_support(id).is_working());
+        assert!(plugin_support(id).card_badge().is_none());
+        assert!(plugin_support(id).modal_notice().is_none());
+    }
+}

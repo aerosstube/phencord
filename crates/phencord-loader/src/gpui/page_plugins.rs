@@ -6,6 +6,7 @@ use phencord_common::PhencordConfig;
 use phencord_runtime::PluginRuntime;
 
 use crate::native_input::{self, InputField};
+use crate::plugins::{plugin_support, PluginSupport};
 
 use super::actions::Action;
 use super::builder::Builder;
@@ -121,11 +122,15 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
 
     let filter_val = match filter {
         PluginFilter::All => "all",
+        PluginFilter::Working => "working",
+        PluginFilter::NotWorking => "not_working",
         PluginFilter::Enabled => "enabled",
         PluginFilter::Disabled => "disabled",
     };
     let filter_opts = vec![
         ("all".to_owned(), "Show All".to_owned()),
+        ("working".to_owned(), "Show Working".to_owned()),
+        ("not_working".to_owned(), "Show Not Working".to_owned()),
         ("enabled".to_owned(), "Show Enabled".to_owned()),
         ("disabled".to_owned(), "Show Disabled".to_owned()),
     ];
@@ -185,13 +190,20 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
             continue;
         }
         let enabled = crate::plugins::is_enabled(cfg, spec);
+        let support = plugin_support(spec.id);
         let status_ok = match filter {
             PluginFilter::All => true,
+            PluginFilter::Working => support.is_working(),
+            PluginFilter::NotWorking => !support.is_working(),
             PluginFilter::Enabled => enabled,
             PluginFilter::Disabled => !enabled,
         };
+        let badge_matches = support
+            .card_badge()
+            .is_some_and(|badge| badge.to_ascii_lowercase().contains(&query));
         if !status_ok
-            || !matches_query(spec.name, spec.id, spec.description, spec.authors, spec.tags)
+            || (!matches_query(spec.name, spec.id, spec.description, spec.authors, spec.tags)
+                && !badge_matches)
             || !matches_tag(spec.tags)
         {
             continue;
@@ -216,6 +228,7 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
             has_settings,
             toggle_action,
             open_action,
+            support,
             None,
         );
         entries.push(CardEntry {
@@ -234,7 +247,8 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
         }
         let enabled = cfg.plugins.get(&pl.id).copied().unwrap_or(pl.enabled);
         let status_ok = match filter {
-            PluginFilter::All => true,
+            PluginFilter::All | PluginFilter::Working => true,
+            PluginFilter::NotWorking => false,
             PluginFilter::Enabled => enabled,
             PluginFilter::Disabled => !enabled,
         };
@@ -260,6 +274,7 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
             false,
             Action::TogglePlugin(pl.id.clone()),
             Action::OpenPluginInfo(pl.id.clone()),
+            PluginSupport::Native,
             pl.last_error.as_deref(),
         );
         entries.push(CardEntry {
@@ -306,6 +321,7 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
             !spec.settings.is_empty(),
             Action::Noop,
             Action::OpenPluginInfo(spec.id.to_owned()),
+            PluginSupport::Native,
             None,
         ));
     }

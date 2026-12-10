@@ -1,5 +1,6 @@
 //! `Builder` typography, cards, grids, banners, authors section, and plugin card components.
 
+use crate::plugins::PluginSupport;
 use crate::theme_hook::Hsla;
 
 use super::actions::Action;
@@ -299,9 +300,40 @@ impl Builder {
         card
     }
 
+    pub(super) fn support_badge_pill(&self, support: PluginSupport) -> Option<RawDiv> {
+        let label = support.card_badge()?;
+        let (bg, border, fg) = match support {
+            PluginSupport::Native => return None,
+            PluginSupport::NotYetWorking => (self.pal.warn_bg, self.pal.warn_border, AMBER_BTN_BG),
+            PluginSupport::UnsupportedOnPhoenix => (
+                [0.992, 0.55, 0.48, 0.14],
+                [0.992, 0.55, 0.52, 0.45],
+                self.pal.text_error,
+            ),
+        };
+        let pill = self.style_div(self.raw_div(), |p, st| unsafe {
+            write_edges_px(p, st.padding, 2.0, 8.0, 2.0, 8.0);
+            write_edges_px(p, st.border_widths, 1.0, 1.0, 1.0, 1.0);
+            write_edges_px(p, st.corner_radii, 999.0, 999.0, 999.0, 999.0);
+            write_bg_solid(p, st.background, bg);
+            write_opt_hsla(p, st.border_color, border);
+            p.add(st.font_size)
+                .cast::<u64>()
+                .write_unaligned(gpui_px(11.5));
+            p.add(st.line_height)
+                .cast::<u64>()
+                .write_unaligned(gpui_px(16.0));
+            write_opt_f32(p, st.font_weight, 600.0);
+            write_opt_hsla(p, st.text_color, fg);
+        });
+        let pill = self.push_str(pill, label);
+        let row = self.push_div(self.h_row_auto(0.0, false), pill);
+        Some(row)
+    }
+
     /// Compact 1-to-1 Vencord plugin card:
     /// Top row: `[Bold Title (left)]` + `[24px Icon-only Gear/Info + 16px gap + Bare Switch (right)]`
-    /// Bottom row: `[Full-width crisp 2-line description]`
+    /// Bottom row: `[Full-width crisp 2-line description]` + optional Phoenix support badge
     #[allow(clippy::too_many_arguments)]
     pub(super) fn vencord_plugin_card(
         &self,
@@ -312,6 +344,7 @@ impl Builder {
         has_settings: bool,
         toggle_action: Action,
         open_action: Action,
+        support: PluginSupport,
         error: Option<&str>,
     ) -> RawDiv {
         let mut card = self.card(8.0, 14.0, 12.0, self.pal.card_bg, self.pal.card_border);
@@ -373,6 +406,9 @@ impl Builder {
             write_height(p, st.min_size, gpui_px(36.0));
         });
         card = self.push_div(card, self.push_str(desc_div, description));
+        if let Some(badge) = self.support_badge_pill(support) {
+            card = self.push_div(card, badge);
+        }
         if let Some(err) = error {
             card = self.push_div(
                 card,

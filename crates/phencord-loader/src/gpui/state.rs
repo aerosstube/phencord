@@ -101,6 +101,8 @@ impl Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PluginFilter {
     All,
+    Working,
+    NotWorking,
     Enabled,
     Disabled,
 }

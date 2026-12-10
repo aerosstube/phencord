@@ -15,7 +15,7 @@ pub const MACOS_DYLIB_LOAD_PATH: &str = "@executable_path/libphencord.dylib";
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const LC_LOAD_DYLIB: u32 = 0x0c;
 const LC_SEGMENT_64: u32 = 0x19;
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const MAX_HEADER_READ: usize = 64 * 1024;
 
 fn rd_u32(b: &[u8], o: usize) -> Option<u32> {
@@ -27,7 +27,7 @@ fn wr_u32(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 4].copy_from_slice(&v.to_le_bytes());
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn read_header_prefix(file: &mut fs::File) -> Result<Vec<u8>> {
     use std::io::Read as _;
     let file_len = file.metadata()?.len();

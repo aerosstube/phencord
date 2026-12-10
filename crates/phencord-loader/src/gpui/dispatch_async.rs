@@ -44,13 +44,17 @@ pub(super) fn spawn_update_check(paths: &PhencordPaths) {
                 dismissed.as_deref(),
                 None,
             ),
-            Err(e) => compute_banner(
-                CURRENT_VERSION,
-                None,
-                degraded,
-                dismissed.as_deref(),
-                Some(e.to_string()),
-            ),
+            Err(e) => {
+                let err_msg = format!("{e:#}");
+                log::warn!("updater: check_release({repo}, {}) failed: {err_msg}", channel.as_str());
+                compute_banner(
+                    CURRENT_VERSION,
+                    None,
+                    degraded,
+                    dismissed.as_deref(),
+                    Some(err_msg),
+                )
+            }
         };
         let msg = banner
             .message
@@ -75,36 +79,56 @@ pub(super) fn spawn_install_update(paths: &PhencordPaths) {
     let cfg = cached_config(paths);
     let repo = cfg.updates.github_repo.clone();
     let channel = UpdateChannel::parse(&cfg.updates.channel);
-    let cache_dir = paths.cache_dir.clone();
+    let paths_owned = paths.clone();
     set_notice(format!(
         "Downloading verified Phencord {} installer...",
         channel.label()
     ));
     std::thread::spawn(move || {
         let result: Result<String, String> = (|| {
-            let rel = check_release(&repo, channel).map_err(|e| e.to_string())?;
+            let rel = check_release(&repo, channel).map_err(|e| format!("{e:#}"))?;
             let (asset_name, bytes) =
-                download_verified_release_asset(&rel).map_err(|e| e.to_string())?;
-            fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
-            let dest = cache_dir.join(&asset_name);
-            fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+                download_verified_release_asset(&rel).map_err(|e| format!("{e:#}"))?;
+            fs::create_dir_all(&paths_owned.cache_dir).map_err(|e| e.to_string())?;
+            let dest = paths_owned
+                .resolve_contained(&format!("cache/{asset_name}"))
+                .ok_or_else(|| format!("refusing unsafe cache path for {asset_name}"))?;
+            if fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(format!("refusing to overwrite symlink at {}", dest.display()));
+            }
+            let final_dest = match fs::write(&dest, &bytes) {
+                Ok(()) => dest,
+                Err(_) => {
+                    // On Windows the previous cached installer .exe may still be running/locked;
+                    // fall back to a unique PID-suffixed copy inside cache/.
+                    let alt_name = format!("{}-{asset_name}", std::process::id());
+                    let alt = paths_owned
+                        .resolve_contained(&format!("cache/{alt_name}"))
+                        .ok_or_else(|| format!("refusing unsafe cache path for {alt_name}"))?;
+                    fs::write(&alt, &bytes).map_err(|e| e.to_string())?;
+                    alt
+                }
+            };
             #[cfg(target_os = "macos")]
             {
-                Command::new("open")
-                    .arg(&dest)
+                Command::new("/usr/bin/open")
+                    .arg("--")
+                    .arg(&final_dest)
                     .spawn()
                     .map_err(|e| e.to_string())?;
             }
             #[cfg(target_os = "windows")]
             {
-                let clean = phencord_common::windows_shell::strip_verbatim_prefix(&dest);
+                let clean = phencord_common::windows_shell::strip_verbatim_prefix(&final_dest);
                 Command::new(&clean).spawn().map_err(|e| e.to_string())?;
             }
             #[cfg(all(unix, not(target_os = "macos")))]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
-                Command::new(&dest).spawn().map_err(|e| e.to_string())?;
+                let _ = fs::set_permissions(&final_dest, fs::Permissions::from_mode(0o755));
+                Command::new(&final_dest)
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
             }
             Ok(format!(
                 "Launched verified Phencord v{} ({}) installer.",
@@ -114,7 +138,10 @@ pub(super) fn spawn_install_update(paths: &PhencordPaths) {
         })();
         match result {
             Ok(msg) => set_notice(msg),
-            Err(e) => set_notice(format!("Update failed: {e}")),
+            Err(e) => {
+                log::warn!("updater: install update failed: {e}");
+                set_notice(format!("Update failed: {e}"));
+            }
         }
         native_input::schedule_ui_refresh();
     });

@@ -4,8 +4,10 @@
 
 mod actions;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use anyhow::Result;
 use base64::Engine as _;
@@ -13,7 +15,8 @@ use serde::Deserialize;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::window::WindowBuilder;
+use tao::window::{Theme, WindowBuilder};
+use wry::http::{header::CONTENT_TYPE, Request, Response, StatusCode};
 use wry::WebViewBuilder;
 
 const INSTALLER_HTML: &str = include_str!("installer.html");
@@ -38,8 +41,59 @@ impl Drop for InFlightGuard {
     }
 }
 
+const INSTALLER_PROTOCOL: &str = "phencord";
+const INSTALLER_URL: &str = "phencord://localhost/";
+const GRUVBOX_BG0_RGBA: (u8, u8, u8, u8) = (0x1d, 0x20, 0x21, 0xff);
+
 fn is_allowed_navigation(url: &str) -> bool {
-    matches!(url, "about:blank" | "about:srcdoc")
+    matches!(
+        url,
+        "about:blank"
+            | "about:srcdoc"
+            | "phencord://localhost"
+            | "phencord://localhost/"
+            | "http://phencord.localhost"
+            | "http://phencord.localhost/"
+            | "https://phencord.localhost"
+            | "https://phencord.localhost/"
+    )
+}
+
+fn build_installer_response(
+    req: &Request<Vec<u8>>,
+    html_bytes: &Arc<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    let empty = || Response::new(Cow::Borrowed(&[][..]));
+    match req.uri().path() {
+        "/" | "/index.html" => Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(Cow::Owned(html_bytes.as_ref().clone()))
+            .unwrap_or_else(|_| empty()),
+        "/favicon.ico" => Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(Cow::Borrowed(&[][..]))
+            .unwrap_or_else(|_| empty()),
+        _ => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Cow::Borrowed(&[][..]))
+            .unwrap_or_else(|_| empty()),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_webview_data_dir() -> PathBuf {
+    let dir = phencord_common::PhencordPaths::resolve()
+        .map(|p| p.cache_dir.join("installer-webview2"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("phencord-installer-webview2"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+#[cfg(target_os = "windows")]
+fn load_windows_icon() -> Option<tao::window::Icon> {
+    use tao::platform::windows::IconExtWindows;
+    tao::window::Icon::from_resource(1, None).ok()
 }
 
 #[derive(Debug)]
@@ -256,21 +310,42 @@ fn main() -> Result<()> {
     let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
+    let window_builder = WindowBuilder::new()
         .with_title("Phencord Installer")
+        .with_theme(Some(Theme::Dark))
         .with_inner_size(LogicalSize::new(820.0, 560.0))
-        .with_min_inner_size(LogicalSize::new(680.0, 480.0))
-        .build(&event_loop)?;
+        .with_min_inner_size(LogicalSize::new(680.0, 480.0));
+    #[cfg(target_os = "windows")]
+    let window_builder = window_builder.with_window_icon(load_windows_icon());
+    let window = window_builder.build(&event_loop)?;
 
     let icon_uri = format!(
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(ICON_128_PNG)
     );
-    let html = INSTALLER_HTML.replace("__PHENCORD_ICON_DATA_URI__", &icon_uri);
+    let html_bytes = Arc::new(
+        INSTALLER_HTML
+            .replace("__PHENCORD_ICON_DATA_URI__", &icon_uri)
+            .into_bytes(),
+    );
+
+    // On Windows, store WebView2 user data inside LocalAppData/Phencord/cache instead of
+    // creating a `<exe>.WebView2` folder beside the standalone installer executable.
+    #[cfg(target_os = "windows")]
+    let mut web_context = wry::WebContext::new(Some(windows_webview_data_dir()));
+    #[cfg(target_os = "windows")]
+    let builder = WebViewBuilder::new_with_web_context(&mut web_context);
+    #[cfg(not(target_os = "windows"))]
+    let builder = WebViewBuilder::new();
 
     let ipc_proxy = proxy.clone();
-    let builder = WebViewBuilder::new()
-        .with_html(html)
+    let proto_html = Arc::clone(&html_bytes);
+    let builder = builder
+        .with_background_color(GRUVBOX_BG0_RGBA)
+        .with_custom_protocol(INSTALLER_PROTOCOL.to_owned(), move |_id, req| {
+            build_installer_response(&req, &proto_html)
+        })
+        .with_url(INSTALLER_URL)
         .with_navigation_handler(|url| is_allowed_navigation(&url))
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
@@ -316,14 +391,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn navigation_handler_allows_only_blank_and_srcdoc() {
+    fn navigation_handler_allows_only_installer_origin_and_blank() {
         assert!(is_allowed_navigation("about:blank"));
         assert!(is_allowed_navigation("about:srcdoc"));
+        assert!(is_allowed_navigation("phencord://localhost/"));
+        assert!(is_allowed_navigation("http://phencord.localhost/"));
+        assert!(is_allowed_navigation("https://phencord.localhost/"));
         assert!(!is_allowed_navigation("https://example.com"));
         assert!(!is_allowed_navigation("http://127.0.0.1:37912"));
         assert!(!is_allowed_navigation("file:///etc/passwd"));
         assert!(!is_allowed_navigation("javascript:alert(1)"));
         assert!(!is_allowed_navigation("data:text/html,<h1>hi</h1>"));
+        assert!(!is_allowed_navigation("http://phencord.localhost/evil"));
+        assert!(!is_allowed_navigation("http://phencord.localhost.evil.com/"));
+        assert!(!is_allowed_navigation("phencord://evil/"));
+    }
+
+    #[test]
+    fn custom_protocol_serves_only_root_html_and_favicon() {
+        let html = Arc::new(b"<!doctype html><title>ok</title>".to_vec());
+
+        let root_req = Request::builder().uri("phencord://localhost/").body(Vec::new()).unwrap();
+        let root_res = build_installer_response(&root_req, &html);
+        assert_eq!(root_res.status(), StatusCode::OK);
+        assert_eq!(root_res.body().as_ref(), html.as_slice());
+
+        let fav_req = Request::builder()
+            .uri("phencord://localhost/favicon.ico")
+            .body(Vec::new())
+            .unwrap();
+        assert_eq!(build_installer_response(&fav_req, &html).status(), StatusCode::NO_CONTENT);
+
+        let other_req = Request::builder()
+            .uri("phencord://localhost/secret")
+            .body(Vec::new())
+            .unwrap();
+        assert_eq!(build_installer_response(&other_req, &html).status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

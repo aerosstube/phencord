@@ -10,8 +10,8 @@ use std::sync::{OnceLock, RwLock};
 use serde::{Deserialize, Serialize};
 
 pub use github::{
-    check_latest_release, check_release, is_newer_semver, is_update_available, parse_checksums,
-    verify_bytes_sha256, ReleaseInfo, UpdateChannel,
+    check_latest_release, check_release, download_verified_release_asset, is_newer_semver,
+    is_update_available, parse_checksums, verify_bytes_sha256, ReleaseInfo, UpdateChannel,
 };
 #[cfg(feature = "phoenix-download")]
 pub use phoenix::{

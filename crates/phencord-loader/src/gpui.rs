@@ -1601,7 +1601,8 @@ fn relaunch_discord() {
     #[cfg(not(target_os = "macos"))]
     {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).spawn();
+            let clean = phencord_common::windows_shell::strip_verbatim_prefix(&exe);
+            let _ = Command::new(clean).spawn();
             std::process::exit(0);
         }
     }

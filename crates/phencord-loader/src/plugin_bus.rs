@@ -346,19 +346,26 @@ unsafe extern "C" fn detour_parse_json_value(
     sret
 }
 
-unsafe extern "C" fn detour_edit_message_poll(pin_self: *mut c_void, cx: *mut c_void) -> u8 {
+// Forwards all 3 register arguments and the full 64-bit return register so this detour
+// works identically for both 2-arg `-> u8` (`Poll<()>`, macOS ARM64) and 3-arg `sret`
+// `-> *mut c_void` (`Poll<Result<...>>`, Windows x64 MSVC ABI).
+unsafe extern "C" fn detour_edit_message_poll(
+    a0: *mut c_void,
+    a1: *mut c_void,
+    a2: *mut c_void,
+) -> usize {
     let tramp = ORIG_EDIT_MSG_POLL.load(Ordering::Acquire);
     if tramp == 0 {
         return 0;
     }
-    let orig: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u8 =
+    let orig: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> usize =
         unsafe { std::mem::transmute(tramp) };
     let _guard = if ACTIVE_EDIT.load(Ordering::Relaxed) {
         Some(ThreadFlagGuard::enter(&IN_EDIT_POLL))
     } else {
         None
     };
-    unsafe { orig(pin_self, cx) }
+    unsafe { orig(a0, a1, a2) }
 }
 
 unsafe extern "C" fn detour_json_str_to_value(

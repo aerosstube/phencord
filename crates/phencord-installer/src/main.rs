@@ -111,8 +111,8 @@ enum IpcCommand {
     Launch { path: String, safe: bool },
     DownloadPhoenix,
     CheckUpdate,
+    SelfUpdate,
     OpenUrl { url: String },
-    OpenPanel,
 }
 
 impl IpcCommand {
@@ -124,6 +124,7 @@ impl IpcCommand {
                 | Self::Uninstall { .. }
                 | Self::Launch { .. }
                 | Self::DownloadPhoenix
+                | Self::SelfUpdate
         )
     }
 }
@@ -286,6 +287,37 @@ fn handle_ipc(raw: String, proxy: EventLoopProxy<UiEvent>) {
                     serde_json::json!({ "type": "update_err", "message": e.to_string() }),
                 ),
             },
+            IpcCommand::SelfUpdate => {
+                push_event(
+                    &proxy,
+                    serde_json::json!({ "type": "busy", "label": "Downloading and verifying latest Phencord Installer..." }),
+                );
+                match actions::self_update_installer() {
+                    Ok(outcome) => {
+                        if outcome.relaunched {
+                            std::process::exit(0);
+                        }
+                        push_event(
+                            &proxy,
+                            serde_json::json!({
+                                "type": "modal_success",
+                                "title": "Installer Update Ready",
+                                "message": outcome.message,
+                                "extra": outcome.detail,
+                            }),
+                        );
+                    }
+                    Err(e) => push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "modal_error",
+                            "title": "Installer Update Failed",
+                            "message": e.to_string(),
+                            "offer_release_url": true,
+                        }),
+                    ),
+                }
+            }
             IpcCommand::OpenUrl { url } => {
                 if let Err(e) = actions::open_external_url(&url) {
                     push_event(
@@ -294,19 +326,12 @@ fn handle_ipc(raw: String, proxy: EventLoopProxy<UiEvent>) {
                     );
                 }
             }
-            IpcCommand::OpenPanel => {
-                if let Err(e) = actions::open_local_panel() {
-                    push_event(
-                        &proxy,
-                        serde_json::json!({ "type": "modal_error", "title": "Open Panel Failed", "message": e.to_string() }),
-                    );
-                }
-            }
         }
     });
 }
 
 fn main() -> Result<()> {
+    actions::cleanup_old_installer_backup();
     let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 

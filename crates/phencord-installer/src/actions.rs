@@ -16,8 +16,8 @@ use phencord_sigscan::patcher;
 use phencord_sigscan::{locate_all, BinaryImage};
 use phencord_updater::{
     check_release, current_discord_arch, current_discord_platform, download_and_extract_phoenix,
-    fetch_phoenix_manifest, is_update_available, UpdateChannel, BUILD_CHANNEL, BUILD_COMMIT,
-    CURRENT_VERSION,
+    download_verified_release_asset, fetch_phoenix_manifest, is_update_available, UpdateChannel,
+    BUILD_CHANNEL, BUILD_COMMIT, CURRENT_VERSION,
 };
 use serde::Serialize;
 #[cfg(any(phencord_embedded_payload, test))]
@@ -857,15 +857,132 @@ pub fn open_external_url(url: &str) -> Result<()> {
     spawn_url_opener(url)
 }
 
-pub fn open_local_panel() -> Result<()> {
-    let port = PhencordPaths::resolve()
-        .ok()
-        .and_then(|p| PhencordConfig::load_or_default(&p.config_file).ok())
-        .map(|cfg| cfg.panel.port)
-        .filter(|&p| p > 0)
-        .unwrap_or(37912);
-    let url = format!("http://127.0.0.1:{port}");
-    spawn_url_opener(&url)
+/// Removes any leftover `.old` executable left behind by a previous Windows self-update.
+pub fn cleanup_old_installer_backup() {
+    #[cfg(target_os = "windows")]
+    if let Ok(exe) = env::current_exe() {
+        let clean = phencord_common::windows_shell::strip_verbatim_prefix(&exe);
+        let mut old_name = clean.as_os_str().to_os_string();
+        old_name.push(".old");
+        let old_path = PathBuf::from(old_name);
+        if old_path.is_file() {
+            let _ = fs::remove_file(old_path);
+        }
+    }
+}
+
+pub struct SelfUpdateOutcome {
+    pub relaunched: bool,
+    pub message: String,
+    pub detail: String,
+}
+
+/// Downloads and SHA-256-verifies the latest Phencord Installer for this platform.
+/// On Windows and Linux, atomically swaps and launches the updated installer binary;
+/// on macOS, saves and opens the verified `.dmg`.
+pub fn self_update_installer() -> Result<SelfUpdateOutcome> {
+    let paths = PhencordPaths::resolve()?;
+    paths.ensure_dirs()?;
+    let cfg = PhencordConfig::load_or_default(&paths.config_file).unwrap_or_default();
+    let channel = UpdateChannel::parse(&cfg.updates.channel);
+    let rel = check_release(&cfg.updates.github_repo, channel)?;
+    let (asset_name, bytes) = download_verified_release_asset(&rel)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let dest = paths.cache_dir.join(&asset_name);
+        fs::write(&dest, &bytes)
+            .with_context(|| format!("Failed to write {}", dest.display()))?;
+        let _ = Command::new("open").arg(&dest).spawn();
+        Ok(SelfUpdateOutcome {
+            relaunched: false,
+            message: format!(
+                "Downloaded and verified Phencord v{}. Drag the new Phencord Installer to Applications.",
+                rel.version
+            ),
+            detail: dest.display().to_string(),
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let cur_exe = phencord_common::windows_shell::strip_verbatim_prefix(
+            &env::current_exe().context("Cannot resolve current installer path")?,
+        );
+        if let Some(dir) = cur_exe.parent() {
+            let pid = std::process::id();
+            let tmp_path = dir.join(format!(".phencord-update-{pid}.exe"));
+            if fs::write(&tmp_path, &bytes).is_ok() {
+                let mut old_os = cur_exe.as_os_str().to_os_string();
+                old_os.push(".old");
+                let old_path = PathBuf::from(old_os);
+                let _ = fs::remove_file(&old_path);
+                if fs::rename(&cur_exe, &old_path).is_ok() {
+                    if fs::rename(&tmp_path, &cur_exe).is_ok() {
+                        Command::new(&cur_exe)
+                            .spawn()
+                            .context("Updated installer saved, but failed to launch it")?;
+                        return Ok(SelfUpdateOutcome {
+                            relaunched: true,
+                            message: format!("Updated installer to v{}.", rel.version),
+                            detail: cur_exe.display().to_string(),
+                        });
+                    }
+                    // Roll back original exe name if swap failed.
+                    let _ = fs::rename(&old_path, &cur_exe);
+                }
+                let _ = fs::remove_file(&tmp_path);
+            }
+        }
+        // Fallback when current folder is read-only: save verified exe in cache and launch it.
+        let fallback = paths.cache_dir.join(&asset_name);
+        fs::write(&fallback, &bytes)
+            .with_context(|| format!("Failed to write {}", fallback.display()))?;
+        let clean_fb = phencord_common::windows_shell::strip_verbatim_prefix(&fallback);
+        Command::new(&clean_fb)
+            .spawn()
+            .context("Failed to launch updated installer")?;
+        Ok(SelfUpdateOutcome {
+            relaunched: true,
+            message: format!("Updated installer to v{}.", rel.version),
+            detail: clean_fb.display().to_string(),
+        })
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let cur_exe = env::current_exe().context("Cannot resolve current installer path")?;
+        if let Some(dir) = cur_exe.parent() {
+            let tmp_path = dir.join(format!(".phencord-update-{}", std::process::id()));
+            if fs::write(&tmp_path, &bytes).is_ok() {
+                let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755));
+                if fs::rename(&tmp_path, &cur_exe).is_ok() {
+                    Command::new(&cur_exe)
+                        .spawn()
+                        .context("Updated installer saved, but failed to launch it")?;
+                    return Ok(SelfUpdateOutcome {
+                        relaunched: true,
+                        message: format!("Updated installer to v{}.", rel.version),
+                        detail: cur_exe.display().to_string(),
+                    });
+                }
+                let _ = fs::remove_file(&tmp_path);
+            }
+        }
+        let fallback = paths.cache_dir.join(&asset_name);
+        fs::write(&fallback, &bytes)
+            .with_context(|| format!("Failed to write {}", fallback.display()))?;
+        let _ = fs::set_permissions(&fallback, fs::Permissions::from_mode(0o755));
+        Command::new(&fallback)
+            .spawn()
+            .context("Failed to launch updated installer")?;
+        Ok(SelfUpdateOutcome {
+            relaunched: true,
+            message: format!("Updated installer to v{}.", rel.version),
+            detail: fallback.display().to_string(),
+        })
+    }
 }
 
 pub fn check_updates_summary() -> Result<serde_json::Value> {
@@ -886,6 +1003,7 @@ pub fn check_updates_summary() -> Result<serde_json::Value> {
         "latest": rel.version,
         "has_update": has_update,
         "url": rel.html_url,
+        "can_self_update": rel.platform_asset_url.is_some() && rel.checksums_url.is_some(),
     }))
 }
 

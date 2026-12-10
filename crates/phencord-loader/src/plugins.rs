@@ -62,7 +62,7 @@ use phencord_common::PhencordConfig;
 use self::api::{HookCaps, NativePlugin, PluginContext, PluginSpec};
 
 /// Returns `true` when the native `NoF1` plugin is currently enabled.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn is_no_f1_active() -> bool {
     chat_input::is_no_f1_active()
 }

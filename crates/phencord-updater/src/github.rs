@@ -369,10 +369,11 @@ fn gh_release_to_info(gh: GhRelease, channel: UpdateChannel) -> Result<ReleaseIn
             checksums_url = Some(a.browser_download_url);
         } else if a.name.contains(pat) && !a.name.ends_with(".sha256") {
             validate_github_url(&a.browser_download_url)?;
-            // Prefer standalone installer binaries on Windows/macOS when available alongside archives
+            // Prefer standalone installer binaries on macOS/Windows/Linux when available alongside archives.
             let is_preferred = platform_asset_name.is_none()
                 || a.name.ends_with(".dmg")
-                || a.name.ends_with(".exe");
+                || a.name.ends_with(".exe")
+                || (a.name.starts_with("PhencordInstaller-") && !a.name.ends_with(".tar.gz"));
             if is_preferred {
                 platform_asset_name = Some(a.name);
                 platform_asset_url = Some(a.browser_download_url);
@@ -549,6 +550,81 @@ pub fn verify_bytes_sha256(bytes: &[u8], expected_hex: &str) -> Result<()> {
         bail!("SHA-256 mismatch: expected {expected_hex}, got {actual}");
     }
     Ok(())
+}
+
+const MAX_CHECKSUMS_BYTES: usize = 1024 * 1024;
+const MAX_RELEASE_ASSET_BYTES: usize = 128 * 1024 * 1024;
+const MAX_GITHUB_REDIRECTS: usize = 3;
+
+fn download_github_bytes(initial_url: &str, max_bytes: usize) -> Result<Vec<u8>> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
+        .redirects(0)
+        .user_agent(concat!("Phencord/", env!("CARGO_PKG_VERSION")))
+        .build();
+
+    let mut current_url = initial_url.to_owned();
+    for _ in 0..=MAX_GITHUB_REDIRECTS {
+        validate_github_url(&current_url)?;
+        let resp = agent
+            .get(&current_url)
+            .call()
+            .with_context(|| format!("GitHub download failed for {current_url}"))?;
+        let status = resp.status();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let loc = resp
+                .header("Location")
+                .context("GitHub redirect response missing Location header")?;
+            validate_github_url(loc)?;
+            current_url = loc.to_owned();
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            bail!("GitHub download returned HTTP {status} for {current_url}");
+        }
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .take((max_bytes + 1) as u64)
+            .read_to_end(&mut buf)
+            .with_context(|| format!("failed reading response body from {current_url}"))?;
+        if buf.len() > max_bytes {
+            bail!("downloaded file exceeded {max_bytes} byte safety limit");
+        }
+        return Ok(buf);
+    }
+    bail!("too many redirects while downloading from GitHub")
+}
+
+/// Downloads the platform release asset for `rel` and strictly verifies its SHA-256 against
+/// the release's `checksums.sha256` before returning `(asset_name, verified_bytes)`.
+pub fn download_verified_release_asset(rel: &ReleaseInfo) -> Result<(String, Vec<u8>)> {
+    let asset_name = rel
+        .platform_asset_name
+        .as_deref()
+        .context("Release does not contain a matching installer asset for this platform")?;
+    let asset_url = rel
+        .platform_asset_url
+        .as_deref()
+        .context("Release is missing platform asset download URL")?;
+    let checksums_url = rel
+        .checksums_url
+        .as_deref()
+        .context("Release is missing checksums.sha256; refusing unverified download")?;
+
+    let checksums_bytes = download_github_bytes(checksums_url, MAX_CHECKSUMS_BYTES)
+        .context("Failed to download checksums.sha256")?;
+    let checksums_text =
+        std::str::from_utf8(&checksums_bytes).context("checksums.sha256 is not valid UTF-8")?;
+    let checksums = parse_checksums(checksums_text);
+    let expected_sha = checksums
+        .get(asset_name)
+        .with_context(|| format!("checksums.sha256 does not list {asset_name}"))?;
+
+    let bytes = download_github_bytes(asset_url, MAX_RELEASE_ASSET_BYTES)
+        .with_context(|| format!("Failed to download {asset_name}"))?;
+    verify_bytes_sha256(&bytes, expected_sha)?;
+    Ok((asset_name.to_owned(), bytes))
 }
 
 #[cfg(test)]

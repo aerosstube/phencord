@@ -319,6 +319,41 @@ jobs:
             echo ""
             echo "- Channel: \`${CUR_CHANNEL}\` · Commit: \`${GITHUB_SHA::7}\` · Verify downloads with \`checksums.sha256\`."
           } > release-notes.md
+      - name: Remove superseded release for tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CUR_TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["CUR_TAG"]
+          token = os.environ["GH_TOKEN"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases?per_page=100",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req) as resp:
+              releases = json.load(resp)
+          for rel in releases:
+              is_same_tag = rel.get("tag_name") == tag
+              is_untagged_draft = bool(rel.get("draft")) and rel.get("name") == f"Phencord {tag}"
+              if is_same_tag or is_untagged_draft:
+                  rid = rel["id"]
+                  print(f"Deleting superseded release id={rid} tag={rel.get('tag_name')} draft={rel.get('draft')}")
+                  dreq = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/releases/{rid}",
+                      headers=headers,
+                      method="DELETE",
+                  )
+                  with urllib.request.urlopen(dreq):
+                      pass
+          PY
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.meta.outputs.tag }}

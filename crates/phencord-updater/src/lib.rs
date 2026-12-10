@@ -1,5 +1,6 @@
 //! Phencord self-updater (GitHub Releases + SHA-256 checksum verification) and
 //! official Discord Phoenix `full.distro` downloader (`phoenix-download` feature).
+#![forbid(unsafe_code)]
 
 pub mod github;
 #[cfg(feature = "phoenix-download")]
@@ -11,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 pub use github::{
     check_latest_release, check_release, download_verified_release_asset, is_newer_semver,
-    is_update_available, parse_checksums, verify_bytes_sha256, ReleaseInfo, UpdateChannel,
+    is_standalone_installer_asset, is_update_available, parse_checksums,
+    validate_release_asset_name, verify_bytes_sha256, ReleaseInfo, UpdateChannel,
 };
 #[cfg(feature = "phoenix-download")]
 pub use phoenix::{

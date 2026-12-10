@@ -163,9 +163,30 @@ pub unsafe fn attach_with_slot(
         s.store(trampoline.as_ptr() as usize, Ordering::Release);
     }
 
+    // SAFETY: Caller guarantees `target` is a valid executable function entry covering `stolen` bytes.
     if let Err(err) = unsafe { memory::write_code(target, &patch) } {
-        if let Some(s) = slot {
-            s.store(0, Ordering::Release);
+        let mut cur = vec![0u8; stolen];
+        // SAFETY: `target` remains readable code memory covering `stolen` bytes (just read above).
+        unsafe {
+            std::ptr::copy_nonoverlapping(target as *const u8, cur.as_mut_ptr(), stolen);
+        }
+        if cur != original {
+            // Target was overwritten before a post-write protection restore failed; attempt rollback.
+            // SAFETY: Restoring original prologue bytes at the validated hook target.
+            let _ = unsafe { memory::write_code(target, &original) };
+            // SAFETY: Re-reading `target` to verify whether rollback restored the original prologue.
+            unsafe {
+                std::ptr::copy_nonoverlapping(target as *const u8, cur.as_mut_ptr(), stolen);
+            }
+        }
+        if cur == original {
+            if let Some(s) = slot {
+                s.store(0, Ordering::Release);
+            }
+        } else {
+            // Target still jumps to `detour`; keep `slot` published and leak the trampoline page
+            // so concurrent callers never jump into freed memory or dereference a zeroed slot.
+            std::mem::forget(trampoline);
         }
         return Err(err);
     }

@@ -1,3 +1,5 @@
+#![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
+
 mod platform;
 
 use std::env;
@@ -279,6 +281,34 @@ fn cmd_check(app_arg: Option<PathBuf>, json_out: bool) -> Result<()> {
             f.trigger_typing_rva.map(|r| format!("{r:#x}")),
         ),
         Err(e) => println!("[FAIL] fake_nitro   -> {e}"),
+    }
+
+    match &report.plugin_hooks {
+        Ok(p) => {
+            println!(
+                "[OK]   plugin_hooks -> sound={:?}, volume={:?} (clamp={:?}), call_idle={:?}, gateway_dispatch={:?}, voice_join={:?}, experiments={:?}, presence={:?}",
+                p.sound_cmd_send_rva.map(|r| format!("{r:#x}")),
+                p.set_user_volume_rva.map(|r| format!("{r:#x}")),
+                p.volume_clamp_patch.as_ref().map(|c| format!("{:#x}", c.rva)),
+                p.call_idle_poll_rva.map(|r| format!("{r:#x}")),
+                p.gateway_dispatch_rva.map(|r| format!("{r:#x}")),
+                p.voice_join_guard_rva.map(|r| format!("{r:#x}")),
+                p.experiments_page_vis_rva.map(|r| format!("{r:#x}")),
+                p.presence_update_rva.map(|r| format!("{r:#x}")),
+            );
+            println!(
+                "       wave2_ui     -> expand_roles={:?}, typing_anim=({:?}, {:?}), loading_quotes=({:?}, branch={:?}), mosaic=({:?}, single={:?}, grow={:?})",
+                p.expand_roles_rva.map(|r| format!("{r:#x}")),
+                p.typing_dots_anim_patch.as_ref().map(|c| format!("{:#x}", c.rva)),
+                p.typing_dots_leaf_anim_patch.as_ref().map(|c| format!("{:#x}", c.rva)),
+                p.translate_i18n_rva.map(|r| format!("{r:#x}")),
+                p.loading_quote_branch_patch.as_ref().map(|c| format!("{:#x}", c.rva)),
+                p.mosaic_layout_rva.map(|r| format!("{r:#x}")),
+                p.mosaic_single_row_rva.map(|r| format!("{r:#x}")),
+                p.mosaic_row_grow_rva.map(|r| format!("{r:#x}")),
+            );
+        }
+        Err(e) => println!("[FAIL] plugin_hooks -> {e}"),
     }
 
     Ok(())

@@ -1,0 +1,432 @@
+//! iLoveSpam, MessageClickActions, and MessageLatency plugins.
+
+use serde_json::{json, Value};
+
+use crate::plugins::api::{
+    snowflake_timestamp_ms, HookCaps, NativePlugin, PluginContext, PluginSpec, SettingDef,
+    SettingKind,
+};
+
+use super::helpers::{
+    clear_u64_flag_field, is_msg_self, json_str_id, MSG_FLAG_SPAM_COLLAPSE, USER_FLAG_SPAMMER,
+};
+
+// ===========================================================================
+// 1. iLoveSpam
+// ===========================================================================
+
+static ILOVE_SPAM_SPEC: PluginSpec = PluginSpec {
+    id: "iLoveSpam",
+    name: "iLoveSpam",
+    description: "Do not hide messages from 'likely spammers'",
+    authors: &["aerosstube"],
+    tags: &["Utility", "Chat"],
+    required: false,
+    hidden: false,
+    requires_restart: false,
+    default_enabled: false,
+    dependencies: &[],
+    capabilities: HookCaps(HookCaps::INCOMING_MESSAGE.0 | HookCaps::DYNAMIC_THEME.0),
+    settings: &[],
+};
+
+pub(super) struct ILoveSpamPlugin;
+
+fn strip_spam_flags_recursive(msg: &mut Value) -> bool {
+    let Some(obj) = msg.as_object_mut() else {
+        return false;
+    };
+    let mut modified = false;
+
+    if clear_u64_flag_field(obj, "flags", MSG_FLAG_SPAM_COLLAPSE) {
+        modified = true;
+    }
+    for bool_key in ["spam", "is_spam"] {
+        if obj.get(bool_key).and_then(Value::as_bool) == Some(true) {
+            obj.insert(bool_key.to_owned(), Value::Bool(false));
+            modified = true;
+        }
+    }
+    if let Some(author) = obj.get_mut("author").and_then(Value::as_object_mut) {
+        if clear_u64_flag_field(author, "public_flags", USER_FLAG_SPAMMER) {
+            modified = true;
+        }
+        if clear_u64_flag_field(author, "flags", USER_FLAG_SPAMMER) {
+            modified = true;
+        }
+    }
+    if let Some(referenced) = obj.get_mut("referenced_message") {
+        if strip_spam_flags_recursive(referenced) {
+            modified = true;
+        }
+    }
+    modified
+}
+
+impl NativePlugin for ILoveSpamPlugin {
+    fn spec(&self) -> &'static PluginSpec {
+        &ILOVE_SPAM_SPEC
+    }
+
+    fn dynamic_css(&self, _ctx: &PluginContext<'_>) -> Option<String> {
+        Some(
+            "[class*=\"spamMessage\"], [data-spam=\"true\"] { display: flex !important; opacity: 1 !important; }\n\
+             [class*=\"spamCollapsed\"] { display: none !important; }"
+                .to_owned(),
+        )
+    }
+
+    fn on_incoming_message(&self, msg: &mut Value, _ctx: &PluginContext<'_>) -> bool {
+        strip_spam_flags_recursive(msg)
+    }
+}
+
+// ===========================================================================
+// 2. MessageClickActions
+// ===========================================================================
+
+static MESSAGE_CLICK_ACTIONS_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "enableDeleteOnClick",
+        label: "Enable Delete On Click",
+        description: "Enable delete on click while holding backspace",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "enableDoubleClickToEdit",
+        label: "Enable Double Click To Edit",
+        description: "Enable double click to edit",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "enableDoubleClickToReply",
+        label: "Enable Double Click To Reply",
+        description: "Enable double click to reply",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "requireModifier",
+        label: "Require Modifier",
+        description: "Only do double click actions when shift/ctrl is held",
+        kind: SettingKind::Bool { default: false },
+        requires_restart: false,
+    },
+];
+
+static MESSAGE_CLICK_ACTIONS_SPEC: PluginSpec = PluginSpec {
+    id: "messageClickActions",
+    name: "MessageClickActions",
+    description: "Hold Backspace and click to delete, double click to edit/reply",
+    authors: &["aerosstube"],
+    tags: &["Chat", "Shortcuts"],
+    required: false,
+    hidden: false,
+    requires_restart: false,
+    default_enabled: false,
+    dependencies: &[],
+    capabilities: HookCaps(HookCaps::DYNAMIC_THEME.0 | HookCaps::LOCAL_STORE.0),
+    settings: MESSAGE_CLICK_ACTIONS_SETTINGS,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum MessageClickAction {
+    None,
+    Delete,
+    Edit,
+    Reply,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)]
+pub struct ClickEventContext {
+    pub click_count: u8,
+    pub backspace_held: bool,
+    pub shift_held: bool,
+    pub ctrl_held: bool,
+    pub is_own_message: bool,
+    pub can_delete: bool,
+    pub can_edit: bool,
+    pub can_reply: bool,
+    pub is_system_message: bool,
+}
+
+/// Evaluates Vencord `MessageClickActions` rules against a message click gesture.
+#[allow(dead_code)]
+pub fn resolve_message_click_action(
+    ev: ClickEventContext,
+    ctx: &PluginContext<'_>,
+) -> MessageClickAction {
+    if ev.is_system_message {
+        return MessageClickAction::None;
+    }
+    if ev.click_count == 1
+        && ev.backspace_held
+        && ctx.bool("enableDeleteOnClick")
+        && ev.can_delete
+    {
+        return MessageClickAction::Delete;
+    }
+    if ev.click_count >= 2 {
+        if ctx.bool("requireModifier") && !ev.shift_held && !ev.ctrl_held {
+            return MessageClickAction::None;
+        }
+        if ev.is_own_message && ev.can_edit && ctx.bool("enableDoubleClickToEdit") {
+            return MessageClickAction::Edit;
+        }
+        if ev.can_reply && ctx.bool("enableDoubleClickToReply") {
+            return MessageClickAction::Reply;
+        }
+    }
+    MessageClickAction::None
+}
+
+pub(super) struct MessageClickActionsPlugin;
+
+impl MessageClickActionsPlugin {
+    fn persist_bindings(ctx: &PluginContext<'_>) {
+        let state = json!({
+            "enableDeleteOnClick": ctx.bool("enableDeleteOnClick"),
+            "enableDoubleClickToEdit": ctx.bool("enableDoubleClickToEdit"),
+            "enableDoubleClickToReply": ctx.bool("enableDoubleClickToReply"),
+            "requireModifier": ctx.bool("requireModifier"),
+        });
+        ctx.save_store(&state);
+    }
+}
+
+impl NativePlugin for MessageClickActionsPlugin {
+    fn spec(&self) -> &'static PluginSpec {
+        &MESSAGE_CLICK_ACTIONS_SPEC
+    }
+
+    fn on_enable(&self, ctx: &PluginContext<'_>) {
+        Self::persist_bindings(ctx);
+        self.sync_theme(ctx);
+    }
+
+    fn on_settings_changed(&self, ctx: &PluginContext<'_>) {
+        Self::persist_bindings(ctx);
+        self.sync_theme(ctx);
+    }
+
+    fn dynamic_css(&self, ctx: &PluginContext<'_>) -> Option<String> {
+        let del = ctx.bool("enableDeleteOnClick");
+        let edit = ctx.bool("enableDoubleClickToEdit");
+        let reply = ctx.bool("enableDoubleClickToReply");
+        let modifier = ctx.bool("requireModifier");
+        if !del && !edit && !reply {
+            return None;
+        }
+        Some(format!(
+            ":root {{\n\
+               --phencord-mca-delete: {};\n\
+               --phencord-mca-edit: {};\n\
+               --phencord-mca-reply: {};\n\
+               --phencord-mca-require-modifier: {};\n\
+             }}\n\
+             [class*=\"messageListItem\"]:hover {{ cursor: pointer; }}",
+            u8::from(del),
+            u8::from(edit),
+            u8::from(reply),
+            u8::from(modifier),
+        ))
+    }
+
+    fn on_incoming_message(&self, _msg: &mut Value, _ctx: &PluginContext<'_>) -> bool {
+        // Click gesture evaluation happens via `resolve_message_click_action` and CSS without
+        // injecting unread synthetic `_phencord_*` fields into every incoming message.
+        false
+    }
+}
+
+// ===========================================================================
+// 3. MessageLatency
+// ===========================================================================
+
+static MESSAGE_LATENCY_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "latency",
+        label: "Latency",
+        description: "Threshold in seconds for latency indicator",
+        kind: SettingKind::Number {
+            default: 2.0,
+            min: 0.0,
+            max: 300.0,
+            step: 0.5,
+            unit: "s",
+        },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "detectDiscordKotlin",
+        label: "Detect Discord Kotlin",
+        description: "Detect old Discord Android clients",
+        kind: SettingKind::Bool { default: true },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "showMillis",
+        label: "Show Millis",
+        description: "Show milliseconds",
+        kind: SettingKind::Bool { default: false },
+        requires_restart: false,
+    },
+    SettingDef {
+        key: "ignoreSelf",
+        label: "Ignore Self",
+        description: "Don't add indicator to your own messages",
+        kind: SettingKind::Bool { default: false },
+        requires_restart: false,
+    },
+];
+
+static MESSAGE_LATENCY_SPEC: PluginSpec = PluginSpec {
+    id: "messageLatency",
+    name: "MessageLatency",
+    description: "Displays an indicator for messages that took ≥n seconds to send",
+    authors: &["aerosstube"],
+    tags: &["Chat", "Utility"],
+    required: false,
+    hidden: false,
+    requires_restart: false,
+    default_enabled: false,
+    dependencies: &[],
+    capabilities: HookCaps(HookCaps::INCOMING_MESSAGE.0 | HookCaps::DYNAMIC_THEME.0),
+    settings: MESSAGE_LATENCY_SETTINGS,
+};
+
+pub(super) struct MessageLatencyPlugin;
+
+fn format_latency_duration(ms: u64, show_millis: bool) -> String {
+    if show_millis {
+        if ms < 1000 {
+            format!("{ms}ms")
+        } else {
+            let secs = ms / 1000;
+            let rem = ms % 1000;
+            if secs >= 60 {
+                format!("{}m {}s {}ms", secs / 60, secs % 60, rem)
+            } else {
+                format!("{secs}.{rem:03}s")
+            }
+        }
+    } else {
+        let secs = ms / 1000;
+        if secs >= 3600 {
+            format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
+        } else if secs >= 60 {
+            format!("{}m {}s", secs / 60, secs % 60)
+        } else {
+            format!("{secs}s")
+        }
+    }
+}
+
+/// Computes latency in milliseconds and whether an old Discord Android Kotlin nonce was detected.
+/// Only evaluates messages with an explicit `nonce` — never uses wall-clock fallbacks that corrupt
+/// historical messages.
+fn compute_message_latency(msg: &Value, detect_kotlin: bool) -> Option<(u64, bool)> {
+    let id = msg.get("id").and_then(json_str_id)?;
+    let msg_ts_ms = snowflake_timestamp_ms(&id)?;
+
+    // Ignore Discord call system messages (type 3).
+    if msg.get("type").and_then(Value::as_u64) == Some(3) {
+        return None;
+    }
+
+    // Only compute send-to-ack delta when Discord's client-generated `nonce` is present.
+    let nonce_val = msg.get("nonce")?;
+    let nonce_str = json_str_id(nonce_val)?;
+    if let Ok(nonce_raw) = nonce_str.parse::<u64>() {
+        // Old Discord Android Kotlin clients sent 13-digit raw epoch ms or shifted nonces.
+        if detect_kotlin && (1_000_000_000_000..=9_999_999_999_999).contains(&nonce_raw) {
+            let delta = msg_ts_ms.saturating_sub(nonce_raw);
+            return Some((delta, true));
+        }
+        if let Some(nonce_ts_ms) = snowflake_timestamp_ms(&nonce_str) {
+            let abs_diff = msg_ts_ms.abs_diff(nonce_ts_ms);
+            // Nonce timestamp shifted by > 1 day is a classic Discord Android Kotlin quirk.
+            if abs_diff > 86_400_000 {
+                return if detect_kotlin {
+                    Some((0, true))
+                } else {
+                    None
+                };
+            }
+            let delta = msg_ts_ms.saturating_sub(nonce_ts_ms);
+            return Some((delta, false));
+        }
+    } else if detect_kotlin {
+        // Non-numeric nonce (e.g. UUID from legacy Android Kotlin client).
+        return Some((0, true));
+    }
+
+    None
+}
+
+impl NativePlugin for MessageLatencyPlugin {
+    fn spec(&self) -> &'static PluginSpec {
+        &MESSAGE_LATENCY_SPEC
+    }
+
+    fn dynamic_css(&self, ctx: &PluginContext<'_>) -> Option<String> {
+        let threshold = ctx.f64("latency");
+        Some(format!(
+            ":root {{\n\
+               --phencord-latency-threshold-s: {threshold};\n\
+               --phencord-latency-warn: #faa61a;\n\
+               --phencord-latency-high: #f04747;\n\
+             }}"
+        ))
+    }
+
+    fn on_incoming_message(&self, msg: &mut Value, ctx: &PluginContext<'_>) -> bool {
+        if ctx.bool("ignoreSelf") && is_msg_self(msg, None) {
+            return false;
+        }
+        let detect_kotlin = ctx.bool("detectDiscordKotlin");
+        let Some((delta_ms, is_kotlin)) = compute_message_latency(msg, detect_kotlin) else {
+            return false;
+        };
+
+        let threshold_ms = (ctx.f64("latency").max(0.0) * 1000.0).round() as u64;
+        if delta_ms < threshold_ms && !is_kotlin {
+            return false;
+        }
+
+        let show_millis = ctx.bool("showMillis");
+        let badge = if is_kotlin && delta_ms < threshold_ms {
+            "[Android Kotlin]".to_owned()
+        } else if is_kotlin {
+            format!(
+                "[⏱ {} • Android Kotlin]",
+                format_latency_duration(delta_ms, show_millis)
+            )
+        } else {
+            format!("[⏱ {}]", format_latency_duration(delta_ms, show_millis))
+        };
+
+        let Some(obj) = msg.as_object_mut() else {
+            return false;
+        };
+        let cur_content = obj
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if cur_content.contains(&badge) {
+            return false;
+        }
+        let next_content = if cur_content.is_empty() {
+            badge
+        } else {
+            format!("{cur_content} {badge}")
+        };
+        obj.insert("content".to_owned(), Value::String(next_content));
+        true
+    }
+}

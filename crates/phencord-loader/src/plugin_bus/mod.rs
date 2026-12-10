@@ -1,0 +1,143 @@
+//! Shared lazy native hook bus for Discord Phoenix's message JSON pipeline.
+//!
+//! Owns the 6 allocator-safe Discord message serialization/deserialization hooks:
+//! - Outgoing messages (`create_msg`, `sched_msg`, `parse_json`)
+//! - Edited messages (`edit_msg`, `json_str`)
+//! - Incoming messages (`from_str_message`)
+//!
+//! **Strict lazy loading invariant:** calling [`init`] only stores resolved RVAs and attaches
+//! **zero** inline hooks. Individual hook pairs are attached on demand via [`ensure_caps`] only
+//! when at least one enabled plugin (including `FakeNitro`) requires that capability.
+
+mod audio_voice;
+mod install;
+mod install_plugin_hooks;
+mod messages;
+mod presence;
+mod wave2_ui;
+
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+use phencord_sigscan::{FakeNitroSigs, PluginHookSigs};
+
+use crate::plugins::api::HookCaps;
+
+#[allow(unused_imports)]
+pub use audio_voice::{apply_volume_booster, process_sound_play};
+pub use install::ensure_caps;
+#[allow(unused_imports)]
+pub use messages::{dispatch_edit_content, dispatch_incoming_json, dispatch_outgoing_json};
+#[allow(unused_imports)]
+pub use presence::{
+    is_observed_gateway_event, os_idle_duration_ms, transform_outbound_presence_status,
+};
+
+pub(super) struct BusTargets {
+    pub(super) base_live: usize,
+    pub(super) sigs: FakeNitroSigs,
+}
+
+pub(super) struct PluginHookTargets {
+    pub(super) base_live: usize,
+    pub(super) sigs: PluginHookSigs,
+}
+
+pub(super) static TARGETS: LazyLock<Mutex<Option<BusTargets>>> = LazyLock::new(|| Mutex::new(None));
+pub(super) static PLUGIN_HOOK_TARGETS: LazyLock<Mutex<Option<PluginHookTargets>>> =
+    LazyLock::new(|| Mutex::new(None));
+pub(super) static ATTACH_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+pub(super) static ATTACHED_CAPS: AtomicU32 = AtomicU32::new(0);
+
+// Fast-path subscriber presence flags so unhooked/unsubscribed paths cost one relaxed atomic load.
+pub(super) static ACTIVE_OUTGOING: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_EDIT: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_INCOMING: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_TYPING: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_SOUND: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_VOICE_VOLUME: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_CALL_IDLE: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_GATEWAY: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_VOICE_JOIN: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_EXPERIMENTS: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_PRESENCE: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_EXPAND_ROLES: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_LOADING_QUOTES: AtomicBool = AtomicBool::new(false);
+pub(super) static ACTIVE_NO_MOSAIC: AtomicBool = AtomicBool::new(false);
+
+// Shared message pipeline & native plugin trampolines.
+pub(super) static ORIG_CREATE_MSG_TO_VALUE: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_SCHED_MSG_TO_VALUE: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_PARSE_JSON_VALUE: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_EDIT_MSG_POLL: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_JSON_STR_TO_VALUE: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_FROM_STR_MESSAGE: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_TRIGGER_TYPING: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_SOUND_CMD_SEND: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_SET_USER_VOLUME: AtomicUsize = AtomicUsize::new(0);
+pub(super) static VOLUME_CLAMP_PATCHED: AtomicBool = AtomicBool::new(false);
+pub(super) static ORIG_CALL_IDLE_POLL: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_GATEWAY_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_VOICE_JOIN_GUARD: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_EXPERIMENTS_PAGE_VIS: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_PRESENCE_UPDATE: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_EXPAND_ROLES: AtomicUsize = AtomicUsize::new(0);
+pub(super) static TYPING_DOTS_ANIM_PATCHED: AtomicBool = AtomicBool::new(false);
+pub(super) static TYPING_DOTS_LEAF_ANIM_PATCHED: AtomicBool = AtomicBool::new(false);
+pub(super) static ORIG_TRANSLATE_I18N: AtomicUsize = AtomicUsize::new(0);
+pub(super) static LOADING_QUOTE_BRANCH_PATCHED: AtomicBool = AtomicBool::new(false);
+pub(super) static ORIG_MOSAIC_LAYOUT: AtomicUsize = AtomicUsize::new(0);
+pub(super) static MOSAIC_SINGLE_ROW_FN: AtomicUsize = AtomicUsize::new(0);
+pub(super) static MOSAIC_ROW_GROW_FN: AtomicUsize = AtomicUsize::new(0);
+
+/// Records the live process base and located RVAs without attaching any hooks yet.
+///
+/// # Safety
+/// `base_live` must be the live base VA of the current Discord Phoenix process image and
+/// every `Some(rva)` in `sigs` must point to the matching host function entry in that image.
+pub unsafe fn init(base_live: usize, sigs: &FakeNitroSigs) {
+    let mut guard = TARGETS.lock().unwrap_or_else(PoisonError::into_inner);
+    *guard = Some(BusTargets {
+        base_live,
+        sigs: sigs.clone(),
+    });
+}
+
+/// Records located sound/voice/call/Gateway RVAs WITHOUT attaching any hooks yet (strictly lazy).
+///
+/// # Safety
+/// `base_live` must be the live base VA of the current Discord Phoenix process image and
+/// every RVA / `CodePatch` in `sigs` must point to a validated target in that image.
+pub unsafe fn init_plugin_hooks(base_live: usize, sigs: &PluginHookSigs) {
+    let mut guard = PLUGIN_HOOK_TARGETS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    *guard = Some(PluginHookTargets {
+        base_live,
+        sigs: sigs.clone(),
+    });
+}
+
+/// Returns the bitmask of native hook capabilities currently attached in RAM.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn attached_caps() -> HookCaps {
+    HookCaps(ATTACHED_CAPS.load(Ordering::Acquire))
+}
+
+/// Updates fast-path subscriber booleans whenever the active plugin set changes.
+pub fn set_active_caps(caps: HookCaps) {
+    ACTIVE_OUTGOING.store(caps.contains(HookCaps::OUTGOING_MESSAGE), Ordering::Release);
+    ACTIVE_EDIT.store(caps.contains(HookCaps::EDIT_MESSAGE), Ordering::Release);
+    ACTIVE_INCOMING.store(caps.contains(HookCaps::INCOMING_MESSAGE), Ordering::Release);
+    ACTIVE_TYPING.store(caps.contains(HookCaps::TYPING), Ordering::Release);
+    ACTIVE_SOUND.store(caps.contains(HookCaps::SOUND), Ordering::Release);
+    ACTIVE_VOICE_VOLUME.store(caps.contains(HookCaps::VOICE_VOLUME), Ordering::Release);
+    ACTIVE_CALL_IDLE.store(caps.contains(HookCaps::CALL_IDLE), Ordering::Release);
+    ACTIVE_GATEWAY.store(caps.contains(HookCaps::GATEWAY), Ordering::Release);
+    ACTIVE_VOICE_JOIN.store(caps.contains(HookCaps::VOICE_JOIN), Ordering::Release);
+    ACTIVE_EXPERIMENTS.store(caps.contains(HookCaps::EXPERIMENTS), Ordering::Release);
+    ACTIVE_PRESENCE.store(caps.contains(HookCaps::PRESENCE), Ordering::Release);
+    ACTIVE_EXPAND_ROLES.store(caps.contains(HookCaps::EXPAND_ROLES), Ordering::Release);
+    ACTIVE_LOADING_QUOTES.store(caps.contains(HookCaps::LOADING_QUOTES), Ordering::Release);
+    ACTIVE_NO_MOSAIC.store(caps.contains(HookCaps::NO_MOSAIC), Ordering::Release);
+}

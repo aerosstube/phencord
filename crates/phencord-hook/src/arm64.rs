@@ -289,9 +289,31 @@ unsafe fn attach_inner(
         s.store(trampoline.as_ptr() as usize, Ordering::Release);
     }
 
+    // SAFETY: Caller guarantees `target` is a valid executable function entry covering `DETOUR_BYTES`.
     if let Err(err) = unsafe { memory::write_code(target, &patch) } {
-        if let Some(s) = slot {
-            s.store(0, Ordering::Release);
+        let mut cur = [0u8; DETOUR_BYTES];
+        // SAFETY: `target` remains readable code memory (just read into `original`).
+        unsafe {
+            std::ptr::copy_nonoverlapping(target as *const u8, cur.as_mut_ptr(), DETOUR_BYTES);
+        }
+        if cur.as_slice() != original.as_slice() {
+            // Target was overwritten before a post-write protection restore failed; attempt rollback.
+            // SAFETY: Restoring original prologue bytes at the validated hook target.
+            let _ = unsafe { memory::write_code(target, &original) };
+            // SAFETY: Re-reading `target` to verify whether rollback restored the original prologue.
+            unsafe {
+                std::ptr::copy_nonoverlapping(target as *const u8, cur.as_mut_ptr(), DETOUR_BYTES);
+            }
+        }
+        if cur.as_slice() == original.as_slice() {
+            if let Some(s) = slot {
+                s.store(0, Ordering::Release);
+            }
+        } else {
+            // Target still jumps to `detour` / `entry_thunk`; keep `slot` published and leak the
+            // executable pages so concurrent callers never jump into freed memory or a null slot.
+            std::mem::forget(trampoline);
+            std::mem::forget(entry_thunk);
         }
         return Err(err);
     }

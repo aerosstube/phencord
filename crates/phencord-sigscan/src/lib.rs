@@ -1,16 +1,26 @@
 //! Cross-platform binary image parser (Mach-O 64, PE32+, ELF 64) and signature
 //! locators for Discord Phoenix on `aarch64` and `x86_64`.
 
+#[forbid(unsafe_code)]
 pub mod arch_arm64;
+#[forbid(unsafe_code)]
 pub mod arch_x64;
 pub mod elf;
+#[forbid(unsafe_code)]
 pub mod func_decode;
 pub mod image;
+#[forbid(unsafe_code)]
 pub mod locate;
+#[forbid(unsafe_code)]
 pub mod locate_fakenitro;
+#[forbid(unsafe_code)]
 pub mod locate_gpui;
+#[forbid(unsafe_code)]
+pub mod locate_plugins;
+#[forbid(unsafe_code)]
 pub mod locate_settings;
 pub mod macho;
+#[forbid(unsafe_code)]
 pub mod patcher;
 pub mod pe;
 
@@ -21,4 +31,5 @@ pub use locate::{
 };
 pub use locate_fakenitro::FakeNitroSigs;
 pub use locate_gpui::{GpuiSigs, StyleOffsets};
+pub use locate_plugins::{CodePatch, PluginHookSigs};
 pub use locate_settings::{SettingsIcons, SettingsSigs, VisibilityGuardSig};

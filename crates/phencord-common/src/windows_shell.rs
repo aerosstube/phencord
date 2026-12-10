@@ -45,17 +45,13 @@ pub fn choose_display_icon(phoenix_exe: &Path) -> String {
 mod imp {
     use super::*;
     use crate::PhencordPaths;
-    use anyhow::{bail, Result};
+    use anyhow::{bail, Context, Result};
     use std::ffi::{c_void, OsStr};
     use std::fs;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
-
-    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
-    const KEY_WRITE: u32 = 0x0002_0006;
-    const REG_OPTION_NON_VOLATILE: u32 = 0;
-    const REG_SZ: u32 = 1;
-    const REG_DWORD: u32 = 4;
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
 
     const UNINSTALL_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Phencord";
     const DISPLAY_NAME: &str = "Discord Phoenix (Phencord)";
@@ -95,31 +91,6 @@ mod imp {
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
 
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn RegCreateKeyExW(
-            h_key: isize,
-            lp_sub_key: *const u16,
-            reserved: u32,
-            lp_class: *const u16,
-            dw_options: u32,
-            sam_desired: u32,
-            lp_security_attributes: *const c_void,
-            phk_result: *mut isize,
-            lpdw_disposition: *mut u32,
-        ) -> i32;
-        fn RegSetValueExW(
-            h_key: isize,
-            lp_value_name: *const u16,
-            reserved: u32,
-            dw_type: u32,
-            lp_data: *const u8,
-            cb_data: u32,
-        ) -> i32;
-        fn RegCloseKey(h_key: isize) -> i32;
-        fn RegDeleteTreeW(h_key: isize, lp_sub_key: *const u16) -> i32;
-    }
-
     #[link(name = "ole32")]
     extern "system" {
         fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
@@ -135,38 +106,6 @@ mod imp {
 
     fn to_wide(s: &OsStr) -> Vec<u16> {
         s.encode_wide().chain(Some(0)).collect()
-    }
-
-    fn set_reg_sz(hkey: isize, name: &str, value: &str) -> Result<()> {
-        let wname = to_wide(OsStr::new(name));
-        let wval = to_wide(OsStr::new(value));
-        let byte_len = u32::try_from(wval.len() * 2).unwrap_or(u32::MAX);
-        let rc = unsafe {
-            RegSetValueExW(
-                hkey,
-                wname.as_ptr(),
-                0,
-                REG_SZ,
-                wval.as_ptr().cast::<u8>(),
-                byte_len,
-            )
-        };
-        if rc != 0 {
-            bail!("RegSetValueExW({name}) failed with code {rc}");
-        }
-        Ok(())
-    }
-
-    fn set_reg_dword(hkey: isize, name: &str, value: u32) -> Result<()> {
-        let wname = to_wide(OsStr::new(name));
-        let bytes = value.to_le_bytes();
-        let rc = unsafe {
-            RegSetValueExW(hkey, wname.as_ptr(), 0, REG_DWORD, bytes.as_ptr(), 4)
-        };
-        if rc != 0 {
-            bail!("RegSetValueExW({name}) failed with code {rc}");
-        }
-        Ok(())
     }
 
     fn estimate_dir_kb(dir: &Path) -> u32 {
@@ -200,44 +139,22 @@ mod imp {
         let display_icon = choose_display_icon(&clean_exe);
         let est_kb = estimate_dir_kb(&install_dir);
 
-        let subkey_w = to_wide(OsStr::new(UNINSTALL_SUBKEY));
-        let mut hkey: isize = 0;
-        let rc = unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                subkey_w.as_ptr(),
-                0,
-                ptr::null(),
-                REG_OPTION_NON_VOLATILE,
-                KEY_WRITE,
-                ptr::null(),
-                &mut hkey,
-                ptr::null_mut(),
-            )
-        };
-        if rc != 0 {
-            bail!("RegCreateKeyExW failed with code {rc}");
-        }
-
-        let res = (|| -> Result<()> {
-            set_reg_sz(hkey, "DisplayName", DISPLAY_NAME)?;
-            set_reg_sz(hkey, "DisplayVersion", version)?;
-            set_reg_sz(hkey, "Publisher", "Phencord")?;
-            set_reg_sz(hkey, "InstallLocation", &install_dir.display().to_string())?;
-            set_reg_sz(hkey, "DisplayIcon", &display_icon)?;
-            set_reg_sz(hkey, "UninstallString", &uninstall_cmd)?;
-            set_reg_sz(hkey, "QuietUninstallString", &uninstall_cmd)?;
-            set_reg_sz(hkey, "URLInfoAbout", "https://github.com/aerosstube/phencord")?;
-            set_reg_dword(hkey, "NoModify", 1)?;
-            set_reg_dword(hkey, "NoRepair", 1)?;
-            set_reg_dword(hkey, "EstimatedSize", est_kb)?;
-            Ok(())
-        })();
-
-        unsafe {
-            RegCloseKey(hkey);
-        }
-        res
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey(UNINSTALL_SUBKEY)
+            .context("failed to create HKCU Uninstall registry key")?;
+        key.set_value("DisplayName", &DISPLAY_NAME)?;
+        key.set_value("DisplayVersion", &version)?;
+        key.set_value("Publisher", &"Phencord")?;
+        key.set_value("InstallLocation", &install_dir.display().to_string())?;
+        key.set_value("DisplayIcon", &display_icon)?;
+        key.set_value("UninstallString", &uninstall_cmd)?;
+        key.set_value("QuietUninstallString", &uninstall_cmd)?;
+        key.set_value("URLInfoAbout", &"https://github.com/aerosstube/phencord")?;
+        key.set_value("NoModify", &1u32)?;
+        key.set_value("NoRepair", &1u32)?;
+        key.set_value("EstimatedSize", &est_kb)?;
+        Ok(())
     }
 
     fn start_menu_shortcut_path() -> Option<PathBuf> {
@@ -250,6 +167,51 @@ mod imp {
                 .join("Programs")
                 .join(SHORTCUT_FILENAME),
         )
+    }
+
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn init_sta() -> Result<Self> {
+            // SAFETY: Initializes COM on the current thread; paired with `CoUninitialize` in `Drop`
+            // strictly when `CoInitializeEx` returns `S_OK` or `S_FALSE` (never on `RPC_E_CHANGED_MODE`).
+            let hr = unsafe { CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+            let should_uninit = hr == S_OK || hr == S_FALSE;
+            if !should_uninit && hr != RPC_E_CHANGED_MODE {
+                bail!("CoInitializeEx failed with HRESULT {hr:#x}");
+            }
+            Ok(Self(should_uninit))
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: Matches the successful `CoInitializeEx` call on this thread after all
+                // local `ComPtr` values declared after this guard have been released.
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
+
+    type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+
+    struct ComPtr(*mut c_void);
+
+    impl Drop for ComPtr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` is a valid owned COM interface pointer; vtable slot 2 is `IUnknown::Release`.
+                unsafe {
+                    let vtbl = *(self.0.cast::<*const *const c_void>());
+                    let release = std::mem::transmute::<*const c_void, ReleaseFn>(*vtbl.add(2));
+                    release(self.0);
+                }
+                self.0 = ptr::null_mut();
+            }
+        }
     }
 
     fn create_start_menu_shortcut(phoenix_exe: &Path) -> Result<()> {
@@ -270,86 +232,78 @@ mod imp {
             .filter(|p| p.is_file())
             .unwrap_or_else(|| clean_exe.clone());
 
-        let hr_init = unsafe { CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED) };
-        let should_uninit = hr_init == S_OK || hr_init == S_FALSE;
-        if !should_uninit && hr_init != RPC_E_CHANGED_MODE {
-            bail!("CoInitializeEx failed with HRESULT {hr_init:#x}");
+        // Declared first so `_com` drops (calling `CoUninitialize`) strictly after `shell_link` and `persist`.
+        let _com = ComGuard::init_sta()?;
+
+        let mut raw_shell_link: *mut c_void = ptr::null_mut();
+        // SAFETY: COM is initialized on this thread; passes valid static CLSID/IID pointers.
+        let hr = unsafe {
+            CoCreateInstance(
+                &CLSID_SHELL_LINK,
+                ptr::null_mut(),
+                CLSCTX_INPROC_SERVER,
+                &IID_ISHELL_LINK_W,
+                &mut raw_shell_link,
+            )
+        };
+        if hr < 0 || raw_shell_link.is_null() {
+            bail!("CoCreateInstance(ShellLink) failed with HRESULT {hr:#x}");
         }
+        let shell_link = ComPtr(raw_shell_link);
 
-        let res = (|| -> Result<()> {
-            let mut shell_link: *mut c_void = ptr::null_mut();
-            let hr = unsafe {
-                CoCreateInstance(
-                    &CLSID_SHELL_LINK,
-                    ptr::null_mut(),
-                    CLSCTX_INPROC_SERVER,
-                    &IID_ISHELL_LINK_W,
-                    &mut shell_link,
-                )
-            };
-            if hr < 0 || shell_link.is_null() {
-                bail!("CoCreateInstance(ShellLink) failed with HRESULT {hr:#x}");
+        type QueryInterfaceFn =
+            unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
+        type SetStrFn = unsafe extern "system" fn(*mut c_void, *const u16) -> i32;
+        type SetIconFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
+        type SaveFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
+
+        let exe_w = to_wide(clean_exe.as_os_str());
+        let dir_w = to_wide(work_dir.as_os_str());
+        let icon_w = to_wide(icon_path.as_os_str());
+        let desc_w = to_wide(OsStr::new("Discord Phoenix with Phencord"));
+        let lnk_w = to_wide(lnk_path.as_os_str());
+
+        // SAFETY: `shell_link.0` is an `IShellLinkW` COM object (vtable slots 0=QI, 7=SetDescription,
+        // 9=SetWorkingDirectory, 17=SetIconLocation, 20=SetPath); all wide strings are NUL-terminated.
+        let hr_step = unsafe {
+            let vtbl = *(shell_link.0.cast::<*const *const c_void>());
+            let qi = std::mem::transmute::<*const c_void, QueryInterfaceFn>(*vtbl.add(0));
+            let set_desc = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(7));
+            let set_workdir = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(9));
+            let set_icon = std::mem::transmute::<*const c_void, SetIconFn>(*vtbl.add(17));
+            let set_path = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(20));
+
+            let mut hr_step = set_path(shell_link.0, exe_w.as_ptr());
+            if hr_step >= 0 {
+                hr_step = set_workdir(shell_link.0, dir_w.as_ptr());
+            }
+            if hr_step >= 0 {
+                hr_step = set_desc(shell_link.0, desc_w.as_ptr());
+            }
+            if hr_step >= 0 {
+                hr_step = set_icon(shell_link.0, icon_w.as_ptr(), 0);
             }
 
-            type QueryInterfaceFn =
-                unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
-            type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
-            type SetStrFn = unsafe extern "system" fn(*mut c_void, *const u16) -> i32;
-            type SetIconFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
-            type SaveFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
-
-            unsafe {
-                let vtbl = *(shell_link.cast::<*const *const c_void>());
-                let qi = std::mem::transmute::<*const c_void, QueryInterfaceFn>(*vtbl.add(0));
-                let release_sl = std::mem::transmute::<*const c_void, ReleaseFn>(*vtbl.add(2));
-                let set_desc = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(7));
-                let set_workdir = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(9));
-                let set_icon = std::mem::transmute::<*const c_void, SetIconFn>(*vtbl.add(17));
-                let set_path = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(20));
-
-                let exe_w = to_wide(clean_exe.as_os_str());
-                let dir_w = to_wide(work_dir.as_os_str());
-                let icon_w = to_wide(icon_path.as_os_str());
-                let desc_w = to_wide(OsStr::new("Discord Phoenix with Phencord"));
-                let lnk_w = to_wide(lnk_path.as_os_str());
-
-                let mut hr_step = set_path(shell_link, exe_w.as_ptr());
-                if hr_step >= 0 {
-                    hr_step = set_workdir(shell_link, dir_w.as_ptr());
-                }
-                if hr_step >= 0 {
-                    hr_step = set_desc(shell_link, desc_w.as_ptr());
-                }
-                if hr_step >= 0 {
-                    hr_step = set_icon(shell_link, icon_w.as_ptr(), 0);
-                }
-
-                let mut persist: *mut c_void = ptr::null_mut();
-                if hr_step >= 0 {
-                    hr_step = qi(shell_link, &IID_IPERSIST_FILE, &mut persist);
-                }
-                if hr_step >= 0 && !persist.is_null() {
-                    let pvtbl = *(persist.cast::<*const *const c_void>());
-                    let release_pf =
-                        std::mem::transmute::<*const c_void, ReleaseFn>(*pvtbl.add(2));
-                    let save_pf = std::mem::transmute::<*const c_void, SaveFn>(*pvtbl.add(6));
-                    hr_step = save_pf(persist, lnk_w.as_ptr(), 1);
-                    release_pf(persist);
-                }
-                release_sl(shell_link);
-                if hr_step < 0 {
-                    bail!("IShellLinkW/IPersistFile failed with HRESULT {hr_step:#x}");
-                }
+            let mut raw_persist: *mut c_void = ptr::null_mut();
+            if hr_step >= 0 {
+                hr_step = qi(shell_link.0, &IID_IPERSIST_FILE, &mut raw_persist);
             }
-            Ok(())
-        })();
-
-        if should_uninit {
-            unsafe {
-                CoUninitialize();
+            if hr_step >= 0 {
+                if raw_persist.is_null() {
+                    bail!("QueryInterface(IPersistFile) returned null");
+                }
+                let persist = ComPtr(raw_persist);
+                let pvtbl = *(persist.0.cast::<*const *const c_void>());
+                let save_pf = std::mem::transmute::<*const c_void, SaveFn>(*pvtbl.add(6));
+                hr_step = save_pf(persist.0, lnk_w.as_ptr(), 1);
             }
+            hr_step
+        };
+
+        if hr_step < 0 {
+            bail!("IShellLinkW/IPersistFile failed with HRESULT {hr_step:#x}");
         }
-        res
+        Ok(())
     }
 
     /// Registers Discord Phoenix (Phencord) in Windows Control Panel ("Programs and Features")
@@ -379,10 +333,7 @@ mod imp {
 
     /// Removes the Windows Control Panel Uninstall registry key and Start Menu shortcut.
     pub fn unregister_windows_installation() {
-        let subkey_w = to_wide(OsStr::new(UNINSTALL_SUBKEY));
-        unsafe {
-            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, subkey_w.as_ptr());
-        }
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_SUBKEY);
         if let Some(lnk) = start_menu_shortcut_path() {
             let _ = fs::remove_file(lnk);
         }

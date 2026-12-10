@@ -184,35 +184,49 @@ fn find_volume_200_clamp_arm64(
 }
 
 /// On x86_64, `set_user_volume` loads `200.0f32` (`0x4348_0000`) via `movss xmmR, [rip+disp]`
-/// followed by `minss xmmR, xmmSrc` (`f3 [rex] 0f 5d modrm`). Changing opcode `0x5d` (`MINSS`)
-/// to `0x10` (`MOVSS`) removes the hardcoded 200% upper clamp cleanly while preserving `max(0.0, v)`.
+/// followed by `minss` clamping against `xmmR`:
+/// - `minss xmmR, xmmSrc` (`dst == xmmR`): rewrite opcode `0x5d` (`MINSS`) to `0x10` (`MOVSS`)
+///   so `xmmR = xmmSrc` (preserving `max(0.0, v)` while removing the 200% ceiling).
+/// - `minss xmmDst, xmmR` (`src == xmmR`): replace with NOPs (`0x90`) so `xmmDst` stays intact.
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
-fn find_volume_200_clamp_x64(
+pub(super) fn find_volume_200_clamp_x64(
     img: &BinaryImage<'_>,
     start: u64,
     end: u64,
 ) -> Option<CodePatch> {
-    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 
     let len = end.saturating_sub(start).min(0x2000) as usize;
     let bytes = img.text.slice_at(start, len)?;
     let mut dec = Decoder::with_ip(64, bytes, start, DecoderOptions::NONE);
-    let mut saw_200_countdown = 0u8;
+    let mut reg_200: Option<(Register, u8)> = None;
 
     while dec.can_decode() {
         let insn = dec.decode();
-        if insn.mnemonic() == Mnemonic::Movss && insn.is_ip_rel_memory_operand() {
+        if insn.mnemonic() == Mnemonic::Movss
+            && insn.op0_kind() == OpKind::Register
+            && insn.is_ip_rel_memory_operand()
+        {
             let tgt = insn.ip_rel_memory_address();
             if let Some(raw) = img.read_va(tgt, 4) {
                 if raw == 200.0f32.to_le_bytes() {
-                    saw_200_countdown = 3;
+                    reg_200 = Some((insn.op0_register(), 3));
                     continue;
                 }
             }
         }
-        if saw_200_countdown > 0 {
-            saw_200_countdown -= 1;
-            if insn.mnemonic() == Mnemonic::Minss {
+        if let Some((xmm_200, rem)) = reg_200 {
+            reg_200 = if rem > 1 {
+                Some((xmm_200, rem - 1))
+            } else {
+                None
+            };
+            if insn.mnemonic() == Mnemonic::Minss
+                && insn.op0_kind() == OpKind::Register
+                && insn.op1_kind() == OpKind::Register
+            {
+                let dst = insn.op0_register();
+                let src = insn.op1_register();
                 let off = (insn.ip() - start) as usize;
                 let ilen = insn.len();
                 let raw = bytes.get(off..off + ilen)?;
@@ -223,15 +237,26 @@ fn find_volume_200_clamp_x64(
                     && raw[raw.len() - 2] == 0x5d
                     && (raw[raw.len() - 1] & 0xc0) == 0xc0
                 {
-                    let mut patched = raw.to_vec();
-                    let op_idx = patched.len() - 2;
-                    patched[op_idx] = 0x10; // MOVSS xmm, xmm
-                    return Some(CodePatch {
-                        rva: img.va_to_rva(insn.ip()),
-                        orig_bytes: raw.to_vec(),
-                        patch_bytes: patched,
-                    });
+                    if dst == xmm_200 && src != xmm_200 {
+                        let mut patched = raw.to_vec();
+                        let op_idx = patched.len() - 2;
+                        patched[op_idx] = 0x10; // MOVSS xmm_200, xmm_vol
+                        return Some(CodePatch {
+                            rva: img.va_to_rva(insn.ip()),
+                            orig_bytes: raw.to_vec(),
+                            patch_bytes: patched,
+                        });
+                    } else if src == xmm_200 && dst != xmm_200 {
+                        return Some(CodePatch {
+                            rva: img.va_to_rva(insn.ip()),
+                            orig_bytes: raw.to_vec(),
+                            patch_bytes: vec![0x90; raw.len()],
+                        });
+                    }
                 }
+            }
+            if insn.op0_kind() == OpKind::Register && insn.op0_register() == xmm_200 {
+                reg_200 = None;
             }
         }
     }

@@ -72,6 +72,7 @@ mod win_dialogs {
                 return h;
             }
         }
+        // SAFETY: `GetForegroundWindow` has no pointer preconditions.
         unsafe { GetForegroundWindow() }
     }
 
@@ -134,7 +135,9 @@ mod win_dialogs {
             flags_ex: 0,
         };
 
+        // SAFETY: Initializes COM STA on this worker thread; balanced with `CoUninitialize` iff `hr >= 0`.
         let hr = unsafe { CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+        // SAFETY: `ofn` matches 64-bit `OPENFILENAMEW` layout and all UTF-16 buffers outlive the dialog call.
         let ok = unsafe {
             if save {
                 GetSaveFileNameW(&mut ofn)
@@ -143,6 +146,7 @@ mod win_dialogs {
             }
         };
         if hr >= 0 {
+            // SAFETY: Balanced with `CoInitializeEx` above (`S_OK` or `S_FALSE`).
             unsafe { CoUninitialize() };
         }
         if ok == 0 {
@@ -347,5 +351,11 @@ pub(super) fn open_path_or_url(target: &str) {
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = Command::new("xdg-open").args(["--", target]).spawn();
+    {
+        // Standard `xdg-utils` `xdg-open` rejects `--` as an option; reject leading `-` instead.
+        if target.starts_with('-') {
+            return;
+        }
+        let _ = Command::new("xdg-open").arg(target).spawn();
+    }
 }

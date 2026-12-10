@@ -13,8 +13,13 @@ pub(super) unsafe fn capture_entity(cx: *mut c_void) {
     if cx.is_null() {
         return;
     }
-    let app = unsafe { *(cx.cast::<usize>()) };
-    let (gen, idx) = unsafe { *(cx.cast::<u8>().add(8).cast::<(u32, u32)>()) };
+    // SAFETY: Caller passes Discord's live `&mut Context<HostState>` (`app` at +0, `EntityId` at +8).
+    let (app, (gen, idx)) = unsafe {
+        (
+            *(cx.cast::<usize>()),
+            *(cx.cast::<u8>().add(8).cast::<(u32, u32)>()),
+        )
+    };
     if app != 0 {
         SETTINGS_APP_PTR.store(app, Ordering::Release);
     }
@@ -50,6 +55,7 @@ fn is_window_alive() -> bool {
         fn objc_msgSend();
     }
 
+    // SAFETY: Queries AppKit `NSApplication.sharedApplication.windows` on the UI thread via verified ObjC selectors.
     unsafe {
         let cls = objc_getClass(c"NSApplication".as_ptr());
         if cls.is_null() {
@@ -124,6 +130,7 @@ unsafe fn window_invalidator_unborrowed(window: *mut c_void) -> bool {
     let Some(wr) = WINDOW_REFRESH.get() else {
         return false;
     };
+    // SAFETY: `window` is the validated live `gpui::Window` pointer and `invalidator_off` is verified by sigscan.
     let inv = unsafe {
         window
             .cast::<u8>()
@@ -134,6 +141,7 @@ unsafe fn window_invalidator_unborrowed(window: *mut c_void) -> bool {
     if inv.is_null() {
         return false;
     }
+    // SAFETY: `inv` is a non-null `Arc<RefCell<WindowInvalidatorInner>>`; borrow counter is at `+0x10`.
     let borrow = unsafe { inv.cast::<u8>().add(0x10).cast::<usize>().read_unaligned() };
     borrow == 0
 }
@@ -141,7 +149,7 @@ unsafe fn window_invalidator_unborrowed(window: *mut c_void) -> bool {
 /// Returns `true` when the outer User Settings overlay render hook is active,
 /// enabling floating modal popups layered above the full dimmed Settings window.
 pub fn has_overlay_hook() -> bool {
-    ORIG_OVERLAY.get().is_some()
+    ORIG_OVERLAY.load(Ordering::Acquire) != 0
 }
 
 /// Marks the live GPUI `Window` dirty so outer views (including `overlay_detour`) re-render immediately.
@@ -160,6 +168,8 @@ pub fn refresh_window(window: *mut c_void) {
     let Some(wr) = WINDOW_REFRESH.get() else {
         return;
     };
+    // SAFETY: `window` matches the live captured Settings window, `is_window_alive()` passed,
+    // and we verify `RefCell` borrow == 0 before mutating `refreshing` and invoking `set_dirty`.
     unsafe {
         let inv = window
             .cast::<u8>()
@@ -209,6 +219,7 @@ pub fn notify_app(app: *mut c_void) {
     }
     let gen = SETTINGS_ENTITY_GEN.load(Ordering::Acquire);
     if let Some(notify) = APP_NOTIFY.get().copied() {
+        // SAFETY: `app` matches the live captured `gpui::App` pointer and `is_window_alive()` passed.
         unsafe { notify(app, gen, idx) };
     }
 }
@@ -230,6 +241,7 @@ pub fn refresh_cached_ui() {
         return;
     }
     // Never call `App::notify` from async main-queue callbacks while `WindowInvalidator` is borrowed.
+    // SAFETY: `win` is non-null, alive, and matches the captured GPUI `Window`.
     if WINDOW_REFRESH.get().is_some() && !unsafe { window_invalidator_unborrowed(win) } {
         return;
     }

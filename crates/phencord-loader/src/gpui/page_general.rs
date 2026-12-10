@@ -175,7 +175,7 @@ pub(super) fn render_general_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
         root = b.push_div(root, b.divider());
         let mut st_sec = b.v_stack(8.0);
         st_sec = b.push_div(st_sec, b.section_heading("Startup Timings"));
-        let mut st_card = b.card(12.0, 12.0, 6.0, b.pal.card_bg, b.pal.card_border);
+        let mut st_card = b.dark_card(6.0);
         for mark in marks.iter().take(16) {
             let line = format!(
                 "{} — {:.2} ms (+{:.2} ms)",
@@ -234,7 +234,7 @@ pub(super) fn render_general_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
             root = b.push_div(root, b.divider());
             let mut stats_sec = b.v_stack(8.0);
             stats_sec = b.push_div(stats_sec, b.section_heading("Live Server Telemetry"));
-            let mut stats_card = b.card(12.0, 12.0, 6.0, b.pal.card_bg, b.pal.card_border);
+            let mut stats_card = b.dark_card(6.0);
             for line in &rows {
                 stats_card = b.push_div(stats_card, b.body_text(line));
             }
@@ -249,7 +249,7 @@ pub(super) fn render_general_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
         root = b.push_div(root, b.divider());
         let mut sp_sec = b.v_stack(8.0);
         sp_sec = b.push_div(sp_sec, b.section_heading("Spotify Controls"));
-        let mut sp_card = b.card(12.0, 12.0, 8.0, b.pal.card_bg, b.pal.card_border);
+        let mut sp_card = b.dark_card(8.0);
         let status_line = match crate::plugins::permissions_rpc_dev::get_spotify_track_state() {
             Some(st) if !st.title.is_empty() => {
                 let glyph = if st.is_playing { "Playing" } else { "Paused" };
@@ -301,7 +301,7 @@ pub(super) fn render_general_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
         root = b.push_div(root, b.divider());
         let mut tb_sec = b.v_stack(8.0);
         tb_sec = b.push_div(tb_sec, b.section_heading("Phencord Toolbox"));
-        let mut tb_card = b.card(12.0, 12.0, 8.0, b.pal.card_bg, b.pal.card_border);
+        let mut tb_card = b.dark_card(8.0);
         if show_gat {
             let gat = crate::plugins::permissions_rpc_dev::game_activity_state();
             let mut row = b.h_row(8.0, false, true);
@@ -421,7 +421,7 @@ pub(super) fn render_general_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
             root = b.push_div(root, b.divider());
             let mut insp_sec = b.v_stack(8.0);
             insp_sec = b.push_div(insp_sec, b.section_heading("Live Discord Inspectors"));
-            let mut insp_card = b.card(12.0, 12.0, 6.0, b.pal.card_bg, b.pal.card_border);
+            let mut insp_card = b.dark_card(6.0);
             for line in &lines {
                 insp_card = b.push_div(insp_card, b.body_text(line));
             }

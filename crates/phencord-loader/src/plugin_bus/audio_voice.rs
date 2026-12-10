@@ -58,35 +58,42 @@ pub(super) unsafe extern "C" fn detour_send_sound_cmd(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_SOUND_CMD_SEND` was published by `attach_sret_into` for `SoundCmd` sender.
     let orig: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut u8) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
 
     if !ACTIVE_SOUND.load(Ordering::Relaxed) || cmd.is_null() {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, channel, cmd) };
         return sret;
     }
 
     // Tag `0` = `SoundCmd::Play { ..., name_ptr@+0x08, name_len@+0x10, volume_f32@+0x18 }`.
-    let tag = unsafe { *cmd };
-    if tag != 0 {
-        unsafe { orig(sret, channel, cmd) };
-        return sret;
-    }
-
-    let name_ptr = unsafe { cmd.add(0x08).cast::<*const u8>().read_unaligned() };
-    let name_len = unsafe { cmd.add(0x10).cast::<usize>().read_unaligned() };
-    let orig_vol = unsafe { cmd.add(0x18).cast::<f32>().read_unaligned() };
+    // SAFETY: `cmd` is a non-null `SoundCmd` pointer passed by Discord Phoenix.
+    let (name_ptr, name_len, orig_vol) = unsafe {
+        if *cmd != 0 {
+            orig(sret, channel, cmd);
+            return sret;
+        }
+        (
+            cmd.add(0x08).cast::<*const u8>().read_unaligned(),
+            cmd.add(0x10).cast::<usize>().read_unaligned(),
+            cmd.add(0x18).cast::<f32>().read_unaligned(),
+        )
+    };
 
     if name_ptr.is_null()
         || !(1..=64).contains(&name_len)
         || !orig_vol.is_finite()
         || !(0.0..=2.0).contains(&orig_vol)
     {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, channel, cmd) };
         return sret;
     }
 
     let rewrite = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `name_ptr`/`name_len` is a validated bounded static ASCII sound identifier.
         let bytes = unsafe { std::slice::from_raw_parts(name_ptr, name_len) };
         if !bytes
             .iter()
@@ -109,6 +116,8 @@ pub(super) unsafe extern "C" fn detour_send_sound_cmd(
     if let Some((next_name, next_vol)) = rewrite {
         const COPY_LEN: usize = if cfg!(target_os = "macos") { 0x70 } else { 0x80 };
         let mut copy = SoundCmdScratch([0u8; 0x80]);
+        // SAFETY: `copy` is 16-byte aligned and sized >= `COPY_LEN`; replacing only the `&'static str`
+        // name slice and `f32` volume before transferring ownership to `orig`.
         unsafe {
             std::ptr::copy_nonoverlapping(cmd, copy.0.as_mut_ptr(), COPY_LEN);
             if let Some(s) = next_name {
@@ -131,6 +140,7 @@ pub(super) unsafe extern "C" fn detour_send_sound_cmd(
             orig(sret, channel, copy.0.as_mut_ptr());
         }
     } else {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, channel, cmd) };
     }
     sret
@@ -173,8 +183,10 @@ pub(super) unsafe extern "C" fn detour_set_user_volume(
     } else {
         volume.clamp(0.0, 200.0)
     };
+    // SAFETY: `ORIG_SET_USER_VOLUME` was published by `attach_into` for `set_user_volume`.
     let orig: unsafe extern "C" fn(*mut c_void, u8, u64, f32) =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding host arguments with clamped/boosted volume to the trampoline.
     unsafe { orig(this, is_stream, user_id, effective) };
 }
 
@@ -189,8 +201,10 @@ pub(super) unsafe extern "C" fn detour_call_idle_poll(pin: *mut c_void, cx: *mut
         // `Poll::Pending` = 1 on both ARM64 & Win64 `Future::poll` -> suppresses idle kick.
         return 1;
     }
+    // SAFETY: `ORIG_CALL_IDLE_POLL` was published by `attach_into` for `call_idle_poll`.
     let orig: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u8 =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host `Future::poll` arguments to the trampoline.
     unsafe { orig(pin, cx) }
 }
 
@@ -204,9 +218,11 @@ pub(super) unsafe extern "C" fn detour_voice_join_guard(
     if tramp == 0 {
         return 0;
     }
+    // SAFETY: `ORIG_VOICE_JOIN_GUARD` was published by `attach_into` for `voice_join_guard`.
     let orig: unsafe extern "C" fn(*mut c_void, u64, u8, *mut c_void) -> u8 =
         unsafe { std::mem::transmute(tramp) };
     // Run Discord's original check first so already-connected channels still switch views cleanly.
+    // SAFETY: Forwarding original host arguments to the trampoline.
     let already_connected = unsafe { orig(window, channel_id, flag, app) };
     if already_connected != 0 {
         return already_connected;
@@ -230,6 +246,7 @@ pub(super) unsafe extern "C" fn detour_experiments_page_vis(page: u8, flags: u64
     if tramp == 0 {
         return 0;
     }
+    // SAFETY: `ORIG_EXPERIMENTS_PAGE_VIS` was published by `attach_into` for `is_page_visible`.
     let orig: unsafe extern "C" fn(u8, u64) -> u8 = unsafe { std::mem::transmute(tramp) };
     let effective_flags = if ACTIVE_EXPERIMENTS.load(Ordering::Relaxed) {
         // Bit 0 unlocks Discord's built-in Experiments, Build Overrides, and Developer Options
@@ -238,5 +255,6 @@ pub(super) unsafe extern "C" fn detour_experiments_page_vis(page: u8, flags: u64
     } else {
         flags
     };
+    // SAFETY: Forwarding `page` and updated visibility flags to the trampoline.
     unsafe { orig(page, effective_flags) }
 }

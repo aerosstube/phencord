@@ -4,6 +4,7 @@
 use std::env;
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use phencord_common::health::{self, HookState};
@@ -21,26 +22,55 @@ use crate::{fakenitro, gpui, native_input, plugin_bus, plugins, settings, theme_
 static BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
 
-fn on_backdrop_drawn_changed(drawn: bool) {
+/// Serializes backdrop drawn/config state into `ThemeEngine`, `theme_hook`, and health status
+/// so concurrent config reloads and async backdrop callbacks never publish stale transparency.
+fn sync_backdrop_theme_state(refresh_ui: bool) {
+    {
+        let _guard = BACKDROP_SYNC_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let enabled = EFFECTIVE_BG_ENABLED.load(Ordering::Acquire);
+        let opacity = f32::from_bits(EFFECTIVE_BG_OPACITY_BITS.load(Ordering::Acquire));
+        let drawn = phencord_backdrop::is_drawn();
+        let active_transparent = enabled && drawn;
+        ThemeEngine::global().set_backdrop_drawn(active_transparent);
+        theme_hook::notify_config_changed(active_transparent, opacity);
+        health::set_subsystem(
+            "backdrop",
+            if enabled {
+                HookState::Active
+            } else {
+                HookState::Skipped
+            },
+            if enabled {
+                format!("enabled (drawn={drawn})")
+            } else {
+                "disabled in config".to_owned()
+            },
+        );
+    }
+    if refresh_ui {
+        native_input::schedule_ui_refresh();
+    }
+}
+
+/// Re-notifies `theme_hook` using the last merged config + live backdrop drawn state so
+/// lightweight plugin setting edits do not clobber `--phencord-bg-*` transparency.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn notify_effective_backdrop_to_theme_hook() {
+    let _guard = BACKDROP_SYNC_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let enabled = EFFECTIVE_BG_ENABLED.load(Ordering::Acquire);
     let opacity = f32::from_bits(EFFECTIVE_BG_OPACITY_BITS.load(Ordering::Acquire));
-    ThemeEngine::global().set_backdrop_drawn(drawn);
+    let drawn = phencord_backdrop::is_drawn();
     theme_hook::notify_config_changed(enabled && drawn, opacity);
-    health::set_subsystem(
-        "backdrop",
-        if enabled {
-            HookState::Active
-        } else {
-            HookState::Skipped
-        },
-        if enabled {
-            format!("enabled (drawn={drawn})")
-        } else {
-            "disabled in config".to_owned()
-        },
-    );
-    native_input::schedule_ui_refresh();
+}
+
+fn on_backdrop_drawn_changed(_drawn: bool) {
+    sync_backdrop_theme_state(true);
 }
 
 /// Returns true only for the primary Discord Phoenix host process (never CEF/Media/Crash helpers).
@@ -167,29 +197,20 @@ pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
         }
     }
 
-    EFFECTIVE_BG_ENABLED.store(effective_bg.enabled, Ordering::Release);
-    EFFECTIVE_BG_OPACITY_BITS.store(effective_bg.surface_opacity.to_bits(), Ordering::Release);
+    {
+        let _guard = BACKDROP_SYNC_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        EFFECTIVE_BG_ENABLED.store(effective_bg.enabled, Ordering::Release);
+        EFFECTIVE_BG_OPACITY_BITS.store(effective_bg.surface_opacity.to_bits(), Ordering::Release);
+    }
     match phencord_backdrop::apply(paths, &effective_bg) {
-        Ok(()) => {
-            let drawn = phencord_backdrop::is_drawn();
-            ThemeEngine::global().set_backdrop_drawn(drawn);
-            theme_hook::notify_config_changed(effective_bg.enabled, effective_bg.surface_opacity);
-            health::set_subsystem(
-                "backdrop",
-                if effective_bg.enabled {
-                    HookState::Active
-                } else {
-                    HookState::Skipped
-                },
-                if effective_bg.enabled {
-                    format!("enabled (drawn={drawn})")
-                } else {
-                    "disabled in config".to_owned()
-                },
-            );
-        }
+        Ok(()) => sync_backdrop_theme_state(false),
         Err(e) => {
             log::warn!("backdrop: apply failed: {e}");
+            let _guard = BACKDROP_SYNC_LOCK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             EFFECTIVE_BG_ENABLED.store(false, Ordering::Release);
             ThemeEngine::global().set_backdrop_drawn(false);
             theme_hook::notify_config_changed(false, effective_bg.surface_opacity);
@@ -253,6 +274,7 @@ pub(crate) fn bootstrap_entry() {
     );
 
     // Phase 1: Live Mach-O/PE/ELF image parse + synchronous access-gate patch in RAM.
+    // SAFETY: Inspects the running process's own main executable image during loader init.
     let image = match unsafe { BinaryImage::current_process() } {
         Ok(img) => img,
         Err(e) => {
@@ -275,6 +297,7 @@ pub(crate) fn bootstrap_entry() {
             let mut patched = 0usize;
             for &rva in &gate.evaluator_rvas {
                 let addr = image.rva_to_live(rva);
+                // SAFETY: `addr` is a validated access-gate evaluator entry in the live image.
                 match unsafe { phencord_hook::patch_return_true(addr) } {
                     Ok(_) => patched += 1,
                     Err(e) => log::error!("access_gate: failed to patch {rva:#x} ({addr:#x}): {e}"),
@@ -313,6 +336,7 @@ pub(crate) fn bootstrap_entry() {
 
     // Phase 2 (synchronous, before Discord spawns UI threads): install native User Settings & live ManaTheme hooks.
     match &report.settings {
+        // SAFETY: `base_live`, `s`, and `report.gpui` were verified against the live image.
         Ok(s) => match unsafe { settings::install(base_live, s, report.gpui.as_ref().ok()) } {
             Ok(summary) => health::set_subsystem("settings", HookState::Active, summary),
             Err(e) => {
@@ -327,6 +351,7 @@ pub(crate) fn bootstrap_entry() {
     }
 
     match &report.mana_theme {
+        // SAFETY: `base_live` and `m` were verified against the live Discord Phoenix image.
         Ok(m) => match unsafe { theme_hook::install(base_live, m) } {
             Ok(summary) => health::set_subsystem("mana_theme", HookState::Active, summary),
             Err(e) => {
@@ -343,10 +368,12 @@ pub(crate) fn bootstrap_entry() {
 
     // Record shared message JSON pipeline & native plugin RVAs WITHOUT attaching any hooks yet (strictly lazy).
     if let Ok(fn_sigs) = &report.fake_nitro {
-        plugin_bus::init(base_live, fn_sigs);
+        // SAFETY: `base_live` and `fn_sigs` were verified against the live Discord Phoenix process image.
+        unsafe { plugin_bus::init(base_live, fn_sigs) };
     }
     if let Ok(ph_sigs) = &report.plugin_hooks {
-        plugin_bus::init_plugin_hooks(base_live, ph_sigs);
+        // SAFETY: `base_live` and `ph_sigs` were verified against the live Discord Phoenix process image.
+        unsafe { plugin_bus::init_plugin_hooks(base_live, ph_sigs) };
     }
 
     // Boot-time lazy activation for all registered native plugins (only enabled/required ones).
@@ -356,6 +383,7 @@ pub(crate) fn bootstrap_entry() {
     fakenitro::apply_config(&cfg.fake_nitro);
     if cfg.fake_nitro.enabled {
         match &report.fake_nitro {
+            // SAFETY: `base_live` and `fn_sigs` were verified against the live Discord Phoenix image.
             Ok(fn_sigs) => match unsafe { fakenitro::install(base_live, fn_sigs) } {
                 Ok(summary) => health::set_subsystem("fakenitro", HookState::Active, summary),
                 Err(e) => {

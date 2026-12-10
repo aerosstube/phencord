@@ -1,6 +1,6 @@
 //! User Settings sidebar render, entry layout, category heading, separator, and selected-page locators.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::func_decode::{self, Step, StepOp};
 use crate::image::{Arch, BinaryImage};
@@ -42,7 +42,7 @@ fn category_key<'a>(img: &'a BinaryImage<'_>, va: u64) -> Option<(usize, &'a [u8
 pub(super) fn locate_sidebar(
     img: &BinaryImage<'_>,
     logout_vas: &HashSet<u64>,
-    logout_funcs: &HashSet<u64>,
+    logout_funcs: &BTreeSet<u64>,
     page_offset: Option<usize>,
 ) -> SidebarSigs {
     let mut sidebar_va = None;

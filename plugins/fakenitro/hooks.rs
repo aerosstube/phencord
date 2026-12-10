@@ -28,6 +28,7 @@ pub unsafe fn install(base_live: usize, sigs: &FakeNitroSigs) -> Result<String, 
         ($field:expr, $name:literal, $detour:ident, $slot:ident) => {
             if let Some(rva) = $field {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a signature-scanned Discord function entry and `install` runs once at bootstrap.
                 match unsafe { InlineHook::attach_into(addr, $detour as *const () as usize, &$slot) } {
                     Ok(h) => {
                         let _ = h.leak();
@@ -46,6 +47,7 @@ pub unsafe fn install(base_live: usize, sigs: &FakeNitroSigs) -> Result<String, 
         ($field:expr, $name:literal, $detour:ident, $slot:ident) => {
             if let Some(rva) = $field {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a signature-scanned sret Discord function entry and `install` runs once at bootstrap.
                 match unsafe {
                     InlineHook::attach_sret_into(addr, $detour as *const () as usize, &$slot)
                 } {
@@ -163,7 +165,9 @@ unsafe extern "C" fn detour_has_premium_feature(store: *const u8, feature_id: u8
     if tramp == 0 {
         return 0;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_into` with matching `has_premium_feature` ABI.
     let orig: unsafe extern "C" fn(*const u8, u8) -> u8 = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original `store` and `feature_id` arguments to the relocated trampoline.
     let real = unsafe { orig(store, feature_id) };
 
     let _ = panic::catch_unwind(AssertUnwindSafe(|| match feature_id {
@@ -193,14 +197,17 @@ unsafe extern "C" fn detour_build_user_caps(sret: *mut u8, store: *const u8) -> 
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_sret_into` with matching `build_user_caps` ABI.
     let orig: unsafe extern "C" fn(*mut u8, *const u8) -> *mut u8 =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original sret buffer and `store` pointer to the relocated trampoline.
     unsafe { orig(sret, store) };
 
     if sret.is_null() {
         return sret;
     }
 
+    // SAFETY: Non-null `sret` points to Discord's initialized 0x58-byte `UserCapabilities` buffer.
     let _ = panic::catch_unwind(AssertUnwindSafe(|| unsafe {
         REAL_CAN_ANIMATED_EMOJIS.store(*sret.add(0x42) != 0, Ordering::Relaxed);
         REAL_CAN_EXTERNAL_EMOJIS.store(*sret.add(0x43) != 0, Ordering::Relaxed);
@@ -245,6 +252,7 @@ unsafe extern "C" fn detour_can_stream_core(
     if tramp == 0 {
         return 0;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_into` with matching `can_stream_core` ABI.
     let orig: unsafe extern "C" fn(*const u8, u8, u8, u8, u32, u32) -> u8 =
         unsafe { std::mem::transmute(tramp) };
 
@@ -256,14 +264,17 @@ unsafe extern "C" fn detour_can_stream_core(
         struct AlignedCaps([u8; 0x58]);
 
         let mut caps_copy = AlignedCaps([0u8; 0x58]);
+        // SAFETY: Non-null `user_caps` points to Discord's 0x58-byte `UserCapabilities`; `caps_copy` is stack-local and non-overlapping.
         unsafe {
             std::ptr::copy_nonoverlapping(user_caps, caps_copy.0.as_mut_ptr(), caps_copy.0.len());
         }
         caps_copy.0[0x4f] = 1;
         caps_copy.0[0x50] = 1;
+        // SAFETY: `caps_copy` is 16-byte aligned and valid for the duration of this synchronous trampoline call.
         return unsafe { orig(caps_copy.0.as_ptr(), 1, 3, preset, res, fps) };
     }
 
+    // SAFETY: Forwarding original arguments unmodified to the relocated trampoline.
     unsafe { orig(user_caps, has_guild, guild_tier, preset, res, fps) }
 }
 
@@ -272,7 +283,9 @@ unsafe extern "C" fn detour_custom_themes_nitro(a0: usize, a1: usize) -> u8 {
     if tramp == 0 {
         return 0;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_into` with matching `custom_themes_nitro` ABI.
     let orig: unsafe extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original arguments unmodified to the relocated trampoline.
     let real = unsafe { orig(a0, a1) };
     if MASTER_ENABLED.load(Ordering::Relaxed) && CLIENT_THEMES.load(Ordering::Relaxed) {
         1
@@ -291,6 +304,7 @@ unsafe extern "C" fn detour_emoji_ctx_builder(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_sret_into` with matching `emoji_ctx_builder` ABI.
     let orig: unsafe extern "C" fn(*mut c_void, *const u8, u64, u8) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
     let _guard = if intention == 0 {
@@ -298,6 +312,7 @@ unsafe extern "C" fn detour_emoji_ctx_builder(
     } else {
         None
     };
+    // SAFETY: Forwarding original sret buffer and arguments to the relocated trampoline.
     unsafe { orig(sret, store, channel_id, intention) };
     sret
 }
@@ -307,7 +322,9 @@ unsafe extern "C" fn detour_channel_perms(store: *const u8, channel_id: u64) -> 
     if tramp == 0 {
         return 0;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_into` with matching `channel_perms` ABI.
     let orig: unsafe extern "C" fn(*const u8, u64) -> u64 = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original `store` and `channel_id` arguments to the relocated trampoline.
     let perms = unsafe { orig(store, channel_id) };
     if IN_CHAT_EMOJI_CTX.with(Cell::get) {
         CURRENT_CHAT_HAS_EMBED_PERM.store((perms & PERM_EMBED_LINKS) != 0, Ordering::Relaxed);
@@ -326,14 +343,17 @@ unsafe extern "C" fn detour_emoji_disabled_reason(
     if tramp == 0 {
         return 0xff;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_into` with matching `emoji_disabled_reason` ABI.
     let orig: unsafe extern "C" fn(*const u8, u64, usize, usize, *const u8) -> u8 =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original arguments unmodified to the relocated trampoline.
     let orig_ret = unsafe { orig(ctx, emoji_guild_id, arg2, arg3, emoji) };
 
     if ctx.is_null() || emoji.is_null() {
         return orig_ret;
     }
 
+    // SAFETY: Non-null `ctx` and `emoji` point to live Discord emoji-check structs for the duration of this hook.
     let override_ret = panic::catch_unwind(AssertUnwindSafe(|| unsafe {
         let has_channel_guild = ctx.cast::<u32>().read_unaligned() != 0;
         let channel_guild_id = ctx.add(0x08).cast::<u64>().read_unaligned();
@@ -407,8 +427,10 @@ unsafe extern "C" fn detour_sticker_pack_disabled(store: *const u8, a1: u8, a2: 
     if tramp == 0 {
         return 0xff;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_into` with matching `sticker_pack_disabled` ABI.
     let orig: unsafe extern "C" fn(*const u8, u8, u8) -> u8 =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original arguments unmodified to the relocated trampoline.
     let orig_ret = unsafe { orig(store, a1, a2) };
     if MASTER_ENABLED.load(Ordering::Relaxed)
         && STICKER_BYPASS.load(Ordering::Relaxed)
@@ -433,7 +455,9 @@ unsafe extern "C" fn detour_golive_promo_guard(
     if MASTER_ENABLED.load(Ordering::Relaxed) && STREAM_BYPASS.load(Ordering::Relaxed) {
         return 0;
     }
+    // SAFETY: `tramp` was published by `InlineHook::attach_into` with matching `golive_promo_guard` ABI.
     let orig: unsafe extern "C" fn(usize, usize, usize, usize) -> u8 =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original arguments unmodified to the relocated trampoline.
     unsafe { orig(a0, a1, a2, a3) }
 }

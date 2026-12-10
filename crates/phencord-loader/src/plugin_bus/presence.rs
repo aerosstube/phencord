@@ -18,6 +18,7 @@ pub fn os_idle_duration_ms() -> Option<u64> {
                 -> f64;
         }
         // kCGEventSourceStateCombinedSessionState = 0, kCGAnyInputEventType = !0u32
+        // SAFETY: CoreGraphics C API takes value arguments and has no pointer preconditions.
         let secs = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
         if secs.is_finite() && secs >= 0.0 {
             return Some((secs * 1000.0) as u64);
@@ -43,8 +44,10 @@ pub fn os_idle_duration_ms() -> Option<u64> {
             cb_size: std::mem::size_of::<LastInputInfo>() as u32,
             dw_time: 0,
         };
+        // SAFETY: `lii` is initialized with `cb_size == size_of::<LastInputInfo>()` as required by Win32.
         let ok = unsafe { GetLastInputInfo(&mut lii) };
         if ok != 0 {
+            // SAFETY: `GetTickCount` has no preconditions.
             let now = unsafe { GetTickCount() };
             return Some(u64::from(now.wrapping_sub(lii.dw_time)));
         }
@@ -118,6 +121,8 @@ struct RawPresenceUpdate {
 }
 
 const RAW_ACTIVITY_STRIDE: usize = 0x190;
+const RAW_ACTIVITY_U64S: usize = RAW_ACTIVITY_STRIDE / std::mem::size_of::<u64>();
+const _: () = assert!(RAW_ACTIVITY_STRIDE.is_multiple_of(std::mem::size_of::<u64>()));
 const RAW_ACTIVITY_NAME_OFF: usize = 0x128;
 const RAW_ACTIVITY_KIND_OFF: usize = 0x18a;
 
@@ -129,22 +134,27 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_PRESENCE_UPDATE` was published by `attach_sret_into` for `PresenceUpdate::to_value`.
     let orig: unsafe extern "C" fn(*mut c_void, *const u8) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
 
     if !ACTIVE_PRESENCE.load(Ordering::Relaxed) || presence.is_null() {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, presence) };
         return sret;
     }
 
+    // SAFETY: `presence` is a non-null `&PresenceUpdate` passed by Discord Phoenix.
     let raw = unsafe { presence.cast::<RawPresenceUpdate>().read_unaligned() };
     // Sanity-check status enum (`0..=5`) and bounded activity count before reading fields.
     if raw.status > 5 || raw.afk > 1 || raw.activities_len > 32 {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, presence) };
         return sret;
     }
 
-    let mut filtered_buf: Vec<u8> = Vec::new();
+    // Back copied `Activity` elements with `Vec<u64>` so the buffer satisfies 8-byte alignment.
+    let mut filtered_buf: Vec<u64> = Vec::new();
     let mut copy = RawPresenceUpdate {
         activities_cap: raw.activities_cap,
         activities_ptr: raw.activities_ptr,
@@ -162,19 +172,22 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
 
         if raw.activities_len > 0 && !raw.activities_ptr.is_null() {
             for idx in 0..raw.activities_len {
-                let elem = unsafe { raw.activities_ptr.add(idx * RAW_ACTIVITY_STRIDE) };
-                let kind = unsafe { *elem.add(RAW_ACTIVITY_KIND_OFF) };
-                let name_ptr = unsafe {
-                    elem.add(RAW_ACTIVITY_NAME_OFF)
+                // SAFETY: `idx < raw.activities_len` (<= 32) inside Discord's live `Vec<Activity>`.
+                let (kind, name_ptr, name_len) = unsafe {
+                    let elem = raw.activities_ptr.add(idx * RAW_ACTIVITY_STRIDE);
+                    let kind = *elem.add(RAW_ACTIVITY_KIND_OFF);
+                    let name_ptr = elem
+                        .add(RAW_ACTIVITY_NAME_OFF)
                         .cast::<*const u8>()
-                        .read_unaligned()
-                };
-                let name_len = unsafe {
-                    elem.add(RAW_ACTIVITY_NAME_OFF + 8)
+                        .read_unaligned();
+                    let name_len = elem
+                        .add(RAW_ACTIVITY_NAME_OFF + 8)
                         .cast::<usize>()
-                        .read_unaligned()
+                        .read_unaligned();
+                    (kind, name_ptr, name_len)
                 };
                 let name = if !name_ptr.is_null() && name_len <= 256 {
+                    // SAFETY: `name_ptr`/`name_len` come from Discord's initialized `Activity::name` string.
                     std::str::from_utf8(unsafe { std::slice::from_raw_parts(name_ptr, name_len) })
                         .unwrap_or("")
                 } else {
@@ -210,24 +223,26 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
         copy.afk = next_afk;
         copy.since = next_since;
         if filtered_any {
-            // Bitwise-copy only kept elements into a temporary read-only byte buffer (`orig` only
-            // borrows `&PresenceUpdate` and never drops or reallocates `activities`).
-            filtered_buf.resize(kept_indices.len() * RAW_ACTIVITY_STRIDE, 0);
+            // Bitwise-copy only kept elements into a temporary 8-byte-aligned read-only buffer
+            // (`orig` only borrows `&PresenceUpdate` and never drops or reallocates `activities`).
+            filtered_buf.resize(kept_indices.len() * RAW_ACTIVITY_U64S, 0);
+            let dst_base = filtered_buf.as_mut_ptr().cast::<u8>();
             for (dst_idx, src_idx) in kept_indices.iter().enumerate() {
+                // SAFETY: `src_idx < raw.activities_len`, `dst_idx < kept_indices.len()`,
+                // and `filtered_buf` is freshly allocated (non-overlapping) and 8-byte aligned.
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         raw.activities_ptr.add(src_idx * RAW_ACTIVITY_STRIDE),
-                        filtered_buf
-                            .as_mut_ptr()
-                            .add(dst_idx * RAW_ACTIVITY_STRIDE),
+                        dst_base.add(dst_idx * RAW_ACTIVITY_STRIDE),
                         RAW_ACTIVITY_STRIDE,
                     );
                 }
             }
             copy.activities_ptr = if kept_indices.is_empty() {
-                std::ptr::NonNull::<u8>::dangling().as_ptr()
+                // Use an 8-byte-aligned dangling pointer so `&[Activity]` with len 0 is sound.
+                std::ptr::NonNull::<u64>::dangling().as_ptr().cast::<u8>()
             } else {
-                filtered_buf.as_ptr()
+                filtered_buf.as_ptr().cast::<u8>()
             };
             copy.activities_len = kept_indices.len();
             copy.activities_cap = kept_indices.len();
@@ -237,8 +252,10 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
     .unwrap_or(false);
 
     if rewritten {
+        // SAFETY: `copy` and `filtered_buf` remain live for the duration of `orig(&copy)`.
         unsafe { orig(sret, (&raw const copy).cast::<u8>()) };
     } else {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, presence) };
     }
     sret
@@ -287,6 +304,7 @@ pub(super) unsafe extern "C" fn detour_gateway_dispatch(
     if tramp == 0 {
         return;
     }
+    // SAFETY: `ORIG_GATEWAY_DISPATCH` was published by `attach_into` for the Gateway dispatch observer.
     let orig: unsafe extern "C" fn(
         usize,
         usize,
@@ -298,6 +316,7 @@ pub(super) unsafe extern "C" fn detour_gateway_dispatch(
         usize,
         usize,
     ) = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe {
         orig(
             observers_ptr,
@@ -322,6 +341,7 @@ pub(super) unsafe extern "C" fn detour_gateway_dispatch(
     }
 
     let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `event_ptr`/`event_len` is a valid non-null UTF-8 slice borrowed from the caller.
         let ev_bytes = unsafe { std::slice::from_raw_parts(event_ptr, event_len) };
         let Ok(event) = std::str::from_utf8(ev_bytes) else {
             return;
@@ -337,9 +357,24 @@ pub(super) unsafe extern "C" fn detour_gateway_dispatch(
         if payload_len > max_len {
             return;
         }
+        // SAFETY: `payload_ptr`/`payload_len` is a valid bounded byte slice borrowed from the caller.
         let raw = unsafe { std::slice::from_raw_parts(payload_ptr, payload_len) };
         if let Ok(val) = serde_json::from_slice::<serde_json::Value>(raw) {
             crate::plugins::dispatch_gateway_event(event, &val);
         }
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_activity_pointers_are_8_byte_aligned() {
+        let empty = std::ptr::NonNull::<u64>::dangling().as_ptr().cast::<u8>();
+        assert!((empty as usize).is_multiple_of(8));
+        let buf = vec![0u64; RAW_ACTIVITY_U64S * 2];
+        assert!((buf.as_ptr().cast::<u8>() as usize).is_multiple_of(8));
+        assert_eq!(buf.len() * std::mem::size_of::<u64>(), RAW_ACTIVITY_STRIDE * 2);
+    }
 }

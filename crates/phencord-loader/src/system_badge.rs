@@ -21,10 +21,12 @@ mod macos {
     use std::ffi::{c_char, c_void, CStr};
     use std::ptr;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Mutex, PoisonError};
 
     type SetBadgeLabelFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
 
     static HOOKED: AtomicBool = AtomicBool::new(false);
+    static ATTACH_LOCK: Mutex<()> = Mutex::new(());
     static ORIG_SET_BADGE_LABEL: AtomicUsize = AtomicUsize::new(0);
 
     #[link(name = "AppKit", kind = "framework")]
@@ -46,6 +48,7 @@ mod macos {
 
     #[inline]
     unsafe fn sel(name: &CStr) -> *mut c_void {
+        // SAFETY: `name` is a NUL-terminated static ObjC selector name.
         unsafe { sel_registerName(name.as_ptr()) }
     }
 
@@ -58,19 +61,26 @@ mod macos {
         if orig_raw == 0 {
             return;
         }
+        // SAFETY: `ORIG_SET_BADGE_LABEL` was stored with Release ordering before swizzling.
         let orig: SetBadgeLabelFn = unsafe { std::mem::transmute(orig_raw) };
         let effective = if crate::plugins::notifications_state::should_suppress_system_badge() {
             ptr::null_mut()
         } else {
             label
         };
+        // SAFETY: Calling original `-[NSDockTile setBadgeLabel:]` IMP with valid receiver/selector/label.
         unsafe { orig(this, cmd, effective) };
     }
 
     fn ensure_swizzled() {
-        if HOOKED.swap(true, Ordering::AcqRel) {
+        if HOOKED.load(Ordering::Acquire) {
             return;
         }
+        let _guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        if HOOKED.load(Ordering::Acquire) {
+            return;
+        }
+        // SAFETY: Swizzling `-[NSDockTile setBadgeLabel:]` after publishing original IMP into `ORIG_SET_BADGE_LABEL`.
         unsafe {
             let cls = objc_getClass(c"NSDockTile".as_ptr());
             if cls.is_null() {
@@ -88,11 +98,13 @@ mod macos {
             // Publish original IMP before swapping method implementation.
             ORIG_SET_BADGE_LABEL.store(orig as usize, Ordering::Release);
             let _ = method_setImplementation(method, swizzled_set_badge_label as *const c_void);
+            HOOKED.store(true, Ordering::Release);
             log::info!("system_badge: lazily swizzled -[NSDockTile setBadgeLabel:]");
         }
     }
 
     unsafe extern "C" fn clear_dock_badge_main(_ctx: *mut c_void) {
+        // SAFETY: Dispatched onto `_dispatch_main_q`; clears `NSApp.dockTile.badgeLabel = nil`.
         let _ = std::panic::catch_unwind(|| unsafe {
             let app_cls = objc_getClass(c"NSApplication".as_ptr());
             if app_cls.is_null() {
@@ -119,6 +131,7 @@ mod macos {
             return;
         }
         ensure_swizzled();
+        // SAFETY: `_dispatch_main_q` is GCD's static main queue and `clear_dock_badge_main` is a valid C callback.
         unsafe {
             dispatch_async_f(
                 &_dispatch_main_q as *const c_void,
@@ -133,6 +146,7 @@ mod macos {
 mod windows {
     use std::ffi::{c_char, c_void};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Mutex, PoisonError};
 
     use phencord_hook::InlineHook;
 
@@ -151,6 +165,7 @@ mod windows {
     type FlashWindowExFn = unsafe extern "system" fn(*const FlashwInfo) -> i32;
 
     static HOOKED: AtomicBool = AtomicBool::new(false);
+    static ATTACH_LOCK: Mutex<()> = Mutex::new(());
     static ORIG_FLASH_WINDOW_EX: AtomicUsize = AtomicUsize::new(0);
 
     #[link(name = "kernel32")]
@@ -164,10 +179,12 @@ mod windows {
         if tramp == 0 {
             return 0;
         }
+        // SAFETY: `ORIG_FLASH_WINDOW_EX` was published by `attach_into` for `user32!FlashWindowEx`.
         let orig: FlashWindowExFn = unsafe { std::mem::transmute(tramp) };
         if !pfwi.is_null()
             && crate::plugins::notifications_state::should_suppress_system_badge()
         {
+            // SAFETY: `pfwi` is a valid non-null `PFLASHWINFO` passed by the caller.
             let info = unsafe { *pfwi };
             if info.dw_flags != FLASHW_STOP {
                 let stop = FlashwInfo {
@@ -177,16 +194,23 @@ mod windows {
                     u_count: 0,
                     dw_timeout: 0,
                 };
+                // SAFETY: Calling original `FlashWindowEx` with a valid stack `FlashwInfo`.
                 return unsafe { orig(&stop) };
             }
         }
+        // SAFETY: Forwarding original `pfwi` to `FlashWindowEx`.
         unsafe { orig(pfwi) }
     }
 
     fn ensure_hooked() {
-        if HOOKED.swap(true, Ordering::AcqRel) {
+        if HOOKED.load(Ordering::Acquire) {
             return;
         }
+        let _guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        if HOOKED.load(Ordering::Acquire) {
+            return;
+        }
+        // SAFETY: Resolving `user32!FlashWindowEx` and installing an atomic `attach_into` detour.
         unsafe {
             let user32 = GetModuleHandleA(c"user32.dll".as_ptr());
             if user32.is_null() {
@@ -203,6 +227,7 @@ mod windows {
             ) {
                 Ok(h) => {
                     let _ = h.leak();
+                    HOOKED.store(true, Ordering::Release);
                     log::info!("system_badge: lazily hooked user32!FlashWindowEx");
                 }
                 Err(e) => log::warn!("system_badge: failed to hook FlashWindowEx: {e}"),
@@ -218,6 +243,7 @@ mod windows {
         let hwnd = crate::native_input::attached_hwnd();
         let tramp = ORIG_FLASH_WINDOW_EX.load(Ordering::Acquire);
         if !hwnd.is_null() && tramp != 0 {
+            // SAFETY: `tramp` is the published `FlashWindowEx` trampoline and `stop` is initialized.
             let orig: FlashWindowExFn = unsafe { std::mem::transmute(tramp) };
             let stop = FlashwInfo {
                 cb_size: std::mem::size_of::<FlashwInfo>() as u32,
@@ -226,6 +252,7 @@ mod windows {
                 u_count: 0,
                 dw_timeout: 0,
             };
+            // SAFETY: Invoking `FlashWindowEx` trampoline with valid stack `FlashwInfo`.
             let _ = unsafe { orig(&stop) };
         }
     }

@@ -261,29 +261,8 @@ impl NativePlugin for NewGuildSettingsPlugin {
                         .or_else(|| data.get("name"))
                         .and_then(Value::as_str)
                         .unwrap_or(id);
-                    let muted = payload.get("muted").and_then(Value::as_bool).unwrap_or(false);
-                    let supp_ev = payload
-                        .get("suppress_everyone")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    log::info!(
-                        "newGuildSettings: joined guild {name} ({id}), policy payload={payload}"
-                    );
-                    let mut flags = Vec::new();
-                    if muted {
-                        flags.push("muted");
-                    }
-                    if supp_ev {
-                        flags.push("suppress @everyone");
-                    }
-                    let summary = if flags.is_empty() {
-                        "custom notification policy active".to_owned()
-                    } else {
-                        flags.join(", ")
-                    };
-                    ctx.notify(
-                        "NewGuildSettings",
-                        &format!("Joined \"{name}\" ({summary})"),
+                    log::debug!(
+                        "newGuildSettings: observed joined guild {name} ({id}), computed policy payload={payload}"
                     );
                 }
             }

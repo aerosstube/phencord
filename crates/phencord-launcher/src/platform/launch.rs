@@ -196,6 +196,7 @@ pub fn launch_with_loader(
 
     impl SuspendedProcess {
         fn resume(&mut self) -> Result<()> {
+            // SAFETY: `self.h_thread` is a valid suspended thread handle from `CreateProcessW`.
             let prev = unsafe { ResumeThread(self.h_thread) };
             if prev == u32::MAX {
                 bail!("ResumeThread failed");
@@ -207,6 +208,7 @@ pub fn launch_with_loader(
 
     impl Drop for SuspendedProcess {
         fn drop(&mut self) {
+            // SAFETY: Terminates the suspended child on error before closing owned Win32 handles once.
             unsafe {
                 if !self.resumed && !self.h_process.is_null() {
                     TerminateProcess(self.h_process, 1);
@@ -242,15 +244,19 @@ pub fn launch_with_loader(
         );
         return Ok(());
     }
-    let abs_loader = std::fs::canonicalize(loader_lib)?;
+    let abs_loader =
+        phencord_common::windows_shell::strip_verbatim_prefix(&std::fs::canonicalize(loader_lib)?);
     let app_w = to_wide(exe.as_os_str());
     let dll_w = to_wide(abs_loader.as_os_str());
     let kernel32_w = to_wide(OsStr::new("kernel32.dll"));
 
+    // SAFETY: `StartupInfoW` and `ProcessInformation` are plain Win32 C structs valid when zeroed.
     let mut si: StartupInfoW = unsafe { std::mem::zeroed() };
     si.cb = std::mem::size_of::<StartupInfoW>() as u32;
+    // SAFETY: Output buffer populated by `CreateProcessW`.
     let mut pi: ProcessInformation = unsafe { std::mem::zeroed() };
 
+    // SAFETY: `app_w` is NUL-terminated UTF-16 and `si`/`pi` have valid size and alignment.
     let ok = unsafe {
         CreateProcessW(
             app_w.as_ptr(),
@@ -277,6 +283,7 @@ pub fn launch_with_loader(
     };
 
     let bytes_len = dll_w.len() * 2;
+    // SAFETY: `child.h_process` is a valid process handle created with full access by `CreateProcessW`.
     let remote = unsafe {
         VirtualAllocEx(
             child.h_process,
@@ -290,6 +297,7 @@ pub fn launch_with_loader(
         bail!("VirtualAllocEx failed");
     }
     let mut written = 0usize;
+    // SAFETY: `remote` holds `bytes_len` writable bytes in `child.h_process`, matching `dll_w`.
     let wrote = unsafe {
         WriteProcessMemory(
             child.h_process,
@@ -303,6 +311,7 @@ pub fn launch_with_loader(
         bail!("WriteProcessMemory failed");
     }
 
+    // SAFETY: `kernel32_w` and `c"LoadLibraryW"` are NUL-terminated; `kernel32.dll` shares base across boot.
     let load_lib = unsafe {
         let k32 = GetModuleHandleW(kernel32_w.as_ptr());
         if k32.is_null() {
@@ -314,6 +323,7 @@ pub fn launch_with_loader(
         bail!("failed to resolve kernel32!LoadLibraryW");
     }
 
+    // SAFETY: Queues `LoadLibraryW(remote)` APC onto the suspended primary thread before entry.
     if unsafe { QueueUserAPC(load_lib, child.h_thread, remote as usize) } == 0 {
         bail!("QueueUserAPC failed");
     }

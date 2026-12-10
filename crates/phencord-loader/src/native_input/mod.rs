@@ -10,6 +10,8 @@ mod macos;
 mod state;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::INPUT_TEST_LOCK;
 #[cfg(target_os = "windows")]
 mod windows;
 

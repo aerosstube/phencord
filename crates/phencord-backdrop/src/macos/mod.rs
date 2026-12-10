@@ -83,21 +83,29 @@ pub fn disable() {
 }
 
 fn render_worker(state: Arc<WorkerState>) {
+    // SAFETY: Initializes an owned Metal device/queue/pipeline inside its own autorelease pool.
     let Some(mut metal) = (unsafe { init_metal() }) else {
         crate::set_drawn(false);
         return;
     };
 
     let mut last_size = (0u32, 0u32);
+    let mut last_layer_ptr = 0usize;
     let mut last_drawn_gen = 0u64;
+    let mut last_attempted_gen = 0u64;
+    let mut needs_backoff = false;
 
     loop {
+        // SAFETY: Drains autoreleased ObjC/Metal objects allocated during this render iteration.
         let _pool = unsafe { AutoreleasePool::new() };
 
         let (enabled, image, cfg, gen) = {
             let guard = state.mu.lock().unwrap_or_else(PoisonError::into_inner);
-            let guard = if guard.generation == last_drawn_gen {
-                let wait_dur = if guard.enabled {
+            let retrying_same = needs_backoff && guard.generation == last_attempted_gen;
+            let guard = if guard.generation == last_drawn_gen || retrying_same {
+                let wait_dur = if retrying_same {
+                    Duration::from_millis(250)
+                } else if guard.enabled {
                     Duration::from_millis(500)
                 } else {
                     Duration::from_secs(60)
@@ -117,6 +125,7 @@ fn render_worker(state: Arc<WorkerState>) {
                 guard.generation,
             )
         };
+        needs_backoff = false;
 
         let mut probe = WindowProbe {
             device: metal.device,
@@ -124,7 +133,10 @@ fn render_worker(state: Arc<WorkerState>) {
             layer: ptr::null_mut(),
             width_px: 0,
             height_px: 0,
+            created: false,
         };
+        // SAFETY: Runs on a background thread with `state.mu` released; `&mut probe` remains
+        // valid on the stack until `dispatch_sync_f` returns.
         unsafe {
             dispatch_sync_f(
                 &_dispatch_main_q as *const c_void,
@@ -139,22 +151,37 @@ fn render_worker(state: Arc<WorkerState>) {
             crate::set_drawn(false);
             last_drawn_gen = gen;
             last_size = (0, 0);
+            last_layer_ptr = 0;
             drop(layer_guard);
             continue;
         }
 
         if let Some(ref img) = image {
+            // SAFETY: `metal` is exclusively owned by this worker thread and `_pool` is active.
             if metal.uploaded_gen != gen && unsafe { upload_texture(&mut metal, img) } {
                 metal.uploaded_gen = gen;
             }
         }
 
         let size = (probe.width_px, probe.height_px);
-        let needs_draw = !layer_guard.is_null() && (gen != last_drawn_gen || size != last_size);
+        let layer_ptr = layer_guard.get() as usize;
+        if layer_guard.is_null() {
+            last_layer_ptr = 0;
+        }
+        let needs_draw = !layer_guard.is_null()
+            && (probe.created
+                || layer_ptr != last_layer_ptr
+                || gen != last_drawn_gen
+                || size != last_size);
+        // SAFETY: `layer_guard` retains a valid `CAMetalLayer`, `metal` is initialized, and `_pool` is active.
         if needs_draw && unsafe { draw_once(&metal, layer_guard.get(), size.0, size.1, &cfg) } {
             crate::set_drawn(true);
             last_drawn_gen = gen;
             last_size = size;
+            last_layer_ptr = layer_ptr;
+        } else if last_drawn_gen != gen || needs_draw {
+            last_attempted_gen = gen;
+            needs_backoff = true;
         }
         drop(layer_guard);
     }
@@ -168,6 +195,7 @@ mod tests {
 
     #[test]
     fn metal_shader_compiles_and_uploads_texture_on_gpu() {
+        // SAFETY: Initializes an owned Metal context for this test (dropped at end of scope).
         let Some(mut ctx) = (unsafe { init_metal() }) else {
             if std::env::var_os("CI").is_some() {
                 // Headless CI macOS VMs may not expose a Metal GPU device.
@@ -175,12 +203,14 @@ mod tests {
             }
             panic!("Metal device and shader pipeline should initialize");
         };
+        // SAFETY: Balances autorelease pool push/pop on the test thread.
         let _pool = unsafe { AutoreleasePool::new() };
         let img = DecodedImage {
             width: 32,
             height: 32,
             rgba: vec![128u8; 32 * 32 * 4],
         };
+        // SAFETY: `ctx` is validly initialized and `_pool` is active on this thread.
         assert!(unsafe { upload_texture(&mut ctx, &img) });
         assert_eq!(ctx.tex_size, (32, 32));
 
@@ -190,6 +220,7 @@ mod tests {
             height: 32,
             rgba: vec![0u8; 128],
         };
+        // SAFETY: `upload_texture` validates dimensions before dereferencing `img.rgba`.
         assert!(!unsafe { upload_texture(&mut ctx, &zero) });
 
         let truncated = DecodedImage {
@@ -197,6 +228,7 @@ mod tests {
             height: 32,
             rgba: vec![0u8; 16],
         };
+        // SAFETY: `upload_texture` checks `img.rgba.len() >= min_bytes` before Metal FFI calls.
         assert!(!unsafe { upload_texture(&mut ctx, &truncated) });
     }
 

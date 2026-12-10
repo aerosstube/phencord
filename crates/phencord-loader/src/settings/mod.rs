@@ -167,11 +167,6 @@ pub(super) struct Rows {
     pub(super) group: Option<Group>,
 }
 
-pub(super) struct TitleHooks {
-    pub(super) page_name: PageNameFn,
-    pub(super) translate: TranslateFn,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Entry,
@@ -193,22 +188,25 @@ pub(super) static SETTINGS_WINDOW_PTR: AtomicUsize = AtomicUsize::new(0);
 pub(super) static APP_NOTIFY: OnceLock<AppNotifyFn> = OnceLock::new();
 pub(super) static WINDOW_REFRESH: OnceLock<WindowRefresh> = OnceLock::new();
 
-pub(super) static ORIG_SECTION: OnceLock<RenderFn> = OnceLock::new();
-pub(super) static ORIG_SIDEBAR: OnceLock<SidebarFn> = OnceLock::new();
-pub(super) static ORIG_OVERLAY: OnceLock<OverlayRenderFn> = OnceLock::new();
+// Trampoline slots published atomically (`Ordering::Release`) via `InlineHook::attach*_into`
+// strictly before overwriting target function prologues.
+pub(super) static ORIG_SECTION: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_SIDEBAR: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_OVERLAY: AtomicUsize = AtomicUsize::new(0);
 pub(super) static OVERLAY_VEC_PUSH: OnceLock<VecPushAnyFn> = OnceLock::new();
 pub(super) static OVERLAY_DEFERRED_INTO_ANY: OnceLock<DeferredIntoAnyFn> = OnceLock::new();
 pub(super) static OVERLAY_WITH_LAYER_PRIORITY: OnceLock<WithLayerPriorityFn> = OnceLock::new();
 pub(super) static OVERLAY_MARK_MODAL: OnceLock<MarkModalLayerFn> = OnceLock::new();
-pub(super) static ORIG_PUSH: OnceLock<PushFn> = OnceLock::new();
-pub(super) static ORIG_HEADING: OnceLock<HeadingFn> = OnceLock::new();
-pub(super) static ORIG_SELECTED: OnceLock<SelectedFn> = OnceLock::new();
-pub(super) static ORIG_PAGE_CHANGED: OnceLock<PageChangedFn> = OnceLock::new();
-pub(super) static ORIG_SELECT: OnceLock<SelectFn> = OnceLock::new();
+pub(super) static ORIG_PUSH: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_HEADING: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_SELECTED: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_PAGE_CHANGED: AtomicUsize = AtomicUsize::new(0);
+pub(super) static ORIG_SELECT: AtomicUsize = AtomicUsize::new(0);
 pub(super) static SETTER: OnceLock<SetterFn> = OnceLock::new();
 pub(super) static ROWS: OnceLock<Rows> = OnceLock::new();
-pub(super) static TITLE: OnceLock<TitleHooks> = OnceLock::new();
-pub(super) static ORIG_TITLE_HELPER: OnceLock<TitleHelperFn> = OnceLock::new();
+pub(super) static ORIG_PAGE_NAME: AtomicUsize = AtomicUsize::new(0);
+pub(super) static TITLE_TRANSLATE: OnceLock<TranslateFn> = OnceLock::new();
+pub(super) static ORIG_TITLE_HELPER: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     pub(super) static AFTER_EXPERIENCE: Cell<bool> = const { Cell::new(false) };

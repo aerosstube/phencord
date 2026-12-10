@@ -26,6 +26,7 @@ static CACHED_CONFIG: LazyLock<RwLock<Option<Arc<PhencordConfig>>>> =
 static CACHED_LOCAL_THEMES: LazyLock<RwLock<Option<Arc<Vec<CachedLocalTheme>>>>> =
     LazyLock::new(|| RwLock::new(None));
 pub(super) static CONFIG_DIRTY: AtomicBool = AtomicBool::new(false);
+static PLUGIN_SETTINGS_DIRTY: AtomicBool = AtomicBool::new(false);
 static SAVE_DEBOUNCE_GEN: AtomicU64 = AtomicU64::new(0);
 static SAVE_FLUSHER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -91,31 +92,42 @@ pub(super) fn cached_local_themes(paths: &PhencordPaths) -> Arc<Vec<CachedLocalT
     arc
 }
 
-/// Flushes any pending debounced text-input edits to `config.json` immediately.
+/// Flushes any pending debounced text-input edits to `config.json` immediately and
+/// applies deferred plugin setting updates once per debounce/blur instead of every keystroke.
 #[cfg_attr(test, allow(dead_code))]
 pub fn flush_pending_config_save() {
-    if !CONFIG_DIRTY.load(Ordering::Acquire) {
+    if !CONFIG_DIRTY.load(Ordering::Acquire) && !PLUGIN_SETTINGS_DIRTY.load(Ordering::Acquire) {
         return;
     }
     let Ok(paths) = PhencordPaths::resolve() else {
         return;
     };
-    let _guard = CONFIG_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if !CONFIG_DIRTY.swap(false, Ordering::AcqRel) {
-        return;
-    }
-    let snapshot = CACHED_CONFIG
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    if let Some(cfg) = snapshot {
-        crate::mark_self_config_write();
-        if let Err(e) = cfg.save(&paths.config_file) {
-            log::error!("settings ui: failed to flush debounced config: {e}");
-            CONFIG_DIRTY.store(true, Ordering::Release);
-            return;
+    let (apply_plugins, latest_cfg) = {
+        let _guard = CONFIG_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let save_needed = CONFIG_DIRTY.swap(false, Ordering::AcqRel);
+        let snapshot = CACHED_CONFIG
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if save_needed {
+            if let Some(ref cfg) = snapshot {
+                crate::mark_self_config_write();
+                if let Err(e) = cfg.save(&paths.config_file) {
+                    log::error!("settings ui: failed to flush debounced config: {e}");
+                    CONFIG_DIRTY.store(true, Ordering::Release);
+                    return;
+                }
+                crate::mark_self_config_write();
+            }
         }
-        crate::mark_self_config_write();
+        let apply_plugins = PLUGIN_SETTINGS_DIRTY.swap(false, Ordering::AcqRel);
+        (apply_plugins, snapshot)
+    };
+    if apply_plugins {
+        if let Some(cfg) = latest_cfg {
+            crate::plugins::apply_config(&cfg);
+            crate::bootstrap::notify_effective_backdrop_to_theme_hook();
+        }
     }
 }
 
@@ -185,6 +197,7 @@ pub(super) fn mutate_config_and_reload(mutate: impl FnOnce(&mut PhencordConfig))
     let saved = {
         let _guard = CONFIG_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let was_dirty = CONFIG_DIRTY.swap(false, Ordering::AcqRel);
+        PLUGIN_SETTINGS_DIRTY.store(false, Ordering::Release);
         let mut cfg = if was_dirty {
             CACHED_CONFIG
                 .read()
@@ -267,12 +280,12 @@ pub fn on_native_input_changed(field: InputField, value: &str, submitted: bool) 
                 };
                 if let Some(cfg) = mutate_config_lightweight(submitted, |cfg| {
                     cfg.set_plugin_setting(&plugin_id, &key, json_val);
+                    PLUGIN_SETTINGS_DIRTY.store(!submitted, Ordering::Release);
                 }) {
-                    crate::plugins::apply_config(&cfg);
-                    crate::theme_hook::notify_config_changed(
-                        cfg.backdrop.enabled,
-                        cfg.backdrop.surface_opacity,
-                    );
+                    if submitted {
+                        crate::plugins::apply_config(&cfg);
+                        crate::bootstrap::notify_effective_backdrop_to_theme_hook();
+                    }
                 }
             }
         }

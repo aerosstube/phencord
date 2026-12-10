@@ -134,6 +134,8 @@ pub(super) struct MetalContext {
 
 impl Drop for MetalContext {
     fn drop(&mut self) {
+        // SAFETY: `MetalContext` exclusively owns +1 Metal references to each non-null handle;
+        // drained inside a local autorelease pool and nulled immediately after release.
         unsafe {
             let _pool = AutoreleasePool::new();
             for obj in [self.texture, self.pipeline, self.queue, self.device] {
@@ -149,20 +151,26 @@ impl Drop for MetalContext {
     }
 }
 
+/// # Safety
+/// Must be called on macOS with Metal framework linked; returns owned +1 Metal handles.
 pub(super) unsafe fn init_metal() -> Option<MetalContext> {
+    // SAFETY: Autorelease pool drains temporary NSString/NSError objects before returning.
     let _pool = unsafe { AutoreleasePool::new() };
 
+    // SAFETY: `MTLCreateSystemDefaultDevice` returns a +1 `MTLDevice` or null; owned by `OwnedId`.
     let device = OwnedId(unsafe { MTLCreateSystemDefaultDevice() });
     if device.is_null() {
         log::warn!("backdrop: MTLCreateSystemDefaultDevice returned null");
         return None;
     }
 
+    // SAFETY: `device` is non-null; `newCommandQueue` returns a +1 `MTLCommandQueue` or null.
     let queue = OwnedId(unsafe { msg_send!(device.get(), sel(c"newCommandQueue") => Id) });
     if queue.is_null() {
         return None;
     }
 
+    // SAFETY: `NSString` class lookup and UTF-8 string creation with NUL-terminated `c_src`.
     let ns_string_cls = unsafe { cls(c"NSString") };
     let c_src = CString::new(MSL_SOURCE).ok()?;
     let src_ns: Id = unsafe {
@@ -173,6 +181,7 @@ pub(super) unsafe fn init_metal() -> Option<MetalContext> {
     }
 
     let mut err: Id = ptr::null_mut();
+    // SAFETY: `device` and `src_ns` are non-null; returns +1 `MTLLibrary` owned by `OwnedId`.
     let library = OwnedId(unsafe {
         msg_send!(
             device.get(),
@@ -188,25 +197,25 @@ pub(super) unsafe fn init_metal() -> Option<MetalContext> {
         return None;
     }
 
-    let vs_name = unsafe {
-        msg_send!(ns_string_cls, sel(c"stringWithUTF8String:"); (c"phencord_vs".as_ptr(), *const c_char) => Id)
+    // SAFETY: Static NUL-terminated function names passed to `NSString` and `MTLLibrary`.
+    let (vs_fn, fs_fn) = unsafe {
+        let vs_name = msg_send!(ns_string_cls, sel(c"stringWithUTF8String:"); (c"phencord_vs".as_ptr(), *const c_char) => Id);
+        let fs_name = msg_send!(ns_string_cls, sel(c"stringWithUTF8String:"); (c"phencord_fs".as_ptr(), *const c_char) => Id);
+        (
+            OwnedId(msg_send!(library.get(), sel(c"newFunctionWithName:"); (vs_name, Id) => Id)),
+            OwnedId(msg_send!(library.get(), sel(c"newFunctionWithName:"); (fs_name, Id) => Id)),
+        )
     };
-    let fs_name = unsafe {
-        msg_send!(ns_string_cls, sel(c"stringWithUTF8String:"); (c"phencord_fs".as_ptr(), *const c_char) => Id)
-    };
-    let vs_fn =
-        OwnedId(unsafe { msg_send!(library.get(), sel(c"newFunctionWithName:"); (vs_name, Id) => Id) });
-    let fs_fn =
-        OwnedId(unsafe { msg_send!(library.get(), sel(c"newFunctionWithName:"); (fs_name, Id) => Id) });
     if vs_fn.is_null() || fs_fn.is_null() {
         return None;
     }
 
-    let desc_cls = unsafe { cls(c"MTLRenderPipelineDescriptor") };
-    let desc = OwnedId(unsafe { msg_send!(desc_cls, sel(c"new") => Id) });
+    // SAFETY: Allocates +1 `MTLRenderPipelineDescriptor` (released by `OwnedId`) and configures it.
+    let desc = OwnedId(unsafe { msg_send!(cls(c"MTLRenderPipelineDescriptor"), sel(c"new") => Id) });
     if desc.is_null() {
         return None;
     }
+    // SAFETY: `desc`, `vs_fn`, and `fs_fn` are non-null valid Metal objects.
     unsafe {
         msg_send!(desc.get(), sel(c"setVertexFunction:"); (vs_fn.get(), Id) => ());
         msg_send!(desc.get(), sel(c"setFragmentFunction:"); (fs_fn.get(), Id) => ());
@@ -223,6 +232,7 @@ pub(super) unsafe fn init_metal() -> Option<MetalContext> {
     }
 
     let mut pipe_err: Id = ptr::null_mut();
+    // SAFETY: `device` and `desc` are non-null; returns +1 `MTLRenderPipelineState` or null.
     let pipeline = OwnedId(unsafe {
         msg_send!(
             device.get(),
@@ -248,6 +258,8 @@ pub(super) unsafe fn init_metal() -> Option<MetalContext> {
     })
 }
 
+/// # Safety
+/// Caller must hold an active autorelease pool and pass a validly initialized `MetalContext`.
 pub(super) unsafe fn upload_texture(ctx: &mut MetalContext, img: &DecodedImage) -> bool {
     let expected_bytes = (img.width as usize)
         .checked_mul(img.height as usize)
@@ -269,12 +281,15 @@ pub(super) unsafe fn upload_texture(ctx: &mut MetalContext, img: &DecodedImage) 
     };
 
     if !ctx.texture.is_null() {
+        // SAFETY: `ctx.texture` is an owned +1 `MTLTexture`; nulled immediately after release.
         unsafe { msg_send!(ctx.texture, sel(c"release") => ()) };
         ctx.texture = ptr::null_mut();
     }
-    let desc_cls = unsafe { cls(c"MTLTextureDescriptor") };
-    let desc: Id = unsafe {
-        msg_send!(
+    // SAFETY: Validated non-zero dimensions and `img.rgba.len() >= min_bytes`; `ctx.device` is live
+    // and caller holds an active autorelease pool for the autoreleased `MTLTextureDescriptor`.
+    let tex: Id = unsafe {
+        let desc_cls = cls(c"MTLTextureDescriptor");
+        let desc: Id = msg_send!(
             desc_cls,
             sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:");
             (70usize, usize),
@@ -282,26 +297,22 @@ pub(super) unsafe fn upload_texture(ctx: &mut MetalContext, img: &DecodedImage) 
             (img.height as usize, usize),
             (0i8, i8)
             => Id
-        )
-    };
-    if desc.is_null() {
-        return false;
-    }
-    let tex: Id =
-        unsafe { msg_send!(ctx.device, sel(c"newTextureWithDescriptor:"); (desc, Id) => Id) };
-    if tex.is_null() {
-        return false;
-    }
-
-    let region = MTLRegion {
-        origin: MTLOrigin { x: 0, y: 0, z: 0 },
-        size: MTLSize {
-            width: img.width as usize,
-            height: img.height as usize,
-            depth: 1,
-        },
-    };
-    unsafe {
+        );
+        if desc.is_null() {
+            return false;
+        }
+        let tex: Id = msg_send!(ctx.device, sel(c"newTextureWithDescriptor:"); (desc, Id) => Id);
+        if tex.is_null() {
+            return false;
+        }
+        let region = MTLRegion {
+            origin: MTLOrigin { x: 0, y: 0, z: 0 },
+            size: MTLSize {
+                width: img.width as usize,
+                height: img.height as usize,
+                depth: 1,
+            },
+        };
         msg_send!(
             tex,
             sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:");
@@ -311,13 +322,16 @@ pub(super) unsafe fn upload_texture(ctx: &mut MetalContext, img: &DecodedImage) 
             (bytes_per_row, usize)
             => ()
         );
-    }
+        tex
+    };
 
     ctx.texture = tex;
     ctx.tex_size = (img.width, img.height);
     true
 }
 
+/// # Safety
+/// Caller must hold an active autorelease pool, a valid `MetalContext`, and a live `CAMetalLayer`.
 pub(super) unsafe fn draw_once(
     ctx: &MetalContext,
     layer: Id,
@@ -332,46 +346,46 @@ pub(super) unsafe fn draw_once(
         log::warn!("backdrop: rejecting non-finite uniform values");
         return false;
     };
-    let drawable: Id = unsafe { msg_send!(layer, sel(c"nextDrawable") => Id) };
-    if drawable.is_null() {
-        return false;
-    }
-    let target_tex: Id = unsafe { msg_send!(drawable, sel(c"texture") => Id) };
-    if target_tex.is_null() {
-        return false;
-    }
-    let pass_cls = unsafe { cls(c"MTLRenderPassDescriptor") };
-    let pass: Id = unsafe { msg_send!(pass_cls, sel(c"renderPassDescriptor") => Id) };
-    if pass.is_null() {
-        return false;
-    }
-    let attachments: Id = unsafe { msg_send!(pass, sel(c"colorAttachments") => Id) };
-    if attachments.is_null() {
-        return false;
-    }
-    let att0: Id =
-        unsafe { msg_send!(attachments, sel(c"objectAtIndexedSubscript:"); (0usize, usize) => Id) };
-    if att0.is_null() {
-        return false;
-    }
+    // SAFETY: `layer`, `ctx.queue`, `ctx.pipeline`, and `ctx.texture` are non-null valid Metal
+    // objects; every intermediate ObjC object is null-checked and drained by the caller's pool;
+    // `&uniforms` stays live across `setFragmentBytes:length:atIndex:` (which copies bytes).
     unsafe {
+        let drawable: Id = msg_send!(layer, sel(c"nextDrawable") => Id);
+        if drawable.is_null() {
+            return false;
+        }
+        let target_tex: Id = msg_send!(drawable, sel(c"texture") => Id);
+        if target_tex.is_null() {
+            return false;
+        }
+        let pass_cls = cls(c"MTLRenderPassDescriptor");
+        let pass: Id = msg_send!(pass_cls, sel(c"renderPassDescriptor") => Id);
+        if pass.is_null() {
+            return false;
+        }
+        let attachments: Id = msg_send!(pass, sel(c"colorAttachments") => Id);
+        if attachments.is_null() {
+            return false;
+        }
+        let att0: Id =
+            msg_send!(attachments, sel(c"objectAtIndexedSubscript:"); (0usize, usize) => Id);
+        if att0.is_null() {
+            return false;
+        }
         msg_send!(att0, sel(c"setTexture:"); (target_tex, Id) => ());
         msg_send!(att0, sel(c"setLoadAction:"); (0usize, usize) => ());
         msg_send!(att0, sel(c"setStoreAction:"); (1usize, usize) => ());
-    }
 
-    let cmd_buf: Id = unsafe { msg_send!(ctx.queue, sel(c"commandBuffer") => Id) };
-    if cmd_buf.is_null() {
-        return false;
-    }
-    let enc: Id = unsafe {
-        msg_send!(cmd_buf, sel(c"renderCommandEncoderWithDescriptor:"); (pass, Id) => Id)
-    };
-    if enc.is_null() {
-        return false;
-    }
+        let cmd_buf: Id = msg_send!(ctx.queue, sel(c"commandBuffer") => Id);
+        if cmd_buf.is_null() {
+            return false;
+        }
+        let enc: Id =
+            msg_send!(cmd_buf, sel(c"renderCommandEncoderWithDescriptor:"); (pass, Id) => Id);
+        if enc.is_null() {
+            return false;
+        }
 
-    unsafe {
         msg_send!(enc, sel(c"setRenderPipelineState:"); (ctx.pipeline, Id) => ());
         msg_send!(enc, sel(c"setFragmentTexture:atIndex:"); (ctx.texture, Id), (0usize, usize) => ());
         msg_send!(

@@ -313,3 +313,65 @@ fn loading_quotes_honors_all_five_settings() {
         DISCORD_PRESET_QUOTES.len() + 3
     );
 }
+
+#[test]
+fn loading_quotes_interns_lazily_and_honors_replace_events() {
+    let _theme_guard = crate::plugins::api::THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let mut cfg = PhencordConfig::default();
+    cfg.set_plugin_setting("loadingQuotes", "enablePluginPresetQuotes", Value::Bool(false));
+    cfg.set_plugin_setting("loadingQuotes", "enableDiscordPresetQuotes", Value::Bool(false));
+    cfg.set_plugin_setting("loadingQuotes", "replaceEvents", Value::Bool(true));
+
+    let plugin = LoadingQuotesPlugin;
+    let init_ctx = PluginContext::new(plugin.spec(), &cfg);
+    plugin.on_enable(&init_ctx);
+
+    let interned_before = super::jump_and_quotes::interned_loading_quote_count_for_test();
+    for i in 0..100 {
+        cfg.set_plugin_setting(
+            "loadingQuotes",
+            "additionalQuotes",
+            Value::String(format!("Custom typing draft #{i}")),
+        );
+        let ctx = PluginContext::new(plugin.spec(), &cfg);
+        plugin.on_settings_changed(&ctx);
+    }
+    assert_eq!(
+        super::jump_and_quotes::interned_loading_quote_count_for_test(),
+        interned_before,
+        "typing 100 settings edits must not leak into INTERNED_LOADING_QUOTES"
+    );
+
+    // First actual loading-screen read interns only the final quote once.
+    assert_eq!(active_loading_quote(), Some("Custom typing draft #99"));
+    assert_eq!(
+        super::jump_and_quotes::interned_loading_quote_count_for_test(),
+        interned_before + 1
+    );
+    assert_eq!(active_loading_quote(), Some("Custom typing draft #99"));
+    assert_eq!(
+        super::jump_and_quotes::interned_loading_quote_count_for_test(),
+        interned_before + 1
+    );
+
+    // replaceEvents = false stops matching event loading keys while keeping normal loading tips.
+    assert!(is_loading_quote_i18n_key(
+        "POLLS_MARKETING_EASTER_EGG_LOADING_LINE"
+    ));
+    cfg.set_plugin_setting("loadingQuotes", "replaceEvents", Value::Bool(false));
+    let ctx_no_evt = PluginContext::new(plugin.spec(), &cfg);
+    plugin.on_settings_changed(&ctx_no_evt);
+    assert!(!is_loading_quote_i18n_key(
+        "POLLS_MARKETING_EASTER_EGG_LOADING_LINE"
+    ));
+    assert!(is_loading_quote_i18n_key("LOADING_TIP_12"));
+
+    plugin.on_disable(&ctx_no_evt);
+    assert!(active_loading_quote().is_none());
+    assert!(is_loading_quote_i18n_key(
+        "POLLS_MARKETING_EASTER_EGG_LOADING_LINE"
+    ));
+}

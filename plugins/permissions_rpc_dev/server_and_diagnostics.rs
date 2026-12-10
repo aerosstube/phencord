@@ -168,33 +168,51 @@ pub struct ServerInfoSummary {
 
 /// Formats structured guild metadata for the ServerInfo inspection modal.
 pub fn extract_server_info(guild: &Value) -> Option<ServerInfoSummary> {
-    let id = validate_snowflake(guild.get("id").and_then(Value::as_str)?)?.to_owned();
-    let name = guild
-        .get("name")
+    let props = guild.get("properties").filter(|p| p.is_object());
+    let prop_field = |key: &str| {
+        props
+            .and_then(|p| p.get(key))
+            .filter(|v| !v.is_null())
+            .or_else(|| guild.get(key))
+    };
+
+    let id = validate_snowflake(
+        guild
+            .get("id")
+            .or_else(|| prop_field("id"))
+            .and_then(Value::as_str)?,
+    )?
+    .to_owned();
+    let name = prop_field("name")
         .and_then(Value::as_str)
         .unwrap_or("Unknown Server")
         .to_owned();
-    let owner_id = guild
-        .get("owner_id")
+    let owner_id = prop_field("owner_id")
         .and_then(Value::as_str)
         .and_then(validate_snowflake)
         .map(str::to_owned);
     let created_at_ms = snowflake_timestamp_ms(&id);
-    let verification_level = match guild.get("verification_level").and_then(Value::as_u64).unwrap_or(0) {
+    let verification_level = match prop_field("verification_level")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+    {
         1 => "Low",
         2 => "Medium",
         3 => "High",
         4 => "Highest",
         _ => "None",
     };
-    let boost_tier = guild.get("premium_tier").and_then(Value::as_u64).unwrap_or(0);
-    let boost_count = guild
-        .get("premium_subscription_count")
+    let boost_tier = prop_field("premium_tier")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let boost_count = prop_field("premium_subscription_count")
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let member_count = guild
         .get("member_count")
         .or_else(|| guild.get("approximate_member_count"))
+        .or_else(|| prop_field("member_count"))
+        .or_else(|| prop_field("approximate_member_count"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let channel_count = guild
@@ -213,24 +231,21 @@ pub fn extract_server_info(guild: &Value) -> Option<ServerInfoSummary> {
         .map(Vec::len)
         .unwrap_or(0);
 
-    let icon_url = guild
-        .get("icon")
+    let icon_url = prop_field("icon")
         .and_then(Value::as_str)
         .filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         .map(|h| {
             let ext = if h.starts_with("a_") { "gif" } else { "png" };
             format!("https://cdn.discordapp.com/icons/{id}/{h}.{ext}?size=1024")
         });
-    let banner_url = guild
-        .get("banner")
+    let banner_url = prop_field("banner")
         .and_then(Value::as_str)
         .filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         .map(|h| {
             let ext = if h.starts_with("a_") { "gif" } else { "png" };
             format!("https://cdn.discordapp.com/banners/{id}/{h}.{ext}?size=1024")
         });
-    let features = guild
-        .get("features")
+    let features = prop_field("features")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()

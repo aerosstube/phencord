@@ -33,6 +33,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_SOUND_CMD_SEND.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.sound_cmd_send_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `sound_cmd_send` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,
@@ -54,6 +55,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_SET_USER_VOLUME.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.set_user_volume_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `set_user_volume` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_into(
                         addr,
@@ -69,10 +71,12 @@ pub(super) unsafe fn attach_plugin_hooks(
             if !VOLUME_CLAMP_PATCHED.load(Ordering::Acquire) {
                 if let Some(ref patch) = ph.volume_clamp_patch {
                     let addr = base_live.wrapping_add(patch.rva as usize);
+                    // SAFETY: `addr` is inside the validated `set_user_volume` function body.
                     let live = unsafe {
                         std::slice::from_raw_parts(addr as *const u8, patch.orig_bytes.len())
                     };
                     if live == patch.orig_bytes.as_slice() {
+                        // SAFETY: Live instruction bytes match `orig_bytes`; `patch_bytes` enforces W^X/icache.
                         if unsafe { phencord_hook::patch_bytes(addr, &patch.patch_bytes) }.is_ok() {
                             VOLUME_CLAMP_PATCHED.store(true, Ordering::Release);
                             log::info!(
@@ -97,6 +101,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_CALL_IDLE_POLL.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.call_idle_poll_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `call_idle_poll` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_into(
                         addr,
@@ -118,6 +123,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_GATEWAY_DISPATCH.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.gateway_dispatch_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated Gateway dispatch entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_into(
                         addr,
@@ -139,6 +145,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_VOICE_JOIN_GUARD.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.voice_join_guard_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `voice_join_guard` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_into(
                         addr,
@@ -160,6 +167,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_EXPERIMENTS_PAGE_VIS.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.experiments_page_vis_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `is_page_visible` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_into(
                         addr,
@@ -181,6 +189,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_PRESENCE_UPDATE.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.presence_update_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `PresenceUpdate::to_value` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,
@@ -202,6 +211,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_EXPAND_ROLES.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.expand_roles_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `compute_visible_roles` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,
@@ -223,6 +233,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if ORIG_TRANSLATE_I18N.load(Ordering::Acquire) == 0 {
             if let Some(rva) = ph.translate_i18n_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `translate_static` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,
@@ -261,6 +272,7 @@ pub(super) unsafe fn attach_plugin_hooks(
                 && ORIG_MOSAIC_LAYOUT.load(Ordering::Acquire) == 0
             {
                 let addr = base_live.wrapping_add(layout_rva as usize);
+                // SAFETY: `addr` is a validated `compute_mosaic_layout` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,

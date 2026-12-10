@@ -261,17 +261,24 @@ pub fn select_tab(tab: Tab) {
     *OPEN_SELECT
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
-    let mut cur = SELECTED_TAB
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if *cur != tab {
-        *cur = tab;
-        clear_notice();
-    }
-    drop(cur);
-    if tab != Tab::Plugins {
+    let switched = {
+        let mut cur = SELECTED_TAB
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let changed = *cur != tab;
+        if changed {
+            *cur = tab;
+            clear_notice();
+        }
+        changed
+    };
+    if switched || tab != Tab::Plugins {
         close_modal_immediate();
-    } else if crate::plugins::is_active("betterSettings") {
+    }
+    if tab == Tab::Plugins
+        && !has_active_modal()
+        && crate::plugins::is_active("betterSettings")
+    {
         native_input::focus(InputField::PluginSearch, "");
     }
 }

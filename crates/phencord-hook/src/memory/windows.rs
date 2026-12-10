@@ -59,11 +59,15 @@ pub unsafe fn write_code(target: usize, bytes: &[u8]) -> Result<()> {
             code: -1,
         });
     }
+    // SAFETY: `target` was just made RWX by `VirtualProtect` and covers `bytes.len()` bytes.
     let restore_ok = unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), target as *mut u8, bytes.len());
         VirtualProtect(target as *mut std::ffi::c_void, bytes.len(), old, &mut old)
     };
-    flush_icache(target, bytes.len());
+    // SAFETY: Caller guarantees `target..target+bytes.len()` is valid mapped code memory.
+    unsafe {
+        flush_icache(target, bytes.len());
+    }
     if restore_ok == 0 {
         return Err(HookError::MemoryProtect {
             addr: target,
@@ -106,7 +110,12 @@ pub fn free_trampoline(ptr: *mut u8, _len: usize) {
     }
 }
 
-pub fn flush_icache(addr: usize, len: usize) {
+/// Invalidates the instruction cache covering `[addr, addr + len)`.
+///
+/// # Safety
+/// `[addr, addr + len)` must be valid mapped readable/executable memory.
+pub unsafe fn flush_icache(addr: usize, len: usize) {
+    // SAFETY: Caller guarantees `[addr, addr + len)` is valid mapped memory in the current process.
     unsafe {
         FlushInstructionCache(GetCurrentProcess(), addr as *const std::ffi::c_void, len);
     }

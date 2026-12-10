@@ -290,7 +290,15 @@ document.getElementById('safeLink').addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyQ' || e.code === 'KeyW')) {
+  const isMac = snapshot ? snapshot.os === 'macos' : /Mac/i.test(navigator.platform || '');
+  if (!isMac || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const key = (e.key || '').toLowerCase();
+  const isNonAsciiChar = key.length === 1 && key.charCodeAt(0) >= 128;
+  const isQuitKey =
+    key === 'q' ||
+    key === 'w' ||
+    (isNonAsciiChar && (e.code === 'KeyQ' || e.code === 'KeyW'));
+  if (isQuitKey) {
     e.preventDefault();
     send({ action: 'quit' });
   }

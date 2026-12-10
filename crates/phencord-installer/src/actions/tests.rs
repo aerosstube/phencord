@@ -5,10 +5,17 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use phencord_common::PhencordPaths;
+use phencord_updater::github::expected_release_asset_pattern;
+use phencord_updater::{ReleaseInfo, UpdateChannel};
+
 use super::ops::launch_phencord;
 use super::payload::materialize_payload_file;
 use super::target::validate_phoenix_target;
-use super::update::{open_external_url, validate_external_url};
+use super::update::{
+    can_self_update_release, open_external_url, resolve_contained_cache_asset,
+    validate_external_url, write_exclusive_temp,
+};
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -134,6 +141,104 @@ fn materialize_payload_file_is_atomic_idempotent_and_self_healing() {
     let v2 = b"phencord-test-payload-v2-updated";
     let path3 = materialize_payload_file(&bin_dir, "phencord-test.bin", v2).unwrap();
     assert_eq!(fs::read(&path3).unwrap(), v2);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn self_update_gate_blocks_archives_and_contained_cache_rejects_traversal_and_symlinks() {
+    let pat = expected_release_asset_pattern();
+    let standalone = {
+        #[cfg(target_os = "macos")]
+        {
+            format!("PhencordInstaller-{pat}.dmg")
+        }
+        #[cfg(target_os = "windows")]
+        {
+            format!("PhencordInstaller-{pat}.exe")
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            format!("PhencordInstaller-{pat}")
+        }
+    };
+    let archive = {
+        #[cfg(target_os = "windows")]
+        {
+            format!("phencord-{pat}.zip")
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            format!("phencord-{pat}.tar.gz")
+        }
+    };
+
+    let mk_rel = |name: Option<String>| ReleaseInfo {
+        version: "1.0.2".to_owned(),
+        tag_name: "v1.0.2".to_owned(),
+        html_url: "https://github.com/phencord/phencord/releases/tag/v1.0.2".to_owned(),
+        body: String::new(),
+        prerelease: false,
+        channel: UpdateChannel::Stable,
+        commit: None,
+        published_at: None,
+        platform_asset_name: name,
+        platform_asset_url: Some(
+            "https://github.com/phencord/phencord/releases/download/v1.0.2/asset".to_owned(),
+        ),
+        checksums_url: Some(
+            "https://github.com/phencord/phencord/releases/download/v1.0.2/checksums.sha256"
+                .to_owned(),
+        ),
+    };
+
+    assert!(can_self_update_release(&mk_rel(Some(standalone.clone()))));
+    assert!(!can_self_update_release(&mk_rel(Some(archive))));
+    assert!(!can_self_update_release(&mk_rel(Some(format!(
+        "../{standalone}"
+    )))));
+    assert!(!can_self_update_release(&mk_rel(None)));
+
+    let root = temp_dir("self-update-cache");
+    let paths = PhencordPaths::from_root(root.join("home"));
+    paths.ensure_dirs().unwrap();
+
+    let resolved = resolve_contained_cache_asset(&paths, &standalone).unwrap();
+    assert_eq!(
+        resolved.parent().unwrap(),
+        fs::canonicalize(&paths.cache_dir).unwrap()
+    );
+    for bad in [
+        "../escape.dmg",
+        "/tmp/escape.dmg",
+        "sub/file.dmg",
+        "-flag.dmg",
+        "..",
+    ] {
+        assert!(resolve_contained_cache_asset(&paths, bad).is_err());
+    }
+
+    #[cfg(unix)]
+    {
+        let outside = root.join("outside.txt");
+        fs::write(&outside, "secret").unwrap();
+        let sym_name = "symlinked.dmg";
+        std::os::unix::fs::symlink(&outside, paths.cache_dir.join(sym_name)).unwrap();
+        assert!(resolve_contained_cache_asset(&paths, sym_name).is_err());
+
+        let intra_target = paths.root.join("config.json");
+        fs::write(&intra_target, "{}").unwrap();
+        let intra_sym = "intra-symlink.dmg";
+        std::os::unix::fs::symlink(&intra_target, paths.cache_dir.join(intra_sym)).unwrap();
+        assert!(resolve_contained_cache_asset(&paths, intra_sym).is_err());
+    }
+
+    let tmp = write_exclusive_temp(&paths.cache_dir, "phencord-test", ".tmp", b"hello", false)
+        .unwrap();
+    assert_eq!(fs::read(&tmp).unwrap(), b"hello");
+    let tmp2 = write_exclusive_temp(&paths.cache_dir, "phencord-test", ".tmp", b"world", false)
+        .unwrap();
+    assert_ne!(tmp, tmp2);
 
     let _ = fs::remove_dir_all(&root);
 }

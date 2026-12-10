@@ -218,3 +218,127 @@ fn nightly_commit_extraction_and_update_detection() {
         &stable_rel
     ));
 }
+
+#[test]
+fn validates_release_asset_names_and_standalone_selection() {
+    let pat = expected_release_asset_pattern();
+    assert!(validate_release_asset_name("PhencordInstaller-macos-universal.dmg").is_ok());
+    assert!(validate_release_asset_name("PhencordInstaller-windows-x86_64.exe").is_ok());
+    assert!(validate_release_asset_name("PhencordInstaller-linux-x86_64").is_ok());
+
+    let long_name = "a".repeat(256);
+    for bad in [
+        "",
+        ".",
+        "..",
+        "-evil.dmg",
+        "../evil.dmg",
+        "dir/file.dmg",
+        "dir\\file.dmg",
+        "/etc/passwd",
+        "C:evil.exe",
+        "bad name.dmg",
+        "bad\0name.dmg",
+        "bad\nname.dmg",
+        long_name.as_str(),
+    ] {
+        assert!(
+            validate_release_asset_name(bad).is_err(),
+            "expected asset name {bad:?} to be rejected"
+        );
+    }
+
+    let standalone = {
+        #[cfg(target_os = "macos")]
+        {
+            format!("PhencordInstaller-{pat}.dmg")
+        }
+        #[cfg(target_os = "windows")]
+        {
+            format!("PhencordInstaller-{pat}.exe")
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            format!("PhencordInstaller-{pat}")
+        }
+    };
+    let archive = {
+        #[cfg(target_os = "windows")]
+        {
+            format!("phencord-{pat}.zip")
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            format!("phencord-{pat}.tar.gz")
+        }
+    };
+
+    assert!(is_standalone_installer_asset(&standalone));
+    assert!(!is_standalone_installer_asset(&archive));
+    assert!(!is_standalone_installer_asset(&format!("../{standalone}")));
+
+    // Rejects malicious asset name in GitHub release JSON.
+    let bad_gh = GhRelease {
+        tag_name: "v1.0.2".to_owned(),
+        name: "v1.0.2".to_owned(),
+        html_url: "https://github.com/phencord/phencord/releases/tag/v1.0.2".to_owned(),
+        body: String::new(),
+        draft: false,
+        prerelease: false,
+        published_at: None,
+        assets: vec![GhAsset {
+            name: format!("../{standalone}"),
+            browser_download_url:
+                "https://github.com/phencord/phencord/releases/download/v1.0.2/a".to_owned(),
+        }],
+    };
+    assert!(gh_release_to_info(bad_gh, UpdateChannel::Stable).is_err());
+
+    // Prefers standalone installer over archive regardless of listing order.
+    let ok_gh = GhRelease {
+        tag_name: "v1.0.2".to_owned(),
+        name: "v1.0.2".to_owned(),
+        html_url: "https://github.com/phencord/phencord/releases/tag/v1.0.2".to_owned(),
+        body: String::new(),
+        draft: false,
+        prerelease: false,
+        published_at: None,
+        assets: vec![
+            GhAsset {
+                name: archive.clone(),
+                browser_download_url: format!(
+                    "https://github.com/phencord/phencord/releases/download/v1.0.2/{archive}"
+                ),
+            },
+            GhAsset {
+                name: standalone.clone(),
+                browser_download_url: format!(
+                    "https://github.com/phencord/phencord/releases/download/v1.0.2/{standalone}"
+                ),
+            },
+        ],
+    };
+    let info = gh_release_to_info(ok_gh, UpdateChannel::Stable).unwrap();
+    assert_eq!(info.platform_asset_name.as_deref(), Some(standalone.as_str()));
+
+    // Rejects traversal asset_name in download_verified_release_asset before network I/O.
+    let bad_rel = ReleaseInfo {
+        version: "1.0.2".to_owned(),
+        tag_name: "v1.0.2".to_owned(),
+        html_url: "https://github.com/phencord/phencord/releases/tag/v1.0.2".to_owned(),
+        body: String::new(),
+        prerelease: false,
+        channel: UpdateChannel::Stable,
+        commit: None,
+        published_at: None,
+        platform_asset_name: Some("../escape.dmg".to_owned()),
+        platform_asset_url: Some(
+            "https://github.com/phencord/phencord/releases/download/v1.0.2/a".to_owned(),
+        ),
+        checksums_url: Some(
+            "https://github.com/phencord/phencord/releases/download/v1.0.2/checksums.sha256"
+                .to_owned(),
+        ),
+    };
+    assert!(download_verified_release_asset(&bad_rel).is_err());
+}

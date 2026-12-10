@@ -46,6 +46,7 @@ mod macos {
 
     #[inline]
     unsafe fn sel(name: &CStr) -> *mut c_void {
+        // SAFETY: `name` is a NUL-terminated static ObjC selector name.
         unsafe { sel_registerName(name.as_ptr()) }
     }
 
@@ -53,20 +54,25 @@ mod macos {
         let Ok(cstr) = CString::new(s) else {
             return std::ptr::null_mut();
         };
-        let cls = unsafe { objc_getClass(c"NSString".as_ptr()) };
-        if cls.is_null() {
-            return std::ptr::null_mut();
+        // SAFETY: Invoking `+[NSString stringWithUTF8String:]` with a valid NUL-terminated UTF-8 string.
+        unsafe {
+            let cls = objc_getClass(c"NSString".as_ptr());
+            if cls.is_null() {
+                return std::ptr::null_mut();
+            }
+            let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            f(cls, sel(c"stringWithUTF8String:"), cstr.as_ptr())
         }
-        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
-            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
-        unsafe { f(cls, sel(c"stringWithUTF8String:"), cstr.as_ptr()) }
     }
 
     unsafe extern "C" fn speak_on_main(ctx: *mut c_void) {
         if ctx.is_null() {
             return;
         }
+        // SAFETY: `ctx` was produced by `Box::into_raw(Box::new(utterance))` in `speak()` and runs once.
         let utt = unsafe { Box::from_raw(ctx.cast::<NarratorUtterance>()) };
+        // SAFETY: Dispatched onto `_dispatch_main_q`; manages singleton `NSSpeechSynthesizer` via verified ObjC selectors.
         let _ = std::panic::catch_unwind(|| unsafe {
             let msg0_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
                 std::mem::transmute(objc_msgSend as *const ());
@@ -114,6 +120,7 @@ mod macos {
 
     pub fn speak(utterance: NarratorUtterance) {
         let boxed = Box::into_raw(Box::new(utterance)).cast::<c_void>();
+        // SAFETY: `_dispatch_main_q` is GCD's static main queue; `speak_on_main` reclaims `boxed`.
         unsafe {
             dispatch_async_f(&_dispatch_main_q as *const c_void, boxed, speak_on_main);
         }
@@ -131,6 +138,7 @@ mod windows {
 
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
     const CLSCTX_ALL: u32 = 23;
+    const SPF_ASYNC: u32 = 1;
     const SPF_PURGEBEFORESPEAK: u32 = 2;
     const SPF_IS_NOT_XML: u32 = 16;
 
@@ -178,6 +186,9 @@ mod windows {
             let (tx, rx) = mpsc::sync_channel::<NarratorUtterance>(4);
             let _ = std::thread::Builder::new()
                 .name("phencord-narrator".to_owned())
+                // SAFETY: Dedicated STA COM thread initializes SAPI 5 `ISpVoice` using verified
+                // `sapi.h` vtable slots (2=Release, 20=Speak, 28=SetRate, 30=SetVolume) and
+                // balances `Release` + `CoUninitialize` before exit.
                 .spawn(move || unsafe {
                     let hr_init = CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED);
                     let mut voice: *mut c_void = ptr::null_mut();
@@ -214,10 +225,12 @@ mod windows {
                         let _ = set_rate_fn(voice, rate);
                         let clean = utt.text.replace('\0', " ");
                         let wide: Vec<u16> = clean.encode_utf16().chain(Some(0)).collect();
+                        // `SPF_ASYNC` lets `SPF_PURGEBEFORESPEAK` immediately interrupt ongoing speech
+                        // (SAPI synchronously copies `wide` before returning).
                         let _ = speak_fn(
                             voice,
                             wide.as_ptr(),
-                            SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML,
+                            SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML,
                             ptr::null_mut(),
                         );
                     }

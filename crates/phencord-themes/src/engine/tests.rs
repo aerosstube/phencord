@@ -77,6 +77,21 @@ fn apply_to_semantic_table_checks_null_and_bounds() {
     let applied = unsafe { eng.apply_to_semantic_table(table.as_mut_ptr().cast::<u8>(), None) };
     assert_eq!(applied, 1);
     assert_eq!(table[0], Color::rgba(0x11, 0x22, 0x33, 255).to_rgba_u32());
+
+    // Misaligned table pointer must be rejected safely without unaligned read/write UB.
+    let mut aligned_buf = [0u32; 8];
+    let misaligned_ptr = unsafe { aligned_buf.as_mut_ptr().cast::<u8>().add(1) };
+    let applied_misaligned = unsafe { eng.apply_to_semantic_table(misaligned_ptr, None) };
+    assert_eq!(applied_misaligned, 0);
+    assert_eq!(aligned_buf, [0u32; 8]);
+
+    // Zero `semantic_table_bytes` must fail closed instead of bypassing upper-bound checks.
+    eng.semantic_table_bytes.store(0, Ordering::Release);
+    let mut zero_table = [0u32; 4];
+    let applied_zero =
+        unsafe { eng.apply_to_semantic_table(zero_table.as_mut_ptr().cast::<u8>(), None) };
+    assert_eq!(applied_zero, 0);
+    assert_eq!(zero_table, [0u32; 4]);
 }
 
 #[test]

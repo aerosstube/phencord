@@ -1,5 +1,6 @@
 //! Hot-reload file watcher for Phencord config and themes (explicitly excluding `plugin-data/`).
 
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -26,6 +27,29 @@ fn is_self_config_write_suppressed() -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     guard.is_some_and(|until| Instant::now() < until)
+}
+
+fn is_config_atomic_tmp(p: &Path, root: &Path) -> bool {
+    if p.parent() != Some(root) {
+        return false;
+    }
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.starts_with("config.") && name.ends_with(".tmp"))
+}
+
+fn is_ignored_watcher_path(
+    p: &Path,
+    paths: &PhencordPaths,
+    plugin_data_dir: &Path,
+    config_tmp: &Path,
+) -> bool {
+    p.starts_with(&paths.logs_dir)
+        || p.starts_with(&paths.cache_dir)
+        || p.starts_with(&paths.shadow_dir)
+        || p.starts_with(plugin_data_dir)
+        || p == config_tmp
+        || is_config_atomic_tmp(p, &paths.root)
 }
 
 pub(crate) fn spawn_file_watcher(paths: PhencordPaths) {
@@ -59,11 +83,7 @@ pub(crate) fn spawn_file_watcher(paths: PhencordPaths) {
                         .paths
                         .iter()
                         .filter(|p| {
-                            !p.starts_with(&paths.logs_dir)
-                                && !p.starts_with(&paths.cache_dir)
-                                && !p.starts_with(&paths.shadow_dir)
-                                && !p.starts_with(&plugin_data_dir)
-                                && *p != &config_tmp
+                            !is_ignored_watcher_path(p, &paths, &plugin_data_dir, &config_tmp)
                         })
                         .collect();
 
@@ -95,4 +115,48 @@ pub(crate) fn spawn_file_watcher(paths: PhencordPaths) {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn watcher_ignores_atomic_config_temps_and_plugin_data() {
+        let paths = PhencordPaths::from_root(PathBuf::from("/tmp/phencord-watcher-test"));
+        let plugin_data = paths.root.join("plugin-data");
+        let config_tmp = paths.config_file.with_extension("json.tmp");
+
+        assert!(is_ignored_watcher_path(
+            &paths.root.join("config.12345.7.tmp"),
+            &paths,
+            &plugin_data,
+            &config_tmp
+        ));
+        assert!(is_ignored_watcher_path(
+            &config_tmp,
+            &paths,
+            &plugin_data,
+            &config_tmp
+        ));
+        assert!(is_ignored_watcher_path(
+            &plugin_data.join("messageLogger.json"),
+            &paths,
+            &plugin_data,
+            &config_tmp
+        ));
+        assert!(!is_ignored_watcher_path(
+            &paths.config_file,
+            &paths,
+            &plugin_data,
+            &config_tmp
+        ));
+        assert!(!is_ignored_watcher_path(
+            &paths.themes_dir.join("custom.theme.css"),
+            &paths,
+            &plugin_data,
+            &config_tmp
+        ));
+    }
 }

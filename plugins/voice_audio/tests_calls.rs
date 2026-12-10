@@ -279,3 +279,76 @@ fn volume_booster_computes_gain_and_css_slider_scale() {
     assert!(css.contains("--phencord-volume-booster-max-gain: 10.00"));
     assert!(css.contains("--phencord-volume-slider-scale: 5.00"));
 }
+
+#[test]
+fn vc_narrator_and_user_voice_show_ingest_ready_voice_states_and_classify_self_move() {
+    let _theme_guard = crate::plugins::api::THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let cfg = PhencordConfig::default();
+    let ready = json!({
+        "guilds": [{
+            "id": "g-voice-1",
+            "channels": [
+                { "id": "vc-1", "name": "Lobby" },
+                { "id": "vc-2", "name": "Gaming" }
+            ],
+            "voice_states": [
+                { "user_id": "u-voice-1", "channel_id": "vc-1", "self_mute": false, "self_deaf": false }
+            ]
+        }]
+    });
+
+    // VcNarrator seeds tracked voice states from READY.guilds[*].voice_states.
+    let narrator = find_plugin("vcNarrator");
+    let narrator_ctx = PluginContext::new(narrator.spec(), &cfg);
+    narrator.on_enable(&narrator_ctx);
+    narrator.on_gateway_event("READY", &ready, &narrator_ctx);
+    let seeded = super::narrator::tracked_voice_state_for_test("u-voice-1")
+        .expect("READY should seed narrator voice states");
+    assert_eq!(seeded.channel_id.as_deref(), Some("vc-1"));
+    narrator.on_disable(&narrator_ctx);
+
+    // Self moving between two voice channels classifies as NarratorEvent::Move (not Join).
+    let prev = super::narrator::TrackedVoiceState {
+        channel_id: Some("vc-1".to_owned()),
+        self_mute: false,
+        self_deaf: false,
+    };
+    let next = super::narrator::TrackedVoiceState {
+        channel_id: Some("vc-2".to_owned()),
+        self_mute: false,
+        self_deaf: false,
+    };
+    assert_eq!(
+        super::narrator::classify_voice_state_transition(true, &prev, &next, Some("vc-1")),
+        Some(NarratorEvent::Move)
+    );
+    assert_eq!(
+        super::narrator::classify_voice_state_transition(false, &prev, &next, Some("vc-1")),
+        Some(NarratorEvent::Leave)
+    );
+    assert_eq!(
+        super::narrator::classify_voice_state_transition(false, &prev, &next, Some("vc-2")),
+        Some(NarratorEvent::Join)
+    );
+
+    // UserVoiceShow seeds presence from READY and annotates incoming messages.
+    let uvs = find_plugin("userVoiceShow");
+    let uvs_ctx = PluginContext::new(uvs.spec(), &cfg);
+    uvs.on_enable(&uvs_ctx);
+    uvs.on_gateway_event("READY", &ready, &uvs_ctx);
+    let presence = voice_indicator_for_user("u-voice-1", VoiceIndicatorSurface::Messages)
+        .expect("READY should seed UserVoiceShow presence");
+    assert_eq!(presence.channel_id, "vc-1");
+    assert_eq!(presence.channel_name, "Lobby");
+
+    let mut msg = json!({
+        "id": "m-uvs-1",
+        "author": { "id": "u-voice-1", "global_name": "Alice" }
+    });
+    assert!(uvs.on_incoming_message(&mut msg, &uvs_ctx));
+    assert_eq!(msg["author"]["global_name"].as_str(), Some("Alice [🔊 Lobby]"));
+    uvs.on_disable(&uvs_ctx);
+}

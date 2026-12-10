@@ -7,7 +7,40 @@ use phencord_common::BackdropConfig;
 use crate::picture::DecodedImage;
 
 /// Maximum rendered backdrop surface dimension on either axis (prevents excessive RAM usage).
-const MAX_RENDER_DIM: u32 = 3840;
+pub(crate) const MAX_RENDER_DIM: u32 = 3840;
+
+/// Computes a bounded render surface size `<= MAX_RENDER_DIM` per axis while preserving aspect ratio.
+pub fn clamped_render_size(dst_w: u32, dst_h: u32) -> Option<(u32, u32)> {
+    if dst_w == 0 || dst_h == 0 {
+        return None;
+    }
+    if dst_w <= MAX_RENDER_DIM && dst_h <= MAX_RENDER_DIM {
+        return Some((dst_w, dst_h));
+    }
+    let scale = f64::from(MAX_RENDER_DIM) / f64::from(dst_w.max(dst_h));
+    let out_w = ((f64::from(dst_w) * scale).round() as u32).clamp(1, MAX_RENDER_DIM);
+    let out_h = ((f64::from(dst_h) * scale).round() as u32).clamp(1, MAX_RENDER_DIM);
+    Some((out_w, out_h))
+}
+
+/// Renders `img` into a top-down 32-bit BGRA buffer, proportionally downscaling viewports larger
+/// than `MAX_RENDER_DIM` (e.g. 5120x1440 ultrawide / 5K displays) and returning `(bgra, rw, rh)`.
+pub fn render_backdrop_bgra_scaled(
+    img: &DecodedImage,
+    dst_w: u32,
+    dst_h: u32,
+    cfg: &BackdropConfig,
+) -> Option<(Vec<u8>, u32, u32)> {
+    let (rw, rh) = clamped_render_size(dst_w, dst_h)?;
+    if rw == dst_w && rh == dst_h {
+        return render_backdrop_bgra(img, rw, rh, cfg).map(|bgra| (bgra, rw, rh));
+    }
+    let mut scaled_cfg = cfg.clone();
+    if scaled_cfg.blur.is_finite() && scaled_cfg.blur > 0.0 {
+        scaled_cfg.blur *= rw as f32 / dst_w as f32;
+    }
+    render_backdrop_bgra(img, rw, rh, &scaled_cfg).map(|bgra| (bgra, rw, rh))
+}
 
 /// Renders `img` into a top-down 32-bit BGRA buffer of size `dst_w x dst_h` honoring
 /// `cfg.fit`, `cfg.blur`, and `cfg.dim`.
@@ -275,5 +308,38 @@ mod tests {
         // Non-finite config values are rejected cleanly.
         cfg.blur = f32::NAN;
         assert!(render_backdrop_bgra(&img, 8, 8, &cfg).is_none());
+    }
+
+    #[test]
+    fn downscales_oversized_ultrawide_and_5k_viewports() {
+        assert_eq!(clamped_render_size(0, 1080), None);
+        assert_eq!(clamped_render_size(1920, 0), None);
+        assert_eq!(clamped_render_size(2560, 1440), Some((2560, 1440)));
+        assert_eq!(clamped_render_size(5120, 1440), Some((3840, 1080)));
+        assert_eq!(clamped_render_size(5120, 2880), Some((3840, 2160)));
+        assert_eq!(clamped_render_size(1440, 5120), Some((1080, 3840)));
+
+        let img = DecodedImage {
+            width: 4,
+            height: 4,
+            rgba: vec![128u8; 4 * 4 * 4],
+        };
+        let cfg = BackdropConfig {
+            enabled: true,
+            blur: 4.0,
+            dim: 0.25,
+            fit: BackdropFit::Cover,
+            ..Default::default()
+        };
+        // Exact unscaled call rejects > MAX_RENDER_DIM, whereas scaled downscales proportionally.
+        assert!(render_backdrop_bgra(&img, 5120, 16, &cfg).is_none());
+        let (bgra, rw, rh) = render_backdrop_bgra_scaled(&img, 5120, 16, &cfg).expect("scaled");
+        assert_eq!((rw, rh), (MAX_RENDER_DIM, 12));
+        assert_eq!(bgra.len(), rw as usize * rh as usize * 4);
+
+        let (bgra_tall, tw, th) =
+            render_backdrop_bgra_scaled(&img, 16, 5120, &cfg).expect("scaled tall");
+        assert_eq!((tw, th), (12, MAX_RENDER_DIM));
+        assert_eq!(bgra_tall.len(), tw as usize * th as usize * 4);
     }
 }

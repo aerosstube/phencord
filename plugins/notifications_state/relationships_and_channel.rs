@@ -262,31 +262,47 @@ impl KeepCurrentChannelPersisted {
 static KEEP_CURRENT_CHANNEL_STATE: LazyLock<RwLock<KeepCurrentChannelPersisted>> =
     LazyLock::new(|| RwLock::new(KeepCurrentChannelPersisted::default()));
 
-/// Persists the currently active guild/channel location (globally and optionally per account).
-pub fn keep_current_channel_record(
+fn record_channel_inner(
     account_id: Option<&str>,
     guild_id: Option<&str>,
     channel_id: &str,
     now_ms: u64,
     ctx: Option<&PluginContext<'_>>,
+    async_save: bool,
 ) {
-    if channel_id.trim().is_empty() {
+    let clean_channel = channel_id.trim();
+    if clean_channel.is_empty() {
         return;
     }
-    let loc = SavedChannelLocation {
-        guild_id: guild_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        channel_id: channel_id.trim().to_owned(),
-        saved_at_ms: now_ms,
-    };
+    let clean_guild = guild_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let clean_acct = account_id.map(str::trim).filter(|s| !s.is_empty());
+
     let serialized = {
         let mut st = KEEP_CURRENT_CHANNEL_STATE
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        let last_same = st.last_location.as_ref().is_some_and(|prev| {
+            prev.channel_id == clean_channel && prev.guild_id == clean_guild
+        });
+        let acct_same = match clean_acct {
+            Some(acct) => st.by_account.get(acct).is_some_and(|prev| {
+                prev.channel_id == clean_channel && prev.guild_id == clean_guild
+            }),
+            None => true,
+        };
+        if async_save && last_same && acct_same {
+            return;
+        }
+        let loc = SavedChannelLocation {
+            guild_id: clean_guild,
+            channel_id: clean_channel.to_owned(),
+            saved_at_ms: now_ms,
+        };
         st.last_location = Some(loc.clone());
-        if let Some(acct) = account_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(acct) = clean_acct {
             if !st.by_account.contains_key(acct) {
                 while st.by_account.len() >= MAX_PERSISTED_ENTRIES {
                     let Some(oldest) = st
@@ -305,8 +321,23 @@ pub fn keep_current_channel_record(
         serde_json::to_value(&*st).ok()
     };
     if let (Some(c), Some(val)) = (ctx, serialized) {
-        c.save_store(&val);
+        if async_save {
+            c.save_store_async(val);
+        } else {
+            c.save_store(&val);
+        }
     }
+}
+
+/// Persists the currently active guild/channel location (globally and optionally per account).
+pub fn keep_current_channel_record(
+    account_id: Option<&str>,
+    guild_id: Option<&str>,
+    channel_id: &str,
+    now_ms: u64,
+    ctx: Option<&PluginContext<'_>>,
+) {
+    record_channel_inner(account_id, guild_id, channel_id, now_ms, ctx, false);
 }
 
 /// Returns the saved channel location to navigate back to on `CONNECTION_OPEN` / account switch.
@@ -373,6 +404,13 @@ impl NativePlugin for KeepCurrentChannelPlugin {
             .get("guild_id")
             .and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|n| n.to_string())));
         let now_ms = unix_ms_now();
-        keep_current_channel_record(self_id.as_deref(), guild.as_deref(), &ch, now_ms, Some(ctx));
+        record_channel_inner(
+            self_id.as_deref(),
+            guild.as_deref(),
+            &ch,
+            now_ms,
+            Some(ctx),
+            true,
+        );
     }
 }

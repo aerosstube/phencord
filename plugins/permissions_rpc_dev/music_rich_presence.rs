@@ -268,6 +268,50 @@ pub fn build_music_rich_presence(
     Some(Value::Object(activity))
 }
 
+/// Builds the live [`crate::rpc_ipc::MusicRpcSnapshot`] passed to the local Discord RPC IPC worker
+/// from `MusicRichPresence` plugin settings.
+pub(super) fn build_music_rpc_snapshot(ctx: &PluginContext<'_>) -> crate::rpc_ipc::MusicRpcSnapshot {
+    let backend = read_select_setting(ctx, "scrobblerBackend", "lastfm");
+    let backend = if backend.trim().is_empty() {
+        "lastfm".to_owned()
+    } else {
+        backend.trim().to_owned()
+    };
+    let username = ctx.str("username").trim().to_owned();
+    let api_key = ctx.str("apiKey").trim().to_owned();
+    let raw_ep = {
+        let api = ctx.str("instanceAPIBaseUrl").trim();
+        if !api.is_empty() {
+            api
+        } else {
+            ctx.str("instanceBaseURL").trim()
+        }
+    };
+    let trimmed_ep = raw_ep.trim_end_matches('/');
+    let custom_endpoint = trimmed_ep
+        .strip_suffix("/1")
+        .unwrap_or(trimmed_ep)
+        .to_owned();
+    let use_listening_status = ctx.bool("useListeningStatus");
+    let name_format = read_select_setting(ctx, "nameFormat", "status-name");
+    let app_name = ctx.str("statusName").trim().to_owned();
+
+    crate::rpc_ipc::MusicRpcSnapshot {
+        active: !username.is_empty(),
+        backend,
+        username,
+        api_key,
+        custom_endpoint,
+        app_id: "1108588077900898414".to_owned(),
+        use_listening_status,
+        // `hideWithSpotify` hides presence when Spotify is running, not when Last.fm has no
+        // `nowplaying` flag; keep `hide_when_paused` decoupled from `hideWithSpotify`.
+        hide_when_paused: false,
+        name_format,
+        app_name,
+    }
+}
+
 pub(super) struct MusicRichPresencePlugin;
 
 impl NativePlugin for MusicRichPresencePlugin {
@@ -277,26 +321,9 @@ impl NativePlugin for MusicRichPresencePlugin {
 
     fn on_enable(&self, ctx: &PluginContext<'_>) {
         let (_, api_endpoint, backend_label) = resolve_music_backend_urls(ctx);
-        let backend = read_select_setting(ctx, "backend", "lastfm");
-        let username = ctx.str("username").trim().to_owned();
-        let api_key = ctx.str("apiKey").trim().to_owned();
-        let custom_endpoint = ctx.str("customEndpoint").trim().to_owned();
-        let use_listening_status = ctx.bool("useListeningStatus");
-        let hide_when_paused = ctx.bool("hideWithSpotify");
-        let name_format = read_select_setting(ctx, "nameFormat", "status-name");
-        let app_name = ctx.str("appName").trim().to_owned();
-        crate::rpc_ipc::update_music_rpc(crate::rpc_ipc::MusicRpcSnapshot {
-            active: !username.is_empty(),
-            backend,
-            username,
-            api_key,
-            custom_endpoint,
-            app_id: "1108588077900898414".to_owned(),
-            use_listening_status,
-            hide_when_paused,
-            name_format,
-            app_name,
-        });
+        let snapshot = build_music_rpc_snapshot(ctx);
+        let use_listening_status = snapshot.use_listening_status;
+        crate::rpc_ipc::update_music_rpc(snapshot);
         ctx.save_store(&json!({
             "backend": backend_label,
             "apiEndpoint": api_endpoint,

@@ -207,16 +207,20 @@ pub fn parse_offline<'a>(bytes: &'a [u8]) -> Result<BinaryImage<'a>, ParseError>
 /// Assumes the main executable module stays mapped for the lifetime of the process.
 #[cfg(target_os = "windows")]
 pub unsafe fn parse_live_main() -> Result<BinaryImage<'static>, ParseError> {
+    const IMAGE_SCN_MEM_READ: u32 = 0x4000_0000;
+
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> *const u8;
     }
 
+    // SAFETY: Passing NULL retrieves the live base address of the current main executable.
     let base = unsafe { GetModuleHandleW(std::ptr::null()) };
     if base.is_null() {
         return Err(ParseError::Malformed("GetModuleHandleW returned null"));
     }
     let base_va = base as u64;
+    // SAFETY: Every loaded PE image maps at least its first 4 KiB header page read-only.
     let initial_hdr = unsafe { std::slice::from_raw_parts(base, 4096) };
     if initial_hdr.get(0..2) != Some(b"MZ") {
         return Err(ParseError::UnknownFormat);
@@ -253,6 +257,12 @@ pub unsafe fn parse_live_main() -> Result<BinaryImage<'static>, ParseError> {
     if opt_magic != 0x20b {
         return Err(ParseError::Malformed("expected PE32+ (64-bit)"));
     }
+    let size_of_image = rd_u32(
+        initial_hdr,
+        opt.checked_add(56)
+            .ok_or(ParseError::Malformed("live SizeOfImage off"))?,
+    )
+    .ok_or(ParseError::Malformed("live SizeOfImage"))? as u64;
     let size_of_headers = rd_u32(
         initial_hdr,
         opt.checked_add(60)
@@ -269,10 +279,14 @@ pub unsafe fn parse_live_main() -> Result<BinaryImage<'static>, ParseError> {
     let sect_table_end = sect_table_start
         .checked_add(sect_table_bytes)
         .ok_or(ParseError::Malformed("live section table end overflow"))?;
-    if size_of_headers < sect_table_end || size_of_headers > 16 * 1024 * 1024 {
+    if size_of_headers < sect_table_end
+        || size_of_headers > 16 * 1024 * 1024
+        || (size_of_headers as u64) > size_of_image
+    {
         return Err(ParseError::Malformed("live SizeOfHeaders out of bounds"));
     }
 
+    // SAFETY: `size_of_headers` was validated against `sect_table_end`, `size_of_image`, and 16 MiB.
     let hdr = unsafe { std::slice::from_raw_parts(base, size_of_headers) };
 
     let mut text_sec: Option<Section<'static>> = None;
@@ -292,8 +306,18 @@ pub unsafe fn parse_live_main() -> Result<BinaryImage<'static>, ParseError> {
         let vsize = rd_u32(hdr, soff + 8).unwrap_or(0) as usize;
         let vaddr = rd_u32(hdr, soff + 12).unwrap_or(0) as u64;
         let chars = rd_u32(hdr, soff + 36).unwrap_or(0);
-        if vsize > 0 {
+        let readable = (chars & IMAGE_SCN_MEM_READ) != 0;
+        let in_image = vaddr
+            .checked_add(vsize as u64)
+            .is_some_and(|end| end <= size_of_image);
+        let keep_section = name == ".text"
+            || name == ".pdata"
+            || name == ".rdata"
+            || (chars & IMAGE_SCN_MEM_EXECUTE) == 0;
+        if vsize > 0 && readable && in_image && keep_section {
             if let Some(va) = base_va.checked_add(vaddr) {
+                // SAFETY: `vaddr..vaddr+vsize` lies within `SizeOfImage`, has `IMAGE_SCN_MEM_READ`,
+                // and belongs to the main executable image which stays mapped for `'static`.
                 let slice = unsafe { std::slice::from_raw_parts(va as *const u8, vsize) };
                 if name == ".text" {
                     text_sec = Some(Section {

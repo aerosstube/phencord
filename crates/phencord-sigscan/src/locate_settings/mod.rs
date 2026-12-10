@@ -214,7 +214,7 @@ pub fn locate_settings_from_refs(
     let mut dp_funcs = BTreeSet::new();
     let mut privacy_funcs = HashSet::new();
     let mut notif_funcs = HashSet::new();
-    let mut logout_funcs = HashSet::new();
+    let mut logout_funcs = BTreeSet::new();
     let mut lang_funcs = HashSet::new();
 
     for r in refs {

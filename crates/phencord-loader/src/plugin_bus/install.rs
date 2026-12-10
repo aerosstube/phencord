@@ -45,6 +45,7 @@ unsafe fn sync_code_patch(
     } else {
         patch.orig_bytes.as_slice()
     };
+    // SAFETY: `base_live + patch.rva` is a validated code address registered via `unsafe init_plugin_hooks`.
     let live = unsafe { std::slice::from_raw_parts(addr as *const u8, expected.len()) };
     if live != expected {
         log::warn!(
@@ -53,6 +54,7 @@ unsafe fn sync_code_patch(
         );
         return currently_patched;
     }
+    // SAFETY: Live bytes matched `expected` and `patch_bytes` handles W^X/thread-park/icache.
     if unsafe { phencord_hook::patch_bytes(addr, next) }.is_ok() {
         patched_flag.store(enable, Ordering::Release);
         log::info!(
@@ -93,6 +95,7 @@ pub fn ensure_caps(needed: HookCaps) {
         let want_no_typing_anim = effective_needed.contains(HookCaps::TYPING_ANIMATION);
         let mut any_typing_patched = false;
         if let Some(ref patch) = ph.typing_dots_anim_patch {
+            // SAFETY: `ph` was validated and registered via `unsafe init_plugin_hooks`.
             if unsafe {
                 sync_code_patch(
                     base_live,
@@ -106,6 +109,7 @@ pub fn ensure_caps(needed: HookCaps) {
             }
         }
         if let Some(ref patch) = ph.typing_dots_leaf_anim_patch {
+            // SAFETY: `ph` was validated and registered via `unsafe init_plugin_hooks`.
             if unsafe {
                 sync_code_patch(
                     base_live,
@@ -126,6 +130,7 @@ pub fn ensure_caps(needed: HookCaps) {
 
         let want_loading_quotes = effective_needed.contains(HookCaps::LOADING_QUOTES);
         if let Some(ref patch) = ph.loading_quote_branch_patch {
+            // SAFETY: `ph` was validated and registered via `unsafe init_plugin_hooks`.
             let _ = unsafe {
                 sync_code_patch(
                     base_live,
@@ -152,11 +157,13 @@ pub fn ensure_caps(needed: HookCaps) {
     let mut newly_attached = HookCaps::NONE;
 
     if let Some((base_live, sigs)) = targets {
+        // SAFETY: `targets` were registered via `unsafe init` with validated Discord Phoenix RVAs.
         newly_attached =
             newly_attached.union(unsafe { attach_message_and_typing_hooks(base_live, &sigs, missing) });
     }
 
     if let Some((base_live, ph)) = ph_targets {
+        // SAFETY: `ph_targets` were registered via `unsafe init_plugin_hooks` with validated RVAs.
         newly_attached =
             newly_attached.union(unsafe { attach_plugin_hooks(base_live, &ph, missing) });
     }
@@ -180,6 +187,7 @@ unsafe fn attach_message_and_typing_hooks(
         if ORIG_PARSE_JSON_VALUE.load(Ordering::Acquire) == 0 {
             if let Some(rva) = sigs.parse_json_value_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `parse_json_value` entry; `attach_sret_into` publishes trampoline atomically.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,
@@ -195,6 +203,7 @@ unsafe fn attach_message_and_typing_hooks(
             if ORIG_CREATE_MSG_TO_VALUE.load(Ordering::Acquire) == 0 {
                 if let Some(rva) = sigs.create_message_to_value_rva {
                     let addr = base_live.wrapping_add(rva as usize);
+                    // SAFETY: `addr` is a validated `create_message_to_value` entry; trampoline published before patch.
                     if let Ok(h) = unsafe {
                         InlineHook::attach_sret_into(
                             addr,
@@ -209,6 +218,7 @@ unsafe fn attach_message_and_typing_hooks(
             if ORIG_SCHED_MSG_TO_VALUE.load(Ordering::Acquire) == 0 {
                 if let Some(rva) = sigs.sched_message_to_value_rva {
                     let addr = base_live.wrapping_add(rva as usize);
+                    // SAFETY: `addr` is a validated `sched_message_to_value` entry; trampoline published before patch.
                     if let Ok(h) = unsafe {
                         InlineHook::attach_sret_into(
                             addr,
@@ -246,6 +256,7 @@ unsafe fn attach_message_and_typing_hooks(
         if ORIG_JSON_STR_TO_VALUE.load(Ordering::Acquire) == 0 {
             if let Some(rva) = sigs.json_str_to_value_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `json_str_to_value` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,
@@ -261,6 +272,7 @@ unsafe fn attach_message_and_typing_hooks(
             if ORIG_EDIT_MSG_POLL.load(Ordering::Acquire) == 0 {
                 if let Some(rva) = sigs.edit_message_poll_rva {
                     let addr = base_live.wrapping_add(rva as usize);
+                    // SAFETY: `addr` is a validated `edit_message_poll` entry; trampoline published before patch.
                     if let Ok(h) = unsafe {
                         InlineHook::attach_into(
                             addr,
@@ -285,6 +297,7 @@ unsafe fn attach_message_and_typing_hooks(
         if ORIG_FROM_STR_MESSAGE.load(Ordering::Acquire) == 0 {
             if let Some(rva) = sigs.from_str_message_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `from_str_message` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_sret_into(
                         addr,
@@ -306,6 +319,7 @@ unsafe fn attach_message_and_typing_hooks(
         if ORIG_TRIGGER_TYPING.load(Ordering::Acquire) == 0 {
             if let Some(rva) = sigs.trigger_typing_rva {
                 let addr = base_live.wrapping_add(rva as usize);
+                // SAFETY: `addr` is a validated `trigger_typing` entry; trampoline published before patch.
                 if let Ok(h) = unsafe {
                     InlineHook::attach_into(
                         addr,

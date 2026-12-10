@@ -37,6 +37,7 @@ pub unsafe fn write_code(target: usize, bytes: &[u8]) -> Result<()> {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), target as *mut u8, bytes.len());
     }
 
+    // SAFETY: Restoring RX protection on the page range we just made RWX.
     let rc = unsafe {
         libc::mprotect(
             start as *mut std::ffi::c_void,
@@ -44,7 +45,10 @@ pub unsafe fn write_code(target: usize, bytes: &[u8]) -> Result<()> {
             libc::PROT_READ | libc::PROT_EXEC,
         )
     };
-    flush_icache(target, bytes.len());
+    // SAFETY: Caller guarantees `target..target+bytes.len()` is valid mapped code memory.
+    unsafe {
+        flush_icache(target, bytes.len());
+    }
     if rc != 0 {
         return Err(HookError::MemoryProtect {
             addr: target,
@@ -89,8 +93,14 @@ pub fn free_trampoline(ptr: *mut u8, len: usize) {
     }
 }
 
-pub fn flush_icache(addr: usize, len: usize) {
+/// Invalidates the instruction cache covering `[addr, addr + len)`.
+///
+/// # Safety
+/// `[addr, addr + len)` must be valid mapped readable/executable memory.
+pub unsafe fn flush_icache(addr: usize, len: usize) {
     #[cfg(target_arch = "aarch64")]
+    // SAFETY: Caller guarantees `[addr, addr + len)` is valid mapped memory; cache maintenance
+    // instructions (`dc cvau`, `ic ivau`) only clean/invalidate cache lines covering that range.
     unsafe {
         if len == 0 {
             return;

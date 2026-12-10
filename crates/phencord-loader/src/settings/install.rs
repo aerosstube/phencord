@@ -14,14 +14,12 @@ use super::detours::{
     title_helper_detour,
 };
 use super::{
-    AppNotifyFn, DeferredIntoAnyFn, Group, HeadingFn, MarkModalLayerFn, Mode, OverlayRenderFn,
-    PageChangedFn, PageNameFn, PushFn, RenderFn, RowFn, Rows, SelectFn, SelectedFn, SetterFn,
-    SidebarFn, TitleHelperFn, TitleHooks, TranslateFn, VecPushAnyFn, WindowRefresh,
-    WindowSetDirtyFn, WithLayerPriorityFn, APP_NOTIFY, MAX_CLOSURE, MAX_ENTRY, MODE, ORIG_HEADING,
-    ORIG_OVERLAY, ORIG_PAGE_CHANGED, ORIG_PUSH, ORIG_SECTION, ORIG_SELECT, ORIG_SELECTED,
-    ORIG_SIDEBAR, ORIG_TITLE_HELPER, OVERLAY_DEFERRED_INTO_ANY, OVERLAY_MARK_MODAL,
-    OVERLAY_VEC_PUSH, OVERLAY_WITH_LAYER_PRIORITY, PAGE_OFFSET, ROWS, SETTER, TITLE,
-    WINDOW_REFRESH,
+    AppNotifyFn, DeferredIntoAnyFn, Group, HeadingFn, MarkModalLayerFn, Mode, RowFn, Rows,
+    SetterFn, TranslateFn, VecPushAnyFn, WindowRefresh, WindowSetDirtyFn, WithLayerPriorityFn,
+    APP_NOTIFY, MAX_CLOSURE, MAX_ENTRY, MODE, ORIG_HEADING, ORIG_OVERLAY, ORIG_PAGE_CHANGED,
+    ORIG_PAGE_NAME, ORIG_PUSH, ORIG_SECTION, ORIG_SELECT, ORIG_SELECTED, ORIG_SIDEBAR,
+    ORIG_TITLE_HELPER, OVERLAY_DEFERRED_INTO_ANY, OVERLAY_MARK_MODAL, OVERLAY_VEC_PUSH,
+    OVERLAY_WITH_LAYER_PRIORITY, PAGE_OFFSET, ROWS, SETTER, TITLE_TRANSLATE, WINDOW_REFRESH,
 };
 
 /// Installs all User Settings hooks synchronously at loader startup (before Discord threads run).
@@ -37,6 +35,7 @@ pub unsafe fn install(
         let addr = base_live.wrapping_add(guard.cmp_rva as usize);
         #[cfg(target_arch = "aarch64")]
         {
+            // SAFETY: `addr` is a verified instruction address inside the live process image.
             let word = unsafe { (addr as *const u32).read_unaligned() };
             // Verify exact `cmp wN, #0xf` encoding (`0x7100_3c1f | (rn << 5)`) before patching.
             if (word & 0xffff_fc1f) != 0x7100_3c1f {
@@ -48,6 +47,7 @@ pub unsafe fn install(
             }
             // Replace `#0xf` (imm12=15) with `#0xe` (imm12=14).
             let lowered = (word & !(0xfff << 10)) | (0xe << 10);
+            // SAFETY: `addr` was verified to hold `cmp wN, #0xf`; patching 4-byte immediate in place.
             if unsafe { phencord_hook::patch_bytes(addr, &lowered.to_le_bytes()) }.is_ok() {
                 guards_patched += 1;
             }
@@ -63,9 +63,14 @@ pub unsafe fn install(
                 continue;
             }
             let op_addr = addr + (guard.len as usize) - 3;
-            let b0 = unsafe { *(op_addr as *const u8) };
-            let b1 = unsafe { *((op_addr + 1) as *const u8) };
-            let imm = unsafe { *((op_addr + 2) as *const u8) };
+            // SAFETY: `op_addr..op_addr+3` lies within the verified `cmp` instruction in live text.
+            let (b0, b1, imm) = unsafe {
+                (
+                    *(op_addr as *const u8),
+                    *((op_addr + 1) as *const u8),
+                    *((op_addr + 2) as *const u8),
+                )
+            };
             if b0 != 0x83 || (b1 & 0xf8) != 0xf8 || imm != 0x0f {
                 log::warn!(
                     "settings: skipped visibility guard @ {:#x}: unexpected x64 bytes {b0:02x} {b1:02x} {imm:02x}",
@@ -74,6 +79,7 @@ pub unsafe fn install(
                 continue;
             }
             let imm_addr = op_addr + 2;
+            // SAFETY: `imm_addr` is the verified `0x0f` immediate byte of the `cmp r, 0xf` instruction.
             if unsafe { phencord_hook::patch_bytes(imm_addr, &[0x0e]) }.is_ok() {
                 guards_patched += 1;
             }
@@ -86,6 +92,7 @@ pub unsafe fn install(
 
     if let Some(notify_rva) = s.app_notify_rva {
         let notify_addr = base_live.wrapping_add(notify_rva as usize);
+        // SAFETY: `notify_addr` is a validated `App::notify` entry in the live image.
         let _ = APP_NOTIFY.set(unsafe { std::mem::transmute::<usize, AppNotifyFn>(notify_addr) });
     }
     if let (Some(dirty_rva), Some(inv_off), Some(ref_off)) = (
@@ -95,6 +102,7 @@ pub unsafe fn install(
     ) {
         let dirty_addr = base_live.wrapping_add(dirty_rva as usize);
         let _ = WINDOW_REFRESH.set(WindowRefresh {
+            // SAFETY: `dirty_addr` is a validated `WindowInvalidator::set_dirty` entry.
             set_dirty: unsafe { std::mem::transmute::<usize, WindowSetDirtyFn>(dirty_addr) },
             invalidator_off: inv_off,
             refreshing_off: ref_off,
@@ -102,7 +110,9 @@ pub unsafe fn install(
     }
 
     // 2. Initialize native GPUI builders.
-    let gpui_ready = g.is_some_and(|sigs| gpui::init(base_live, sigs, s.icons.as_ref()));
+    // SAFETY: `base_live` and `sigs` were verified against the live Discord Phoenix process image.
+    let gpui_ready =
+        g.is_some_and(|sigs| unsafe { gpui::init(base_live, sigs, s.icons.as_ref()) });
     if !gpui_ready {
         return Err("GPUI widget builders not resolved".to_owned());
     }
@@ -119,6 +129,7 @@ pub unsafe fn install(
                 phencord_hook::sret_caller(base_live.wrapping_add(defer_rva as usize))
             {
                 let push_addr = base_live.wrapping_add(push_rva as usize);
+                // SAFETY: `push_addr` and `defer_callable` are validated host function addresses.
                 let _ = OVERLAY_VEC_PUSH
                     .set(unsafe { std::mem::transmute::<usize, VecPushAnyFn>(push_addr) });
                 let _ = OVERLAY_DEFERRED_INTO_ANY.set(unsafe {
@@ -128,6 +139,7 @@ pub unsafe fn install(
                     if let Ok(callable) =
                         phencord_hook::sret_caller(base_live.wrapping_add(prio_rva as usize))
                     {
+                        // SAFETY: `callable` is a validated sret caller thunk for `WithLayerPriority`.
                         let _ = OVERLAY_WITH_LAYER_PRIORITY.set(unsafe {
                             std::mem::transmute::<usize, WithLayerPriorityFn>(callable)
                         });
@@ -137,18 +149,24 @@ pub unsafe fn install(
                     if let Ok(callable) =
                         phencord_hook::sret_caller(base_live.wrapping_add(mark_rva as usize))
                     {
+                        // SAFETY: `callable` is a validated sret caller thunk for `MaybeMarkModalLayer`.
                         let _ = OVERLAY_MARK_MODAL.set(unsafe {
                             std::mem::transmute::<usize, MarkModalLayerFn>(callable)
                         });
                     }
                 }
                 let overlay_addr = base_live.wrapping_add(overlay_rva as usize);
+                // SAFETY: `overlay_addr` is a validated `overlay_render` entry; `attach_sret_into`
+                // publishes the trampoline into `ORIG_OVERLAY` strictly before patching.
                 match unsafe {
-                    InlineHook::attach_sret(overlay_addr, overlay_detour as *const () as usize)
+                    InlineHook::attach_sret_into(
+                        overlay_addr,
+                        overlay_detour as *const () as usize,
+                        &ORIG_OVERLAY,
+                    )
                 } {
                     Ok(h) => {
-                        let _ = ORIG_OVERLAY
-                            .set(unsafe { std::mem::transmute::<usize, OverlayRenderFn>(h.leak()) });
+                        let _ = h.leak();
                         log::info!(
                             "settings: hooked full-window nav-overlay @ {overlay_rva:#x} (vec_push={push_rva:#x}, defer={defer_rva:#x}, layer_prio={:?}, mark_modal={:?}, floating modals active)",
                             s.overlay_with_layer_priority_rva.map(|r| format!("{r:#x}")),
@@ -161,24 +179,31 @@ pub unsafe fn install(
         }
     }
 
-    // 3. Hook `host::section` (`sret` ABI).
+    // 3. Hook `host::section` (`sret` ABI). Publish `PAGE_OFFSET` before attaching detour.
     let section_rva = s.section_rva.ok_or("missing host::section RVA")?;
     let page_offset = s.page_offset.ok_or("missing HostState page_offset")?;
-    let section_addr = base_live.wrapping_add(section_rva as usize);
-    let section_tramp = unsafe {
-        InlineHook::attach_sret(section_addr, section_detour as *const () as usize)
-            .map_err(|e| format!("host::section hook failed: {e}"))?
-            .leak()
-    };
-    let _ = ORIG_SECTION.set(unsafe { std::mem::transmute::<usize, RenderFn>(section_tramp) });
     PAGE_OFFSET.store(page_offset, Ordering::Release);
+    let section_addr = base_live.wrapping_add(section_rva as usize);
+    // SAFETY: `section_addr` is a validated `host::section` entry; `attach_sret_into` publishes
+    // the trampoline into `ORIG_SECTION` strictly before patching.
+    let _ = unsafe {
+        InlineHook::attach_sret_into(
+            section_addr,
+            section_detour as *const () as usize,
+            &ORIG_SECTION,
+        )
+        .map_err(|e| format!("host::section hook failed: {e}"))?
+        .leak()
+    };
     log::info!(
         "settings: hooked host::section @ {section_rva:#x} (page_offset={page_offset:#x})"
     );
 
     // 4. Install native sidebar category + 6 Vencord-style rows.
+    // SAFETY: `base_live` and `s` were verified against the live Discord Phoenix image.
     if unsafe { install_sidebar_entry(base_live, s) } {
         let _ = MODE.set(Mode::Entry);
+        // SAFETY: `base_live` and `s` were verified against the live Discord Phoenix image.
         unsafe { install_title_hooks(base_live, s) };
         let msg = "native Phencord Settings sidebar (6 tabs) + GPUI pages active".to_owned();
         log::info!("settings: {msg}");
@@ -189,6 +214,7 @@ pub unsafe fn install(
     if let (Some(name_rva), Some(suf_rva)) = (s.phoenix_name_rva, s.phoenix_suffix_rva) {
         let name_addr = base_live.wrapping_add(name_rva as usize);
         let suf_addr = base_live.wrapping_add(suf_rva as usize);
+        // SAFETY: `name_addr` and `suf_addr` are verified 7-byte static label literals in live rodata.
         let ok = unsafe {
             phencord_hook::patch_bytes(name_addr, b"Phencrd").is_ok()
                 && phencord_hook::patch_bytes(suf_addr, b"PHENCRD").is_ok()
@@ -235,8 +261,13 @@ unsafe fn install_sidebar_entry(base_live: usize, s: &SettingsSigs) -> bool {
     }
 
     let click_vt_addr = base_live.wrapping_add(click_vt_rva as usize);
-    let closure_size = unsafe { *(click_vt_addr.wrapping_add(8) as *const usize) };
-    let closure_align = unsafe { *(click_vt_addr.wrapping_add(16) as *const usize) };
+    // SAFETY: `click_vt_addr` is a Rust trait-object vtable (`size` at +8, `align` at +16).
+    let (closure_size, closure_align) = unsafe {
+        (
+            *(click_vt_addr.wrapping_add(8) as *const usize),
+            *(click_vt_addr.wrapping_add(16) as *const usize),
+        )
+    };
     if closure_size > MAX_CLOSURE || closure_align == 0 || !closure_align.is_power_of_two() {
         log::warn!(
             "settings: unexpected Log Out click closure layout (size={closure_size:#x}, align={closure_align:#x})"
@@ -251,13 +282,16 @@ unsafe fn install_sidebar_entry(base_live: usize, s: &SettingsSigs) -> bool {
     };
 
     let setter_addr = base_live.wrapping_add(setter_rva as usize);
+    // SAFETY: `setter_addr` is a validated page-setter function address in the live image.
     let _ = SETTER.set(unsafe { std::mem::transmute::<usize, SetterFn>(setter_addr) });
 
     // Optional native category group ("Phencord Settings" right after Experience).
+    // SAFETY: `base_live`, `s`, `closure_size`, and `closure_align` were validated above.
     let group = unsafe { install_category_group(base_live, s, closure_size, closure_align) };
 
     let default_icon = s.icons.as_ref().map(|i| i.settings).unwrap_or(547);
     let _ = ROWS.set(Rows {
+        // SAFETY: `row_callable` is a validated `sret_caller` thunk for `RowFn`.
         row: unsafe { std::mem::transmute::<usize, RowFn>(row_callable) },
         click_vtable: click_vt_addr,
         click_offset,
@@ -268,34 +302,47 @@ unsafe fn install_sidebar_entry(base_live: usize, s: &SettingsSigs) -> bool {
 
     // Hook `page_changed`.
     let changed_addr = base_live.wrapping_add(changed_rva as usize);
-    let Ok(changed_hook) =
-        (unsafe { InlineHook::attach(changed_addr, page_changed_detour as *const () as usize) })
-    else {
+    // SAFETY: `changed_addr` is a validated `page_changed` entry; trampoline published atomically.
+    let Ok(changed_hook) = (unsafe {
+        InlineHook::attach_into(
+            changed_addr,
+            page_changed_detour as *const () as usize,
+            &ORIG_PAGE_CHANGED,
+        )
+    }) else {
         log::warn!("settings: page_changed hook failed");
         return false;
     };
-    let _ = ORIG_PAGE_CHANGED.set(unsafe {
-        std::mem::transmute::<usize, PageChangedFn>(changed_hook.leak())
-    });
+    let _ = changed_hook.leak();
 
     // Hook `select` (closes Phencord when clicking any Discord sidebar row, even the active one).
     if let Some(select_rva) = s.select_rva {
         let select_addr = base_live.wrapping_add(select_rva as usize);
-        if let Ok(sel_hook) =
-            unsafe { InlineHook::attach(select_addr, select_detour as *const () as usize) }
-        {
-            let _ = ORIG_SELECT
-                .set(unsafe { std::mem::transmute::<usize, SelectFn>(sel_hook.leak()) });
+        // SAFETY: `select_addr` is a validated `select` entry; trampoline published atomically.
+        if let Ok(sel_hook) = unsafe {
+            InlineHook::attach_into(
+                select_addr,
+                select_detour as *const () as usize,
+                &ORIG_SELECT,
+            )
+        } {
+            let _ = sel_hook.leak();
         }
     }
 
     // Hook `selected` (`fn(page: u8) -> u8`) so Discord's own row deselects while Phencord is open.
     if let Some(selected_rva) = s.selected_rva {
         let selected_addr = base_live.wrapping_add(selected_rva as usize);
-        match unsafe { InlineHook::attach(selected_addr, selected_detour as *const () as usize) } {
+        // SAFETY: `selected_addr` is a validated `selected` entry; trampoline published atomically.
+        match unsafe {
+            InlineHook::attach_into(
+                selected_addr,
+                selected_detour as *const () as usize,
+                &ORIG_SELECTED,
+            )
+        } {
             Ok(h) => {
-                let _ = ORIG_SELECTED
-                    .set(unsafe { std::mem::transmute::<usize, SelectedFn>(h.leak()) });
+                let _ = h.leak();
                 log::info!("settings: hooked selected map @ {selected_rva:#x}");
             }
             Err(e) => log::warn!("settings: selected map hook skipped: {e}"),
@@ -304,24 +351,29 @@ unsafe fn install_sidebar_entry(base_live: usize, s: &SettingsSigs) -> bool {
 
     // Hook `sidebar_render` (`sret` ABI).
     let sidebar_addr = base_live.wrapping_add(sidebar_rva as usize);
+    // SAFETY: `sidebar_addr` is a validated `sidebar_render` entry; trampoline published atomically.
     let Ok(sidebar_hook) = (unsafe {
-        InlineHook::attach_sret(sidebar_addr, sidebar_detour as *const () as usize)
+        InlineHook::attach_sret_into(
+            sidebar_addr,
+            sidebar_detour as *const () as usize,
+            &ORIG_SIDEBAR,
+        )
     }) else {
         log::warn!("settings: sidebar_render hook failed");
         return false;
     };
-    let _ = ORIG_SIDEBAR
-        .set(unsafe { std::mem::transmute::<usize, SidebarFn>(sidebar_hook.leak()) });
+    let _ = sidebar_hook.leak();
 
-    // Hook `Vec<Entry>::push` (inserts Phencord Settings category + 5 rows).
+    // Hook `Vec<Entry>::push` (inserts Phencord Settings category + 6 rows).
     let push_addr = base_live.wrapping_add(push_rva as usize);
-    let Ok(push_hook) =
-        (unsafe { InlineHook::attach(push_addr, push_detour as *const () as usize) })
-    else {
+    // SAFETY: `push_addr` is a validated `Vec<Entry>::push` entry; trampoline published atomically.
+    let Ok(push_hook) = (unsafe {
+        InlineHook::attach_into(push_addr, push_detour as *const () as usize, &ORIG_PUSH)
+    }) else {
         log::warn!("settings: sidebar push hook failed");
         return false;
     };
-    let _ = ORIG_PUSH.set(unsafe { std::mem::transmute::<usize, PushFn>(push_hook.leak()) });
+    let _ = push_hook.leak();
 
     true
 }
@@ -342,12 +394,18 @@ unsafe fn install_category_group(
     };
 
     let heading_addr = base_live.wrapping_add(heading_rva as usize);
-    let heading_hook =
-        unsafe { InlineHook::attach_sret(heading_addr, heading_detour as *const () as usize) }
-            .map_err(|e| log::warn!("settings: heading hook failed: {e}"))
-            .ok()?;
+    // SAFETY: `heading_addr` is a validated `heading` entry; trampoline published atomically.
+    let heading_hook = unsafe {
+        InlineHook::attach_sret_into(
+            heading_addr,
+            heading_detour as *const () as usize,
+            &ORIG_HEADING,
+        )
+    }
+    .map_err(|e| log::warn!("settings: heading hook failed: {e}"))
+    .ok()?;
+    // SAFETY: `heading_hook.leak()` returns the valid sret trampoline for `HeadingFn`.
     let heading: HeadingFn = unsafe { std::mem::transmute(heading_hook.leak()) };
-    let _ = ORIG_HEADING.set(heading);
 
     let icons = match &s.icons {
         Some(ic) => [ic.settings, ic.plugins, ic.themes, ic.updater, ic.cloud, ic.backup],
@@ -383,23 +441,33 @@ unsafe fn install_title_hooks(base_live: usize, s: &SettingsSigs) {
     else {
         return;
     };
+    // Publish `TITLE_TRANSLATE` strictly before attaching `page_name_detour`.
+    // SAFETY: `tr_callable` is a validated sret caller thunk for `TranslateFn`.
+    let _ = TITLE_TRANSLATE.set(unsafe { std::mem::transmute::<usize, TranslateFn>(tr_callable) });
+
     let pn_addr = base_live.wrapping_add(pn_rva as usize);
-    let Ok(pn_hook) =
-        (unsafe { InlineHook::attach_sret(pn_addr, page_name_detour as *const () as usize) })
-    else {
+    // SAFETY: `pn_addr` is a validated `page_name` entry; trampoline published atomically.
+    let Ok(pn_hook) = (unsafe {
+        InlineHook::attach_sret_into(
+            pn_addr,
+            page_name_detour as *const () as usize,
+            &ORIG_PAGE_NAME,
+        )
+    }) else {
         return;
     };
-    let _ = TITLE.set(TitleHooks {
-        page_name: unsafe { std::mem::transmute::<usize, PageNameFn>(pn_hook.leak()) },
-        translate: unsafe { std::mem::transmute::<usize, TranslateFn>(tr_callable) },
-    });
+    let _ = pn_hook.leak();
 
     let th_addr = base_live.wrapping_add(th_rva as usize);
-    if let Ok(th_hook) =
-        unsafe { InlineHook::attach_sret(th_addr, title_helper_detour as *const () as usize) }
-    {
-        let _ = ORIG_TITLE_HELPER
-            .set(unsafe { std::mem::transmute::<usize, TitleHelperFn>(th_hook.leak()) });
+    // SAFETY: `th_addr` is a validated `title_helper` entry; trampoline published atomically.
+    if let Ok(th_hook) = unsafe {
+        InlineHook::attach_sret_into(
+            th_addr,
+            title_helper_detour as *const () as usize,
+            &ORIG_TITLE_HELPER,
+        )
+    } {
+        let _ = th_hook.leak();
         log::info!("settings: hooked native pane title helper @ {th_rva:#x}");
     }
 }

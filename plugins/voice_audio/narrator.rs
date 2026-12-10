@@ -25,15 +25,87 @@ pub fn active_vc_narrator_config() -> Option<VcNarratorConfig> {
         .clone()
 }
 
-#[derive(Clone, Debug, Default)]
-struct TrackedVoiceState {
-    channel_id: Option<String>,
-    self_mute: bool,
-    self_deaf: bool,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct TrackedVoiceState {
+    pub(super) channel_id: Option<String>,
+    pub(super) self_mute: bool,
+    pub(super) self_deaf: bool,
 }
 
 static NARRATOR_VOICE_STATES: LazyLock<Mutex<BoundedVoiceCache<TrackedVoiceState>>> =
     LazyLock::new(|| Mutex::new(BoundedVoiceCache::new(MAX_VOICE_STATE_ENTRIES)));
+
+fn ingest_voice_states(states: &[Value]) {
+    let mut map = NARRATOR_VOICE_STATES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    for vs in states {
+        if let Some(uid) = json_id_str(vs.get("user_id")) {
+            map.insert(
+                uid,
+                TrackedVoiceState {
+                    channel_id: json_id_str(vs.get("channel_id")),
+                    self_mute: vs.get("self_mute").and_then(Value::as_bool).unwrap_or(false),
+                    self_deaf: vs.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
+                },
+            );
+        }
+    }
+}
+
+pub(super) fn classify_voice_state_transition(
+    is_self: bool,
+    prev: &TrackedVoiceState,
+    next: &TrackedVoiceState,
+    my_channel: Option<&str>,
+) -> Option<NarratorEvent> {
+    if is_self {
+        return match (prev.channel_id.as_deref(), next.channel_id.as_deref()) {
+            (None, Some(_)) => Some(NarratorEvent::Join),
+            (Some(_), None) => Some(NarratorEvent::Leave),
+            (Some(old), Some(new)) if old != new => Some(NarratorEvent::Move),
+            (Some(_), Some(_)) => {
+                if next.self_deaf != prev.self_deaf {
+                    Some(if next.self_deaf {
+                        NarratorEvent::Deafen
+                    } else {
+                        NarratorEvent::Undeafen
+                    })
+                } else if next.self_mute != prev.self_mute {
+                    Some(if next.self_mute {
+                        NarratorEvent::Mute
+                    } else {
+                        NarratorEvent::Unmute
+                    })
+                } else {
+                    None
+                }
+            }
+            (None, None) => None,
+        };
+    }
+
+    let my_ch = my_channel?;
+    if prev.channel_id == next.channel_id {
+        return None;
+    }
+    match (prev.channel_id.as_deref(), next.channel_id.as_deref()) {
+        (None, Some(c)) if c == my_ch => Some(NarratorEvent::Join),
+        (Some(old), None) if old == my_ch => Some(NarratorEvent::Leave),
+        (Some(old), Some(c)) if c == my_ch && old != my_ch => Some(NarratorEvent::Join),
+        (Some(old), Some(c)) if old == my_ch && c != my_ch => Some(NarratorEvent::Leave),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn tracked_voice_state_for_test(uid: &str) -> Option<TrackedVoiceState> {
+    NARRATOR_VOICE_STATES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(uid)
+        .cloned()
+}
 
 pub(super) struct VcNarratorPlugin;
 
@@ -75,28 +147,25 @@ impl NativePlugin for VcNarratorPlugin {
 
     fn on_gateway_event(&self, event: &str, data: &Value, _ctx: &PluginContext<'_>) {
         record_gateway_channel_names(event, data);
-        if event == "GUILD_CREATE" {
-            if let Some(states) = data.get("voice_states").and_then(Value::as_array) {
-                let mut map = NARRATOR_VOICE_STATES
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                for vs in states {
-                    if let Some(uid) = json_id_str(vs.get("user_id")) {
-                        map.insert(
-                            uid,
-                            TrackedVoiceState {
-                                channel_id: json_id_str(vs.get("channel_id")),
-                                self_mute: vs.get("self_mute").and_then(Value::as_bool).unwrap_or(false),
-                                self_deaf: vs.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
-                            },
-                        );
+        match event {
+            "READY" => {
+                if let Some(guilds) = data.get("guilds").and_then(Value::as_array) {
+                    for g in guilds {
+                        if let Some(states) = g.get("voice_states").and_then(Value::as_array) {
+                            ingest_voice_states(states);
+                        }
                     }
                 }
+                return;
             }
-            return;
-        }
-        if event != "VOICE_STATE_UPDATE" {
-            return;
+            "GUILD_CREATE" => {
+                if let Some(states) = data.get("voice_states").and_then(Value::as_array) {
+                    ingest_voice_states(states);
+                }
+                return;
+            }
+            "VOICE_STATE_UPDATE" => {}
+            _ => return,
         }
         let Some(cfg) = active_vc_narrator_config() else {
             return;
@@ -106,9 +175,11 @@ impl NativePlugin for VcNarratorPlugin {
         };
         let self_id = crate::plugins::api::current_user_id();
         let is_self = self_id.as_deref() == Some(uid.as_str());
-        let new_ch = json_id_str(data.get("channel_id"));
-        let new_mute = data.get("self_mute").and_then(Value::as_bool).unwrap_or(false);
-        let new_deaf = data.get("self_deaf").and_then(Value::as_bool).unwrap_or(false);
+        let next = TrackedVoiceState {
+            channel_id: json_id_str(data.get("channel_id")),
+            self_mute: data.get("self_mute").and_then(Value::as_bool).unwrap_or(false),
+            self_deaf: data.get("self_deaf").and_then(Value::as_bool).unwrap_or(false),
+        };
 
         let (prev, my_channel) = {
             let mut map = NARRATOR_VOICE_STATES
@@ -119,57 +190,12 @@ impl NativePlugin for VcNarratorPlugin {
                 .as_deref()
                 .and_then(|me| map.get(me))
                 .and_then(|s| s.channel_id.clone());
-            map.insert(
-                uid.clone(),
-                TrackedVoiceState {
-                    channel_id: new_ch.clone(),
-                    self_mute: new_mute,
-                    self_deaf: new_deaf,
-                },
-            );
+            map.insert(uid.clone(), next.clone());
             (prev, my_ch)
         };
 
-        let active_my_ch = if is_self {
-            new_ch.as_deref().or(prev.channel_id.as_deref())
-        } else {
-            my_channel.as_deref()
-        };
-        let Some(my_ch) = active_my_ch else {
-            return;
-        };
-
-        let narrator_event = if is_self && prev.channel_id == new_ch {
-            if new_deaf != prev.self_deaf {
-                Some(if new_deaf {
-                    NarratorEvent::Deafen
-                } else {
-                    NarratorEvent::Undeafen
-                })
-            } else if new_mute != prev.self_mute {
-                Some(if new_mute {
-                    NarratorEvent::Mute
-                } else {
-                    NarratorEvent::Unmute
-                })
-            } else {
-                None
-            }
-        } else if prev.channel_id != new_ch {
-            match (prev.channel_id.as_deref(), new_ch.as_deref()) {
-                (None, Some(c)) if c == my_ch => Some(NarratorEvent::Join),
-                (Some(old), None) if old == my_ch => Some(NarratorEvent::Leave),
-                (Some(old), Some(c)) if c == my_ch && old != my_ch => Some(NarratorEvent::Join),
-                (Some(old), Some(c)) if old == my_ch && c != my_ch => {
-                    Some(if is_self { NarratorEvent::Move } else { NarratorEvent::Leave })
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-
-        let Some(ev) = narrator_event else {
+        let Some(ev) = classify_voice_state_transition(is_self, &prev, &next, my_channel.as_deref())
+        else {
             return;
         };
 
@@ -183,11 +209,13 @@ impl NativePlugin for VcNarratorPlugin {
             .and_then(|u| u.get("global_name"))
             .and_then(Value::as_str);
         let nickname = member.and_then(|m| m.get("nick")).and_then(Value::as_str);
-        let target_ch = new_ch
-            .as_deref()
-            .or(prev.channel_id.as_deref())
-            .unwrap_or(my_ch);
-        let channel_name = lookup_channel_name(target_ch).unwrap_or_else(|| "voice".to_owned());
+        let target_ch = match ev {
+            NarratorEvent::Leave => prev.channel_id.as_deref().or(next.channel_id.as_deref()),
+            _ => next.channel_id.as_deref().or(prev.channel_id.as_deref()),
+        };
+        let channel_name = target_ch
+            .and_then(lookup_channel_name)
+            .unwrap_or_else(|| "voice".to_owned());
 
         let identity = NarratorIdentity {
             username,

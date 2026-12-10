@@ -8,13 +8,14 @@ use crate::gpui::{self, RawAnyElement, RcFnVtbl, Scratch, SharedString, Tab};
 
 use super::lifecycle::{capture_entity, capture_window, notify_app, refresh_window};
 use super::{
-    Heading, Mode, PushFn, RawDeferred, RawVecAnyElement, Rows, Untranslated, AFTER_EXPERIENCE,
-    MAX_CLOSURE, MAX_ENTRY, MODAL_DEFERRED_PRIORITY, MODE, NEXT_CATEGORY, NO_PAGE, OPEN,
-    ORIG_HEADING, ORIG_OVERLAY, ORIG_PAGE_CHANGED, ORIG_PUSH, ORIG_SECTION, ORIG_SELECT,
-    ORIG_SELECTED, ORIG_SIDEBAR, ORIG_TITLE_HELPER, OVERLAY_DEFERRED_INTO_ANY, OVERLAY_MARK_MODAL,
-    OVERLAY_VEC_PUSH, OVERLAY_WITH_LAYER_PRIORITY, PAGE_OFFSET, PENDING, PHOENIX_PAGE, ROWS,
-    SECTION_KEY, SECTION_TEXT, SELECTING, SETTER, SETTINGS_WINDOW_PTR, TITLE, TITLE_PAGE, UNSELECT,
-    UNTITLED,
+    Heading, HeadingFn, Mode, OverlayRenderFn, PageChangedFn, PageNameFn, PushFn, RawDeferred,
+    RawVecAnyElement, RenderFn, Rows, SelectFn, SelectedFn, SidebarFn, TitleHelperFn, Untranslated,
+    AFTER_EXPERIENCE, MAX_CLOSURE, MAX_ENTRY, MODAL_DEFERRED_PRIORITY, MODE, NEXT_CATEGORY,
+    NO_PAGE, OPEN, ORIG_HEADING, ORIG_OVERLAY, ORIG_PAGE_CHANGED, ORIG_PAGE_NAME, ORIG_PUSH,
+    ORIG_SECTION, ORIG_SELECT, ORIG_SELECTED, ORIG_SIDEBAR, ORIG_TITLE_HELPER,
+    OVERLAY_DEFERRED_INTO_ANY, OVERLAY_MARK_MODAL, OVERLAY_VEC_PUSH, OVERLAY_WITH_LAYER_PRIORITY,
+    PAGE_OFFSET, PENDING, PHOENIX_PAGE, ROWS, SECTION_KEY, SECTION_TEXT, SELECTING, SETTER,
+    SETTINGS_WINDOW_PTR, TITLE_PAGE, TITLE_TRANSLATE, UNSELECT, UNTITLED,
 };
 
 pub(super) unsafe extern "C" fn overlay_detour(
@@ -25,9 +26,13 @@ pub(super) unsafe extern "C" fn overlay_detour(
     window: *mut c_void,
     cx: *mut c_void,
 ) -> *mut RawVecAnyElement {
-    let Some(orig) = ORIG_OVERLAY.get().copied() else {
+    let tramp = ORIG_OVERLAY.load(Ordering::Acquire);
+    if tramp == 0 {
         return sret;
-    };
+    }
+    // SAFETY: `ORIG_OVERLAY` was published by `attach_sret_into` for `overlay_render`.
+    let orig: OverlayRenderFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(sret, self_ptr, viewport, layer_mask, window, cx) };
     if sret.is_null() {
         return sret;
@@ -39,6 +44,7 @@ pub(super) unsafe extern "C" fn overlay_detour(
     }
     // If User Settings itself closed (`len == 0`), always clear open state, invalidate
     // the cached window pointer, blur native keyboard capture, and dismiss any modal.
+    // SAFETY: `sret` is a non-null `RawVecAny` initialized by `orig` above.
     let len = unsafe { (*sret).len };
     if len == 0 {
         OPEN.store(false, Ordering::Release);
@@ -66,6 +72,7 @@ pub(super) unsafe extern "C" fn overlay_detour(
             // our modal layer instead of falling back behind it.
             if let Some(mark_modal) = OVERLAY_MARK_MODAL.get().copied() {
                 let mut wrapped = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
+                // SAFETY: `mark_modal` initializes `wrapped` via sret and consumes `elem`.
                 unsafe {
                     mark_modal(wrapped.as_mut_ptr(), 1, &raw mut elem);
                     elem = wrapped.assume_init();
@@ -73,6 +80,7 @@ pub(super) unsafe extern "C" fn overlay_detour(
             }
             if let Some(with_prio) = OVERLAY_WITH_LAYER_PRIORITY.get().copied() {
                 let mut wrapped = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
+                // SAFETY: `with_prio` initializes `wrapped` via sret and consumes `elem`.
                 unsafe {
                     with_prio(
                         wrapped.as_mut_ptr(),
@@ -87,6 +95,7 @@ pub(super) unsafe extern "C" fn overlay_detour(
                 priority: MODAL_DEFERRED_PRIORITY,
             };
             let mut deferred_any = std::mem::MaybeUninit::<RawAnyElement>::zeroed();
+            // SAFETY: `deferred_into_any` initializes `deferred_any`, and `push_any` appends it to `sret`.
             unsafe {
                 deferred_into_any(deferred_any.as_mut_ptr(), &raw mut def);
                 let mut deferred_any = deferred_any.assume_init();
@@ -106,9 +115,11 @@ pub(super) unsafe extern "C" fn section_detour(
     cx: *mut c_void,
 ) -> *mut RawAnyElement {
     capture_window(window);
+    // SAFETY: `cx` is the live GPUI `Context<UserSettings>` pointer passed to `host::section`.
     unsafe { capture_entity(cx) };
     if !host_state.is_null() && !sret.is_null() {
         let offset = PAGE_OFFSET.load(Ordering::Acquire);
+        // SAFETY: `host_state` is non-null and `offset` was verified for the host `page` discriminant.
         let page = unsafe { *host_state.cast::<u8>().add(offset) };
         let show = match MODE.get().copied() {
             Some(Mode::Entry) => OPEN.load(Ordering::Acquire),
@@ -130,9 +141,13 @@ pub(super) unsafe extern "C" fn section_detour(
             }
         }
     }
-    let Some(orig) = ORIG_SECTION.get().copied() else {
+    let tramp = ORIG_SECTION.load(Ordering::Acquire);
+    if tramp == 0 {
         return sret;
-    };
+    }
+    // SAFETY: `ORIG_SECTION` was published by `attach_sret_into` for `host::section`.
+    let orig: RenderFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(sret, host_state, host_data, host_vtable, window, cx) }
 }
 
@@ -144,19 +159,25 @@ pub(super) unsafe extern "C" fn sidebar_detour(
     cx: *mut c_void,
 ) -> *mut RawAnyElement {
     capture_window(window);
+    // SAFETY: `cx` is the live `&mut Context<HostState>` passed by Discord Phoenix.
     unsafe { capture_entity(cx) };
-    let Some(orig) = ORIG_SIDEBAR.get().copied() else {
+    let tramp = ORIG_SIDEBAR.load(Ordering::Acquire);
+    if tramp == 0 {
         return sret;
-    };
+    }
+    // SAFETY: `ORIG_SIDEBAR` was published by `attach_sret_into` for `sidebar_render`.
+    let orig: SidebarFn = unsafe { std::mem::transmute(tramp) };
     AFTER_EXPERIENCE.set(false);
     NEXT_CATEGORY.set(ptr::null_mut());
 
     if PENDING.swap(false, Ordering::AcqRel) && !host_state.is_null() && !cx.is_null() {
         if let Some(setter) = SETTER.get().copied() {
             let offset = PAGE_OFFSET.load(Ordering::Acquire);
+            // SAFETY: `host_state` is non-null and `offset` is the verified `HostState::page` offset.
             let cur_page = unsafe { *host_state.cast::<u8>().add(offset) };
             if cur_page != PHOENIX_PAGE {
                 SELECTING.set(true);
+                // SAFETY: `setter` is Discord's verified `HostState::set_page` method.
                 unsafe { setter(host_state, PHOENIX_PAGE, cx) };
                 SELECTING.set(false);
             }
@@ -165,6 +186,7 @@ pub(super) unsafe extern "C" fn sidebar_detour(
 
     let open = OPEN.load(Ordering::Acquire);
     UNSELECT.store(open, Ordering::Release);
+    // SAFETY: Forwarding original host arguments to the trampoline.
     let out = unsafe { orig(sret, host_state, host_data, window, cx) };
     UNSELECT.store(false, Ordering::Release);
     out
@@ -174,9 +196,13 @@ pub(super) unsafe extern "C" fn selected_detour(page: u8) -> u8 {
     if UNSELECT.load(Ordering::Acquire) {
         return NO_PAGE;
     }
-    let Some(orig) = ORIG_SELECTED.get().copied() else {
+    let tramp = ORIG_SELECTED.load(Ordering::Acquire);
+    if tramp == 0 {
         return page;
-    };
+    }
+    // SAFETY: `ORIG_SELECTED` was published by `attach_into` for `selected`.
+    let orig: SelectedFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding `page` to the trampoline.
     unsafe { orig(page) }
 }
 
@@ -187,9 +213,13 @@ pub(super) unsafe extern "C" fn page_changed_detour(state: *mut c_void, cx: *mut
         gpui::close_modal_immediate();
         gpui::clear_notice();
     }
-    let Some(orig) = ORIG_PAGE_CHANGED.get().copied() else {
+    let tramp = ORIG_PAGE_CHANGED.load(Ordering::Acquire);
+    if tramp == 0 {
         return 0;
-    };
+    }
+    // SAFETY: `ORIG_PAGE_CHANGED` was published by `attach_into` for `page_changed`.
+    let orig: PageChangedFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(state, cx) }
 }
 
@@ -205,20 +235,29 @@ pub(super) unsafe extern "C" fn select_detour(
         gpui::close_modal_immediate();
         gpui::clear_notice();
         if !cx.is_null() {
+            // SAFETY: `[cx + 0]` stores `*mut gpui::App` in GPUI's `Context<T>`.
             let app = unsafe { *(cx.cast::<*mut c_void>()) };
             notify_app(app);
         }
     }
-    let Some(orig) = ORIG_SELECT.get().copied() else {
+    let tramp = ORIG_SELECT.load(Ordering::Acquire);
+    if tramp == 0 {
         return 0;
-    };
+    }
+    // SAFETY: `ORIG_SELECT` was published by `attach_into` for `select`.
+    let orig: SelectFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(state, page, cx, spare) }
 }
 
 pub(super) unsafe extern "C" fn heading_detour(out: *mut u8, heading: *const Heading) -> *mut u8 {
-    let Some(orig) = ORIG_HEADING.get().copied() else {
+    let tramp = ORIG_HEADING.load(Ordering::Acquire);
+    if tramp == 0 {
         return out;
-    };
+    }
+    // SAFETY: `ORIG_HEADING` was published by `attach_sret_into` for `heading`.
+    let orig: HeadingFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     let res = unsafe { orig(out, heading) };
     if let Some(group) = ROWS.get().and_then(|r| r.group.as_ref()) {
         if heading as usize == group.after {
@@ -231,9 +270,12 @@ pub(super) unsafe extern "C" fn heading_detour(out: *mut u8, heading: *const Hea
 }
 
 pub(super) unsafe extern "C" fn push_detour(list: *mut c_void, entry: *mut u8) {
-    let Some(orig) = ORIG_PUSH.get().copied() else {
+    let tramp = ORIG_PUSH.load(Ordering::Acquire);
+    if tramp == 0 {
         return;
-    };
+    }
+    // SAFETY: `ORIG_PUSH` was published by `attach_into` for `Vec<Entry>::push`.
+    let orig: PushFn = unsafe { std::mem::transmute(tramp) };
     if let Some(rows) = ROWS.get() {
         let should_insert = if rows.group.is_some() {
             let next = NEXT_CATEGORY.get() == entry;
@@ -242,6 +284,7 @@ pub(super) unsafe extern "C" fn push_detour(list: *mut c_void, entry: *mut u8) {
             }
             next
         } else {
+            // SAFETY: `entry` is a valid sidebar `Entry` and `click_offset` is its vtable slot.
             let vt = unsafe {
                 entry
                     .add(rows.click_offset)
@@ -254,6 +297,7 @@ pub(super) unsafe extern "C" fn push_detour(list: *mut c_void, entry: *mut u8) {
             let _ = std::panic::catch_unwind(|| push_phencord_entries(orig, list, rows));
         }
     }
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(list, entry) };
 }
 
@@ -269,6 +313,7 @@ fn push_phencord_entries(push: PushFn, list: *mut c_void, rows: &Rows) {
             text_len: SECTION_TEXT.count_bytes(),
             hash: 0x5048_454e_434f_5244,
         };
+        // SAFETY: `group.heading` initializes `entry` and `push` moves it into `list`.
         unsafe {
             (group.heading)(entry.as_mut_ptr(), &raw const heading);
             push(list, entry.as_mut_ptr());
@@ -282,6 +327,7 @@ fn push_phencord_entries(push: PushFn, list: *mut c_void, rows: &Rows) {
         // 3. Native separator after our category.
         let mut sep = Scratch::<MAX_ENTRY>::zeroed();
         sep.put(0, group.separator);
+        // SAFETY: `sep` holds a valid separator discriminant and `push` moves it into `list`.
         unsafe { push(list, sep.as_mut_ptr()) };
     } else {
         push_row(push, list, rows, Tab::General, rows.icon, &rows.click);
@@ -295,6 +341,8 @@ fn push_row(push: PushFn, list: *mut c_void, rows: &Rows, tab: Tab, icon: u16, c
     let label = SharedString::from_static(tab.sidebar_label());
     let selected =
         OPEN.load(Ordering::Acquire) && (rows.group.is_none() || gpui::selected_tab() == tab);
+    // SAFETY: `rows.row` initializes `entry` via sret, `click_offset` patches the static vtable
+    // pointer, and `push` moves the entry into `list`.
     unsafe {
         (rows.row)(
             entry.as_mut_ptr(),
@@ -347,42 +395,53 @@ pub(super) unsafe extern "C" fn title_helper_detour(
     a2: usize,
     a3: usize,
 ) -> *mut c_void {
-    let Some(orig) = ORIG_TITLE_HELPER.get().copied() else {
+    let tramp = ORIG_TITLE_HELPER.load(Ordering::Acquire);
+    if tramp == 0 {
         return sret;
-    };
+    }
+    // SAFETY: `ORIG_TITLE_HELPER` was published by `attach_sret_into` for `title_helper`.
+    let orig: TitleHelperFn = unsafe { std::mem::transmute(tramp) };
     if OPEN.load(Ordering::Acquire) {
         let page = a0.to_le_bytes()[0];
         TITLE_PAGE.store(u16::from(page), Ordering::Release);
     }
+    // SAFETY: Forwarding original host arguments to the trampoline.
     let out = unsafe { orig(sret, a0, a1, a2, a3) };
     TITLE_PAGE.store(UNTITLED, Ordering::Release);
     out
 }
 
 pub(super) unsafe extern "C" fn page_name_detour(sret: *mut c_void, page: u8) -> *mut c_void {
-    let Some(title) = TITLE.get() else {
+    let tramp = ORIG_PAGE_NAME.load(Ordering::Acquire);
+    if tramp == 0 {
         return sret;
-    };
-    if u16::from(page) == TITLE_PAGE.load(Ordering::Acquire) {
-        const HASH_BASE: u64 = 0x5048_454e_434f_5200;
-        let tab = gpui::selected_tab();
-        let key = tab.id();
-        let name = tab.header_title();
-        let default = Untranslated {
-            text: name.as_ptr(),
-            len: name.len(),
-            one: 1,
-            zero: 0,
-        };
-        return unsafe {
-            (title.translate)(
-                sret,
-                key.as_ptr(),
-                key.len(),
-                HASH_BASE + tab as u64,
-                &raw const default,
-            )
-        };
     }
-    unsafe { (title.page_name)(sret, page) }
+    if u16::from(page) == TITLE_PAGE.load(Ordering::Acquire) {
+        if let Some(translate) = TITLE_TRANSLATE.get().copied() {
+            const HASH_BASE: u64 = 0x5048_454e_434f_5200;
+            let tab = gpui::selected_tab();
+            let key = tab.id();
+            let name = tab.header_title();
+            let default = Untranslated {
+                text: name.as_ptr(),
+                len: name.len(),
+                one: 1,
+                zero: 0,
+            };
+            // SAFETY: `translate` is Discord's verified sret-wrapped i18n translator; static key/name stay live.
+            return unsafe {
+                translate(
+                    sret,
+                    key.as_ptr(),
+                    key.len(),
+                    HASH_BASE + tab as u64,
+                    &raw const default,
+                )
+            };
+        }
+    }
+    // SAFETY: `ORIG_PAGE_NAME` was published by `attach_sret_into` for `page_name`.
+    let orig: PageNameFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
+    unsafe { orig(sret, page) }
 }

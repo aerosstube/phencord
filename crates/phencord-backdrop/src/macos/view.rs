@@ -10,10 +10,16 @@ pub(super) struct WindowProbe {
     pub(super) layer: Id,
     pub(super) width_px: u32,
     pub(super) height_px: u32,
+    /// True when this probe attached a brand-new blank `NSView` + `CAMetalLayer`.
+    pub(super) created: bool,
 }
 
 pub(super) extern "C" fn sync_backdrop_view_on_main(raw: *mut c_void) {
+    // SAFETY: `dispatch_sync_f` passes `&mut WindowProbe` on the caller's stack, which remains
+    // live and exclusively borrowed until this synchronous main-queue callback returns.
     let probe = unsafe { &mut *(raw as *mut WindowProbe) };
+    // SAFETY: Executed synchronously on macOS's main queue (`_dispatch_main_q`), satisfying AppKit
+    // main-thread requirements; wrapped in an autorelease pool and checking null before messaging.
     unsafe {
         let _pool = AutoreleasePool::new();
         let ns_app_cls = cls(c"NSApplication");
@@ -135,6 +141,7 @@ pub(super) extern "C" fn sync_backdrop_view_on_main(raw: *mut c_void) {
                     => ()
                 );
                 host_view = view.get();
+                probe.created = true;
                 // `content` now retains `view`; drop releases our +1 `alloc`/`init` ownership.
             } else {
                 msg_send!(host_view, sel(c"setFrame:"); (bounds, CGRect) => ());

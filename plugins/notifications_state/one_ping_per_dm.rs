@@ -187,6 +187,136 @@ static ONE_PING_TRACKER: LazyLock<Mutex<OnePingTracker>> =
 static LAST_SUPPRESSED_DM_PING_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
+const ONE_PING_MAX_MESSAGE_AGE_MS: u64 = 30_000;
+
+#[derive(Default)]
+struct KnownDmChannels {
+    kinds: HashMap<String, DmChannelKind>,
+    order: VecDeque<String>,
+}
+
+impl KnownDmChannels {
+    fn insert(&mut self, channel_id: String, kind: DmChannelKind) {
+        if !self.kinds.contains_key(&channel_id) {
+            while self.kinds.len() >= MAX_CACHE_ENTRIES {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.kinds.remove(&oldest);
+                } else if let Some(any_key) = self.kinds.keys().next().cloned() {
+                    self.kinds.remove(&any_key);
+                } else {
+                    break;
+                }
+            }
+            self.order.push_back(channel_id.clone());
+        }
+        self.kinds.insert(channel_id, kind);
+    }
+
+    fn remove(&mut self, channel_id: &str) {
+        if self.kinds.remove(channel_id).is_some() {
+            if let Some(pos) = self.order.iter().position(|id| id == channel_id) {
+                self.order.remove(pos);
+            }
+        }
+    }
+
+    fn get(&self, channel_id: &str) -> Option<DmChannelKind> {
+        self.kinds.get(channel_id).copied()
+    }
+
+    fn clear(&mut self) {
+        self.kinds.clear();
+        self.order.clear();
+    }
+}
+
+static KNOWN_DM_CHANNELS: LazyLock<Mutex<KnownDmChannels>> =
+    LazyLock::new(|| Mutex::new(KnownDmChannels::default()));
+
+fn json_id(v: Option<&Value>) -> Option<String> {
+    let v = v?;
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| v.as_u64().map(|n| n.to_string()))
+}
+
+fn dm_kind_from_channel_type(channel_type: u64) -> Option<DmChannelKind> {
+    match channel_type {
+        1 => Some(DmChannelKind::UserDm),
+        3 => Some(DmChannelKind::GroupDm),
+        _ => None,
+    }
+}
+
+fn resolve_one_ping_dm_kind(channel_id: &str, msg: &Value) -> Option<DmChannelKind> {
+    if msg
+        .get("guild_id")
+        .and_then(Value::as_str)
+        .is_some_and(|g| !g.is_empty())
+    {
+        return None;
+    }
+    if let Some(ch_type) = msg.get("channel_type").and_then(Value::as_u64) {
+        return dm_kind_from_channel_type(ch_type);
+    }
+    if let Some(kind) = KNOWN_DM_CHANNELS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(channel_id)
+    {
+        return Some(kind);
+    }
+    if let Some(recipients) = msg.get("recipients").and_then(Value::as_array) {
+        if !recipients.is_empty() {
+            return Some(if recipients.len() > 1 {
+                DmChannelKind::GroupDm
+            } else {
+                DmChannelKind::UserDm
+            });
+        }
+    }
+    None
+}
+
+fn is_self_authored_message(msg: &Value) -> bool {
+    if msg
+        .get("is_self")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let Some(author) = msg.get("author") else {
+        return false;
+    };
+    if author
+        .get("is_self")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let (Some(self_id), Some(author_id)) = (
+        crate::plugins::api::current_user_id(),
+        json_id(author.get("id")),
+    ) {
+        return self_id == author_id;
+    }
+    false
+}
+
+fn is_historical_message(msg: &Value, now_ms: u64) -> bool {
+    let Some(id) = msg.get("id").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(ts_ms) = crate::plugins::api::snowflake_timestamp_ms(id) else {
+        return false;
+    };
+    now_ms.saturating_sub(ts_ms) > ONE_PING_MAX_MESSAGE_AGE_MS
+}
+
 /// Records that `OnePingPerDM` suppressed an incoming DM notification ping right now.
 pub fn mark_dm_ping_suppressed() {
     LAST_SUPPRESSED_DM_PING_MS.store(unix_ms_now(), Ordering::Release);
@@ -265,6 +395,10 @@ impl NativePlugin for OnePingPerDmPlugin {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        KNOWN_DM_CHANNELS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         LAST_SUPPRESSED_DM_PING_MS.store(0, Ordering::Release);
     }
 
@@ -272,10 +406,12 @@ impl NativePlugin for OnePingPerDmPlugin {
         let Some(channel_id) = msg.get("channel_id").and_then(Value::as_str) else {
             return false;
         };
-        let kind = infer_dm_kind_from_message(msg);
-        if kind == DmChannelKind::GuildChannel {
+        if is_self_authored_message(msg) || is_historical_message(msg, unix_ms_now()) {
             return false;
         }
+        let Some(kind) = resolve_one_ping_dm_kind(channel_id, msg) else {
+            return false;
+        };
         let is_direct_mention = msg
             .get("mentions")
             .and_then(Value::as_array)
@@ -301,13 +437,56 @@ impl NativePlugin for OnePingPerDmPlugin {
     }
 
     fn on_gateway_event(&self, event: &str, data: &Value, _ctx: &PluginContext<'_>) {
-        if event == "MESSAGE_ACK" {
-            if let Some(ch) = data
-                .get("channel_id")
-                .and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|n| n.to_string())))
-            {
-                one_ping_mark_read(&ch);
+        match event {
+            "READY" => {
+                if let Some(chs) = data.get("private_channels").and_then(Value::as_array) {
+                    let mut known = KNOWN_DM_CHANNELS
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    for ch in chs {
+                        let Some(id) = json_id(ch.get("id")) else {
+                            continue;
+                        };
+                        if let Some(kind) = ch
+                            .get("type")
+                            .and_then(Value::as_u64)
+                            .and_then(dm_kind_from_channel_type)
+                        {
+                            known.insert(id, kind);
+                        }
+                    }
+                }
             }
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
+                let Some(id) = json_id(data.get("id")) else {
+                    return;
+                };
+                if let Some(ch_type) = data.get("type").and_then(Value::as_u64) {
+                    let mut known = KNOWN_DM_CHANNELS
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if let Some(kind) = dm_kind_from_channel_type(ch_type) {
+                        known.insert(id, kind);
+                    } else {
+                        known.remove(&id);
+                    }
+                }
+            }
+            "CHANNEL_DELETE" => {
+                if let Some(id) = json_id(data.get("id")) {
+                    KNOWN_DM_CHANNELS
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&id);
+                    one_ping_mark_read(&id);
+                }
+            }
+            "MESSAGE_ACK" => {
+                if let Some(ch) = json_id(data.get("channel_id")) {
+                    one_ping_mark_read(&ch);
+                }
+            }
+            _ => {}
         }
     }
 }

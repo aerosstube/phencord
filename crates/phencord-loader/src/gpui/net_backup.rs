@@ -1,8 +1,8 @@
 //! Hardened HTTP client, SSRF URL validation, filename sanitizers, and settings bundle I/O.
 
 use std::fs;
-use std::io::Read as _;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::io::{self, Read as _};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::atomic::Ordering;
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -19,14 +19,18 @@ pub(super) const MAX_HTTP_BODY_BYTES: u64 = 2 * 1024 * 1024;
 
 fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
     let oct = ip.octets();
+    let is_this_network = oct[0] == 0;
     let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
-    ip.is_loopback()
+    let is_reserved = oct[0] >= 240;
+    is_this_network
+        || ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
         || ip.is_unspecified()
         || ip.is_broadcast()
         || ip.is_multicast()
         || is_cgnat
+        || is_reserved
 }
 
 fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
@@ -34,18 +38,61 @@ fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         return is_forbidden_ipv4(v4);
     }
     let seg = ip.segments();
+    // Block deprecated IPv4-compatible `::/96` range (`::`, `::1`, `::127.0.0.1`, etc.).
+    let is_compat_v4 = seg[..6] == [0; 6];
+    // Block NAT64 well-known prefix `64:ff9b::/96` when it embeds a forbidden IPv4 address.
+    if seg[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+        let embedded = Ipv4Addr::from((u32::from(seg[6]) << 16) | u32::from(seg[7]));
+        if is_forbidden_ipv4(embedded) {
+            return true;
+        }
+    }
     let is_unique_local = (seg[0] & 0xfe00) == 0xfc00;
     let is_link_local = (seg[0] & 0xffc0) == 0xfe80;
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
+        || is_compat_v4
         || is_unique_local
         || is_link_local
 }
 
+fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_forbidden_ipv4(v4),
+        IpAddr::V6(v6) => is_forbidden_ipv6(v6),
+    }
+}
+
+/// Validates every resolved socket address against SSRF IP blocks so callers can hand the
+/// checked addresses directly to `ureq` without a second DNS lookup (preventing DNS rebinding).
+pub(super) fn filter_public_socket_addrs(
+    addrs: impl IntoIterator<Item = SocketAddr>,
+) -> io::Result<Vec<SocketAddr>> {
+    let resolved: Vec<SocketAddr> = addrs.into_iter().collect();
+    if resolved.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "host resolved to no addresses",
+        ));
+    }
+    if resolved.iter().any(|addr| is_forbidden_ip(addr.ip())) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "host resolved to a private, loopback, or link-local IP address",
+        ));
+    }
+    Ok(resolved)
+}
+
+fn resolve_public_socket_addrs(netloc: &str) -> io::Result<Vec<SocketAddr>> {
+    let iter = netloc.to_socket_addrs()?;
+    filter_public_socket_addrs(iter)
+}
+
 /// Validates that `url` is strictly `https://` and does not target loopback, link-local,
-/// RFC1918 private, or local host literals.
-pub(super) fn validate_public_https_url(url: &str) -> Result<(), &'static str> {
+/// RFC1918 private, CGNAT, ULA, IPv4-mapped IPv6, single-label, or local host literals.
+pub(crate) fn validate_public_https_url(url: &str) -> Result<(), &'static str> {
     if url.is_empty() || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("URL must be a valid https:// address");
     }
@@ -100,6 +147,9 @@ pub(super) fn validate_public_https_url(url: &str) -> Result<(), &'static str> {
         }
         return Ok(());
     }
+    if !host.contains('.') {
+        return Err("single-label internal hostnames are not allowed");
+    }
     // Reject obfuscated numeric/octal/hex IPv4 host forms (e.g. `2130706433`, `0x7f000001`, `0177.0.0.1`).
     if host.split('.').all(|part| {
         !part.is_empty()
@@ -113,11 +163,16 @@ pub(super) fn validate_public_https_url(url: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub(super) fn hardened_http_agent() -> ureq::Agent {
+pub(crate) fn hardened_http_agent_with_timeout(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
+        .resolver(resolve_public_socket_addrs)
+        .timeout(timeout)
         .redirects(0)
         .build()
+}
+
+pub(super) fn hardened_http_agent() -> ureq::Agent {
+    hardened_http_agent_with_timeout(Duration::from_secs(10))
 }
 
 pub(super) fn read_response_capped(resp: ureq::Response, max_bytes: u64) -> Result<String, String> {

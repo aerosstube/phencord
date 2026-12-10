@@ -72,11 +72,42 @@ pub fn send_command(cmd: SpotifyCommand) {
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
+const SPOTIFY_BUNDLE_ID: &str = "com.spotify.client";
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_lsappinfo_pid_running(stdout: &str) -> bool {
+    stdout.lines().any(|line| {
+        line.trim()
+            .strip_prefix("\"pid\"=")
+            .and_then(|rest| rest.trim().parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0)
+    })
+}
+
+/// Checks via LaunchServices (`lsappinfo`) whether Spotify (`com.spotify.client`) is currently
+/// running before invoking `osascript`, preventing macOS from opening a "Where is Spotify?"
+/// file picker when Spotify is not installed.
+#[cfg(all(target_os = "macos", not(test)))]
+fn is_spotify_running_macos() -> bool {
+    use std::process::Command;
+    let Ok(out) = Command::new("/usr/bin/lsappinfo")
+        .args(["info", "-only", "pid", SPOTIFY_BUNDLE_ID])
+        .output()
+    else {
+        return false;
+    };
+    out.status.success() && parse_lsappinfo_pid_running(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
 fn poll_os_spotify() -> Option<SpotifyTrackState> {
     use std::process::Command;
+    if !is_spotify_running_macos() {
+        return None;
+    }
     const SCRIPT: &str = r#"
-if application "Spotify" is running then
-    tell application "Spotify"
+if application id "com.spotify.client" is running then
+    tell application id "com.spotify.client"
         set st to player state as string
         if st is "stopped" then
             return ""
@@ -126,13 +157,16 @@ end if
 #[cfg(all(target_os = "macos", not(test)))]
 fn send_os_command(cmd: SpotifyCommand) {
     use std::process::Command;
+    if !is_spotify_running_macos() {
+        return;
+    }
     let action = match cmd {
         SpotifyCommand::Previous => "previous track",
         SpotifyCommand::PlayPause => "playpause",
         SpotifyCommand::Next => "next track",
     };
     let script = format!(
-        r#"if application "Spotify" is running then tell application "Spotify" to {action}"#
+        r#"if application id "com.spotify.client" is running then tell application id "com.spotify.client" to {action}"#
     );
     let _ = Command::new("/usr/bin/osascript")
         .args(["-e", &script])
@@ -149,6 +183,8 @@ mod win_spotify {
     const APPCOMMAND_MEDIA_NEXTTRACK: isize = 11 << 16;
     const APPCOMMAND_MEDIA_PREVIOUSTRACK: isize = 12 << 16;
     const APPCOMMAND_MEDIA_PLAY_PAUSE: isize = 14 << 16;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const SMTO_ABORTIFHUNG: u32 = 0x0002;
 
     type EnumWindowsProc = unsafe extern "system" fn(*mut c_void, isize) -> i32;
 
@@ -157,8 +193,33 @@ mod win_spotify {
         fn EnumWindows(lp_enum_func: EnumWindowsProc, lparam: isize) -> i32;
         fn GetWindowTextW(hwnd: *mut c_void, lp_string: *mut u16, n_max_count: i32) -> i32;
         fn GetClassNameW(hwnd: *mut c_void, lp_class_name: *mut u16, n_max_count: i32) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
         fn IsWindowVisible(hwnd: *mut c_void) -> i32;
-        fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+        fn SendMessageTimeoutW(
+            hwnd: *mut c_void,
+            msg: u32,
+            wparam: usize,
+            lparam: isize,
+            fu_flags: u32,
+            u_timeout: u32,
+            lpdw_result: *mut usize,
+        ) -> isize;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(
+            dw_desired_access: u32,
+            b_inherit_handle: i32,
+            dw_process_id: u32,
+        ) -> *mut c_void;
+        fn QueryFullProcessImageNameW(
+            h_process: *mut c_void,
+            dw_flags: u32,
+            lp_exe_name: *mut u16,
+            lpdw_size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
     }
 
     struct FoundSpotify {
@@ -166,10 +227,38 @@ mod win_spotify {
         title: String,
     }
 
+    unsafe fn is_spotify_process(hwnd: *mut c_void) -> bool {
+        let mut pid: u32 = 0;
+        // SAFETY: `hwnd` is a live handle passed by `EnumWindows` and `pid` is valid writable storage.
+        let _ = unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == 0 {
+            return false;
+        }
+        // SAFETY: Requesting limited read-only query access for `pid`.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        // SAFETY: `handle` is valid and `buf` has capacity `len`; `CloseHandle` always runs before returning.
+        let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) };
+        // SAFETY: `handle` was returned non-null by `OpenProcess` and is closed exactly once.
+        let _ = unsafe { CloseHandle(handle) };
+        if ok == 0 || len == 0 {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+        path.rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|exe| exe.eq_ignore_ascii_case("spotify.exe"))
+    }
+
     unsafe extern "system" fn enum_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
         if hwnd.is_null() || lparam == 0 {
             return 1;
         }
+        // SAFETY: `hwnd` is enumerated by Win32 `EnumWindows` and `lparam` points to `FoundSpotify` on caller's stack.
         unsafe {
             if IsWindowVisible(hwnd) == 0 {
                 return 1;
@@ -183,24 +272,24 @@ mod win_spotify {
             if !cls_str.starts_with("Chrome_WidgetWin_") {
                 return 1;
             }
+            if !is_spotify_process(hwnd) {
+                return 1;
+            }
             let mut buf = [0u16; 256];
             let tlen = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
             if tlen <= 0 {
                 return 1;
             }
             let title = String::from_utf16_lossy(&buf[..tlen as usize]);
-            if title == "Spotify" || title == "Spotify Free" || title == "Spotify Premium" {
+            if title == "Spotify"
+                || title == "Spotify Free"
+                || title == "Spotify Premium"
+                || title.contains(" - ")
+            {
                 let out = &mut *(lparam as *mut FoundSpotify);
                 out.hwnd = hwnd;
                 out.title = title;
                 return 0;
-            }
-            if title.contains(" - ") && !title.contains("Discord") && !title.contains("Chrome") {
-                let out = &mut *(lparam as *mut FoundSpotify);
-                if out.hwnd.is_null() {
-                    out.hwnd = hwnd;
-                    out.title = title;
-                }
             }
         }
         1
@@ -211,6 +300,7 @@ mod win_spotify {
             hwnd: std::ptr::null_mut(),
             title: String::new(),
         };
+        // SAFETY: `enum_cb` only dereferences `lparam` synchronously during `EnumWindows` while `found` is live.
         unsafe {
             EnumWindows(enum_cb, (&raw mut found) as isize);
         }
@@ -249,8 +339,18 @@ mod win_spotify {
             SpotifyCommand::PlayPause => APPCOMMAND_MEDIA_PLAY_PAUSE,
             SpotifyCommand::Next => APPCOMMAND_MEDIA_NEXTTRACK,
         };
+        let mut result: usize = 0;
+        // SAFETY: `found.hwnd` belongs to `Spotify.exe`; `SMTO_ABORTIFHUNG` + 500ms timeout avoids stalling.
         unsafe {
-            let _ = SendMessageW(found.hwnd, WM_APPCOMMAND, 0, lparam);
+            let _ = SendMessageTimeoutW(
+                found.hwnd,
+                WM_APPCOMMAND,
+                found.hwnd as usize,
+                lparam,
+                SMTO_ABORTIFHUNG,
+                500,
+                &mut result,
+            );
         }
     }
 }
@@ -272,3 +372,18 @@ fn poll_os_spotify() -> Option<SpotifyTrackState> {
 
 #[cfg(all(not(any(target_os = "macos", target_os = "windows")), not(test)))]
 fn send_os_command(_cmd: SpotifyCommand) {}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_lsappinfo_pid_running;
+
+    #[test]
+    fn parses_lsappinfo_running_pid_without_false_positives() {
+        assert!(parse_lsappinfo_pid_running("\"pid\"=607\n"));
+        assert!(parse_lsappinfo_pid_running("  \"pid\"=4219  \n"));
+        assert!(!parse_lsappinfo_pid_running(""));
+        assert!(!parse_lsappinfo_pid_running("\"pid\"=[ NULL ]\n"));
+        assert!(!parse_lsappinfo_pid_running("\"pid\"=0\n"));
+        assert!(!parse_lsappinfo_pid_running("error: not found\n"));
+    }
+}

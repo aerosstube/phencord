@@ -13,7 +13,7 @@ mod protocol;
 #[cfg(not(test))]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
 #[cfg(not(test))]
 use std::time::Duration;
 
@@ -58,8 +58,8 @@ struct RpcDesiredState {
     music_rpc: MusicRpcSnapshot,
 }
 
-static DESIRED: LazyLock<Mutex<RpcDesiredState>> =
-    LazyLock::new(|| Mutex::new(RpcDesiredState::default()));
+static DESIRED: LazyLock<(Mutex<RpcDesiredState>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(RpcDesiredState::default()), Condvar::new()));
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 #[cfg(not(test))]
 static WORKER_SPAWNED: AtomicBool = AtomicBool::new(false);
@@ -67,11 +67,13 @@ static WORKER_SPAWNED: AtomicBool = AtomicBool::new(false);
 /// Publishes updated `CustomRPC` configuration to the lazy local IPC worker.
 pub fn update_custom_rpc(snapshot: CustomRpcSnapshot) {
     let should_run = snapshot.active && !snapshot.app_id.is_empty();
+    let (mu, cv) = &*DESIRED;
     {
-        let mut st = DESIRED.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = mu.lock().unwrap_or_else(PoisonError::into_inner);
         st.custom_rpc = snapshot;
+        GENERATION.fetch_add(1, Ordering::AcqRel);
     }
-    GENERATION.fetch_add(1, Ordering::AcqRel);
+    cv.notify_all();
     if should_run {
         ensure_worker_spawned();
     }
@@ -80,11 +82,13 @@ pub fn update_custom_rpc(snapshot: CustomRpcSnapshot) {
 /// Publishes updated `MusicRichPresence` configuration to the lazy local IPC worker.
 pub fn update_music_rpc(snapshot: MusicRpcSnapshot) {
     let should_run = snapshot.active && !snapshot.username.is_empty();
+    let (mu, cv) = &*DESIRED;
     {
-        let mut st = DESIRED.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = mu.lock().unwrap_or_else(PoisonError::into_inner);
         st.music_rpc = snapshot;
+        GENERATION.fetch_add(1, Ordering::AcqRel);
     }
-    GENERATION.fetch_add(1, Ordering::AcqRel);
+    cv.notify_all();
     if should_run {
         ensure_worker_spawned();
     }
@@ -114,11 +118,16 @@ fn worker_loop() {
         .unwrap_or_else(std::time::Instant::now);
     let mut cached_music_activity: Option<Value> = None;
 
+    let (mu, cv) = &*DESIRED;
+
     loop {
-        let cur_gen = GENERATION.load(Ordering::Acquire);
-        let (custom, music) = {
-            let st = DESIRED.lock().unwrap_or_else(PoisonError::into_inner);
-            (st.custom_rpc.clone(), st.music_rpc.clone())
+        let (cur_gen, custom, music) = {
+            let st = mu.lock().unwrap_or_else(PoisonError::into_inner);
+            (
+                GENERATION.load(Ordering::Acquire),
+                st.custom_rpc.clone(),
+                st.music_rpc.clone(),
+            )
         };
 
         let gen_changed = cur_gen != last_gen;
@@ -142,6 +151,7 @@ fn worker_loop() {
                 None
             };
 
+        let parked_idle = desired_target.is_none();
         match desired_target {
             None => {
                 if let Some(mut c) = conn.take() {
@@ -178,12 +188,17 @@ fn worker_loop() {
             }
         }
 
-        // Sleep in small slices so toggles take effect within <= 500ms.
-        for _ in 0..10 {
-            if GENERATION.load(Ordering::Acquire) != last_gen {
-                break;
+        // Park with zero idle wakeups when both RPC plugins are disabled; otherwise wake
+        // immediately on config changes or every 5s to reconnect / refresh music polling.
+        let mut st = mu.lock().unwrap_or_else(PoisonError::into_inner);
+        if parked_idle {
+            while GENERATION.load(Ordering::Acquire) == last_gen {
+                st = cv.wait(st).unwrap_or_else(PoisonError::into_inner);
             }
-            std::thread::sleep(Duration::from_millis(500));
+        } else if GENERATION.load(Ordering::Acquire) == last_gen {
+            let _ = cv
+                .wait_timeout(st, Duration::from_secs(5))
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
@@ -227,12 +242,31 @@ mod tests {
             "https://api.listenbrainz.org/1/user/test/playing-now"
         ));
         assert!(is_safe_music_api_url("https://ws.audioscrobbler.com/2.0/"));
-        assert!(!is_safe_music_api_url(
-            "http://api.listenbrainz.org/1/user/test"
-        ));
-        assert!(!is_safe_music_api_url("https://localhost/api"));
-        assert!(!is_safe_music_api_url("https://127.0.0.1/api"));
-        assert!(!is_safe_music_api_url("https://192.168.1.5/api"));
-        assert!(!is_safe_music_api_url("file:///etc/passwd"));
+        for bad in [
+            "http://api.listenbrainz.org/1/user/test",
+            "https://localhost/api",
+            "https://localhost./api",
+            "https://foo.localhost/api",
+            "https://intranet/api",
+            "https://127.0.0.1/api",
+            "https://127.1/api",
+            "https://0177.0.0.1/api",
+            "https://0x7f.0.0.1/api",
+            "https://100.64.0.1/api",
+            "https://169.254.169.254/latest/meta-data",
+            "https://192.168.1.5/api",
+            "https://[::1]/api",
+            "https://[::ffff:127.0.0.1]/api",
+            "https://[::ffff:169.254.169.254]/api",
+            "https://[::127.0.0.1]/api",
+            "https://[fd00::1]/api",
+            "https://[fe80::1]/api",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                !is_safe_music_api_url(bad),
+                "expected music API URL to be rejected: {bad:?}"
+            );
+        }
     }
 }

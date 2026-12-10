@@ -147,48 +147,126 @@ impl<'a> PluginContext<'a> {
         }
         #[cfg(not(test))]
         {
-            use std::io::Write;
-            let Some(path) = self.store_path() else {
-                return;
-            };
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-                }
-            }
-            if let Ok(text) = serde_json::to_string_pretty(val) {
-                static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let pid = std::process::id();
-                let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let tmp = path.with_extension(format!("json.{pid}.{seq}.tmp"));
-                let mut opts = fs::OpenOptions::new();
-                opts.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    opts.mode(0o600);
-                }
-                let write_ok = opts.open(&tmp).and_then(|mut f| {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
-                    }
-                    f.write_all(text.as_bytes())
-                });
-                if write_ok.is_ok() {
-                    if fs::rename(&tmp, &path).is_err() {
-                        let _ = fs::remove_file(&tmp);
-                    }
-                } else {
-                    let _ = fs::remove_file(&tmp);
-                }
+            if let Some(path) = self.store_path() {
+                write_store_file(&path, val);
             }
         }
     }
+
+    /// Coalesces and persists a JSON value asynchronously on a single lazy background writer so
+    /// hot Gateway callbacks never perform synchronous disk I/O (no-op in unit tests).
+    pub fn save_store_async(&self, val: serde_json::Value) {
+        #[cfg(test)]
+        {
+            let _ = val;
+        }
+        #[cfg(not(test))]
+        {
+            if let Some(path) = self.store_path() {
+                enqueue_async_store_write(path, val);
+            }
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn write_store_file(path: &std::path::Path, val: &serde_json::Value) {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    if let Ok(text) = serde_json::to_string_pretty(val) {
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let pid = std::process::id();
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!("json.{pid}.{seq}.tmp"));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let write_ok = opts.open(&tmp).and_then(|mut f| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+            f.write_all(text.as_bytes())
+        });
+        if write_ok.is_ok() {
+            if fs::rename(&tmp, path).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn enqueue_async_store_write(path: PathBuf, val: serde_json::Value) {
+    use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct AsyncStoreQueue {
+        pending: BTreeMap<PathBuf, serde_json::Value>,
+        started: bool,
+    }
+
+    static ASYNC_STORE_WRITER: LazyLock<(Mutex<AsyncStoreQueue>, Condvar)> =
+        LazyLock::new(|| (Mutex::new(AsyncStoreQueue::default()), Condvar::new()));
+
+    let (lock, cv) = &*ASYNC_STORE_WRITER;
+    let should_spawn = {
+        let mut q = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        q.pending.insert(path, val);
+        if q.started {
+            false
+        } else {
+            q.started = true;
+            true
+        }
+    };
+
+    if should_spawn
+        && std::thread::Builder::new()
+            .name("phencord-store-writer".to_owned())
+            .spawn(move || {
+                let (lock, cv) = &*ASYNC_STORE_WRITER;
+                loop {
+                    {
+                        let mut q = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                        while q.pending.is_empty() {
+                            q = cv.wait(q).unwrap_or_else(PoisonError::into_inner);
+                        }
+                    }
+                    // Brief debounce to coalesce burst gateway updates for the same store file.
+                    std::thread::sleep(Duration::from_millis(250));
+                    let batch = {
+                        let mut q = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                        std::mem::take(&mut q.pending)
+                    };
+                    for (p, v) in batch {
+                        write_store_file(&p, &v);
+                    }
+                }
+            })
+            .is_err()
+    {
+        // Fallback: reset `started` so a later call can retry spawning, and drop pending gracefully.
+        let mut q = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        q.started = false;
+        return;
+    }
+    cv.notify_one();
 }
 
 /// Trait implemented by every built-in native Phencord plugin.

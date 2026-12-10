@@ -67,11 +67,13 @@ extern "C" {
 
 #[inline]
 pub(super) unsafe fn sel(name: &CStr) -> Sel {
+    // SAFETY: `name` is a valid NUL-terminated C string; `sel_registerName` is thread-safe.
     unsafe { sel_registerName(name.as_ptr()) }
 }
 
 #[inline]
 pub(super) unsafe fn cls(name: &CStr) -> Id {
+    // SAFETY: `name` is a valid NUL-terminated C string; returns null if class is absent.
     unsafe { objc_getClass(name.as_ptr()) }
 }
 
@@ -79,6 +81,7 @@ pub(super) unsafe fn cls(name: &CStr) -> Id {
 pub(super) unsafe fn msg_send_rect(obj: Id, selector: Sel) -> CGRect {
     #[cfg(target_arch = "aarch64")]
     {
+        // SAFETY: Caller ensures `obj` responds to `selector` returning `CGRect` (direct return on arm64).
         let f: unsafe extern "C" fn(Id, Sel) -> CGRect =
             std::mem::transmute(objc_msgSend as *const ());
         f(obj, selector)
@@ -86,6 +89,7 @@ pub(super) unsafe fn msg_send_rect(obj: Id, selector: Sel) -> CGRect {
     #[cfg(target_arch = "x86_64")]
     {
         let mut out = CGRect::default();
+        // SAFETY: Caller ensures `obj` responds to `selector` returning 32-byte `CGRect` (`stret` on x86_64).
         let f: unsafe extern "C" fn(*mut CGRect, Id, Sel) =
             std::mem::transmute(objc_msgSend_stret as *const ());
         f(&mut out, obj, selector);
@@ -116,12 +120,14 @@ pub(super) struct AutoreleasePool(*mut c_void);
 impl AutoreleasePool {
     #[inline]
     pub(super) unsafe fn new() -> Self {
+        // SAFETY: Paired with `objc_autoreleasePoolPop` in `Drop` on the same thread (LIFO stack).
         Self(unsafe { objc_autoreleasePoolPush() })
     }
 }
 
 impl Drop for AutoreleasePool {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is the token returned by `objc_autoreleasePoolPush` on this thread.
         unsafe { objc_autoreleasePoolPop(self.0) };
     }
 }
@@ -151,6 +157,7 @@ impl OwnedId {
 impl Drop for OwnedId {
     fn drop(&mut self) {
         if !self.0.is_null() {
+            // SAFETY: `OwnedId` owns a +1 retained ObjC object reference; released exactly once here.
             unsafe { msg_send!(self.0, sel(c"release") => ()) };
             self.0 = ptr::null_mut();
         }

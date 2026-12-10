@@ -163,11 +163,10 @@ pub fn better_sessions_display_name(id_hash: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_owned())
 }
 
-/// Reconciles active sessions against previously known sessions, returning newly detected sessions
-/// and emitting desktop notifications when `backgroundCheck` is enabled.
-pub fn better_sessions_reconcile(
+fn reconcile_inner(
     active_sessions: &[SessionSnapshot],
     ctx: &PluginContext<'_>,
+    async_save: bool,
 ) -> Vec<SessionSnapshot> {
     let notify_new = ctx.bool("backgroundCheck");
     let (new_sessions, persisted_json) = {
@@ -176,14 +175,22 @@ pub fn better_sessions_reconcile(
             .unwrap_or_else(PoisonError::into_inner);
         let had_baseline = !st.data.known_sessions.is_empty();
         let mut newly_seen = Vec::new();
+        let mut changed = false;
         for sess in active_sessions {
             if sess.id_hash.is_empty() {
                 continue;
             }
-            if had_baseline && !st.data.known_sessions.contains_key(&sess.id_hash) {
+            let prev = st.data.known_sessions.get(&sess.id_hash);
+            if had_baseline && prev.is_none() {
                 newly_seen.push(sess.clone());
             }
-            if !st.data.known_sessions.contains_key(&sess.id_hash) {
+            let metadata_changed = prev.is_none_or(|p| {
+                p.os != sess.os || p.platform != sess.platform || p.location != sess.location
+            });
+            if metadata_changed {
+                changed = true;
+            }
+            if prev.is_none() {
                 while st.data.known_sessions.len() >= MAX_PERSISTED_ENTRIES {
                     let Some(oldest) = st
                         .data
@@ -201,12 +208,20 @@ pub fn better_sessions_reconcile(
                 .known_sessions
                 .insert(sess.id_hash.clone(), sess.clone());
         }
-        let val = serde_json::to_value(&st.data).ok();
+        let val = if changed {
+            serde_json::to_value(&st.data).ok()
+        } else {
+            None
+        };
         (newly_seen, val)
     };
 
     if let Some(val) = persisted_json {
-        ctx.save_store(&val);
+        if async_save {
+            ctx.save_store_async(val);
+        } else {
+            ctx.save_store(&val);
+        }
     }
     if notify_new && !new_sessions.is_empty() {
         if let [sess] = new_sessions.as_slice() {
@@ -228,6 +243,15 @@ pub fn better_sessions_reconcile(
         }
     }
     new_sessions
+}
+
+/// Reconciles active sessions against previously known sessions, returning newly detected sessions
+/// and emitting desktop notifications when `backgroundCheck` is enabled.
+pub fn better_sessions_reconcile(
+    active_sessions: &[SessionSnapshot],
+    ctx: &PluginContext<'_>,
+) -> Vec<SessionSnapshot> {
+    reconcile_inner(active_sessions, ctx, false)
 }
 
 pub(super) struct BetterSessionsPlugin;
@@ -329,7 +353,7 @@ impl NativePlugin for BetterSessionsPlugin {
             });
         }
         if !snaps.is_empty() {
-            let _ = better_sessions_reconcile(&snaps, ctx);
+            let _ = reconcile_inner(&snaps, ctx, true);
         }
     }
 

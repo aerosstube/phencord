@@ -44,10 +44,12 @@ extern "C" {
 
 #[inline]
 unsafe fn sel(name: &CStr) -> Sel {
+    // SAFETY: `name` is a NUL-terminated C string; `sel_registerName` is thread-safe.
     unsafe { sel_registerName(name.as_ptr()) }
 }
 #[inline]
 unsafe fn cls(name: &CStr) -> Id {
+    // SAFETY: `name` is a NUL-terminated C string; returns null if class is absent.
     unsafe { objc_getClass(name.as_ptr()) }
 }
 
@@ -55,6 +57,7 @@ unsafe fn cls(name: &CStr) -> Id {
 unsafe fn msg_send_rect(obj: Id, selector: Sel) -> CGRect {
     #[cfg(target_arch = "aarch64")]
     {
+        // SAFETY: Caller ensures `obj` responds to `selector` returning `CGRect`.
         let f: unsafe extern "C" fn(Id, Sel) -> CGRect =
             std::mem::transmute(objc_msgSend as *const ());
         f(obj, selector)
@@ -62,6 +65,7 @@ unsafe fn msg_send_rect(obj: Id, selector: Sel) -> CGRect {
     #[cfg(target_arch = "x86_64")]
     {
         let mut out = CGRect::default();
+        // SAFETY: Caller ensures `obj` responds to `selector` returning 32-byte `CGRect` (`stret`).
         let f: unsafe extern "C" fn(*mut CGRect, Id, Sel) =
             std::mem::transmute(objc_msgSend_stret as *const ());
         f(&mut out, obj, selector);
@@ -87,12 +91,14 @@ struct AutoreleasePool(*mut c_void);
 impl AutoreleasePool {
     #[inline]
     unsafe fn new() -> Self {
+        // SAFETY: Paired with `objc_autoreleasePoolPop` in `Drop` on the same thread.
         Self(unsafe { objc_autoreleasePoolPush() })
     }
 }
 
 impl Drop for AutoreleasePool {
     fn drop(&mut self) {
+        // SAFETY: `self.0` was returned by `objc_autoreleasePoolPush` on this thread.
         unsafe { objc_autoreleasePoolPop(self.0) };
     }
 }
@@ -148,6 +154,7 @@ fn schedule_coalesced_dismiss(gen: u64) {
                             }
                         }
                     };
+                    // SAFETY: Dispatches integer `fire_gen` by value to `dismiss_if_matching` on main queue.
                     unsafe {
                         dispatch_async_f(
                             &_dispatch_main_q as *const c_void,
@@ -176,15 +183,18 @@ unsafe fn is_window_in_app(app: Id, target: Id) -> bool {
     if app.is_null() || target.is_null() {
         return false;
     }
-    let windows: Id = unsafe { msg_send!(app, sel(c"windows") => Id) };
-    if windows.is_null() {
-        return false;
-    }
-    let count: usize = unsafe { msg_send!(windows, sel(c"count") => usize) };
-    for i in 0..count {
-        let w: Id = unsafe { msg_send!(windows, sel(c"objectAtIndex:"); (i, usize) => Id) };
-        if w == target {
-            return true;
+    // SAFETY: Caller runs on main queue with a valid `NSApplication` instance.
+    unsafe {
+        let windows: Id = msg_send!(app, sel(c"windows") => Id);
+        if windows.is_null() {
+            return false;
+        }
+        let count: usize = msg_send!(windows, sel(c"count") => usize);
+        for i in 0..count {
+            let w: Id = msg_send!(windows, sel(c"objectAtIndex:"); (i, usize) => Id);
+            if w == target {
+                return true;
+            }
         }
     }
     false
@@ -195,6 +205,8 @@ unsafe fn dismiss_active_toast(app: Id) {
     let win = ACTIVE_TOAST.swap(0, Ordering::AcqRel) as Id;
     let host = ACTIVE_HOST.swap(0, Ordering::AcqRel) as Id;
     if !win.is_null() {
+        // SAFETY: Main queue; `win` has `setReleasedWhenClosed:NO` (+1 owned) and `host` is
+        // retained (+1 owned) and verified present in `NSApp.windows` before `removeChildWindow:`.
         unsafe {
             if !host.is_null() && is_window_in_app(app, host) {
                 msg_send!(host, sel(c"removeChildWindow:"); (win, Id) => ());
@@ -205,6 +217,7 @@ unsafe fn dismiss_active_toast(app: Id) {
         }
     }
     if !host.is_null() {
+        // SAFETY: Releases the +1 `retain` stored in `ACTIVE_HOST`.
         unsafe { msg_send!(host, sel(c"release") => ()) };
     }
 }
@@ -214,6 +227,7 @@ extern "C" fn dismiss_if_matching(raw_gen: *mut c_void) {
     if TOAST_GEN.load(Ordering::Acquire) != target_gen {
         return;
     }
+    // SAFETY: Runs on `_dispatch_main_q` inside an autorelease pool.
     unsafe {
         let _pool = AutoreleasePool::new();
         let app: Id = msg_send!(cls(c"NSApplication"), sel(c"sharedApplication") => Id);
@@ -222,16 +236,22 @@ extern "C" fn dismiss_if_matching(raw_gen: *mut c_void) {
 }
 
 unsafe fn ns_str(s: &CStr) -> Id {
-    let cls_str = unsafe { cls(c"NSString") };
-    unsafe { msg_send!(cls_str, sel(c"stringWithUTF8String:"); (s.as_ptr(), *const c_char) => Id) }
+    // SAFETY: `s` is NUL-terminated UTF-8 and caller holds an active autorelease pool.
+    unsafe {
+        let cls_str = cls(c"NSString");
+        msg_send!(cls_str, sel(c"stringWithUTF8String:"); (s.as_ptr(), *const c_char) => Id)
+    }
 }
 
 extern "C" fn show_on_main(raw: *mut c_void) {
+    // SAFETY: `raw` was produced by `Box::into_raw(Box<ToastPayload>)` in `show_update_toast`.
     let payload = unsafe { Box::from_raw(raw as *mut ToastPayload) };
     // Coalesce burst notifications: skip superseded payloads before creating any NSWindow.
     if TOAST_GEN.load(Ordering::Acquire) != payload.gen {
         return;
     }
+    // SAFETY: Executed on `_dispatch_main_q` inside an autorelease pool; all AppKit objects are
+    // null-checked and `toast_win`/`retained_host` +1 refs are balanced in `dismiss_active_toast`.
     unsafe {
         let _pool = AutoreleasePool::new();
         let app: Id = msg_send!(cls(c"NSApplication"), sel(c"sharedApplication") => Id);
@@ -405,6 +425,7 @@ pub fn show_update_toast(title: &str, body: &str) {
         body: c_body,
         gen,
     });
+    // SAFETY: Transfers ownership of `boxed` to `show_on_main` on `_dispatch_main_q`.
     unsafe {
         dispatch_async_f(
             &_dispatch_main_q as *const c_void,

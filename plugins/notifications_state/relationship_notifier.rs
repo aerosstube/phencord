@@ -37,6 +37,31 @@ pub fn relationship_notifier_mark_manual_removal(id: &str) {
     st.manually_removed.insert(id.to_owned());
 }
 
+fn emit_removal_notifications(events: &[RelationshipRemovalEvent], ctx: &PluginContext<'_>) {
+    if let [ev] = events {
+        ctx.notify(&ev.title, &ev.body);
+    } else if events.len() > 1 {
+        let summary = format!(
+            "{} relationship removals detected (including: {})",
+            events.len(),
+            events[0].body
+        );
+        ctx.notify("RelationshipNotifier", &summary);
+    }
+}
+
+fn queue_pending_notices(st: &mut RelationshipNotifierState, events: &[RelationshipRemovalEvent]) {
+    for ev in events {
+        if ev.show_notice {
+            if st.pending_notices.len() >= MAX_PERSISTED_ENTRIES {
+                let excess = st.pending_notices.len() - MAX_PERSISTED_ENTRIES + 1;
+                st.pending_notices.drain(0..excess);
+            }
+            st.pending_notices.push(ev.clone());
+        }
+    }
+}
+
 /// Replaces the persisted snapshot, computes removal notifications against the previous snapshot,
 /// saves the updated snapshot to `ctx.save_store()`, and dispatches notifications/notices.
 pub fn relationship_notifier_sync_snapshot(
@@ -73,30 +98,68 @@ pub fn relationship_notifier_sync_snapshot(
         };
         st.manually_removed.clear();
         st.snapshot = Some(current.clone());
-        for ev in &events {
-            if ev.show_notice {
-                if st.pending_notices.len() >= MAX_PERSISTED_ENTRIES {
-                    let excess = st.pending_notices.len() - MAX_PERSISTED_ENTRIES + 1;
-                    st.pending_notices.drain(0..excess);
-                }
-                st.pending_notices.push(ev.clone());
-            }
-        }
+        queue_pending_notices(&mut st, &events);
         events
     };
 
     ctx.save_store(&current.to_json());
-    if let [ev] = events.as_slice() {
-        ctx.notify(&ev.title, &ev.body);
-    } else if events.len() > 1 {
-        let summary = format!(
-            "{} relationship removals detected (including: {})",
-            events.len(),
-            events[0].body
-        );
-        ctx.notify("RelationshipNotifier", &summary);
-    }
+    emit_removal_notifications(&events, ctx);
     events
+}
+
+fn sync_gateway_ready_snapshot(mut current: RelationshipSnapshot, ctx: &PluginContext<'_>) {
+    current.enforce_caps();
+    let (events, to_persist) = {
+        let mut st = RELATIONSHIP_NOTIFIER_STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let events = match &st.snapshot {
+            Some(prev) => {
+                diff_relationship_snapshots(prev, &current, &st.manually_removed, true, ctx)
+            }
+            None => Vec::new(),
+        };
+        st.manually_removed.clear();
+        let changed = st.snapshot.as_ref() != Some(&current);
+        let json = changed.then(|| current.to_json());
+        st.snapshot = Some(current);
+        queue_pending_notices(&mut st, &events);
+        (events, json)
+    };
+    if let Some(val) = to_persist {
+        ctx.save_store_async(val);
+    }
+    emit_removal_notifications(&events, ctx);
+}
+
+fn apply_incremental_gateway_update(
+    ctx: &PluginContext<'_>,
+    mutate: impl FnOnce(&mut RelationshipSnapshot) -> bool,
+) {
+    let (events, to_persist) = {
+        let mut st = RELATIONSHIP_NOTIFIER_STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(prev) = st.snapshot.as_ref() else {
+            return;
+        };
+        let mut current = prev.clone();
+        if !mutate(&mut current) {
+            return;
+        }
+        current.enforce_caps();
+        let events = diff_relationship_snapshots(prev, &current, &st.manually_removed, false, ctx);
+        let changed = *prev != current;
+        st.manually_removed.clear();
+        let json = changed.then(|| current.to_json());
+        st.snapshot = Some(current);
+        queue_pending_notices(&mut st, &events);
+        (events, json)
+    };
+    if let Some(val) = to_persist {
+        ctx.save_store_async(val);
+    }
+    emit_removal_notifications(&events, ctx);
 }
 
 /// Drains queued top-of-screen removal notices (populated when `notices` is enabled).
@@ -210,7 +273,7 @@ impl NativePlugin for RelationshipNotifierPlugin {
                         snap.groups.insert(id, name);
                     }
                 }
-                let _ = relationship_notifier_sync_snapshot(snap, true, ctx);
+                sync_gateway_ready_snapshot(snap, ctx);
             }
             "RELATIONSHIP_ADD" => {
                 let Some(id) = id_str(data.get("id")) else {
@@ -218,45 +281,37 @@ impl NativePlugin for RelationshipNotifierPlugin {
                 };
                 let name = rel_name(data, &id);
                 let kind = data.get("type").and_then(Value::as_u64);
-                let mut cur = RELATIONSHIP_NOTIFIER_STATE
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .snapshot
-                    .clone()
-                    .unwrap_or_default();
-                cur.friends.remove(&id);
-                cur.incoming_requests.remove(&id);
-                cur.outgoing_requests.remove(&id);
-                match kind {
-                    Some(1) => {
-                        cur.friends.insert(id, name);
-                    }
-                    Some(3) => {
-                        cur.incoming_requests.insert(id, name);
-                    }
-                    Some(4) => {
-                        cur.outgoing_requests.insert(id, name);
-                    }
-                    _ => return,
+                if !matches!(kind, Some(1 | 3 | 4)) {
+                    return;
                 }
-                let _ = relationship_notifier_sync_snapshot(cur, false, ctx);
+                apply_incremental_gateway_update(ctx, |cur| {
+                    cur.friends.remove(&id);
+                    cur.incoming_requests.remove(&id);
+                    cur.outgoing_requests.remove(&id);
+                    match kind {
+                        Some(1) => {
+                            cur.friends.insert(id, name);
+                        }
+                        Some(3) => {
+                            cur.incoming_requests.insert(id, name);
+                        }
+                        Some(4) => {
+                            cur.outgoing_requests.insert(id, name);
+                        }
+                        _ => return false,
+                    }
+                    true
+                });
             }
             "RELATIONSHIP_REMOVE" => {
                 let Some(id) = id_str(data.get("id")) else {
                     return;
                 };
-                let mut cur = RELATIONSHIP_NOTIFIER_STATE
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .snapshot
-                    .clone()
-                    .unwrap_or_default();
-                let existed = cur.friends.remove(&id).is_some()
-                    | cur.incoming_requests.remove(&id).is_some()
-                    | cur.outgoing_requests.remove(&id).is_some();
-                if existed {
-                    let _ = relationship_notifier_sync_snapshot(cur, false, ctx);
-                }
+                apply_incremental_gateway_update(ctx, |cur| {
+                    cur.friends.remove(&id).is_some()
+                        | cur.incoming_requests.remove(&id).is_some()
+                        | cur.outgoing_requests.remove(&id).is_some()
+                });
             }
             "GUILD_CREATE" => {
                 let Some(id) = id_str(data.get("id")) else {
@@ -270,16 +325,14 @@ impl NativePlugin for RelationshipNotifierPlugin {
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or(&id)
                     .to_owned();
-                let mut cur = RELATIONSHIP_NOTIFIER_STATE
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .snapshot
-                    .clone()
-                    .unwrap_or_default();
-                if cur.guilds.get(&id).map(String::as_str) != Some(name.as_str()) {
-                    cur.guilds.insert(id, name);
-                    let _ = relationship_notifier_sync_snapshot(cur, false, ctx);
-                }
+                apply_incremental_gateway_update(ctx, |cur| {
+                    if cur.guilds.get(&id).map(String::as_str) != Some(name.as_str()) {
+                        cur.guilds.insert(id, name);
+                        true
+                    } else {
+                        false
+                    }
+                });
             }
             "GUILD_DELETE" => {
                 if data.get("unavailable").and_then(Value::as_bool) == Some(true) {
@@ -288,15 +341,7 @@ impl NativePlugin for RelationshipNotifierPlugin {
                 let Some(id) = id_str(data.get("id")) else {
                     return;
                 };
-                let mut cur = RELATIONSHIP_NOTIFIER_STATE
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .snapshot
-                    .clone()
-                    .unwrap_or_default();
-                if cur.guilds.remove(&id).is_some() {
-                    let _ = relationship_notifier_sync_snapshot(cur, false, ctx);
-                }
+                apply_incremental_gateway_update(ctx, |cur| cur.guilds.remove(&id).is_some());
             }
             "CHANNEL_CREATE" if data.get("type").and_then(Value::as_u64) == Some(3) => {
                 let Some(id) = id_str(data.get("id")) else {
@@ -308,28 +353,20 @@ impl NativePlugin for RelationshipNotifierPlugin {
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or("Group DM")
                     .to_owned();
-                let mut cur = RELATIONSHIP_NOTIFIER_STATE
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .snapshot
-                    .clone()
-                    .unwrap_or_default();
-                cur.groups.insert(id, name);
-                let _ = relationship_notifier_sync_snapshot(cur, false, ctx);
+                apply_incremental_gateway_update(ctx, |cur| {
+                    if cur.groups.get(&id).map(String::as_str) != Some(name.as_str()) {
+                        cur.groups.insert(id, name);
+                        true
+                    } else {
+                        false
+                    }
+                });
             }
             "CHANNEL_DELETE" if data.get("type").and_then(Value::as_u64) == Some(3) => {
                 let Some(id) = id_str(data.get("id")) else {
                     return;
                 };
-                let mut cur = RELATIONSHIP_NOTIFIER_STATE
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .snapshot
-                    .clone()
-                    .unwrap_or_default();
-                if cur.groups.remove(&id).is_some() {
-                    let _ = relationship_notifier_sync_snapshot(cur, false, ctx);
-                }
+                apply_incremental_gateway_update(ctx, |cur| cur.groups.remove(&id).is_some());
             }
             _ => {}
         }

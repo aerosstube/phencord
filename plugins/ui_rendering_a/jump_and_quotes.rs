@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
 
 use crate::plugins::api::{
@@ -150,26 +150,62 @@ pub const DISCORD_PRESET_QUOTES: &[&str] = &[
 const EMPTY_QUOTES_FALLBACK: &str =
     "Did you really disable all loading quotes? What a buffoon you are...";
 
+struct ActiveLoadingQuote {
+    raw: Option<String>,
+    interned: Option<&'static str>,
+}
+
 static QUOTE_ROTATION_COUNTER: AtomicU64 = AtomicU64::new(0);
-static ACTIVE_LOADING_QUOTE: RwLock<Option<&'static str>> = RwLock::new(None);
+static REPLACE_EVENTS: AtomicBool = AtomicBool::new(true);
+static ACTIVE_LOADING_QUOTE: LazyLock<RwLock<ActiveLoadingQuote>> = LazyLock::new(|| {
+    RwLock::new(ActiveLoadingQuote {
+        raw: None,
+        interned: None,
+    })
+});
 static INTERNED_LOADING_QUOTES: LazyLock<RwLock<Vec<&'static str>>> =
     LazyLock::new(|| RwLock::new(Vec::new()));
 
-/// Returns `true` when `key` is one of Discord Phoenix's built-in loading screen quote i18n keys
-/// (intentionally excluding `"LOADING_DID_YOU_KNOW"`, which is the section heading).
-pub fn is_loading_quote_i18n_key(key: &str) -> bool {
-    key == "POLLS_MARKETING_EASTER_EGG_LOADING_LINE"
+pub(super) fn is_loading_quote_i18n_key_for_mode(key: &str, replace_events: bool) -> bool {
+    (replace_events && key == "POLLS_MARKETING_EASTER_EGG_LOADING_LINE")
         || key.starts_with("LOADING_TIP_")
         || key.starts_with("LOADING_LINE_")
         || key.starts_with("ACCESSIBILITY_LOADING_TIP_")
         || key.starts_with("LOADING_KEYBIND_TIP_")
 }
 
+/// Returns `true` when `key` is one of Discord Phoenix's built-in loading screen quote i18n keys
+/// (intentionally excluding `"LOADING_DID_YOU_KNOW"`, which is the section heading).
+pub fn is_loading_quote_i18n_key(key: &str) -> bool {
+    is_loading_quote_i18n_key_for_mode(key, REPLACE_EVENTS.load(Ordering::Acquire))
+}
+
 /// Returns the active session's `'static` custom loading quote when `LoadingQuotes` is enabled.
 ///
-/// Selected once per enable/settings update so 60fps GPUI loading re-renders never flicker.
+/// Selected once per enable/settings update and interned lazily on first display so typing in
+/// Settings never leaks interned strings and 60fps GPUI loading re-renders never flicker.
 pub fn active_loading_quote() -> Option<&'static str> {
-    ACTIVE_LOADING_QUOTE.read().ok().and_then(|g| *g)
+    if let Ok(guard) = ACTIVE_LOADING_QUOTE.read() {
+        if let Some(s) = guard.interned {
+            return Some(s);
+        }
+        guard.raw.as_ref()?;
+    }
+    let mut guard = ACTIVE_LOADING_QUOTE.write().ok()?;
+    if let Some(s) = guard.interned {
+        return Some(s);
+    }
+    let raw = guard.raw.as_deref()?;
+    let s = intern_loading_quote(raw);
+    guard.interned = Some(s);
+    Some(s)
+}
+
+#[cfg(test)]
+pub(super) fn interned_loading_quote_count_for_test() -> usize {
+    INTERNED_LOADING_QUOTES
+        .read()
+        .map_or(0, |pool| pool.len())
 }
 
 fn intern_loading_quote(text: &str) -> &'static str {
@@ -211,12 +247,14 @@ fn intern_loading_quote(text: &str) -> &'static str {
 }
 
 fn sync_active_loading_quote(ctx: &PluginContext<'_>) {
+    REPLACE_EVENTS.store(ctx.bool("replaceEvents"), Ordering::Release);
     let seed = QUOTE_ROTATION_COUNTER
         .fetch_add(1, Ordering::Relaxed)
         .wrapping_add(current_unix_ms());
-    let chosen = select_loading_quote(ctx, false, seed).map(|q| intern_loading_quote(&q));
+    let chosen = select_loading_quote(ctx, false, seed);
     if let Ok(mut guard) = ACTIVE_LOADING_QUOTE.write() {
-        *guard = chosen;
+        guard.raw = chosen;
+        guard.interned = None;
     }
 }
 
@@ -305,8 +343,10 @@ impl NativePlugin for LoadingQuotesPlugin {
     }
 
     fn on_disable(&self, ctx: &PluginContext<'_>) {
+        REPLACE_EVENTS.store(true, Ordering::Release);
         if let Ok(mut guard) = ACTIVE_LOADING_QUOTE.write() {
-            *guard = None;
+            guard.raw = None;
+            guard.interned = None;
         }
         ctx.clear_css();
         ctx.clear_semantic_tokens();

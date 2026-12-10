@@ -163,9 +163,7 @@ impl OpenInAppPlugin {
                 "music.apple.com" | "itunes.apple.com" | "geo.music.apple.com"
             )
         {
-            let rest = url
-                .strip_prefix("https://")
-                .or_else(|| url.strip_prefix("http://"))?;
+            let rest = url.get(parts.scheme.len() + 3..)?;
             return Some(format!("itmss://{rest}"));
         }
 

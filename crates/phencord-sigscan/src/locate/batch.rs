@@ -373,10 +373,10 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
         .as_ref()
         .map(|g| g.dispatch_observer_rvas.as_slice())
         .unwrap_or(&[]);
-    let visibility_guard_cmp_rva = settings
+    let visibility_guards = settings
         .as_ref()
-        .ok()
-        .and_then(|s| s.visibility_guards.first().map(|g| g.cmp_rva));
+        .map(|s| s.visibility_guards.as_slice())
+        .unwrap_or(&[]);
     let translate_rva = settings.as_ref().ok().and_then(|s| s.translate_rva);
     let plugin_hooks = locate_plugins::locate_plugin_hooks_from_refs(
         img,
@@ -391,7 +391,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
         &pl_loading_dyk_vas,
         &pl_embed_audio_hidden_vas,
         dispatch_rvas,
-        visibility_guard_cmp_rva,
+        visibility_guards,
         translate_rva,
         &refs,
     );

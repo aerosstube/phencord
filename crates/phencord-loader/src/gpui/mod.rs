@@ -51,6 +51,8 @@ use phencord_common::PhencordPaths;
 pub use cache::{flush_pending_config_save, invalidate_ui_caches, on_native_input_changed};
 pub use modal::build_modal_overlay_element;
 #[allow(unused_imports)]
+pub(crate) use net_backup::{hardened_http_agent_with_timeout, validate_public_https_url};
+#[allow(unused_imports)]
 pub use raw_div::{
     intern, noop_drop, RawAnyElement, RawButton, RawDiv, RawImg, RawSelect, RawSwitch, RcFnVtbl,
     RcInner, Scratch, SharedString,

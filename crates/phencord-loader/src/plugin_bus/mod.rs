@@ -91,7 +91,11 @@ pub(super) static MOSAIC_SINGLE_ROW_FN: AtomicUsize = AtomicUsize::new(0);
 pub(super) static MOSAIC_ROW_GROW_FN: AtomicUsize = AtomicUsize::new(0);
 
 /// Records the live process base and located RVAs without attaching any hooks yet.
-pub fn init(base_live: usize, sigs: &FakeNitroSigs) {
+///
+/// # Safety
+/// `base_live` must be the live base VA of the current Discord Phoenix process image and
+/// every `Some(rva)` in `sigs` must point to the matching host function entry in that image.
+pub unsafe fn init(base_live: usize, sigs: &FakeNitroSigs) {
     let mut guard = TARGETS.lock().unwrap_or_else(PoisonError::into_inner);
     *guard = Some(BusTargets {
         base_live,
@@ -100,7 +104,11 @@ pub fn init(base_live: usize, sigs: &FakeNitroSigs) {
 }
 
 /// Records located sound/voice/call/Gateway RVAs WITHOUT attaching any hooks yet (strictly lazy).
-pub fn init_plugin_hooks(base_live: usize, sigs: &PluginHookSigs) {
+///
+/// # Safety
+/// `base_live` must be the live base VA of the current Discord Phoenix process image and
+/// every RVA / `CodePatch` in `sigs` must point to a validated target in that image.
+pub unsafe fn init_plugin_hooks(base_live: usize, sigs: &PluginHookSigs) {
     let mut guard = PLUGIN_HOOK_TARGETS
         .lock()
         .unwrap_or_else(PoisonError::into_inner);

@@ -49,6 +49,7 @@ pub(super) unsafe extern "C" fn detour_create_message_to_value(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_CREATE_MSG_TO_VALUE` was published by `attach_sret_into` for `create_message_to_value`.
     let orig: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
     let _guard = if ACTIVE_OUTGOING.load(Ordering::Relaxed) {
@@ -56,6 +57,7 @@ pub(super) unsafe extern "C" fn detour_create_message_to_value(
     } else {
         None
     };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(sret, req) };
     sret
 }
@@ -68,6 +70,7 @@ pub(super) unsafe extern "C" fn detour_sched_message_to_value(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_SCHED_MSG_TO_VALUE` was published by `attach_sret_into` for `sched_message_to_value`.
     let orig: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
     let _guard = if ACTIVE_OUTGOING.load(Ordering::Relaxed) {
@@ -75,6 +78,7 @@ pub(super) unsafe extern "C" fn detour_sched_message_to_value(
     } else {
         None
     };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(sret, req) };
     sret
 }
@@ -88,15 +92,18 @@ pub(super) unsafe extern "C" fn detour_parse_json_value(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_PARSE_JSON_VALUE` was published by `attach_sret_into` for `parse_json_value`.
     let orig: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
 
     if !IN_MESSAGE_JSON.with(Cell::get) || ptr.is_null() || len == 0 {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, ptr, len) };
         return sret;
     }
 
     let rewritten = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `ptr`/`len` is a valid non-null JSON slice borrowed from Discord.
         let raw = unsafe { std::slice::from_raw_parts(ptr, len) };
         dispatch_outgoing_json(raw)
     }))
@@ -104,8 +111,10 @@ pub(super) unsafe extern "C" fn detour_parse_json_value(
     .flatten();
 
     if let Some(ref buf) = rewritten {
+        // SAFETY: `buf` stays alive across `orig`; Discord parses it into its own allocator.
         unsafe { orig(sret, buf.as_ptr(), buf.len()) };
     } else {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, ptr, len) };
     }
     sret
@@ -123,6 +132,7 @@ pub(super) unsafe extern "C" fn detour_edit_message_poll(
     if tramp == 0 {
         return 0;
     }
+    // SAFETY: `ORIG_EDIT_MSG_POLL` was published by `attach_into` for `edit_message_poll`.
     let orig: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> usize =
         unsafe { std::mem::transmute(tramp) };
     let _guard = if ACTIVE_EDIT.load(Ordering::Relaxed) {
@@ -130,6 +140,7 @@ pub(super) unsafe extern "C" fn detour_edit_message_poll(
     } else {
         None
     };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(a0, a1, a2) }
 }
 
@@ -142,15 +153,18 @@ pub(super) unsafe extern "C" fn detour_json_str_to_value(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_JSON_STR_TO_VALUE` was published by `attach_sret_into` for `json_str_to_value`.
     let orig: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
 
     if !IN_EDIT_POLL.with(Cell::get) || ptr.is_null() || len == 0 {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, ptr, len) };
         return sret;
     }
 
     let rewritten = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `ptr`/`len` is a valid non-null UTF-8 slice borrowed from Discord.
         let raw = unsafe { std::slice::from_raw_parts(ptr, len) };
         let text = std::str::from_utf8(raw).ok()?;
         dispatch_edit_content(text)
@@ -159,8 +173,10 @@ pub(super) unsafe extern "C" fn detour_json_str_to_value(
     .flatten();
 
     if let Some(ref buf) = rewritten {
+        // SAFETY: `buf` stays alive across `orig`; Discord copies it into its own allocator.
         unsafe { orig(sret, buf.as_ptr(), buf.len()) };
     } else {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, ptr, len) };
     }
     sret
@@ -178,15 +194,18 @@ pub(super) unsafe extern "C" fn detour_from_str_message(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_FROM_STR_MESSAGE` was published by `attach_sret_into` for `from_str_message`.
     let orig: unsafe extern "C" fn(*mut c_void, *const u8, usize, usize, usize, usize) -> *mut c_void =
         unsafe { std::mem::transmute(tramp) };
 
     if !ACTIVE_INCOMING.load(Ordering::Relaxed) || ptr.is_null() || len < 24 {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, ptr, len, a2, a3, a4) };
         return sret;
     }
 
     let rewritten = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `ptr`/`len` is a valid non-null JSON slice borrowed from Discord.
         let raw = unsafe { std::slice::from_raw_parts(ptr, len) };
         dispatch_incoming_json(raw)
     }))
@@ -194,8 +213,10 @@ pub(super) unsafe extern "C" fn detour_from_str_message(
     .flatten();
 
     if let Some(ref buf) = rewritten {
+        // SAFETY: `buf` stays alive across `orig`; Discord deserializes into its own allocator.
         unsafe { orig(sret, buf.as_ptr(), buf.len(), a2, a3, a4) };
     } else {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, ptr, len, a2, a3, a4) };
     }
     sret
@@ -223,8 +244,10 @@ pub(super) unsafe extern "C" fn detour_trigger_typing(
             return;
         }
     }
+    // SAFETY: `ORIG_TRIGGER_TYPING` was published by `attach_into` for `trigger_typing`.
     let orig: unsafe extern "C" fn(*mut c_void, usize, u64, usize, usize, usize) =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(a0, a1, channel_id, a3, a4, a5) };
 }
 

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Read as _;
+use std::path::{Component, Path};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -10,6 +11,25 @@ use super::ReleaseInfo;
 const MAX_CHECKSUMS_BYTES: usize = 1024 * 1024;
 const MAX_RELEASE_ASSET_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GITHUB_REDIRECTS: usize = 3;
+
+/// Validates that a GitHub release asset filename is a single plain filename
+/// (no path separators, traversal segments, leading `-`, drive/ADS `:`, or control/whitespace).
+pub fn validate_release_asset_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.len() > 255 {
+        bail!("invalid release asset filename length: {name:?}");
+    }
+    if name.starts_with('-')
+        || name.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || name.contains(['/', '\\', ':', '\0'])
+    {
+        bail!("unsafe release asset filename: {name:?}");
+    }
+    let mut comps = Path::new(name).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => bail!("release asset filename must be a single normal path component: {name:?}"),
+    }
+}
 
 /// Validates that `repo` matches `^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$` (and has no `.` / `..` segments).
 pub fn validate_github_repo(repo: &str) -> Result<()> {
@@ -144,6 +164,7 @@ pub fn download_verified_release_asset(rel: &ReleaseInfo) -> Result<(String, Vec
         .platform_asset_name
         .as_deref()
         .context("Release does not contain a matching installer asset for this platform")?;
+    validate_release_asset_name(asset_name)?;
     let asset_url = rel
         .platform_asset_url
         .as_deref()

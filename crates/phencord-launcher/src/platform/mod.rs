@@ -176,9 +176,7 @@ pub fn uninstall(paths: &PhencordPaths) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
         phencord_common::windows_shell::unregister_windows_installation();
-        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|l| !l.is_empty()) {
-            let _ = fs::remove_dir_all(PathBuf::from(local).join("Phencord").join("bin"));
-        }
+        let _ = fs::remove_dir_all(paths.root.join("bin"));
     }
 
     Ok(())

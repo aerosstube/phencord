@@ -20,8 +20,21 @@ if [ "$#" -eq 0 ]; then
   exit 0
 fi
 
+tmp_files="$(mktemp)"
 tmp_violations="$(mktemp)"
-trap 'rm -f "$tmp_violations"' EXIT
+trap 'rm -f "$tmp_files" "$tmp_violations"' EXIT
+
+find "$@" \
+  -type d \( -name target -o -name .git -o -name node_modules \) -prune -o \
+  -type f \( \
+    -name '*.rs' -o \
+    -name '*.html' -o \
+    -name '*.css' -o \
+    -name '*.js' -o \
+    -name '*.sh' -o \
+    -name '*.ps1' -o \
+    -name '*.m' \
+  \) -print0 > "$tmp_files"
 
 checked=0
 violations=0
@@ -33,19 +46,7 @@ while IFS= read -r -d '' file; do
     printf '%s %s\n' "$lines" "$file" >> "$tmp_violations"
     violations=$((violations + 1))
   fi
-done < <(
-  find "$@" \
-    -type d \( -name target -o -name .git -o -name node_modules \) -prune -o \
-    -type f \( \
-      -name '*.rs' -o \
-      -name '*.html' -o \
-      -name '*.css' -o \
-      -name '*.js' -o \
-      -name '*.sh' -o \
-      -name '*.ps1' -o \
-      -name '*.m' \
-    \) -print0
-)
+done < "$tmp_files"
 
 if [ "$violations" -gt 0 ]; then
   LC_ALL=C sort -k1,1nr -k2,2 "$tmp_violations"

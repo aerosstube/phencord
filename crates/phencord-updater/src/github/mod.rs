@@ -11,13 +11,14 @@ use serde::{Deserialize, Serialize};
 
 pub use download::{
     download_verified_release_asset, parse_checksums, validate_github_repo, validate_github_url,
-    verify_bytes_sha256,
+    validate_release_asset_name, verify_bytes_sha256,
 };
 pub use semver::is_newer_semver;
 
 use semver::{is_nightly_tag, parse_semver, SemVer};
 
 const MAX_RELEASE_JSON_BYTES: u64 = 1024 * 1024;
+const MAX_RELEASES_LIST_JSON_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -116,6 +117,30 @@ pub fn expected_release_asset_pattern() -> &'static str {
     }
 }
 
+/// Returns `true` when `name` is a safe standalone installer asset for the current platform
+/// (`.dmg` on macOS, `.exe` on Windows, `PhencordInstaller-*` non-archive binary on Linux).
+pub fn is_standalone_installer_asset(name: &str) -> bool {
+    if validate_release_asset_name(name).is_err() || !name.contains(expected_release_asset_pattern())
+    {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        name.ends_with(".dmg")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        name.ends_with(".exe")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        name.starts_with("PhencordInstaller-")
+            && !name.ends_with(".tar.gz")
+            && !name.ends_with(".zip")
+            && !name.ends_with(".sha256")
+    }
+}
+
 fn build_http_agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
@@ -192,12 +217,11 @@ fn gh_release_to_info(gh: GhRelease, channel: UpdateChannel) -> Result<ReleaseIn
             validate_github_url(&a.browser_download_url)?;
             checksums_url = Some(a.browser_download_url);
         } else if a.name.contains(pat) && !a.name.ends_with(".sha256") {
+            validate_release_asset_name(&a.name)?;
             validate_github_url(&a.browser_download_url)?;
             // Prefer standalone installer binaries on macOS/Windows/Linux when available alongside archives.
-            let is_preferred = platform_asset_name.is_none()
-                || a.name.ends_with(".dmg")
-                || a.name.ends_with(".exe")
-                || (a.name.starts_with("PhencordInstaller-") && !a.name.ends_with(".tar.gz"));
+            let is_preferred =
+                platform_asset_name.is_none() || is_standalone_installer_asset(&a.name);
             if is_preferred {
                 platform_asset_name = Some(a.name);
                 platform_asset_url = Some(a.browser_download_url);
@@ -292,6 +316,21 @@ pub fn is_update_available(
     }
 }
 
+fn fetch_latest_stable_release(agent: &ureq::Agent, repo: &str) -> Result<GhRelease> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let resp = agent
+        .get(&url)
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .with_context(|| format!("GitHub stable release check failed for {repo}"))?;
+    if !(200..300).contains(&resp.status()) {
+        bail!("GitHub release check returned HTTP {}", resp.status());
+    }
+    let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
+    serde_json::from_reader(limited)
+        .context("failed to parse GitHub release JSON (or response exceeded 1 MiB)")
+}
+
 /// Fetches the latest GitHub release metadata for `owner/repo` on the requested `channel`.
 pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> {
     validate_github_repo(repo)?;
@@ -299,22 +338,11 @@ pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> 
 
     match channel {
         UpdateChannel::Stable => {
-            let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-            let resp = agent
-                .get(&url)
-                .set("Accept", "application/vnd.github+json")
-                .call()
-                .with_context(|| format!("GitHub stable release check failed for {repo}"))?;
-            if !(200..300).contains(&resp.status()) {
-                bail!("GitHub release check returned HTTP {}", resp.status());
-            }
-            let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
-            let gh: GhRelease = serde_json::from_reader(limited)
-                .context("failed to parse GitHub release JSON (or response exceeded 1 MiB)")?;
+            let gh = fetch_latest_stable_release(&agent, repo)?;
             gh_release_to_info(gh, UpdateChannel::Stable)
         }
         UpdateChannel::Beta => {
-            let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+            let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100");
             let resp = agent
                 .get(&url)
                 .set("Accept", "application/vnd.github+json")
@@ -323,11 +351,14 @@ pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> 
             if !(200..300).contains(&resp.status()) {
                 bail!("GitHub beta release check returned HTTP {}", resp.status());
             }
-            let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
+            let limited = resp.into_reader().take(MAX_RELEASES_LIST_JSON_BYTES);
             let releases: Vec<GhRelease> = serde_json::from_reader(limited)
-                .context("failed to parse GitHub releases list (or response exceeded 1 MiB)")?;
-            let best = select_beta_release(releases)
-                .context("no published beta or stable SemVer release found on GitHub")?;
+                .context("failed to parse GitHub releases list (or response exceeded 4 MiB)")?;
+            let best = match select_beta_release(releases) {
+                Some(r) => r,
+                None => fetch_latest_stable_release(&agent, repo)
+                    .context("no published beta or stable SemVer release found on GitHub")?,
+            };
             gh_release_to_info(best, UpdateChannel::Beta)
         }
         UpdateChannel::Nightly => {
@@ -343,9 +374,9 @@ pub fn check_release(repo: &str, channel: UpdateChannel) -> Result<ReleaseInfo> 
                     resp.status()
                 );
             }
-            let limited = resp.into_reader().take(MAX_RELEASE_JSON_BYTES);
+            let limited = resp.into_reader().take(MAX_RELEASES_LIST_JSON_BYTES);
             let releases: Vec<GhRelease> = serde_json::from_reader(limited)
-                .context("failed to parse GitHub releases list (or response exceeded 1 MiB)")?;
+                .context("failed to parse GitHub releases list (or response exceeded 4 MiB)")?;
             let best = select_nightly_release(releases)
                 .context("no published nightly release found on GitHub")?;
             gh_release_to_info(best, UpdateChannel::Nightly)

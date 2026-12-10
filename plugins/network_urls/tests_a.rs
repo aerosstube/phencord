@@ -289,6 +289,10 @@ fn open_in_app_maps_enabled_apps_and_respects_toggles() {
         map_url_to_native_app_uri("https://music.apple.com/us/album/test/999", &ctx).as_deref(),
         Some("itmss://music.apple.com/us/album/test/999")
     );
+    assert_eq!(
+        map_url_to_native_app_uri("HTTPS://music.apple.com/us/album/test/999", &ctx).as_deref(),
+        Some("itmss://music.apple.com/us/album/test/999")
+    );
 
     let cfg_all = PhencordConfig::default();
     let ctx_all = PluginContext::new(p.spec(), &cfg_all);

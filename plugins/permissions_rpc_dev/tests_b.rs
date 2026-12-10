@@ -333,3 +333,128 @@ fn security_hardening_urls_masks_rpc_metadata_and_view_raw() {
     vr.on_disable(&vr_ctx);
     assert!(cached_raw_message("msg_sens_1").is_none());
 }
+
+#[test]
+fn music_rpc_snapshot_reads_spec_keys_and_decouples_hide_with_spotify() {
+    let list = plugins();
+    let mrp = find_plugin(&list, "musicRichPresence");
+    let mut cfg = PhencordConfig::default();
+    cfg.set_plugin_setting(
+        "musicRichPresence",
+        "scrobblerBackend",
+        json!("listenbrainz-compatible"),
+    );
+    cfg.set_plugin_setting("musicRichPresence", "username", json!("dj_rust"));
+    cfg.set_plugin_setting("musicRichPresence", "apiKey", json!("lfm_key"));
+    cfg.set_plugin_setting(
+        "musicRichPresence",
+        "instanceBaseURL",
+        json!("https://lb.example.org/"),
+    );
+    cfg.set_plugin_setting(
+        "musicRichPresence",
+        "instanceAPIBaseUrl",
+        json!("https://api.lb.example.org/1/"),
+    );
+    cfg.set_plugin_setting("musicRichPresence", "statusName", json!("Vinyl Deck"));
+    cfg.set_plugin_setting("musicRichPresence", "useListeningStatus", json!(true));
+    cfg.set_plugin_setting("musicRichPresence", "hideWithSpotify", json!(true));
+    cfg.set_plugin_setting("musicRichPresence", "nameFormat", json!("song-first"));
+
+    let ctx = PluginContext::new(mrp.spec(), &cfg);
+    let snap = super::music_rich_presence::build_music_rpc_snapshot(&ctx);
+    assert!(snap.active);
+    assert_eq!(snap.backend, "listenbrainz-compatible");
+    assert_eq!(snap.username, "dj_rust");
+    assert_eq!(snap.api_key, "lfm_key");
+    assert_eq!(snap.custom_endpoint, "https://api.lb.example.org");
+    assert_eq!(snap.app_name, "Vinyl Deck");
+    assert!(snap.use_listening_status);
+    assert!(!snap.hide_when_paused);
+    assert_eq!(snap.name_format, "song-first");
+
+    // Falls back to instanceBaseURL when instanceAPIBaseUrl is blank.
+    cfg.set_plugin_setting("musicRichPresence", "instanceAPIBaseUrl", json!(""));
+    let snap2 = super::music_rich_presence::build_music_rpc_snapshot(&PluginContext::new(
+        mrp.spec(),
+        &cfg,
+    ));
+    assert_eq!(snap2.custom_endpoint, "https://lb.example.org");
+}
+
+#[test]
+fn ignore_activities_outbound_exempts_custom_status_and_numeric_whitelist() {
+    let _theme_guard = crate::plugins::api::THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let list = plugins();
+    let ia = find_plugin(&list, "ignoreActivities");
+
+    // Default Whitelist mode with numeric application IDs must not block every app or Custom Status.
+    let mut cfg = PhencordConfig::default();
+    cfg.set_plugin_setting("ignoreActivities", "listMode", json!("0"));
+    cfg.set_plugin_setting("ignoreActivities", "idsList", json!("123456789012345678"));
+    cfg.set_plugin_setting("ignoreActivities", "ignoreStreaming", json!(true));
+    let ctx = PluginContext::new(ia.spec(), &cfg);
+    ia.on_enable(&ctx);
+    assert!(!should_filter_outbound_activity(4, "Custom Status"));
+    assert!(!should_filter_outbound_activity(0, "Minecraft"));
+    assert!(should_filter_outbound_activity(1, "OBS"));
+
+    // Name-based Whitelist mode still allows listed names, blocks unlisted games, keeps Custom Status.
+    cfg.set_plugin_setting("ignoreActivities", "idsList", json!("Minecraft, Elden Ring"));
+    let ctx_names = PluginContext::new(ia.spec(), &cfg);
+    ia.on_settings_changed(&ctx_names);
+    assert!(!should_filter_outbound_activity(4, "Custom Status"));
+    assert!(!should_filter_outbound_activity(0, "Minecraft"));
+    assert!(should_filter_outbound_activity(0, "Valorant"));
+
+    // Blacklist mode filters matching names only.
+    cfg.set_plugin_setting("ignoreActivities", "listMode", json!("1"));
+    let ctx_bl = PluginContext::new(ia.spec(), &cfg);
+    ia.on_settings_changed(&ctx_bl);
+    assert!(should_filter_outbound_activity(0, "Minecraft"));
+    assert!(!should_filter_outbound_activity(0, "Valorant"));
+    assert!(!should_filter_outbound_activity(4, "Custom Status"));
+
+    ia.on_disable(&ctx_bl);
+}
+
+#[test]
+fn server_info_reads_gateway_v9_nested_properties() {
+    let info = extract_server_info(&json!({
+        "id": "80351110224678912",
+        "member_count": 900,
+        "channels": [{ "id": "1" }, { "id": "2" }],
+        "roles": [{ "id": "10" }],
+        "emojis": [],
+        "properties": {
+            "name": "Nested Guild",
+            "owner_id": "123456789012345678",
+            "verification_level": 4,
+            "premium_tier": 3,
+            "premium_subscription_count": 14,
+            "icon": "deadbeef",
+            "banner": "a_cafebabe",
+            "features": ["COMMUNITY", "DISCOVERABLE"]
+        }
+    }))
+    .expect("nested gateway v9 server info");
+    assert_eq!(info.name, "Nested Guild");
+    assert_eq!(info.owner_id.as_deref(), Some("123456789012345678"));
+    assert_eq!(info.verification_level, "Highest");
+    assert_eq!(info.boost_tier, 3);
+    assert_eq!(info.boost_count, 14);
+    assert_eq!(info.member_count, 900);
+    assert_eq!(info.channel_count, 2);
+    assert_eq!(info.role_count, 1);
+    assert_eq!(
+        info.icon_url.as_deref(),
+        Some("https://cdn.discordapp.com/icons/80351110224678912/deadbeef.png?size=1024")
+    );
+    assert_eq!(
+        info.banner_url.as_deref(),
+        Some("https://cdn.discordapp.com/banners/80351110224678912/a_cafebabe.gif?size=1024")
+    );
+    assert_eq!(info.features, vec!["COMMUNITY", "DISCOVERABLE"]);
+}

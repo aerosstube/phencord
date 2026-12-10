@@ -38,7 +38,10 @@ impl TrampolinePage {
         let ps = page_size();
         let alloc_len = code.len().div_ceil(ps).max(1) * ps;
         let ptr = os::alloc_and_write_trampoline(code, alloc_len)?;
-        flush_icache(ptr as usize, code.len());
+        // SAFETY: `ptr` points to a freshly mapped executable trampoline buffer of `alloc_len >= code.len()` bytes.
+        unsafe {
+            flush_icache(ptr as usize, code.len());
+        }
         Ok(Self {
             ptr,
             len: alloc_len,

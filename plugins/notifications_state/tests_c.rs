@@ -234,3 +234,160 @@ fn read_all_dependency_and_bounded_caches_clear_on_disable() {
     kcc.on_disable(&PluginContext::new(kcc.spec(), &cfg));
     assert!(keep_current_channel_restore(Some("acct_cap")).is_none());
 }
+
+#[test]
+fn relationship_notifier_gateway_incremental_requires_baseline_and_tracks_removals() {
+    let _theme_guard = crate::plugins::api::THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let _guard = GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+
+    let mut cfg = PhencordConfig::default();
+    cfg.set_plugin_setting("relationshipNotifier", "notices", json!(true));
+    let plugin = find_plugin("relationshipNotifier");
+    let ctx = PluginContext::new(plugin.spec(), &cfg);
+    plugin.on_disable(&ctx);
+    let _ = relationship_notifier_take_notices();
+
+    // Incremental event before READY (no baseline) must be ignored cleanly.
+    plugin.on_gateway_event("RELATIONSHIP_REMOVE", &json!({ "id": "u1" }), &ctx);
+    assert!(relationship_notifier_take_notices().is_empty());
+
+    // READY establishes baseline; incremental removal emits a FriendRemoved notice.
+    plugin.on_gateway_event(
+        "READY",
+        &json!({
+            "relationships": [{ "id": "u1", "type": 1, "user": { "username": "Alice" } }],
+            "guilds": [{ "id": "g1", "properties": { "name": "Rust" } }],
+            "private_channels": [{ "id": "gr1", "type": 3, "name": "Squad" }]
+        }),
+        &ctx,
+    );
+    assert!(relationship_notifier_take_notices().is_empty());
+
+    plugin.on_gateway_event("RELATIONSHIP_REMOVE", &json!({ "id": "u1" }), &ctx);
+    let notices = relationship_notifier_take_notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, RelationshipRemovalKind::FriendRemoved);
+    assert_eq!(notices[0].name, "Alice");
+    plugin.on_disable(&ctx);
+}
+
+#[test]
+fn crash_handler_panic_hook_is_nonblocking_reentrant_safe_and_loop_limited() {
+    let _theme_guard = crate::plugins::api::THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let _guard = GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+
+    let mut cfg = PhencordConfig::default();
+    let plugin = find_plugin("crashHandler");
+    let ctx = PluginContext::new(plugin.spec(), &cfg);
+    plugin.on_enable(&ctx);
+
+    // Held mutex must not deadlock (try_lock returns None immediately).
+    let blocked = super::crash_handler::with_crash_handler_lock_held_for_test(|| {
+        super::crash_handler::run_panic_hook_body("busy", 1_000, |_| {})
+    });
+    assert!(blocked.is_none());
+
+    // Re-entrant hook invocation and panicking toast callbacks are safely absorbed.
+    let mut nested_result = Some("sentinel".to_owned());
+    let first = super::crash_handler::run_panic_hook_body("panic 1", 1_000, |_| {
+        nested_result = super::crash_handler::run_panic_hook_body("nested", 1_050, |_| {});
+        panic!("simulated toast panic");
+    });
+    assert!(nested_result.is_none());
+    assert!(first.is_none());
+    let inc = crash_handler_last_incident().expect("panic 1 recorded");
+    assert!(!inc.recovered);
+    assert_eq!(crash_handler_total_recovered(), 0);
+
+    // 2nd panic within 10s reports observation; 3rd trips loop breaker; 4th is suppressed.
+    let second = super::crash_handler::run_panic_hook_body("panic 2", 2_000, |_| {});
+    assert!(second.as_deref().is_some_and(|s| s.starts_with("Observed runtime panic:")));
+    let third = super::crash_handler::run_panic_hook_body("panic 3", 3_000, |_| {});
+    assert!(third.as_deref().is_some_and(|s| s.contains("Detected panic loop")));
+    let fourth = super::crash_handler::run_panic_hook_body("panic 4", 4_000, |_| {});
+    assert!(fourth.is_none());
+
+    // Disabling attemptToPreventCrashes via on_settings_changed suppresses panic notices.
+    cfg.set_plugin_setting("crashHandler", "attemptToPreventCrashes", json!(false));
+    let ctx_off = PluginContext::new(plugin.spec(), &cfg);
+    plugin.on_settings_changed(&ctx_off);
+    assert!(super::crash_handler::run_panic_hook_body("panic 5", 20_000, |_| {}).is_none());
+    plugin.on_disable(&ctx_off);
+}
+
+#[test]
+fn one_ping_per_dm_filters_rest_guild_self_and_historical_messages() {
+    let _theme_guard = crate::plugins::api::THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let _guard = GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+
+    let cfg = PhencordConfig::default();
+    let plugin = find_plugin("onePingPerDM");
+    let ctx = PluginContext::new(plugin.spec(), &cfg);
+    plugin.on_disable(&ctx);
+    crate::plugins::api::set_current_user_id("999111222333");
+
+    // REST guild messages omit guild_id and channel_type; must NOT be treated as DMs.
+    for mid in ["rest-1", "rest-2"] {
+        let mut guild_rest = json!({
+            "id": mid,
+            "channel_id": "unknown-guild-ch",
+            "author": { "id": "444555666777" }
+        });
+        plugin.on_incoming_message(&mut guild_rest, &ctx);
+    }
+    assert!(!should_suppress_recent_dm_ping_sound());
+
+    // READY registers known private DM channels.
+    plugin.on_gateway_event(
+        "READY",
+        &json!({ "private_channels": [{ "id": "known-dm-1", "type": 1 }] }),
+        &ctx,
+    );
+
+    // Self-authored messages and historical snowflakes (>30s old) must be ignored.
+    let mut self_msg = json!({
+        "id": "m-self",
+        "channel_id": "known-dm-1",
+        "author": { "id": "999111222333" }
+    });
+    plugin.on_incoming_message(&mut self_msg, &ctx);
+    let mut old_msg = json!({
+        "id": "1000000000000000000",
+        "channel_id": "known-dm-1",
+        "author": { "id": "444555666777" }
+    });
+    plugin.on_incoming_message(&mut old_msg, &ctx);
+    assert!(!should_suppress_recent_dm_ping_sound());
+
+    // First real DM message plays; second unread DM message suppresses ping sound.
+    let mut dm1 = json!({
+        "id": "m-live-1",
+        "channel_id": "known-dm-1",
+        "author": { "id": "444555666777" }
+    });
+    plugin.on_incoming_message(&mut dm1, &ctx);
+    assert!(!should_suppress_recent_dm_ping_sound());
+
+    let mut dm2 = json!({
+        "id": "m-live-2",
+        "channel_id": "known-dm-1",
+        "author": { "id": "444555666777" }
+    });
+    plugin.on_incoming_message(&mut dm2, &ctx);
+    assert!(should_suppress_recent_dm_ping_sound());
+
+    crate::plugins::api::clear_current_user_id_for_tests();
+    plugin.on_disable(&ctx);
+}

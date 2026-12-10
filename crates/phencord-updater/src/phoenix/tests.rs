@@ -334,3 +334,74 @@ fn enforces_compressed_decompressed_and_entry_limits() {
     assert!(!dest.exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn rejects_dangling_chained_symlink_escape_and_allows_contained_dangling() {
+    // Chained dangling symlink whose intermediate symlink bounces back up and escapes staging.
+    let escape_cases: &[(&str, Vec<Vec<u8>>)] = &[
+        (
+            "dangling-chained-escape",
+            vec![
+                raw_tar_entry("files/a/b/c/", b'5', "", b"", 0o755),
+                raw_tar_entry("files/a/b/c/up", b'2', "../..", b"", 0o777),
+                raw_tar_entry("files/a/x/", b'5', "", b"", 0o755),
+                raw_tar_entry("files/a/x/esc", b'2', "../b/c/up/../../outside", b"", 0o777),
+            ],
+        ),
+        (
+            "dangling-chained-root",
+            vec![
+                raw_tar_entry("files/a/b/c/", b'5', "", b"", 0o755),
+                raw_tar_entry("files/a/b/c/up", b'2', "../..", b"", 0o777),
+                raw_tar_entry("files/a/x/", b'5', "", b"", 0o755),
+                raw_tar_entry("files/a/x/root", b'2', "../b/c/up/..", b"", 0o777),
+            ],
+        ),
+    ];
+
+    for (label, entries) in escape_cases {
+        let root = test_root(label);
+        let dest = root.join("phoenix");
+        let compressed = compress_brotli(&finish_tar(entries));
+        let sha = sha256_hex(&compressed);
+        let res = verify_extract_and_swap_from_reader(
+            &compressed[..],
+            &sha,
+            compressed.len() as u64,
+            &dest,
+            MAX_COMPRESSED_BYTES,
+            MAX_DECOMPRESSED_BYTES,
+            MAX_ARCHIVE_ENTRIES,
+        );
+        assert!(res.is_err(), "case '{label}' should have been rejected");
+        assert!(!dest.exists(), "case '{label}' should not create dest");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // Valid dangling intra-staging symlink stays inside staging and succeeds.
+    let root = test_root("dangling-contained");
+    let dest = root.join("phoenix");
+    let ok_entries = vec![
+        raw_tar_entry("files/sub/", b'5', "", b"", 0o755),
+        raw_tar_entry("files/sub/dangling", b'2', "../bin/future", b"", 0o777),
+    ];
+    let compressed = compress_brotli(&finish_tar(&ok_entries));
+    let sha = sha256_hex(&compressed);
+    let out = verify_extract_and_swap_from_reader(
+        &compressed[..],
+        &sha,
+        compressed.len() as u64,
+        &dest,
+        MAX_COMPRESSED_BYTES,
+        MAX_DECOMPRESSED_BYTES,
+        MAX_ARCHIVE_ENTRIES,
+    )
+    .unwrap();
+    assert_eq!(out, dest);
+    assert!(fs::symlink_metadata(dest.join("sub/dangling"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    let _ = fs::remove_dir_all(&root);
+}

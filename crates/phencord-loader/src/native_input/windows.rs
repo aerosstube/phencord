@@ -145,6 +145,7 @@ unsafe extern "system" fn enum_thread_wnd(hwnd: *mut c_void, lparam: isize) -> i
     if hwnd.is_null() || lparam == 0 {
         return 1;
     }
+    // SAFETY: `lparam` points to stack-owned `EnumState` passed to `EnumThreadWindows` on this thread.
     unsafe {
         if IsWindowVisible(hwnd) == 0 {
             return 1;
@@ -162,6 +163,7 @@ unsafe extern "system" fn enum_thread_wnd(hwnd: *mut c_void, lparam: isize) -> i
 }
 
 unsafe fn find_ui_thread_hwnd() -> *mut c_void {
+    // SAFETY: Win32 thread/window query APIs called on the UI thread; `st` outlives `EnumThreadWindows`.
     unsafe {
         let active = GetActiveWindow();
         if !active.is_null() && IsWindow(active) != 0 {
@@ -193,6 +195,7 @@ unsafe fn find_ui_thread_hwnd() -> *mut c_void {
 }
 
 unsafe fn read_clipboard(hwnd: *mut c_void) -> Option<String> {
+    // SAFETY: Opens, reads bounded UTF-16 `CF_UNICODETEXT` under `GlobalLock`, unlocks, and closes clipboard.
     unsafe {
         if OpenClipboard(hwnd) == 0 {
             return None;
@@ -224,6 +227,7 @@ unsafe fn read_clipboard(hwnd: *mut c_void) -> Option<String> {
 unsafe fn write_clipboard(hwnd: *mut c_void, text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     let bytes = wide.len().saturating_mul(2);
+    // SAFETY: Copies NUL-terminated UTF-16 into `GMEM_MOVEABLE` buffer and transfers ownership to clipboard on success.
     unsafe {
         if OpenClipboard(hwnd) == 0 {
             return;
@@ -255,6 +259,7 @@ unsafe extern "system" fn subclass_proc(
     _ref_data: usize,
 ) -> isize {
     if msg == WM_NCDESTROY {
+        // SAFETY: Detaching our own subclass ID from `hwnd` on window destruction before chaining.
         unsafe {
             let _ = RemoveWindowSubclass(hwnd, subclass_proc, uid_subclass);
         }
@@ -262,6 +267,7 @@ unsafe extern "system" fn subclass_proc(
         let _ = ATTACHED_HWND.compare_exchange(cur, 0, Ordering::AcqRel, Ordering::Acquire);
         PENDING_HIGH_SURROGATE.with(|c| c.set(0));
         blur();
+        // SAFETY: Chaining `WM_NCDESTROY` to the next subclass/default window procedure.
         return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     }
 
@@ -272,6 +278,7 @@ unsafe extern "system" fn subclass_proc(
         return 0;
     }
 
+    // SAFETY: Runs on the window's UI thread inside `catch_unwind`; all Win32 calls use the live `hwnd`.
     let handled = std::panic::catch_unwind(|| unsafe {
         match msg {
             WM_MBUTTONDOWN => crate::plugins::is_no_middle_click_paste_active(),
@@ -388,6 +395,7 @@ unsafe extern "system" fn subclass_proc(
     if handled {
         0
     } else {
+        // SAFETY: Forwarding unhandled window message to the next subclass/default window procedure.
         unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
     }
 }
@@ -397,6 +405,7 @@ pub fn needs_attach() -> bool {
 }
 
 pub fn ensure_attached_on_ui_thread() {
+    // SAFETY: Invoked on Discord's UI thread; validates existing `HWND` before detaching/attaching subclass.
     unsafe {
         let hwnd = find_ui_thread_hwnd();
         if hwnd.is_null() {
@@ -425,6 +434,7 @@ pub fn is_hwnd_alive() -> bool {
         return true;
     }
     let hwnd = raw as *mut c_void;
+    // SAFETY: `IsWindow`/`IsWindowVisible` safely tolerate stale window handles.
     unsafe { IsWindow(hwnd) != 0 && IsWindowVisible(hwnd) != 0 }
 }
 
@@ -439,6 +449,7 @@ pub fn schedule_ui_refresh() {
         return;
     }
     let hwnd = raw as *mut c_void;
+    // SAFETY: `IsWindow` guards `PostMessageW` for our custom app message on the UI thread.
     unsafe {
         if IsWindow(hwnd) != 0 {
             let _ = PostMessageW(hwnd, WM_PHENCORD_REFRESH, 0, 0);

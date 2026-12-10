@@ -169,6 +169,51 @@ mod imp {
         )
     }
 
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn init_sta() -> Result<Self> {
+            // SAFETY: Initializes COM on the current thread; paired with `CoUninitialize` in `Drop`
+            // strictly when `CoInitializeEx` returns `S_OK` or `S_FALSE` (never on `RPC_E_CHANGED_MODE`).
+            let hr = unsafe { CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+            let should_uninit = hr == S_OK || hr == S_FALSE;
+            if !should_uninit && hr != RPC_E_CHANGED_MODE {
+                bail!("CoInitializeEx failed with HRESULT {hr:#x}");
+            }
+            Ok(Self(should_uninit))
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: Matches the successful `CoInitializeEx` call on this thread after all
+                // local `ComPtr` values declared after this guard have been released.
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
+
+    type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+
+    struct ComPtr(*mut c_void);
+
+    impl Drop for ComPtr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` is a valid owned COM interface pointer; vtable slot 2 is `IUnknown::Release`.
+                unsafe {
+                    let vtbl = *(self.0.cast::<*const *const c_void>());
+                    let release = std::mem::transmute::<*const c_void, ReleaseFn>(*vtbl.add(2));
+                    release(self.0);
+                }
+                self.0 = ptr::null_mut();
+            }
+        }
+    }
+
     fn create_start_menu_shortcut(phoenix_exe: &Path) -> Result<()> {
         let Some(lnk_path) = start_menu_shortcut_path() else {
             return Ok(());
@@ -187,86 +232,78 @@ mod imp {
             .filter(|p| p.is_file())
             .unwrap_or_else(|| clean_exe.clone());
 
-        let hr_init = unsafe { CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED) };
-        let should_uninit = hr_init == S_OK || hr_init == S_FALSE;
-        if !should_uninit && hr_init != RPC_E_CHANGED_MODE {
-            bail!("CoInitializeEx failed with HRESULT {hr_init:#x}");
+        // Declared first so `_com` drops (calling `CoUninitialize`) strictly after `shell_link` and `persist`.
+        let _com = ComGuard::init_sta()?;
+
+        let mut raw_shell_link: *mut c_void = ptr::null_mut();
+        // SAFETY: COM is initialized on this thread; passes valid static CLSID/IID pointers.
+        let hr = unsafe {
+            CoCreateInstance(
+                &CLSID_SHELL_LINK,
+                ptr::null_mut(),
+                CLSCTX_INPROC_SERVER,
+                &IID_ISHELL_LINK_W,
+                &mut raw_shell_link,
+            )
+        };
+        if hr < 0 || raw_shell_link.is_null() {
+            bail!("CoCreateInstance(ShellLink) failed with HRESULT {hr:#x}");
         }
+        let shell_link = ComPtr(raw_shell_link);
 
-        let res = (|| -> Result<()> {
-            let mut shell_link: *mut c_void = ptr::null_mut();
-            let hr = unsafe {
-                CoCreateInstance(
-                    &CLSID_SHELL_LINK,
-                    ptr::null_mut(),
-                    CLSCTX_INPROC_SERVER,
-                    &IID_ISHELL_LINK_W,
-                    &mut shell_link,
-                )
-            };
-            if hr < 0 || shell_link.is_null() {
-                bail!("CoCreateInstance(ShellLink) failed with HRESULT {hr:#x}");
+        type QueryInterfaceFn =
+            unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
+        type SetStrFn = unsafe extern "system" fn(*mut c_void, *const u16) -> i32;
+        type SetIconFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
+        type SaveFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
+
+        let exe_w = to_wide(clean_exe.as_os_str());
+        let dir_w = to_wide(work_dir.as_os_str());
+        let icon_w = to_wide(icon_path.as_os_str());
+        let desc_w = to_wide(OsStr::new("Discord Phoenix with Phencord"));
+        let lnk_w = to_wide(lnk_path.as_os_str());
+
+        // SAFETY: `shell_link.0` is an `IShellLinkW` COM object (vtable slots 0=QI, 7=SetDescription,
+        // 9=SetWorkingDirectory, 17=SetIconLocation, 20=SetPath); all wide strings are NUL-terminated.
+        let hr_step = unsafe {
+            let vtbl = *(shell_link.0.cast::<*const *const c_void>());
+            let qi = std::mem::transmute::<*const c_void, QueryInterfaceFn>(*vtbl.add(0));
+            let set_desc = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(7));
+            let set_workdir = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(9));
+            let set_icon = std::mem::transmute::<*const c_void, SetIconFn>(*vtbl.add(17));
+            let set_path = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(20));
+
+            let mut hr_step = set_path(shell_link.0, exe_w.as_ptr());
+            if hr_step >= 0 {
+                hr_step = set_workdir(shell_link.0, dir_w.as_ptr());
+            }
+            if hr_step >= 0 {
+                hr_step = set_desc(shell_link.0, desc_w.as_ptr());
+            }
+            if hr_step >= 0 {
+                hr_step = set_icon(shell_link.0, icon_w.as_ptr(), 0);
             }
 
-            type QueryInterfaceFn =
-                unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
-            type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
-            type SetStrFn = unsafe extern "system" fn(*mut c_void, *const u16) -> i32;
-            type SetIconFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
-            type SaveFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
-
-            unsafe {
-                let vtbl = *(shell_link.cast::<*const *const c_void>());
-                let qi = std::mem::transmute::<*const c_void, QueryInterfaceFn>(*vtbl.add(0));
-                let release_sl = std::mem::transmute::<*const c_void, ReleaseFn>(*vtbl.add(2));
-                let set_desc = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(7));
-                let set_workdir = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(9));
-                let set_icon = std::mem::transmute::<*const c_void, SetIconFn>(*vtbl.add(17));
-                let set_path = std::mem::transmute::<*const c_void, SetStrFn>(*vtbl.add(20));
-
-                let exe_w = to_wide(clean_exe.as_os_str());
-                let dir_w = to_wide(work_dir.as_os_str());
-                let icon_w = to_wide(icon_path.as_os_str());
-                let desc_w = to_wide(OsStr::new("Discord Phoenix with Phencord"));
-                let lnk_w = to_wide(lnk_path.as_os_str());
-
-                let mut hr_step = set_path(shell_link, exe_w.as_ptr());
-                if hr_step >= 0 {
-                    hr_step = set_workdir(shell_link, dir_w.as_ptr());
-                }
-                if hr_step >= 0 {
-                    hr_step = set_desc(shell_link, desc_w.as_ptr());
-                }
-                if hr_step >= 0 {
-                    hr_step = set_icon(shell_link, icon_w.as_ptr(), 0);
-                }
-
-                let mut persist: *mut c_void = ptr::null_mut();
-                if hr_step >= 0 {
-                    hr_step = qi(shell_link, &IID_IPERSIST_FILE, &mut persist);
-                }
-                if hr_step >= 0 && !persist.is_null() {
-                    let pvtbl = *(persist.cast::<*const *const c_void>());
-                    let release_pf =
-                        std::mem::transmute::<*const c_void, ReleaseFn>(*pvtbl.add(2));
-                    let save_pf = std::mem::transmute::<*const c_void, SaveFn>(*pvtbl.add(6));
-                    hr_step = save_pf(persist, lnk_w.as_ptr(), 1);
-                    release_pf(persist);
-                }
-                release_sl(shell_link);
-                if hr_step < 0 {
-                    bail!("IShellLinkW/IPersistFile failed with HRESULT {hr_step:#x}");
-                }
+            let mut raw_persist: *mut c_void = ptr::null_mut();
+            if hr_step >= 0 {
+                hr_step = qi(shell_link.0, &IID_IPERSIST_FILE, &mut raw_persist);
             }
-            Ok(())
-        })();
-
-        if should_uninit {
-            unsafe {
-                CoUninitialize();
+            if hr_step >= 0 {
+                if raw_persist.is_null() {
+                    bail!("QueryInterface(IPersistFile) returned null");
+                }
+                let persist = ComPtr(raw_persist);
+                let pvtbl = *(persist.0.cast::<*const *const c_void>());
+                let save_pf = std::mem::transmute::<*const c_void, SaveFn>(*pvtbl.add(6));
+                hr_step = save_pf(persist.0, lnk_w.as_ptr(), 1);
             }
+            hr_step
+        };
+
+        if hr_step < 0 {
+            bail!("IShellLinkW/IPersistFile failed with HRESULT {hr_step:#x}");
         }
-        res
+        Ok(())
     }
 
     /// Registers Discord Phoenix (Phencord) in Windows Control Panel ("Programs and Features")

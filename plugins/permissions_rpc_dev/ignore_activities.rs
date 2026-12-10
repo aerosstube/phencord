@@ -165,13 +165,30 @@ pub fn should_filter_outbound_activity(kind: u8, name: &str) -> bool {
     if type_ignored {
         return true;
     }
+    // Custom Status (`kind == 4`) is not a game/RPC activity and must never be hidden by
+    // `ignoredActivities` / `idsList` whitelist filtering.
+    if kind == 4 {
+        return false;
+    }
     let lower = name.trim().to_ascii_lowercase();
     if !lower.is_empty() && rt.ignored_set.contains(&lower) {
         return true;
     }
     if !rt.ids_list.is_empty() {
         let in_list = !lower.is_empty() && rt.ids_list.contains(&lower);
-        return if rt.blacklist_mode { in_list } else { !in_list };
+        if rt.blacklist_mode {
+            return in_list;
+        }
+        // Whitelist mode: when `idsList` contains numeric application IDs, we only have `name`
+        // here (no `application_id`), so never silently block every app whose name is non-numeric.
+        let has_numeric_ids = rt
+            .ids_list
+            .iter()
+            .any(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+        if has_numeric_ids {
+            return false;
+        }
+        return !in_list;
     }
     false
 }

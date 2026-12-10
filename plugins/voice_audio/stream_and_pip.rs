@@ -370,7 +370,7 @@ impl NativePlugin for StreamerModeOnStreamPlugin {
         ctx.clear_semantic_tokens();
     }
 
-    fn on_gateway_event(&self, event: &str, data: &Value, ctx: &PluginContext<'_>) {
+    fn on_gateway_event(&self, event: &str, data: &Value, _ctx: &PluginContext<'_>) {
         let Some(self_id) = crate::plugins::api::current_user_id() else {
             return;
         };
@@ -385,8 +385,9 @@ impl NativePlugin for StreamerModeOnStreamPlugin {
                     t.on_stream_create(key, is_self, cur)
                 });
                 if transition == Some(true) {
-                    log::info!("streamerModeOnStream: stream started ({key}), streamer mode active");
-                    ctx.notify("Streamer Mode Active", "Stream started; streamer privacy active.");
+                    log::debug!(
+                        "streamerModeOnStream: tracked self stream start ({key}); Discord streamer-mode toggle is not yet wired"
+                    );
                 }
             }
             "STREAM_DELETE" => {
@@ -396,7 +397,7 @@ impl NativePlugin for StreamerModeOnStreamPlugin {
                 let is_self = key.ends_with(&format!(":{self_id}"));
                 let transition = with_streamer_mode_tracker(|t| t.on_stream_delete(key, is_self));
                 if transition == Some(false) {
-                    log::info!("streamerModeOnStream: stream ended ({key}), streamer mode restored");
+                    log::debug!("streamerModeOnStream: tracked self stream end ({key})");
                 }
             }
             _ => {}

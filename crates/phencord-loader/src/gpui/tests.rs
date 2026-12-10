@@ -5,8 +5,8 @@ use phencord_common::{PhencordConfig, PhencordPaths};
 
 use super::callbacks::{ACTION_MD_VTBL, BACKDROP_MD_VTBL, RESTART_MD_VTBL};
 use super::net_backup::{
-    apply_settings_json, sanitize_dialog_filename, sanitize_online_theme_filename,
-    validate_public_https_url, SettingsBundle,
+    apply_settings_json, filter_public_socket_addrs, sanitize_dialog_filename,
+    sanitize_online_theme_filename, validate_public_https_url, SettingsBundle,
 };
 use super::raw_div::{
     shared_string_to_str, RawSelectOption, SharedString, SharedStringStatic, INTERNED,
@@ -196,13 +196,21 @@ fn url_and_filename_sanitizers_block_ssrf_and_injection() {
         "https://localhost/cfg",
         "https://foo.localhost/cfg",
         "https://127.0.0.1/cfg",
+        "https://127.1/cfg",
+        "https://0x7f.0.0.1/cfg",
+        "https://0177.0.0.1/cfg",
+        "https://0.1.2.3/cfg",
+        "https://100.64.0.1/cfg",
         "https://169.254.169.254/latest/meta-data",
         "https://10.0.0.5/cfg",
         "https://192.168.1.10/cfg",
         "https://172.16.0.1/cfg",
         "https://[::1]/cfg",
         "https://[fe80::1]/cfg",
+        "https://[fc00::1]/cfg",
         "https://[::ffff:127.0.0.1]/cfg",
+        "https://[::ffff:7f00:1]/cfg",
+        "https://[64:ff9b::127.0.0.1]/cfg",
         "https://2130706433/cfg",
         "https://0x7f000001/cfg",
         "https://user:pass@example.com/cfg",
@@ -210,6 +218,39 @@ fn url_and_filename_sanitizers_block_ssrf_and_injection() {
         assert!(
             validate_public_https_url(bad).is_err(),
             "expected URL to be rejected: {bad:?}"
+        );
+    }
+
+    // DNS-resolved IP filter pins connections and blocks private/loopback/mixed responses.
+    let public_v4: std::net::SocketAddr = "93.184.216.34:443".parse().unwrap();
+    let public_v6: std::net::SocketAddr = "[2606:2800:220:1:248:1893:25c8:1946]:443"
+        .parse()
+        .unwrap();
+    assert_eq!(
+        filter_public_socket_addrs([public_v4, public_v6]).unwrap(),
+        vec![public_v4, public_v6]
+    );
+    assert!(filter_public_socket_addrs([]).is_err());
+    for bad_addr in [
+        "127.0.0.1:443",
+        "0.1.2.3:443",
+        "10.0.0.1:443",
+        "100.64.0.1:443",
+        "169.254.169.254:443",
+        "[::1]:443",
+        "[fe80::1]:443",
+        "[fc00::1]:443",
+        "[::ffff:127.0.0.1]:443",
+        "[64:ff9b::10.0.0.1]:443",
+    ] {
+        let sa: std::net::SocketAddr = bad_addr.parse().unwrap();
+        assert!(
+            filter_public_socket_addrs([sa]).is_err(),
+            "expected resolved addr to be rejected: {bad_addr}"
+        );
+        assert!(
+            filter_public_socket_addrs([public_v4, sa]).is_err(),
+            "mixed public + private DNS response must be rejected: {bad_addr}"
         );
     }
 
@@ -248,4 +289,29 @@ fn raw_select_option_matches_discord_layout() {
         }
         assert_eq!(p.add(0x130).cast::<u32>().read_unaligned(), 0x0000_ffff);
     }
+}
+
+#[test]
+fn select_tab_closes_theme_modal_when_switching_to_plugins() {
+    use super::state::{
+        close_modal_immediate, has_active_modal, select_tab, ModalState, PluginModal, Tab,
+        OPEN_PLUGIN_MODAL,
+    };
+
+    let _input_guard = crate::native_input::INPUT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    close_modal_immediate();
+    select_tab(Tab::Themes);
+    *OPEN_PLUGIN_MODAL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) =
+        Some(ModalState::Open(PluginModal::ThemeInfo("demo.theme.css".to_owned())));
+    assert!(has_active_modal());
+
+    select_tab(Tab::Plugins);
+    assert!(
+        !has_active_modal(),
+        "switching from Themes to Plugins must dismiss open ThemeInfo modal"
+    );
 }

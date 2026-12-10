@@ -5,7 +5,7 @@ use super::state::{
 };
 use super::*;
 
-static INPUT_TEST_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static INPUT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn editing_utf8_select_all_paste_and_blur() {

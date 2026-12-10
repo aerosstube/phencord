@@ -24,11 +24,14 @@ pub(super) unsafe extern "C" fn detour_expand_roles(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_EXPAND_ROLES` was published by `attach_sret_into` for `compute_visible_roles`.
     let orig: unsafe extern "C" fn(*mut u8, *const u32, usize, usize, f32, u8) -> *mut u8 =
         unsafe { std::mem::transmute(tramp) };
     if ACTIVE_EXPAND_ROLES.load(Ordering::Relaxed) {
+        // SAFETY: Forwarding host arguments with expanded limit to the trampoline.
         unsafe { orig(sret, roles_ptr, roles_len, roles_len, width, 1) }
     } else {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         unsafe { orig(sret, roles_ptr, roles_len, limit, width, expanded) }
     }
 }
@@ -62,6 +65,7 @@ pub(super) unsafe extern "C" fn detour_translate_i18n(
         && (13..=64).contains(&key_len)
     {
         let replacement = panic::catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: `key_ptr`/`key_len` is a valid non-null bounded i18n key slice from Discord.
             let raw = unsafe { std::slice::from_raw_parts(key_ptr, key_len) };
             let key = std::str::from_utf8(raw).ok()?;
             if crate::plugins::ui_rendering_a::is_loading_quote_i18n_key(key) {
@@ -79,14 +83,17 @@ pub(super) unsafe extern "C" fn detour_translate_i18n(
                 ptr: quote.as_ptr(),
                 len: quote.len(),
             };
+            // SAFETY: `sret` is a non-null caller-allocated `SharedString` out-slot; `quote` is `'static`.
             unsafe {
                 sret.cast::<RawSharedString>().write_unaligned(out);
             }
             return sret;
         }
     }
+    // SAFETY: `ORIG_TRANSLATE_I18N` was published by `attach_sret_into` for `translate_static`.
     let orig: unsafe extern "C" fn(*mut u8, *const u8, usize, u64, *const c_void) -> *mut u8 =
         unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding original host arguments to the trampoline.
     unsafe { orig(sret, key_ptr, key_len, hash, fallback) }
 }
 
@@ -142,6 +149,7 @@ pub(super) unsafe extern "C" fn detour_compute_mosaic_layout(
     if tramp == 0 {
         return sret;
     }
+    // SAFETY: `ORIG_MOSAIC_LAYOUT` was published by `attach_sret_into` for `compute_mosaic_layout`.
     let orig: unsafe extern "C" fn(
         *mut RawVecMosaicRow,
         *const f32,
@@ -156,21 +164,27 @@ pub(super) unsafe extern "C" fn detour_compute_mosaic_layout(
         || !max_width.is_finite()
         || max_width <= 0.0
     {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         return unsafe { orig(sret, ratios_ptr, ratios_len, max_width) };
     }
 
     let single_row_addr = MOSAIC_SINGLE_ROW_FN.load(Ordering::Acquire);
     let row_grow_addr = MOSAIC_ROW_GROW_FN.load(Ordering::Acquire);
     if single_row_addr == 0 || row_grow_addr == 0 {
+        // SAFETY: Forwarding original host arguments to the trampoline.
         return unsafe { orig(sret, ratios_ptr, ratios_len, max_width) };
     }
 
-    let build_single_row: unsafe extern "C" fn(
-        *mut RawMosaicRow,
-        *const RawSingleRowCtx,
-    ) -> *mut RawMosaicRow = unsafe { std::mem::transmute(single_row_addr) };
-    let row_vec_grow: unsafe extern "C" fn(*mut RawVecMosaicRow) =
-        unsafe { std::mem::transmute(row_grow_addr) };
+    type SingleRowFn =
+        unsafe extern "C" fn(*mut RawMosaicRow, *const RawSingleRowCtx) -> *mut RawMosaicRow;
+    type RowGrowFn = unsafe extern "C" fn(*mut RawVecMosaicRow);
+    // SAFETY: Both helper addresses were validated by `locate_mosaic_hooks` and wrapped for sret/C ABI.
+    let (build_single_row, row_vec_grow) = unsafe {
+        (
+            std::mem::transmute::<usize, SingleRowFn>(single_row_addr),
+            std::mem::transmute::<usize, RowGrowFn>(row_grow_addr),
+        )
+    };
 
     let mut out = RawVecMosaicRow {
         cap: 0,
@@ -180,6 +194,7 @@ pub(super) unsafe extern "C" fn detour_compute_mosaic_layout(
 
     for i in 0..ratios_len {
         let slice = RawRatioSlice {
+            // SAFETY: `i < ratios_len` within the caller-owned `ratios` slice.
             ptr: unsafe { ratios_ptr.add(i) },
             len: 1,
         };
@@ -188,6 +203,8 @@ pub(super) unsafe extern "C" fn detour_compute_mosaic_layout(
             slice: &raw const slice,
         };
         let mut row = std::mem::MaybeUninit::<RawMosaicRow>::zeroed();
+        // SAFETY: Calling Discord's own `build_single_item_row` and `RawVec::<MosaicRow>::grow_one`
+        // so all heap allocations belong to Discord's allocator; `out.len < out.cap` after grow.
         unsafe {
             build_single_row(row.as_mut_ptr(), &raw const ctx);
             let row_val = row.assume_init();
@@ -206,6 +223,7 @@ pub(super) unsafe extern "C" fn detour_compute_mosaic_layout(
         }
     }
 
+    // SAFETY: `sret` is a non-null caller-allocated `Vec<MosaicRow>` out-slot.
     unsafe {
         sret.write_unaligned(out);
     }
@@ -241,6 +259,10 @@ mod wave2_tests {
     #[test]
     fn loading_quote_key_matcher_accepts_tips_and_skips_heading() {
         use crate::plugins::ui_rendering_a::is_loading_quote_i18n_key;
+
+        let _theme_guard = crate::plugins::api::THEME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         assert!(is_loading_quote_i18n_key(
             "POLLS_MARKETING_EASTER_EGG_LOADING_LINE"

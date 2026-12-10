@@ -168,6 +168,28 @@ pub fn voice_indicator_for_user(
     st.presence.get(user_id).cloned()
 }
 
+fn ingest_guild_voice_states(guild: &Value) {
+    let guild_id = json_id_str(guild.get("id"));
+    if let Some(states) = guild.get("voice_states").and_then(Value::as_array) {
+        for vs in states {
+            let Some(uid) = json_id_str(vs.get("user_id")) else {
+                continue;
+            };
+            if let Some(cid) = json_id_str(vs.get("channel_id")) {
+                let cname = lookup_channel_name(&cid).unwrap_or_else(|| "Voice".to_owned());
+                update_user_voice_presence(
+                    &uid,
+                    Some(VoiceChannelPresence {
+                        guild_id: guild_id.clone(),
+                        channel_id: cid,
+                        channel_name: cname,
+                    }),
+                );
+            }
+        }
+    }
+}
+
 pub(super) struct UserVoiceShowPlugin;
 
 impl NativePlugin for UserVoiceShowPlugin {
@@ -235,27 +257,14 @@ impl NativePlugin for UserVoiceShowPlugin {
     fn on_gateway_event(&self, event: &str, data: &Value, _ctx: &PluginContext<'_>) {
         record_gateway_channel_names(event, data);
         match event {
-            "GUILD_CREATE" => {
-                let guild_id = json_id_str(data.get("id"));
-                if let Some(states) = data.get("voice_states").and_then(Value::as_array) {
-                    for vs in states {
-                        let Some(uid) = json_id_str(vs.get("user_id")) else {
-                            continue;
-                        };
-                        if let Some(cid) = json_id_str(vs.get("channel_id")) {
-                            let cname = lookup_channel_name(&cid).unwrap_or_else(|| "Voice".to_owned());
-                            update_user_voice_presence(
-                                &uid,
-                                Some(VoiceChannelPresence {
-                                    guild_id: guild_id.clone(),
-                                    channel_id: cid,
-                                    channel_name: cname,
-                                }),
-                            );
-                        }
+            "READY" => {
+                if let Some(guilds) = data.get("guilds").and_then(Value::as_array) {
+                    for g in guilds {
+                        ingest_guild_voice_states(g);
                     }
                 }
             }
+            "GUILD_CREATE" => ingest_guild_voice_states(data),
             "VOICE_STATE_UPDATE" => {
                 let Some(uid) = json_id_str(data.get("user_id")) else {
                     return;

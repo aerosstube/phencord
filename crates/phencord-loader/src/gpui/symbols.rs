@@ -121,7 +121,11 @@ unsafe impl Sync for GpuiSymbols {}
 pub(super) static SYMBOLS: OnceLock<GpuiSymbols> = OnceLock::new();
 
 /// Initializes native GPUI/Mana builder pointers from resolved signatures.
-pub fn init(base_live: usize, sigs: &GpuiSigs, icons: Option<&SettingsIcons>) -> bool {
+///
+/// # Safety
+/// `base_live` must be the live base VA of the current Discord Phoenix process image and
+/// every RVA and struct offset in `sigs` must match that running image.
+pub unsafe fn init(base_live: usize, sigs: &GpuiSigs, icons: Option<&SettingsIcons>) -> bool {
     if SYMBOLS.get().is_some() {
         return true;
     }

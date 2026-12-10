@@ -12,57 +12,16 @@ use super::MusicRpcSnapshot;
 #[cfg(not(test))]
 const MAX_HTTP_RESPONSE_BYTES: usize = 256 * 1024;
 
-/// Validates external HTTPS API URLs for `MusicRichPresence` (blocks loopback/private/file/http).
+/// Validates external HTTPS API URLs for `MusicRichPresence` (blocks non-HTTPS, loopback,
+/// private, link-local, CGNAT, ULA, IPv4-mapped IPv6, `.localhost`/`.local`/`.internal`,
+/// single-label internal hosts, userinfo, and obfuscated numeric IPv4 host literals).
 pub fn is_safe_music_api_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    let Some(rest) = trimmed.strip_prefix("https://") else {
-        return false;
-    };
-    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if host_port.is_empty() || host_port.contains('@') {
-        return false;
-    }
-    let host = if host_port.starts_with('[') {
-        host_port
-            .trim_start_matches('[')
-            .split(']')
-            .next()
-            .unwrap_or("")
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-    let lower = host.to_ascii_lowercase();
-    if lower.is_empty()
-        || lower == "localhost"
-        || lower.ends_with(".local")
-        || lower.ends_with(".internal")
-    {
-        return false;
-    }
-    if let Ok(ip) = lower.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                !(v4.is_private()
-                    || v4.is_loopback()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || v4.is_multicast())
-            }
-            std::net::IpAddr::V6(v6) => {
-                !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast())
-            }
-        };
-    }
-    lower.contains('.')
+    crate::gpui::validate_public_https_url(url.trim()).is_ok()
 }
 
 #[cfg(not(test))]
 pub(super) fn poll_music_now_playing(cfg: &MusicRpcSnapshot) -> Option<Value> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
-        .redirects(0)
-        .build();
+    let agent = crate::gpui::hardened_http_agent_with_timeout(Duration::from_secs(6));
 
     let (title, artist, album) = match cfg.backend.as_str() {
         "lastfm" => {

@@ -16,6 +16,7 @@ use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::image::{BinaryImage, CodeRef};
+use crate::locate_settings::VisibilityGuardSig;
 
 /// Reversible in-memory code patch located dynamically in the Discord Phoenix binary.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +145,29 @@ pub(crate) fn find_location_slots_by_suffix(
             off += 8;
         }
     }
+
+    // ELF64 RELA relative relocations store pointers as addends while raw data bytes are zero.
+    for rel in &img.relocs {
+        if !rel.va.is_multiple_of(8) {
+            continue;
+        }
+        let Some(len_va) = rel.va.checked_add(8) else {
+            continue;
+        };
+        let Some(len_bytes) = img.read_va(len_va, 8) else {
+            continue;
+        };
+        let len_val = u64::from_le_bytes(len_bytes.try_into().unwrap());
+        if (suffix_len..=MAX_SOURCE_PATH_LEN).contains(&len_val)
+            && rel
+                .target_va
+                .checked_add(len_val)
+                .is_some_and(|end_va| end_vas.contains(&end_va))
+            && img.is_location_at(rel.va)
+        {
+            out.insert(rel.va);
+        }
+    }
     out
 }
 
@@ -162,7 +186,7 @@ pub(crate) fn locate_plugin_hooks_from_refs(
     loading_dyk_vas: &HashSet<u64>,
     embed_audio_hidden_vas: &HashSet<u64>,
     dispatch_observer_rvas: &[u64],
-    visibility_guard_cmp_rva: Option<u64>,
+    visibility_guards: &[VisibilityGuardSig],
     translate_rva: Option<u64>,
     all_refs: &[CodeRef],
 ) -> Result<PluginHookSigs, String> {
@@ -219,10 +243,11 @@ pub(crate) fn locate_plugin_hooks_from_refs(
     let call_idle_poll_rva = audio_voice::locate_call_idle_poll(img, &call_idle_funcs);
     let gateway_dispatch_rva = audio_voice::locate_gateway_dispatch(img, dispatch_observer_rvas);
     let voice_join_guard_rva = audio_voice::locate_voice_join_guard(img, &voice_join_funcs);
-    let experiments_page_vis_rva = visibility_guard_cmp_rva.and_then(|cmp_rva| {
-        let fr = img.find_function(img.base_va + cmp_rva)?;
+    let experiments_page_vis_rva = visibility_guards.iter().find_map(|g| {
+        let cmp_va = img.base_va.checked_add(g.cmp_rva)?;
+        let fr = img.find_function(cmp_va)?;
         // Ensure prologue does not collide with `settings.rs` guard patch (`>= 0x20` bytes after start).
-        if (img.base_va + cmp_rva).saturating_sub(fr.start) >= 0x20 {
+        if cmp_va.saturating_sub(fr.start) >= 0x20 {
             Some(img.va_to_rva(fr.start))
         } else {
             None
@@ -258,6 +283,7 @@ pub(crate) fn locate_plugin_hooks_from_refs(
         && typing_dots_anim_patch.is_none()
         && typing_dots_leaf_anim_patch.is_none()
         && translate_i18n_rva.is_none()
+        && loading_quote_branch_patch.is_none()
         && mosaic_layout_rva.is_none()
     {
         return Err("no native plugin hook targets resolved".to_owned());

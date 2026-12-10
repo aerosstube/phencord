@@ -22,6 +22,7 @@ fn truncate_utf8_to_max(s: &str, max_bytes: usize) -> String {
     s[..end].to_owned()
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn collect_sanitized_capped(src: &str, multiline: bool, strip_pua: bool, max_bytes: usize) -> String {
     if max_bytes == 0 || src.is_empty() {
         return String::new();
@@ -184,6 +185,7 @@ pub fn blur() {
 
 /// Ensures keyboard capture is only active while Phencord Settings is open.
 /// If Settings is closed, automatically blurs any lingering focus and returns `false`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn ensure_settings_open_for_key_event() -> bool {
     if !crate::settings::is_open() {
         if has_any_focus() {
@@ -223,6 +225,7 @@ pub fn clear_field_if_focused(field: InputField, new_val: &str) {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug)]
 enum KeyEdit {
     Insert(String),
@@ -235,6 +238,7 @@ enum KeyEdit {
     Paste(String),
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn apply_edit(edit: KeyEdit) -> Option<String> {
     let (field, updated, submitted, copied) = {
         let mut st = STATE.lock().unwrap_or_else(PoisonError::into_inner);

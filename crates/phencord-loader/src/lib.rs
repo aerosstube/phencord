@@ -63,6 +63,10 @@ extern "C" fn unix_init() {
     let _ = panic::catch_unwind(AssertUnwindSafe(bootstrap_entry));
 }
 
+/// Windows DLL entry point invoked by the OS loader.
+///
+/// # Safety
+/// Must only be called by the Windows loader according to the `DllMain` contract.
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(

@@ -642,14 +642,15 @@ fn extract_verified_brotli_tar(
                 }
                 #[cfg(windows)]
                 {
+                    let win_target = PathBuf::from(target.to_string_lossy().replace('/', "\\"));
                     let resolved_hint = out_path
                         .parent()
-                        .map(|p| p.join(&target))
-                        .unwrap_or_else(|| target.clone());
+                        .map(|p| p.join(&win_target))
+                        .unwrap_or_else(|| win_target.clone());
                     if resolved_hint.is_dir() {
-                        std::os::windows::fs::symlink_dir(&target, &out_path)?;
+                        std::os::windows::fs::symlink_dir(&win_target, &out_path)?;
                     } else {
-                        std::os::windows::fs::symlink_file(&target, &out_path)?;
+                        std::os::windows::fs::symlink_file(&win_target, &out_path)?;
                     }
                 }
                 created_symlinks.push(out_path);
@@ -993,14 +994,23 @@ mod tests {
         fs::create_dir_all(&dest).unwrap();
         fs::write(dest.join("old.txt"), "old-version").unwrap();
 
-        let tar_bytes = finish_tar(&[
+        let mut entries = vec![
             raw_tar_entry("delta_manifest.json", b'0', "", b"{}", 0o644),
             raw_tar_entry("files/", b'5', "", b"", 0o755),
             raw_tar_entry("files/bin/", b'5', "", b"", 0o755),
             raw_tar_entry("files/bin/app", b'0', "", b"hello-phoenix", 0o755),
             raw_tar_entry("files/sub/", b'5', "", b"", 0o755),
-            raw_tar_entry("files/sub/link", b'2', "../bin/app", b"", 0o777),
-        ]);
+        ];
+        // Creating file symlinks on Windows requires elevated/Developer Mode privileges.
+        #[cfg(unix)]
+        entries.push(raw_tar_entry(
+            "files/sub/link",
+            b'2',
+            "../bin/app",
+            b"",
+            0o777,
+        ));
+        let tar_bytes = finish_tar(&entries);
         let compressed = compress_brotli(&tar_bytes);
         let sha = sha256_hex(&compressed);
 
@@ -1018,6 +1028,7 @@ mod tests {
         assert_eq!(out, dest);
         assert!(!dest.join("old.txt").exists());
         assert_eq!(fs::read(dest.join("bin/app")).unwrap(), b"hello-phoenix");
+        #[cfg(unix)]
         assert_eq!(fs::read(dest.join("sub/link")).unwrap(), b"hello-phoenix");
 
         let _ = fs::remove_dir_all(&root);

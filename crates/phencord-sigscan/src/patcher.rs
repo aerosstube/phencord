@@ -389,10 +389,8 @@ pub fn patch_install(app_path: &Path, loader_lib: &Path) -> Result<String> {
             if !is_elf_file(&orig)? {
                 bail!("expected an ELF binary at {}", orig.display());
             }
-        } else {
-            if !is_elf_file(&exe)? {
-                bail!("expected an ELF binary at {}", exe.display());
-            }
+        } else if !is_elf_file(&exe)? {
+            bail!("expected an ELF binary at {}", exe.display());
         }
 
         let dst_so = exe_dir.join("libphencord.so");

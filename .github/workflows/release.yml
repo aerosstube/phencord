@@ -6,10 +6,14 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0 for stable or v0.1.0-beta.1 for beta)"
+        required: true
+        type: string
       channel:
         description: "Build channel label (stable or beta)"
         required: false
-        default: "beta"
+        default: "stable"
         type: choice
         options:
           - stable
@@ -23,6 +27,7 @@ jobs:
     if: github.repository == 'aerosstube/phencord' && github.actor == 'aerosstube'
     runs-on: ubuntu-latest
     outputs:
+      tag: ${{ steps.info.outputs.tag }}
       channel: ${{ steps.info.outputs.channel }}
       prerelease: ${{ steps.info.outputs.prerelease }}
       commit: ${{ steps.info.outputs.commit }}
@@ -32,19 +37,32 @@ jobs:
           COMMIT="${GITHUB_SHA::7}"
           echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            case "$TAG" in
+              v[0-9]*) ;;
+              *) echo "Tag must start with v (e.g. v0.1.0 or v0.1.0-beta.1), got: $TAG" >&2; exit 1 ;;
+            esac
+            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
             CH="${{ inputs.channel }}"
+            if [[ "$TAG" == *-* ]]; then
+              CH="beta"
+            fi
             echo "channel=${CH}" >> "$GITHUB_OUTPUT"
             if [ "${CH}" = "beta" ]; then
               echo "prerelease=true" >> "$GITHUB_OUTPUT"
             else
               echo "prerelease=false" >> "$GITHUB_OUTPUT"
             fi
-          elif [[ "${GITHUB_REF_NAME}" == *-* ]]; then
-            echo "channel=beta" >> "$GITHUB_OUTPUT"
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
-            echo "channel=stable" >> "$GITHUB_OUTPUT"
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            TAG="${GITHUB_REF_NAME}"
+            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+            if [[ "${TAG}" == *-* ]]; then
+              echo "channel=beta" >> "$GITHUB_OUTPUT"
+              echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "channel=stable" >> "$GITHUB_OUTPUT"
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
   test:
@@ -209,12 +227,15 @@ jobs:
             dist/phencord-linux-${{ matrix.arch }}.tar.gz
 
   publish:
-    if: github.repository == 'aerosstube/phencord' && github.actor == 'aerosstube' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'aerosstube/phencord' && github.actor == 'aerosstube'
     needs: [meta, test, build-macos, build-windows, build-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           path: release-files
@@ -223,9 +244,48 @@ jobs:
         run: |
           cd release-files
           sha256sum * > checksums.sha256
+      - name: Generate release notes
+        env:
+          CUR_TAG: ${{ needs.meta.outputs.tag }}
+          CUR_CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          git fetch --tags --force >/dev/null 2>&1 || true
+          PREV_TAG="$(git tag --list 'v*' --sort=-version:refname | grep -Fxv "$CUR_TAG" | head -n 1 || true)"
+          {
+            echo "## What's Changed"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              CHANGES="$(git log --no-merges --pretty=format:"- %s (\`%h\`)" "${PREV_TAG}..HEAD")"
+            else
+              CHANGES="$(git log --no-merges -n 25 --pretty=format:"- %s (\`%h\`)" HEAD)"
+            fi
+            if [ -n "$CHANGES" ]; then
+              printf '%s\n' "$CHANGES"
+            else
+              echo "- Maintenance release \`${GITHUB_SHA::7}\`"
+            fi
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${CUR_TAG}"
+              echo ""
+            fi
+            echo "## Downloads"
+            echo ""
+            echo "| Platform | Standalone Installer | Archive / CLI |"
+            echo "|---|---|---|"
+            echo "| macOS (Apple Silicon + Intel) | \`PhencordInstaller-macos-universal.dmg\` | \`Phencord-macos-universal.tar.gz\` |"
+            echo "| Windows (x86_64) | \`PhencordInstaller-windows-x86_64.exe\` | \`phencord-windows-x86_64.zip\` |"
+            echo "| Windows (ARM64) | \`PhencordInstaller-windows-aarch64.exe\` | \`phencord-windows-aarch64.zip\` |"
+            echo "| Linux (x86_64) | \`PhencordInstaller-linux-x86_64\` | \`phencord-linux-x86_64.tar.gz\` |"
+            echo "| Linux (ARM64) | \`PhencordInstaller-linux-aarch64\` | \`phencord-linux-aarch64.tar.gz\` |"
+            echo ""
+            echo "- Channel: \`${CUR_CHANNEL}\` · Commit: \`${GITHUB_SHA::7}\` · Verify downloads with \`checksums.sha256\`."
+          } > release-notes.md
       - uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: "Phencord ${{ needs.meta.outputs.tag }}"
           prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
           make_latest: ${{ needs.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: release-files/*

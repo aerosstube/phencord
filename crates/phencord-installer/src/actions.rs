@@ -636,21 +636,23 @@ pub fn launch_phencord(phoenix_app: &Path, safe_mode: bool) -> Result<String> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Some(launcher) = resolve_bundled_binary("phencord.exe") {
-            let mut cmd = Command::new(&launcher);
-            cmd.arg("run").arg("--app").arg(&target.canon_exe);
-            if safe_mode {
-                cmd.arg("--safe");
+        if !patcher::is_patched(&target.canon_exe) {
+            if let Some(launcher) = resolve_bundled_binary("phencord.exe") {
+                let mut cmd = Command::new(&launcher);
+                cmd.arg("run").arg("--app").arg(&target.canon_exe);
+                if safe_mode {
+                    cmd.arg("--safe");
+                }
+                let child = cmd
+                    .spawn()
+                    .context("Failed to launch phencord.exe")?;
+                return Ok(format!(
+                    "Launched {} for {} (pid={})",
+                    launcher.display(),
+                    target.canon_exe.display(),
+                    child.id()
+                ));
             }
-            let child = cmd
-                .spawn()
-                .context("Failed to launch phencord.exe")?;
-            return Ok(format!(
-                "Launched {} for {} (pid={})",
-                launcher.display(),
-                target.canon_exe.display(),
-                child.id()
-            ));
         }
         let child = Command::new(&target.canon_exe)
             .env("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" })

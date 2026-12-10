@@ -329,6 +329,19 @@ pub fn launch_with_loader(
     std::env::set_var("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" });
 
     let exe = resolve_executable(app_path)?;
+    if phencord_sigscan::patcher::is_patched(&exe) {
+        let child = std::process::Command::new(&exe)
+            .env("PHENCORD_HOME", &paths.root)
+            .env("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" })
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("failed to launch {}: {e}", exe.display()))?;
+        println!(
+            "Phoenix started (PE-patched, pid={}). Logs: {}",
+            child.id(),
+            paths.log_file.display()
+        );
+        return Ok(());
+    }
     let abs_loader = std::fs::canonicalize(loader_lib)?;
     let app_w = to_wide(exe.as_os_str());
     let dll_w = to_wide(abs_loader.as_os_str());

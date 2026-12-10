@@ -15,10 +15,11 @@ pub(crate) use plugins::fakenitro;
 use std::env;
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+static BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 static SELF_CONFIG_WRITE_GEN: AtomicU64 = AtomicU64::new(0);
 static SELF_CONFIG_WRITE_UNTIL: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
 
@@ -62,6 +63,12 @@ extern "C" fn unix_init() {
     }
     let _ = panic::catch_unwind(AssertUnwindSafe(bootstrap_entry));
 }
+
+/// Exported anchor symbol referenced by the patched Windows PE Import Table so `ntdll`
+/// statically loads `phencord.dll` before `DiscordDevelopment.exe`'s entry point runs.
+#[cfg(windows)]
+#[no_mangle]
+pub extern "C" fn phencord_entry() {}
 
 /// Windows DLL entry point invoked by the OS loader.
 ///
@@ -340,6 +347,9 @@ fn spawn_file_watcher(paths: PhencordPaths) {
 
 fn bootstrap_entry() {
     if !is_host_process() {
+        return;
+    }
+    if BOOTSTRAPPED.swap(true, Ordering::AcqRel) {
         return;
     }
 

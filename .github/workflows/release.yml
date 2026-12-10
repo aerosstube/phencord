@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0 for stable or v0.1.0-beta.1 for beta)"
-        required: true
+        description: "Release version or tag (e.g. 0.1.0, v0.1.0, or 0.1.0-beta.1; leave empty to use Cargo.toml version)"
+        required: false
         type: string
       channel:
         description: "Build channel label (stable or beta)"
@@ -33,19 +33,41 @@ jobs:
       prerelease: ${{ steps.info.outputs.prerelease }}
       commit: ${{ steps.info.outputs.commit }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: Cargo.toml
       - id: info
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
           COMMIT="${GITHUB_SHA::7}"
           echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
-            case "$TAG" in
-              v[0-9]*) ;;
-              *) echo "Tag must start with v (e.g. v0.1.0 or v0.1.0-beta.1), got: $TAG" >&2; exit 1 ;;
-            esac
+            RAW="$(printf '%s' "${INPUT_TAG}" | tr -d '[:space:]')"
+            CH="${INPUT_CHANNEL:-stable}"
+            if [ -z "$RAW" ]; then
+              RAW="$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+              if [ "$CH" = "beta" ] && [[ "$RAW" != *-* ]]; then
+                git fetch --tags --force >/dev/null 2>&1 || true
+                NEXT_BETA="$(git tag --list "v${RAW}-beta.*" | sed -E 's/^.*-beta\.([0-9]+)$/\1/' | sort -n | tail -n 1 || true)"
+                NEXT_BETA="$(( ${NEXT_BETA:-0} + 1 ))"
+                RAW="${RAW}-beta.${NEXT_BETA}"
+              fi
+            fi
+            VER="${RAW#v}"
+            VER="${VER#V}"
+            if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid release version/tag: '${RAW}' (expected e.g. 0.1.0, v0.1.0, or 0.1.0-beta.1)" >&2
+              exit 1
+            fi
+            if [[ "$VER" == *-nightly* ]]; then
+              echo "Use the Nightly workflow for nightly releases, not Release: '${RAW}'" >&2
+              exit 1
+            fi
+            TAG="v${VER}"
             echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-            CH="${{ inputs.channel }}"
-            if [[ "$TAG" == *-* ]]; then
+            if [[ "$VER" == *-* ]]; then
               CH="beta"
             fi
             echo "channel=${CH}" >> "$GITHUB_OUTPUT"

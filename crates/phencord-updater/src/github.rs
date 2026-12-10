@@ -448,7 +448,18 @@ pub fn is_update_available(
                 _ => true,
             }
         }
-        UpdateChannel::Stable | UpdateChannel::Beta => {
+        UpdateChannel::Stable => {
+            if current_build_channel.eq_ignore_ascii_case("nightly")
+                || current_build_channel.eq_ignore_ascii_case("beta")
+            {
+                return true;
+            }
+            is_newer_semver(current_version, &rel.version)
+        }
+        UpdateChannel::Beta => {
+            if current_build_channel.eq_ignore_ascii_case("nightly") {
+                return true;
+            }
             is_newer_semver(current_version, &rel.version)
         }
     }
@@ -815,6 +826,33 @@ mod tests {
             "stable",
             UpdateChannel::Nightly,
             &nightly_rel
+        ));
+        let stable_rel = ReleaseInfo {
+            version: "1.0.0".to_owned(),
+            tag_name: "v1.0.0".to_owned(),
+            html_url: "https://github.com/phencord/phencord/releases/tag/v1.0.0".to_owned(),
+            body: String::new(),
+            prerelease: false,
+            channel: UpdateChannel::Stable,
+            commit: None,
+            published_at: None,
+            platform_asset_name: None,
+            platform_asset_url: None,
+            checksums_url: None,
+        };
+        assert!(is_update_available(
+            "1.0.0",
+            "deadbee",
+            "nightly",
+            UpdateChannel::Stable,
+            &stable_rel
+        ));
+        assert!(!is_update_available(
+            "1.0.0",
+            "deadbee",
+            "stable",
+            UpdateChannel::Stable,
+            &stable_rel
         ));
     }
 }

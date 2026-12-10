@@ -19,8 +19,8 @@ use phencord_runtime::PluginRuntime;
 use phencord_sigscan::{GpuiSigs, SettingsIcons, StyleOffsets};
 use phencord_themes::css::{parse_meta_header, ThemeMeta};
 use phencord_updater::{
-    check_release, compute_banner, current_banner, set_banner, UpdateChannel, UpdateKind,
-    BUILD_CHANNEL, BUILD_COMMIT, CURRENT_VERSION,
+    check_release, compute_banner, current_banner, download_verified_release_asset, set_banner,
+    UpdateChannel, UpdateKind, BUILD_CHANNEL, BUILD_COMMIT, CURRENT_VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1684,6 +1684,7 @@ enum Action {
     ReloadAll,
     TestNotification,
     CheckUpdates,
+    InstallUpdate,
     SyncOnlineThemes,
     CloudReauthorise,
     CloudUpload,
@@ -2075,7 +2076,11 @@ unsafe extern "C" fn select_callback(
                     cfg.updates.channel = ch.as_str().to_owned();
                     cfg.updates.dismissed_version = None;
                 });
-                set_notice(format!("Release channel switched to {}.", ch.label()));
+                if let Ok(paths) = PhencordPaths::resolve() {
+                    spawn_update_check(&paths);
+                } else {
+                    set_notice(format!("Release channel switched to {}.", ch.label()));
+                }
             }
             _ => {}
         }
@@ -2099,6 +2104,57 @@ unsafe extern "C" fn button_callback(
             return;
         };
         dispatch_action(action, window, app);
+    });
+}
+
+fn spawn_update_check(paths: &PhencordPaths) {
+    let cfg = cached_config(paths);
+    let repo = cfg.updates.github_repo.clone();
+    let channel = UpdateChannel::parse(&cfg.updates.channel);
+    let dismissed = cfg.updates.dismissed_version.clone();
+    set_notice(format!(
+        "Checking GitHub {} releases for updates...",
+        channel.label()
+    ));
+    std::thread::spawn(move || {
+        let degraded: Vec<String> = health::snapshot()
+            .subsystems
+            .into_iter()
+            .filter(|(_, s)| s.state == health::HookState::Failed)
+            .map(|(k, _)| k)
+            .collect();
+        let banner = match check_release(&repo, channel) {
+            Ok(rel) => compute_banner(
+                CURRENT_VERSION,
+                Some(&rel),
+                degraded,
+                dismissed.as_deref(),
+                None,
+            ),
+            Err(e) => compute_banner(
+                CURRENT_VERSION,
+                None,
+                degraded,
+                dismissed.as_deref(),
+                Some(e.to_string()),
+            ),
+        };
+        let msg = banner
+            .message
+            .clone()
+            .or_else(|| banner.last_error.clone())
+            .unwrap_or_else(|| format!("Up to Date! (v{CURRENT_VERSION} · {})", channel.label()));
+        let show_toast = banner.kind != UpdateKind::UpToDate;
+        let title = banner
+            .title
+            .clone()
+            .unwrap_or_else(|| "Phencord Updater".to_owned());
+        set_banner(banner);
+        set_notice(msg.clone());
+        if show_toast {
+            phencord_backdrop::toast::show_update_toast(&title, &msg);
+        }
+        native_input::schedule_ui_refresh();
     });
 }
 
@@ -2320,7 +2376,7 @@ fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_void) {
                 *OPEN_SELECT
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
-                set_notice(format!("Release channel switched to {}.", ch.label()));
+                spawn_update_check(&paths);
             }
             Action::EditQuickCss => {
                 let quickcss = paths.root.join("quickcss.css");
@@ -2363,53 +2419,54 @@ fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_void) {
                 set_notice("Displayed test toast notification in bottom-right corner.");
             }
             Action::CheckUpdates => {
+                spawn_update_check(&paths);
+            }
+            Action::InstallUpdate => {
                 let cfg = cached_config(&paths);
                 let repo = cfg.updates.github_repo.clone();
                 let channel = UpdateChannel::parse(&cfg.updates.channel);
-                let dismissed = cfg.updates.dismissed_version.clone();
+                let cache_dir = paths.cache_dir.clone();
                 set_notice(format!(
-                    "Checking GitHub {} releases for updates...",
+                    "Downloading verified Phencord {} installer...",
                     channel.label()
                 ));
                 std::thread::spawn(move || {
-                    let degraded: Vec<String> = health::snapshot()
-                        .subsystems
-                        .into_iter()
-                        .filter(|(_, s)| s.state == health::HookState::Failed)
-                        .map(|(k, _)| k)
-                        .collect();
-                    let banner = match check_release(&repo, channel) {
-                        Ok(rel) => compute_banner(
-                            CURRENT_VERSION,
-                            Some(&rel),
-                            degraded,
-                            dismissed.as_deref(),
-                            None,
-                        ),
-                        Err(e) => compute_banner(
-                            CURRENT_VERSION,
-                            None,
-                            degraded,
-                            dismissed.as_deref(),
-                            Some(e.to_string()),
-                        ),
-                    };
-                    let msg = banner
-                        .message
-                        .clone()
-                        .or_else(|| banner.last_error.clone())
-                        .unwrap_or_else(|| {
-                            format!("Up to Date! (v{CURRENT_VERSION} · {})", channel.label())
-                        });
-                    let show_toast = banner.kind != UpdateKind::UpToDate;
-                    let title = banner
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| "Phencord Updater".to_owned());
-                    set_banner(banner);
-                    set_notice(msg.clone());
-                    if show_toast {
-                        phencord_backdrop::toast::show_update_toast(&title, &msg);
+                    let result: Result<String, String> = (|| {
+                        let rel = check_release(&repo, channel).map_err(|e| e.to_string())?;
+                        let (asset_name, bytes) =
+                            download_verified_release_asset(&rel).map_err(|e| e.to_string())?;
+                        fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+                        let dest = cache_dir.join(&asset_name);
+                        fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+                        #[cfg(target_os = "macos")]
+                        {
+                            Command::new("open")
+                                .arg(&dest)
+                                .spawn()
+                                .map_err(|e| e.to_string())?;
+                        }
+                        #[cfg(target_os = "windows")]
+                        {
+                            let clean =
+                                phencord_common::windows_shell::strip_verbatim_prefix(&dest);
+                            Command::new(&clean).spawn().map_err(|e| e.to_string())?;
+                        }
+                        #[cfg(all(unix, not(target_os = "macos")))]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ =
+                                fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
+                            Command::new(&dest).spawn().map_err(|e| e.to_string())?;
+                        }
+                        Ok(format!(
+                            "Launched verified Phencord v{} ({}) installer.",
+                            rel.version,
+                            channel.label()
+                        ))
+                    })();
+                    match result {
+                        Ok(msg) => set_notice(msg),
+                        Err(e) => set_notice(format!("Update failed: {e}")),
                     }
                     native_input::schedule_ui_refresh();
                 });
@@ -5769,7 +5826,15 @@ fn render_updater_page(b: &Builder, mut root: RawDiv, cfg: &PhencordConfig) -> R
     root = b.push_div(root, b.divider());
 
     let banner = current_banner();
+    let channel_mismatch = !BUILD_CHANNEL.eq_ignore_ascii_case("local")
+        && !BUILD_CHANNEL.eq_ignore_ascii_case(channel.as_str());
+    let can_install_update = banner.kind != UpdateKind::UpToDate || channel_mismatch;
     let status_line = match banner.kind {
+        UpdateKind::UpToDate if channel_mismatch => format!(
+            "Running {BUILD_CHANNEL} build; click Switch to {} to install the latest {} release.",
+            channel.label(),
+            channel.label()
+        ),
         UpdateKind::UpToDate => "Up to Date!".to_owned(),
         UpdateKind::NewRelease => banner
             .message
@@ -5783,9 +5848,36 @@ fn render_updater_page(b: &Builder, mut root: RawDiv, cfg: &PhencordConfig) -> R
     upd_sec = b.push_div(upd_sec, b.section_heading("Updates"));
     upd_sec = b.push_div(upd_sec, b.body_text(&status_line));
     let mut btn_row = b.h_row(10.0, false, true);
+    if can_install_update {
+        let install_label = if channel_mismatch {
+            format!("Switch to {}", channel.label())
+        } else {
+            "Update Now".to_owned()
+        };
+        btn_row = b.push_button(
+            btn_row,
+            b.button(
+                "pc-upd-install",
+                &install_label,
+                BtnVariant::Primary,
+                BtnSize::Md,
+                Action::InstallUpdate,
+            ),
+        );
+    }
     btn_row = b.push_button(
         btn_row,
-        b.button("pc-upd-check", "Check for Updates", BtnVariant::Primary, BtnSize::Md, Action::CheckUpdates),
+        b.button(
+            "pc-upd-check",
+            "Check for Updates",
+            if can_install_update {
+                BtnVariant::Secondary
+            } else {
+                BtnVariant::Primary
+            },
+            BtnSize::Md,
+            Action::CheckUpdates,
+        ),
     );
     upd_sec = b.push_div(upd_sec, btn_row);
     root = b.push_div(root, upd_sec);

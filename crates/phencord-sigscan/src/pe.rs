@@ -22,23 +22,66 @@ fn cstr(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..end]).into_owned()
 }
 
-fn parse_pdata_starts(pdata: &[u8], base_va: u64, arch: Arch) -> Vec<u64> {
-    let entry_size = match arch {
-        Arch::X64 => 12,
-        Arch::Arm64 => 8,
-    };
-    let mut starts = Vec::with_capacity(pdata.len() / entry_size);
-    for chunk in pdata.chunks_exact(entry_size) {
-        let begin_rva = u32::from_le_bytes(chunk[0..4].try_into().unwrap()) as u64;
-        if begin_rva != 0 {
-            if let Some(va) = base_va.checked_add(begin_rva) {
-                starts.push(va);
+fn parse_pdata_starts(pdata: &[u8], base_va: u64, arch: Arch, text: &Section<'_>) -> Vec<u64> {
+    match arch {
+        Arch::X64 => {
+            let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(pdata.len() / 12);
+            for chunk in pdata.as_chunks::<12>().0 {
+                let begin_rva =
+                    u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as u64;
+                let end_rva = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]) as u64;
+                if begin_rva != 0 && end_rva > begin_rva {
+                    if let (Some(b), Some(e)) =
+                        (base_va.checked_add(begin_rva), base_va.checked_add(end_rva))
+                    {
+                        ranges.push((b, e));
+                    }
+                }
             }
+            ranges.sort_unstable_by_key(|&(b, _)| b);
+
+            let text_end = text.end_va();
+            let mut starts = Vec::with_capacity(ranges.len() + ranges.len() / 8);
+            for i in 0..ranges.len() {
+                let (b, e) = ranges[i];
+                starts.push(b);
+                // x64 PE leaf functions (no stack frame / no calls) have no `.pdata` entry;
+                // they live in gaps `[end_va .. next_begin_va)` right after `int3`/`nop` padding.
+                let next_b = ranges
+                    .get(i + 1)
+                    .map(|&(nb, _)| nb)
+                    .unwrap_or(text_end)
+                    .min(text_end);
+                if e < next_b && e >= text.va {
+                    let gap_len = (next_b - e) as usize;
+                    if let Some(gap) = text.slice_at(e, gap_len) {
+                        if let Some(rel) = gap.iter().position(|&byte| byte != 0xcc && byte != 0x90)
+                        {
+                            starts.push(e + rel as u64);
+                        }
+                    }
+                }
+            }
+            starts.sort_unstable();
+            starts.dedup();
+            starts
+        }
+        Arch::Arm64 => {
+            let mut starts = Vec::with_capacity(pdata.len() / 8);
+            for chunk in pdata.as_chunks::<8>().0 {
+                let begin_rva =
+                    u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as u64;
+                if begin_rva != 0 {
+                    if let Some(va) = base_va.checked_add(begin_rva) {
+                        starts.push(va);
+                    }
+                }
+            }
+            starts.sort_unstable();
+            starts.dedup();
+            starts
         }
     }
-    starts.sort_unstable();
-    starts.dedup();
-    starts
 }
 
 pub fn parse_offline<'a>(bytes: &'a [u8]) -> Result<BinaryImage<'a>, ParseError> {
@@ -141,7 +184,7 @@ pub fn parse_offline<'a>(bytes: &'a [u8]) -> Result<BinaryImage<'a>, ParseError>
 
     let text = text_sec.ok_or(ParseError::MissingSection(".text"))?;
     let function_starts = pdata_slice
-        .map(|s| parse_pdata_starts(s, image_base, arch))
+        .map(|s| parse_pdata_starts(s, image_base, arch, &text))
         .unwrap_or_default();
 
     Ok(BinaryImage {
@@ -289,7 +332,7 @@ pub unsafe fn parse_live_main() -> Result<BinaryImage<'static>, ParseError> {
 
     let text = text_sec.ok_or(ParseError::MissingSection(".text"))?;
     let function_starts = pdata_slice
-        .map(|s| parse_pdata_starts(s, base_va, arch))
+        .map(|s| parse_pdata_starts(s, base_va, arch, &text))
         .unwrap_or_default();
 
     Ok(BinaryImage {
@@ -304,4 +347,61 @@ pub unsafe fn parse_live_main() -> Result<BinaryImage<'static>, ParseError> {
         pointer_mode: PointerMode::Direct,
         relocs: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_pdata_starts_discovers_x64_leaf_functions_in_gaps() {
+        let base_va = 0x1_4000_0000u64;
+        let text_va = base_va + 0x1000;
+        // Layout inside `.text` (0x40 bytes):
+        //   0x00..0x08: pdata func #1
+        //   0x08..0x10: padding (0xcc, 0x90) + leaf func at 0x0b (`mov rax, rcx; ret`) + 0xcc
+        //   0x10..0x18: pdata func #2
+        //   0x18..0x20: pure 0xcc padding (no leaf function)
+        //   0x20..0x28: pdata func #3
+        let mut text_bytes = vec![0xccu8; 0x30];
+        text_bytes[0x00] = 0x55; // push rbp
+        text_bytes[0x07] = 0xc3; // ret
+        text_bytes[0x08] = 0xcc;
+        text_bytes[0x09] = 0xcc;
+        text_bytes[0x0a] = 0x90;
+        text_bytes[0x0b..0x0f].copy_from_slice(&[0x48, 0x89, 0xc8, 0xc3]);
+        text_bytes[0x10] = 0x55;
+        text_bytes[0x17] = 0xc3;
+        text_bytes[0x20] = 0x55;
+        text_bytes[0x27] = 0xc3;
+
+        let text = Section {
+            name: ".text".to_owned(),
+            va: text_va,
+            bytes: &text_bytes,
+            executable: true,
+        };
+
+        let mut pdata = Vec::new();
+        for &(begin_rva, end_rva) in &[
+            (0x1000u32, 0x1008u32),
+            (0x1010u32, 0x1018u32),
+            (0x1020u32, 0x1028u32),
+        ] {
+            pdata.extend_from_slice(&begin_rva.to_le_bytes());
+            pdata.extend_from_slice(&end_rva.to_le_bytes());
+            pdata.extend_from_slice(&0u32.to_le_bytes());
+        }
+
+        let starts = parse_pdata_starts(&pdata, base_va, Arch::X64, &text);
+        assert_eq!(
+            starts,
+            vec![
+                text_va,
+                text_va + 0x0b, // discovered leaf function after int3/nop padding
+                text_va + 0x10,
+                text_va + 0x20,
+            ]
+        );
+    }
 }

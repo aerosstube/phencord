@@ -65,10 +65,26 @@ pub fn find_phoenix_app(explicit: Option<PathBuf>) -> Result<PathBuf> {
     {
         if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|l| !l.is_empty()) {
             let local = PathBuf::from(local);
-            let candidates = [
-                local.join("DiscordDevelopment/DiscordDevelopment.exe"),
-                local.join("DiscordPhoenix/DiscordDevelopment.exe"),
-            ];
+            let dev_dir = local.join("DiscordDevelopment");
+            let mut candidates = vec![dev_dir.join("DiscordDevelopment.exe")];
+            if let Ok(rd) = std::fs::read_dir(&dev_dir) {
+                let mut app_dirs: Vec<PathBuf> = rd
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_dir()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.starts_with("app-"))
+                    })
+                    .collect();
+                app_dirs.sort();
+                app_dirs.reverse();
+                for dir in app_dirs {
+                    candidates.push(dir.join("DiscordDevelopment.exe"));
+                }
+            }
+            candidates.push(local.join("DiscordPhoenix/DiscordDevelopment.exe"));
             for c in candidates {
                 if c.exists() {
                     return Ok(c);
@@ -328,7 +344,7 @@ pub fn launch_with_loader(
     std::env::set_var("PHENCORD_HOME", &paths.root);
     std::env::set_var("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" });
 
-    let exe = resolve_executable(app_path)?;
+    let exe = phencord_common::windows_shell::strip_verbatim_prefix(&resolve_executable(app_path)?);
     if phencord_sigscan::patcher::is_patched(&exe) {
         let child = std::process::Command::new(&exe)
             .env("PHENCORD_HOME", &paths.root)
@@ -466,6 +482,7 @@ pub fn uninstall(paths: &PhencordPaths) -> Result<()> {
 
     #[cfg(target_os = "windows")]
     {
+        phencord_common::windows_shell::unregister_windows_installation();
         if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|l| !l.is_empty()) {
             let _ = fs::remove_dir_all(PathBuf::from(local).join("Phencord").join("bin"));
         }

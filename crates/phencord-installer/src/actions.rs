@@ -463,11 +463,33 @@ pub fn find_all_phoenix_installs() -> Vec<DetectedInstall> {
     {
         if let Some(local) = env::var_os("LOCALAPPDATA").filter(|l| !l.is_empty()) {
             let local = PathBuf::from(local);
+            let dev_dir = local.join("DiscordDevelopment");
             push_if_valid(
                 "Discord Development (Phoenix)",
-                local.join("DiscordDevelopment/DiscordDevelopment.exe"),
+                dev_dir.join("DiscordDevelopment.exe"),
                 false,
             );
+            if let Ok(rd) = fs::read_dir(&dev_dir) {
+                let mut app_dirs: Vec<PathBuf> = rd
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_dir()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.starts_with("app-"))
+                    })
+                    .collect();
+                app_dirs.sort();
+                app_dirs.reverse();
+                for dir in app_dirs {
+                    push_if_valid(
+                        "Discord Development (Phoenix)",
+                        dir.join("DiscordDevelopment.exe"),
+                        false,
+                    );
+                }
+            }
             push_if_valid(
                 "Discord Phoenix",
                 local.join("DiscordPhoenix/DiscordDevelopment.exe"),
@@ -585,7 +607,23 @@ pub fn install_phencord(phoenix_app: &Path, repair: bool) -> Result<String> {
     {
         patcher::patch_install(&target.macos_bundle, &loader)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let mut msg = patcher::patch_install(&target.canon_app, &loader)?;
+        let launcher = resolve_bundled_binary(launcher_name());
+        if let Err(e) = phencord_common::windows_shell::register_windows_installation(
+            &target.canon_exe,
+            &paths,
+            CURRENT_VERSION,
+            launcher.as_deref(),
+        ) {
+            msg.push_str(&format!(" (Windows shell registration skipped: {e})"));
+        } else {
+            msg.push_str(" (added to Control Panel & Start Menu)");
+        }
+        Ok(msg)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         patcher::patch_install(&target.canon_app, &loader)
     }
@@ -601,7 +639,13 @@ pub fn uninstall_phencord(phoenix_app: &Path) -> Result<String> {
     {
         patcher::unpatch_install(&target.macos_bundle)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let msg = patcher::unpatch_install(&target.canon_app)?;
+        phencord_common::windows_shell::unregister_windows_installation();
+        Ok(msg)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         patcher::unpatch_install(&target.canon_app)
     }
@@ -636,10 +680,11 @@ pub fn launch_phencord(phoenix_app: &Path, safe_mode: bool) -> Result<String> {
 
     #[cfg(target_os = "windows")]
     {
-        if !patcher::is_patched(&target.canon_exe) {
+        let launch_exe = phencord_common::windows_shell::strip_verbatim_prefix(&target.canon_exe);
+        if !patcher::is_patched(&launch_exe) {
             if let Some(launcher) = resolve_bundled_binary("phencord.exe") {
                 let mut cmd = Command::new(&launcher);
-                cmd.arg("run").arg("--app").arg(&target.canon_exe);
+                cmd.arg("run").arg("--app").arg(&launch_exe);
                 if safe_mode {
                     cmd.arg("--safe");
                 }
@@ -649,18 +694,18 @@ pub fn launch_phencord(phoenix_app: &Path, safe_mode: bool) -> Result<String> {
                 return Ok(format!(
                     "Launched {} for {} (pid={})",
                     launcher.display(),
-                    target.canon_exe.display(),
+                    launch_exe.display(),
                     child.id()
                 ));
             }
         }
-        let child = Command::new(&target.canon_exe)
+        let child = Command::new(&launch_exe)
             .env("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" })
             .spawn()
             .context("Failed to launch Discord Phoenix")?;
         Ok(format!(
             "Launched {} (pid={})",
-            target.canon_exe.display(),
+            launch_exe.display(),
             child.id()
         ))
     }

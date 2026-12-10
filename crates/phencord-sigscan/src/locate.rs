@@ -9,7 +9,7 @@ use crate::locate_settings::{self, SettingsSigs};
 use crate::{arch_arm64, arch_x64};
 
 /// Increment whenever `ScanReport` fields change so stale disk caches auto-refresh.
-pub const SCAN_SCHEMA_VERSION: u32 = 18;
+pub const SCAN_SCHEMA_VERSION: u32 = 19;
 
 const ACCESS_EXPERIMENTS: &[&str] = &[
     "2026-11-phoenix-app-access",
@@ -275,8 +275,29 @@ fn build_mana_theme_sigs(
     semantic_get_rva: Option<u64>,
     semantic_anchor_count: usize,
 ) -> ManaThemeSigs {
-    use crate::func_decode::{self, StepOp};
+    use crate::func_decode::{self, Step, StepOp};
 
+    fn find_mana_stride(img: &BinaryImage<'_>, steps: &[Step]) -> Option<usize> {
+        steps.iter().find_map(|s| match s.op {
+            StepOp::MovImm { value, .. }
+                if (0x100..=0x300).contains(&value) && value % 8 == 0 =>
+            {
+                Some(value as usize)
+            }
+            // x64 computes last element of `Vec<ManaTheme>` via `add rax, -0x180` (never stack `sub rsp`).
+            StepOp::AddImm { rd, rn, imm }
+                if !func_decode::is_stack_reg(img.arch, rd)
+                    && !func_decode::is_stack_reg(img.arch, rn)
+                    && (-0x300..=-0x100).contains(&imm)
+                    && (-imm) % 8 == 0 =>
+            {
+                Some((-imm) as usize)
+            }
+            _ => None,
+        })
+    }
+
+    let arg0 = func_decode::arg0_reg(img);
     let mut active_theme_rva = None;
     let mut global_theme_rva = None;
     let mut mana_theme_bytes = 0x180usize;
@@ -289,39 +310,73 @@ fn build_mana_theme_sigs(
         let fn_size = range.end.saturating_sub(range.start);
         let steps = func_decode::decode_func(img, range.start, range.end);
 
-        // `active_theme` & `App::global::<ManaTheme>` both take `app: &App` in arg0 (`x0` / `rdi`)
-        // and immediately load `app.globals.len` from `[arg0 + 0x400..0x600]`.
-        let arg0_is_app = steps.iter().take(24).any(|s| {
-            matches!(
-                s.op,
+        // `active_theme` & `App::global::<ManaTheme>` both take `app: &App` in arg0
+        // (`x0` on arm64, `rcx` on Win64, `rdi` on SysV x64) and inspect `app.globals` at `+0x380..=0x680`.
+        let mut app_regs = HashSet::new();
+        app_regs.insert(arg0);
+        let mut arg0_is_app = false;
+        for s in steps.iter().take(32) {
+            match s.op {
+                StepOp::MovReg { rd, rm } => {
+                    if app_regs.contains(&rm) {
+                        app_regs.insert(rd);
+                    } else {
+                        app_regs.remove(&rd);
+                    }
+                }
                 StepOp::Load {
-                    base: 0,
+                    base,
                     offset,
                     size: 8,
                     ..
-                } if (0x380..=0x680).contains(&offset)
-            )
-        });
+                } if app_regs.contains(&base) && (0x380..=0x680).contains(&offset) => {
+                    arg0_is_app = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
         if !arg0_is_app {
             continue;
         }
 
         // `active_theme` checks the `Vec<ManaTheme>` override stack (stride `0x100..=0x300`, `0x180` in 2.0.101081).
-        let stride = steps.iter().find_map(|s| match s.op {
-            StepOp::MovImm { value, .. }
-                if (0x100..=0x300).contains(&value) && value % 8 == 0 =>
-            {
-                Some(value as usize)
-            }
-            _ => None,
-        });
-        if let Some(st) = stride {
+        if let Some(st) = find_mana_stride(img, &steps) {
             if active_theme_rva.is_none() {
                 active_theme_rva = Some(rva);
                 mana_theme_bytes = st;
             }
         } else if fn_size <= 0x240 && global_theme_rva.is_none() {
             global_theme_rva = Some(rva);
+        }
+    }
+
+    // On Windows x64, `active_theme(app)` calls `App::global::<ManaTheme>(app)` instead of
+    // inlining its panic string, so locate `active_theme` among compact callers of `global_theme`.
+    if active_theme_rva.is_none() {
+        if let Some(grva) = global_theme_rva {
+            let mut targets = HashSet::new();
+            targets.insert(img.base_va + grva);
+            let callers = func_decode::find_callers(img, &targets);
+            let mut seen = HashSet::new();
+            for (site, _) in callers {
+                let Some(range) = img.find_function(site) else {
+                    continue;
+                };
+                if !seen.insert(range.start) {
+                    continue;
+                }
+                let fn_size = range.end.saturating_sub(range.start);
+                if fn_size > 0x300 {
+                    continue;
+                }
+                let steps = func_decode::decode_func(img, range.start, range.end);
+                if let Some(st) = find_mana_stride(img, &steps) {
+                    active_theme_rva = Some(img.va_to_rva(range.start));
+                    mana_theme_bytes = st;
+                    break;
+                }
+            }
         }
     }
 

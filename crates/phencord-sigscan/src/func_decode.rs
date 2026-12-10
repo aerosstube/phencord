@@ -5,7 +5,47 @@
 
 use std::collections::HashSet;
 
-use crate::image::{Arch, BinaryImage};
+use crate::image::{Arch, BinaryFormat, BinaryImage};
+
+/// Returns `true` if `reg` is a stack/frame pointer (`sp/x29` on arm64, `rsp/rbp` on x64)
+/// so struct-field offset scanners never mistake stack locals or MSVC SEH drop flags for fields.
+#[inline]
+pub(crate) fn is_stack_reg(arch: Arch, reg: u8) -> bool {
+    match arch {
+        Arch::Arm64 => reg == 31 || reg == 29,
+        Arch::X64 => reg == 4 || reg == 5,
+    }
+}
+
+/// First integer/pointer argument register id (`x0` on arm64, `rcx` on Win64 PE, `rdi` on SysV x64).
+#[inline]
+pub(crate) fn arg0_reg(img: &BinaryImage<'_>) -> u8 {
+    match (img.arch, img.format) {
+        (Arch::Arm64, _) => 0,
+        (Arch::X64, BinaryFormat::Pe) => 1,
+        (Arch::X64, _) => 7,
+    }
+}
+
+/// Second integer/pointer argument register id (`x1` on arm64, `rdx` on Win64 PE, `rsi` on SysV x64).
+#[inline]
+pub(crate) fn arg1_reg(img: &BinaryImage<'_>) -> u8 {
+    match (img.arch, img.format) {
+        (Arch::Arm64, _) => 1,
+        (Arch::X64, BinaryFormat::Pe) => 2,
+        (Arch::X64, _) => 6,
+    }
+}
+
+/// Indirect-return (`sret`) register id (`x8` on arm64, `rcx` on Win64 PE, `rdi` on SysV x64).
+#[inline]
+pub(crate) fn sret_reg(img: &BinaryImage<'_>) -> u8 {
+    match (img.arch, img.format) {
+        (Arch::Arm64, _) => 8,
+        (Arch::X64, BinaryFormat::Pe) => 1,
+        (Arch::X64, _) => 7,
+    }
+}
 
 #[inline]
 fn sign_extend(val: u64, bits: u32) -> i64 {
@@ -54,11 +94,14 @@ pub fn decode_func(img: &BinaryImage<'_>, start: u64, end: u64) -> Vec<Step> {
 }
 
 /// Decodes a function given its start VA (looking up its end in `function_starts`).
+/// Always starts decoding at `start` (never backtracks into a preceding function if `start`
+/// is an unrecorded leaf function inside a `.pdata` gap).
 pub fn decode_func_at(img: &BinaryImage<'_>, start: u64) -> Vec<Step> {
     let Some(range) = img.find_function(start) else {
         return Vec::new();
     };
-    decode_func(img, range.start, range.end)
+    let effective_start = start.max(range.start);
+    decode_func(img, effective_start, range.end)
 }
 
 /// Resolves tiny LLVM outlined stubs (up to 6 instructions with no calls/ret ending in a tail `Jump`)
@@ -443,13 +486,63 @@ fn decode_x64(start: u64, bytes: &[u8]) -> Vec<Step> {
         }
     }
 
+    fn imm_signed(insn: &iced_x86::Instruction, op: u32) -> Option<i64> {
+        match insn.op_kind(op) {
+            OpKind::Immediate8 => Some(insn.immediate8() as i8 as i64),
+            OpKind::Immediate8to16 => Some(insn.immediate8to16() as i64),
+            OpKind::Immediate8to32 => Some(insn.immediate8to32() as i64),
+            OpKind::Immediate8to64 => Some(insn.immediate8to64()),
+            OpKind::Immediate16 => Some(insn.immediate16() as i16 as i64),
+            OpKind::Immediate32 => Some(insn.immediate32() as i32 as i64),
+            OpKind::Immediate32to64 => Some(insn.immediate32to64()),
+            OpKind::Immediate64 => Some(insn.immediate64() as i64),
+            _ => None,
+        }
+    }
+
+    fn imm_unsigned(insn: &iced_x86::Instruction, op: u32) -> Option<u64> {
+        match insn.op_kind(op) {
+            OpKind::Immediate8
+            | OpKind::Immediate8to16
+            | OpKind::Immediate8to32
+            | OpKind::Immediate8to64
+            | OpKind::Immediate16
+            | OpKind::Immediate32
+            | OpKind::Immediate32to64
+            | OpKind::Immediate64 => Some(insn.immediate(op)),
+            _ => None,
+        }
+    }
+
     let mut dec = Decoder::with_ip(64, bytes, start, DecoderOptions::NONE);
     let mut out = Vec::new();
+    let mut pending_push_imm: Option<u64> = None;
     while dec.can_decode() {
         let insn = dec.decode();
         let va = insn.ip();
         let len = insn.len() as u8;
-        let op = match insn.mnemonic() {
+        let mn = insn.mnemonic();
+
+        if mn == Mnemonic::Push {
+            if let Some(v) = imm_unsigned(&insn, 0) {
+                pending_push_imm = Some(v);
+                out.push(Step {
+                    va,
+                    len,
+                    op: StepOp::Other,
+                });
+                continue;
+            }
+        }
+        let pushed_imm = pending_push_imm.take();
+
+        let op = match mn {
+            Mnemonic::Pop if insn.op0_kind() == OpKind::Register && pushed_imm.is_some() => {
+                StepOp::MovImm {
+                    reg: reg_id(insn.op0_register()),
+                    value: pushed_imm.unwrap(),
+                }
+            }
             Mnemonic::Call if insn.op0_kind() == OpKind::NearBranch64 => StepOp::Call {
                 target: insn.near_branch64(),
             },
@@ -477,6 +570,58 @@ fn decode_x64(start: u64, bytes: &[u8]) -> Vec<Step> {
                     target: insn.memory_displacement64(),
                 }
             }
+            Mnemonic::Lea
+                if insn.op0_kind() == OpKind::Register
+                    && insn.op1_kind() == OpKind::Memory
+                    && insn.memory_base() != Register::RIP
+                    && insn.memory_base() != Register::None
+                    && insn.memory_index() == Register::None =>
+            {
+                StepOp::AddImm {
+                    rd: reg_id(insn.op0_register()),
+                    rn: reg_id(insn.memory_base()),
+                    imm: insn.memory_displacement64() as i64,
+                }
+            }
+            Mnemonic::Add if insn.op0_kind() == OpKind::Register => {
+                if let Some(imm) = imm_signed(&insn, 1) {
+                    let r = reg_id(insn.op0_register());
+                    StepOp::AddImm { rd: r, rn: r, imm }
+                } else {
+                    StepOp::Other
+                }
+            }
+            Mnemonic::Sub if insn.op0_kind() == OpKind::Register => {
+                if let Some(imm) = imm_signed(&insn, 1) {
+                    let r = reg_id(insn.op0_register());
+                    StepOp::AddImm {
+                        rd: r,
+                        rn: r,
+                        imm: imm.wrapping_neg(),
+                    }
+                } else {
+                    StepOp::Other
+                }
+            }
+            Mnemonic::Xor
+                if insn.op0_kind() == OpKind::Register
+                    && insn.op1_kind() == OpKind::Register
+                    && reg_id(insn.op0_register()) == reg_id(insn.op1_register()) =>
+            {
+                StepOp::MovImm {
+                    reg: reg_id(insn.op0_register()),
+                    value: 0,
+                }
+            }
+            Mnemonic::Mov
+                if insn.op0_kind() == OpKind::Register
+                    && insn.op1_kind() == OpKind::Register =>
+            {
+                StepOp::MovReg {
+                    rd: reg_id(insn.op0_register()),
+                    rm: reg_id(insn.op1_register()),
+                }
+            }
             Mnemonic::Mov | Mnemonic::Movzx
                 if insn.op0_kind() == OpKind::Register
                     && insn.op1_kind() == OpKind::Memory
@@ -491,6 +636,19 @@ fn decode_x64(start: u64, bytes: &[u8]) -> Vec<Step> {
                     size: sz,
                 }
             }
+            Mnemonic::Cmp
+                if insn.op0_kind() == OpKind::Memory
+                    && insn.memory_base() != Register::RIP
+                    && insn.memory_base() != Register::None =>
+            {
+                let sz = mem_bytes(insn.memory_size());
+                StepOp::Load {
+                    reg: 255,
+                    base: reg_id(insn.memory_base()),
+                    offset: insn.memory_displacement64() as i64,
+                    size: sz,
+                }
+            }
             Mnemonic::Mov
                 if insn.op0_kind() == OpKind::Memory
                     && insn.memory_base() != Register::RIP
@@ -499,12 +657,7 @@ fn decode_x64(start: u64, bytes: &[u8]) -> Vec<Step> {
                 let sz = mem_bytes(insn.memory_size());
                 let (reg, imm) = match insn.op1_kind() {
                     OpKind::Register => (Some(reg_id(insn.op1_register())), None),
-                    OpKind::Immediate8
-                    | OpKind::Immediate16
-                    | OpKind::Immediate32
-                    | OpKind::Immediate32to64
-                    | OpKind::Immediate64 => (None, Some(insn.immediate(1))),
-                    _ => (None, None),
+                    _ => (None, imm_unsigned(&insn, 1)),
                 };
                 StepOp::Store {
                     reg,
@@ -514,20 +667,50 @@ fn decode_x64(start: u64, bytes: &[u8]) -> Vec<Step> {
                     imm,
                 }
             }
-            Mnemonic::Mov
-                if insn.op0_kind() == OpKind::Register
-                    && matches!(
-                        insn.op1_kind(),
-                        OpKind::Immediate8
-                            | OpKind::Immediate16
-                            | OpKind::Immediate32
-                            | OpKind::Immediate32to64
-                            | OpKind::Immediate64
-                    ) =>
+            Mnemonic::And
+                if insn.op0_kind() == OpKind::Memory
+                    && insn.memory_base() != Register::RIP
+                    && insn.memory_base() != Register::None
+                    && imm_unsigned(&insn, 1) == Some(0) =>
             {
-                StepOp::MovImm {
-                    reg: reg_id(insn.op0_register()),
-                    value: insn.immediate(1),
+                let sz = mem_bytes(insn.memory_size());
+                StepOp::Store {
+                    reg: None,
+                    base: reg_id(insn.memory_base()),
+                    offset: insn.memory_displacement64() as i64,
+                    size: sz,
+                    imm: Some(0),
+                }
+            }
+            Mnemonic::Or
+                if insn.op0_kind() == OpKind::Memory
+                    && insn.memory_base() != Register::RIP
+                    && insn.memory_base() != Register::None
+                    && imm_signed(&insn, 1) == Some(-1) =>
+            {
+                let sz = mem_bytes(insn.memory_size());
+                let all_ones = match sz {
+                    1 => 0xff,
+                    2 => 0xffff,
+                    4 => 0xffff_ffff,
+                    _ => u64::MAX,
+                };
+                StepOp::Store {
+                    reg: None,
+                    base: reg_id(insn.memory_base()),
+                    offset: insn.memory_displacement64() as i64,
+                    size: sz,
+                    imm: Some(all_ones),
+                }
+            }
+            Mnemonic::Mov if insn.op0_kind() == OpKind::Register => {
+                if let Some(value) = imm_unsigned(&insn, 1) {
+                    StepOp::MovImm {
+                        reg: reg_id(insn.op0_register()),
+                        value,
+                    }
+                } else {
+                    StepOp::Other
                 }
             }
             _ => StepOp::Other,
@@ -540,4 +723,71 @@ fn decode_x64(start: u64, bytes: &[u8]) -> Vec<Step> {
 #[cfg(not(any(target_arch = "x86_64", feature = "all-targets")))]
 fn decode_x64(_start: u64, _bytes: &[u8]) -> Vec<Step> {
     Vec::new()
+}
+
+#[cfg(all(test, any(target_arch = "x86_64", feature = "all-targets")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_x64_emits_add_mov_zero_push_pop_cmp_and_or_ops() {
+        let code: &[u8] = &[
+            0x48, 0x8d, 0x81, 0x80, 0x01, 0x00, 0x00, // lea rax, [rcx + 0x180]
+            0x48, 0x81, 0xc0, 0x80, 0xfe, 0xff, 0xff, // add rax, -0x180
+            0x48, 0x83, 0xec, 0x28, // sub rsp, 0x28
+            0x31, 0xc0, // xor eax, eax
+            0x48, 0x89, 0xca, // mov rdx, rcx
+            0x6a, 0x07, // push 7
+            0x58, // pop rax
+            0x80, 0xb9, 0x5c, 0x06, 0x00, 0x00, 0x07, // cmp byte ptr [rcx + 0x65c], 7
+            0x48, 0x83, 0x61, 0x10, 0x00, // and qword ptr [rcx + 0x10], 0
+            0x83, 0x49, 0x20, 0xff, // or dword ptr [rcx + 0x20], -1
+        ];
+        let steps = decode_x64(0x1000, code);
+        let ops: Vec<StepOp> = steps.into_iter().map(|s| s.op).collect();
+        assert_eq!(
+            ops,
+            vec![
+                StepOp::AddImm {
+                    rd: 0,
+                    rn: 1,
+                    imm: 0x180
+                },
+                StepOp::AddImm {
+                    rd: 0,
+                    rn: 0,
+                    imm: -0x180
+                },
+                StepOp::AddImm {
+                    rd: 4,
+                    rn: 4,
+                    imm: -0x28
+                },
+                StepOp::MovImm { reg: 0, value: 0 },
+                StepOp::MovReg { rd: 2, rm: 1 },
+                StepOp::Other, // push 7
+                StepOp::MovImm { reg: 0, value: 7 },
+                StepOp::Load {
+                    reg: 255,
+                    base: 1,
+                    offset: 0x65c,
+                    size: 1
+                },
+                StepOp::Store {
+                    reg: None,
+                    base: 1,
+                    offset: 0x10,
+                    size: 8,
+                    imm: Some(0)
+                },
+                StepOp::Store {
+                    reg: None,
+                    base: 1,
+                    offset: 0x20,
+                    size: 4,
+                    imm: Some(0xffff_ffff)
+                },
+            ]
+        );
+    }
 }

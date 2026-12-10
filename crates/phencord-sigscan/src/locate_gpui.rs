@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::func_decode::{self, Step, StepOp};
-use crate::image::{Arch, BinaryImage, CodeRef};
+use crate::image::{Arch, BinaryFormat, BinaryImage, CodeRef};
 use crate::locate_settings::resolve_real_call;
 
 /// Decoded `gpui::StyleRefinement` field offsets (read by field name from its derived `Debug::fmt`).
@@ -131,7 +131,11 @@ fn decode_switch_string_off(img: &BinaryImage<'_>, setter_va: u64) -> Option<usi
                 offset,
                 size: 1,
                 ..
-            } if base != 31 && (0x20..=0x180).contains(&offset) => Some(offset as usize),
+            } if !func_decode::is_stack_reg(img.arch, base)
+                && (0x20..=0x180).contains(&offset) =>
+            {
+                Some(offset as usize)
+            }
             _ => None,
         })
     };
@@ -165,7 +169,10 @@ fn decode_handler_offset(img: &BinaryImage<'_>, setter_va: u64) -> Option<usize>
                 ..
             } = s.op
             {
-                if base != 31 && (0x100..=0x480).contains(&offset) && offset % 8 == 0 {
+                if !func_decode::is_stack_reg(img.arch, base)
+                    && (0x100..=0x480).contains(&offset)
+                    && offset % 8 == 0
+                {
                     // Confirm a vtable `Addr` appears right after this store (within 4 steps).
                     let has_vtable = steps[i + 1..]
                         .iter()
@@ -200,9 +207,6 @@ fn parse_debug_struct_fields(
     fmt_va: u64,
 ) -> HashMap<String, (usize, Option<u64>)> {
     let mut out = HashMap::new();
-    if img.arch != Arch::Arm64 {
-        return out;
-    }
     let steps = func_decode::decode_func_at(img, fmt_va);
     // Find `DebugStruct::field` callee (the most frequent call inside `fmt_va`).
     let mut call_counts: HashMap<u64, usize> = HashMap::new();
@@ -218,10 +222,25 @@ fn parse_debug_struct_fields(
         return out;
     }
 
+    let (self_init_reg, name_reg, len_reg, val_reg, vtbl_reg, is_win64): (
+        u8,
+        u8,
+        u8,
+        u8,
+        Option<u8>,
+        bool,
+    ) = match (img.arch, img.format) {
+        (Arch::Arm64, _) => (0, 1, 2, 3, Some(4), false),
+        (Arch::X64, BinaryFormat::Pe) => (1, 2, 8, 9, None, true),
+        (Arch::X64, _) => (7, 6, 2, 1, Some(8), false),
+    };
+
     let mut self_off: HashMap<u8, i64> = HashMap::new();
-    self_off.insert(0, 0);
+    self_off.insert(self_init_reg, 0);
+    let mut self_base_reg: Option<u8> = None;
     let mut addrs: HashMap<u8, u64> = HashMap::new();
     let mut imms: HashMap<u8, u64> = HashMap::new();
+    let mut stack_vtbl: Option<u64> = None;
 
     for s in &steps {
         match s.op {
@@ -239,12 +258,17 @@ fn parse_debug_struct_fields(
             }
             StepOp::MovReg { rd, rm } => {
                 if let Some(&off) = self_off.get(&rm) {
+                    if self_base_reg.is_none() && rm == self_init_reg && off == 0 {
+                        self_base_reg = Some(rd);
+                    }
                     self_off.insert(rd, off);
                 } else {
                     self_off.remove(&rd);
                 }
                 if let Some(&a) = addrs.get(&rm) {
                     addrs.insert(rd, a);
+                } else {
+                    addrs.remove(&rd);
                 }
             }
             StepOp::MovImm { reg, value } => {
@@ -260,20 +284,47 @@ fn parse_debug_struct_fields(
                 }
             }
             StepOp::Load { reg, .. } => {
-                self_off.remove(&reg);
-                addrs.remove(&reg);
+                if reg != 255 {
+                    self_off.remove(&reg);
+                    addrs.remove(&reg);
+                }
+            }
+            StepOp::Store {
+                reg: Some(sr),
+                base: 4,
+                offset: 0x20,
+                size: 8,
+                ..
+            } if is_win64 => {
+                stack_vtbl = addrs.get(&sr).copied();
+            }
+            StepOp::Jump { .. } | StepOp::Ret if img.arch == Arch::X64 => {
+                // Unconditional control-flow transfer ends the current basic block on x64; restore
+                // the callee-saved `self` base register to offset 0 so cold-block `add reg, imm`
+                // mutations (e.g. `add rsi, 0x240` before a tail jump) don't bleed into later blocks.
+                if let Some(base_r) = self_base_reg {
+                    self_off.clear();
+                    self_off.insert(base_r, 0);
+                }
+                addrs.clear();
+                imms.clear();
+                stack_vtbl = None;
             }
             StepOp::Call { target } => {
                 if target == field_fn {
-                    if let (Some(&name_va), Some(&name_len), Some(&off)) =
-                        (addrs.get(&1), imms.get(&2), self_off.get(&3))
-                    {
+                    if let (Some(&name_va), Some(&name_len), Some(&off)) = (
+                        addrs.get(&name_reg),
+                        imms.get(&len_reg),
+                        self_off.get(&val_reg),
+                    ) {
                         if off >= 0 && (1..=40).contains(&name_len) {
                             if let Some(bytes) = img.read_va(name_va, name_len as usize) {
                                 if let Ok(name) = std::str::from_utf8(bytes) {
-                                    let sub_fmt = addrs
-                                        .get(&4)
-                                        .and_then(|&vt| img.read_ptr(vt + 24));
+                                    let vt = match vtbl_reg {
+                                        Some(vr) => addrs.get(&vr).copied(),
+                                        None => stack_vtbl,
+                                    };
+                                    let sub_fmt = vt.and_then(|v| img.read_ptr(v + 24));
                                     out.entry(name.to_owned())
                                         .or_insert((off as usize, sub_fmt));
                                 }
@@ -281,11 +332,30 @@ fn parse_debug_struct_fields(
                         }
                     }
                 }
-                // Call clobbers caller-saved registers x0..=x18.
-                for r in 0..=18u8 {
-                    self_off.remove(&r);
-                    addrs.remove(&r);
-                    imms.remove(&r);
+                // Clobber ABI caller-saved registers.
+                match (img.arch, img.format) {
+                    (Arch::Arm64, _) => {
+                        for r in 0..=18u8 {
+                            self_off.remove(&r);
+                            addrs.remove(&r);
+                            imms.remove(&r);
+                        }
+                    }
+                    (Arch::X64, BinaryFormat::Pe) => {
+                        for r in [0u8, 1, 2, 8, 9, 10, 11] {
+                            self_off.remove(&r);
+                            addrs.remove(&r);
+                            imms.remove(&r);
+                        }
+                        stack_vtbl = None;
+                    }
+                    (Arch::X64, _) => {
+                        for r in [0u8, 1, 2, 6, 7, 8, 9, 10, 11] {
+                            self_off.remove(&r);
+                            addrs.remove(&r);
+                            imms.remove(&r);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -415,6 +485,8 @@ fn locate_mouse_down_helpers(
     div_interactivity_va: u64,
     refs: &[CodeRef],
 ) -> (Option<usize>, Option<u64>, Option<u64>) {
+    let arg0 = func_decode::arg0_reg(img);
+    let mut best: Option<(usize, u64, u64)> = None;
     let mut seen_fns = HashSet::new();
     for r in refs {
         if !tooltip_hover_vas.contains(&r.target_va) {
@@ -441,8 +513,14 @@ fn locate_mouse_down_helpers(
                 continue;
             };
             let psteps = func_decode::decode_func_at(img, push_md_va);
+            // `mouse_down_listeners` is a `Vec` in `Interactivity` (`+0x198`, before `mouse_up` `+0x1b0`
+            // and `key_down` `+0x270`). Require its vtable `call_mut` to call `Hitbox::is_hovered` early.
             let Some((add_idx, md_off)) = psteps.iter().enumerate().find_map(|(k, ps)| match ps.op {
-                StepOp::AddImm { rd: 0, rn: 19, imm } if (0x100..=0x380).contains(&imm) => {
+                StepOp::AddImm { rd, rn, imm }
+                    if rd == arg0
+                        && !func_decode::is_stack_reg(img.arch, rn)
+                        && (0x100..=0x260).contains(&imm) =>
+                {
                     Some((k, imm as usize))
                 }
                 _ => None,
@@ -465,22 +543,23 @@ fn locate_mouse_down_helpers(
                 .and_then(|call_mut| {
                     func_decode::decode_func_at(img, call_mut)
                         .into_iter()
-                        .take(24)
+                        .take(16)
                         .find_map(|cs| match cs.op {
                             StepOp::Call { target } => resolve_real_call(img, target),
                             _ => None,
                         })
                 });
             if let (Some(grow), Some(hov)) = (grow_va, hovered_va) {
-                return (
-                    Some(md_off),
-                    Some(img.va_to_rva(grow)),
-                    Some(img.va_to_rva(hov)),
-                );
+                if best.is_none_or(|(prev_off, _, _)| md_off < prev_off) {
+                    best = Some((md_off, img.va_to_rva(grow), img.va_to_rva(hov)));
+                }
             }
         }
     }
-    (None, None, None)
+    match best {
+        Some((off, grow, hov)) => (Some(off), Some(grow), Some(hov)),
+        None => (None, None, None),
+    }
 }
 
 /// Decodes `(img_from_url_rva, img_into_element_rva, div_child_img_rva)` anchored on `"custom-themes-banner-art"`.
@@ -598,7 +677,7 @@ fn locate_select_helpers(
 
         // Collect all non-glue calls after `"add-game-select"` up to the next caller Location.
         let mut calls: Vec<u64> = Vec::new();
-        for s in steps[id_idx + 1..].iter().take(64) {
+        for s in steps[id_idx + 1..].iter().take(96) {
             if let StepOp::Addr { target, .. } = s.op {
                 if img.is_location_at(target) {
                     break;
@@ -635,13 +714,17 @@ fn locate_select_helpers(
             }
             let csteps = func_decode::decode_func_at(img, callee);
             if placeholder_off.is_none() {
-                if let Some(off) = csteps.iter().take(12).find_map(|s| match s.op {
+                if let Some(off) = csteps.iter().take(20).find_map(|s| match s.op {
                     StepOp::Load {
-                        base: 0,
+                        base,
                         offset,
                         size: 1,
                         ..
-                    } if (0x200..=0x380).contains(&offset) => Some(offset as usize),
+                    } if !func_decode::is_stack_reg(img.arch, base)
+                        && (0x200..=0x380).contains(&offset) =>
+                    {
+                        Some(offset as usize)
+                    }
                     _ => None,
                 }) {
                     placeholder_off = Some(off);
@@ -655,7 +738,11 @@ fn locate_select_helpers(
                         offset,
                         size: 1,
                         ..
-                    } if base != 31 && (0x200..=0x380).contains(&offset) => Some(offset as usize),
+                    } if !func_decode::is_stack_reg(img.arch, base)
+                        && (0x200..=0x380).contains(&offset) =>
+                    {
+                        Some(offset as usize)
+                    }
                     _ => None,
                 }) {
                     selected_off = Some(off);
@@ -676,12 +763,13 @@ fn locate_select_helpers(
         // `div_child_select` is the very next non-glue call after `Select::on_change`.
         let div_child_select_va = on_change_pos.and_then(|p| calls.get(p + 1).copied());
 
-        // `Select::options(&[SelectOption])` sits immediately after `Select::selected` (or within 4 functions of `Select::new`),
+        // `Select::options(&[SelectOption])` sits immediately after `Select::selected` (skipping any SEH funclets),
         // adding the options Vec offset (`0x1f8`, in `0x180..=0x260`) and calling the slice-clone helper (`0x138` stride).
+        let arg0 = func_decode::arg0_reg(img);
         let search_anchor = selected_fn_va.unwrap_or(select_new_va);
         let select_options_va = img.find_function(search_anchor).and_then(|anchor_r| {
             let start_idx = img.function_starts.partition_point(|&va| va < anchor_r.end);
-            for &cand in img.function_starts[start_idx..].iter().take(6) {
+            for &cand in img.function_starts[start_idx..].iter().take(10) {
                 let Some(cr) = img.find_function(cand) else {
                     continue;
                 };
@@ -691,7 +779,13 @@ fn locate_select_helpers(
                 }
                 let csteps = func_decode::decode_func(img, cr.start, cr.end);
                 let has_vec_add = csteps.iter().any(|s| {
-                    matches!(s.op, StepOp::AddImm { rd: 0, rn: 0, imm } if (0x180..=0x260).contains(&imm))
+                    matches!(
+                        s.op,
+                        StepOp::AddImm { rd, rn, imm }
+                            if rd == arg0
+                                && !func_decode::is_stack_reg(img.arch, rn)
+                                && (0x180..=0x260).contains(&imm)
+                    )
                 });
                 let calls_clone = csteps.iter().any(|s| {
                     if let StepOp::Call { target } = s.op {
@@ -793,8 +887,9 @@ pub fn locate_gpui_from_refs(
         .first()
         .ok_or_else(|| "Switch::new not found after set-devmode".to_owned())?;
 
-    // Next non-glue calls that don't load i18n literals from the same blob:
-    // `[switch_label, switch_desc, switch_on_change, switch_into_div]`.
+    // Collect non-glue calls after `Switch::new` that don't load i18n literals from the same blob.
+    // On Windows x64, `cx.entity()` may appear as a non-inlined helper call between `Switch::description`
+    // and `Switch::on_change`, so classify each setter by its decoded body rather than rigid indices.
     let mut setters = Vec::new();
     let mut prev_call_idx = sw_idx;
     for &(c_idx, callee) in after_calls.iter().skip(1) {
@@ -804,28 +899,42 @@ pub fn locate_gpui_from_refs(
         prev_call_idx = c_idx;
         if !gap_loads_blob && !is_glue(img, callee) {
             setters.push(callee);
-            if setters.len() == 4 {
+            if setters.len() == 8 {
                 break;
             }
         }
     }
     if setters.len() < 4 {
         return Err(format!(
-            "expected 4 Switch setters after set-devmode, got {}",
+            "expected at least 4 Switch setters after set-devmode, got {}",
             setters.len()
         ));
     }
-    let switch_label_va = setters[0];
-    let switch_desc_va = setters[1];
-    let switch_on_change_va = setters[2];
-    let switch_into_div_va = setters[3];
 
-    let switch_label_off = decode_switch_string_off(img, switch_label_va)
+    let (lbl_pos, switch_label_off) = setters
+        .iter()
+        .enumerate()
+        .find_map(|(i, &va)| decode_switch_string_off(img, va).map(|o| (i, o)))
         .ok_or_else(|| "Switch::label offset not decoded".to_owned())?;
-    let switch_desc_off = decode_switch_string_off(img, switch_desc_va)
+    let (desc_pos, switch_desc_off) = setters
+        .iter()
+        .enumerate()
+        .skip(lbl_pos + 1)
+        .find_map(|(i, &va)| {
+            decode_switch_string_off(img, va)
+                .filter(|&o| o != switch_label_off)
+                .map(|o| (i, o))
+        })
         .ok_or_else(|| "Switch::description offset not decoded".to_owned())?;
-    let switch_on_change_off = decode_handler_offset(img, switch_on_change_va)
+    let (chg_pos, switch_on_change_off) = setters
+        .iter()
+        .enumerate()
+        .skip(desc_pos + 1)
+        .find_map(|(i, &va)| decode_handler_offset(img, va).map(|o| (i, o)))
         .ok_or_else(|| "Switch::on_change offset not decoded".to_owned())?;
+    let switch_into_div_va = *setters
+        .get(chg_pos + 1)
+        .ok_or_else(|| "Switch::into_div not found after Switch::on_change".to_owned())?;
 
     // 2. Anchor on `"phoenix-upload-logs"` for `Button::new`, `Button::on_click`, and `ActionRow`.
     let log_ref = refs
@@ -895,77 +1004,122 @@ pub fn locate_gpui_from_refs(
         button_pad_x_off,
     ) = {
         let bsteps = func_decode::decode_func_at(img, button_new_va);
+        // Track registers aliasing `sret` (`x8` on arm64, `rcx` -> `rax` on Win64, `rdi` -> `rax` on SysV)
+        // and registers currently holding `0` (`xor r, r` / `mov r, 0`).
+        let mut sret_regs = HashSet::new();
+        sret_regs.insert(func_decode::sret_reg(img));
+        let mut zero_regs = HashSet::new();
+        let mut from_ctor = None;
+        let mut scale_off = None;
+        let mut ffff_reg: Option<u8> = None;
+        let mut icon_off: Option<usize> = None;
+        let mut zero_u32_offs: Vec<usize> = Vec::new();
+        let mut button_label_off: Option<usize> = None;
+        let mut neg1_reg: Option<u8> = None;
+        let mut button_icon_size_off: Option<usize> = None;
+
         let from_caller = log_steps[log_idx + 1..btn_calls[ar_pos].0]
             .iter()
             .take(16)
             .find_map(|s| match s.op {
                 StepOp::Store {
+                    base,
                     offset,
                     size: 1,
                     ..
-                } if (0x200..0x1000).contains(&offset) => Some(offset as usize),
+                } if !func_decode::is_stack_reg(img.arch, base)
+                    && (0x200..0x1000).contains(&offset) =>
+                {
+                    Some(offset as usize)
+                }
                 _ => None,
             });
-        let from_ctor = bsteps.iter().take(32).find_map(|s| match s.op {
-            StepOp::Store {
-                base: 8,
-                offset,
-                size: 1,
-                imm: Some(0),
-                ..
-            } if (0x320..=0x340).contains(&offset) => Some(offset as usize),
-            _ => None,
-        });
-        // `Button::new` sets default `scale = BtnSize::Medium (2)` right after `variant`.
-        let scale_off = bsteps.iter().take(32).find_map(|s| match s.op {
-            StepOp::Store {
-                base: 8,
-                offset,
-                size: 1,
-                imm: None,
-                ..
-            } if (0x320..=0x330).contains(&offset) && Some(offset as usize) != from_ctor => {
-                Some(offset as usize)
-            }
-            _ => None,
-        });
-        // `Button::new` initializes `icon: Option<ManaIcon>` (`u16`) to `0xffff` (`None`).
-        let mut ffff_reg: Option<u8> = None;
-        let mut icon_off: Option<usize> = None;
-        for s in bsteps.iter().take(36) {
+
+        for (idx, s) in bsteps.iter().enumerate() {
             match s.op {
-                StepOp::MovImm { reg, value: 0xffff } => ffff_reg = Some(reg),
+                StepOp::MovReg { rd, rm } => {
+                    if sret_regs.contains(&rm) {
+                        sret_regs.insert(rd);
+                    } else {
+                        sret_regs.remove(&rd);
+                    }
+                    if zero_regs.contains(&rm) {
+                        zero_regs.insert(rd);
+                    } else {
+                        zero_regs.remove(&rd);
+                    }
+                }
+                StepOp::MovImm { reg, value } => {
+                    sret_regs.remove(&reg);
+                    if value == 0 {
+                        zero_regs.insert(reg);
+                    } else {
+                        zero_regs.remove(&reg);
+                    }
+                    if value == 0xffff {
+                        ffff_reg = Some(reg);
+                    }
+                    if value == 0xffff_ffff || value == u64::MAX {
+                        neg1_reg = Some(reg);
+                    } else if Some(reg) == neg1_reg {
+                        neg1_reg = None;
+                    }
+                }
+                StepOp::Load { reg, .. } if reg != 255 => {
+                    sret_regs.remove(&reg);
+                    zero_regs.remove(&reg);
+                }
                 StepOp::Store {
                     reg,
+                    base,
                     offset,
-                    size: 2,
+                    size,
                     imm,
-                    ..
-                } if (0x200..0x400).contains(&offset)
-                    && (imm == Some(0xffff) || (ffff_reg.is_some() && reg == ffff_reg)) =>
-                {
-                    icon_off = Some(offset as usize);
-                    break;
+                } if sret_regs.contains(&base) => {
+                    let is_zero =
+                        imm == Some(0) || reg.is_some_and(|r| zero_regs.contains(&r));
+                    if idx < 10 && button_label_off.is_none() && size == 8 && !is_zero
+                        && (0x100..=0x260).contains(&offset)
+                    {
+                        button_label_off = Some((offset as usize) - 0x10);
+                    }
+                    if idx < 40 && size == 1 {
+                        if from_ctor.is_none() && is_zero && (0x320..=0x340).contains(&offset) {
+                            from_ctor = Some(offset as usize);
+                        } else if scale_off.is_none()
+                            && !is_zero
+                            && (0x320..=0x330).contains(&offset)
+                            && Some(offset as usize) != from_ctor
+                        {
+                            scale_off = Some(offset as usize);
+                        }
+                    }
+                    if idx < 40
+                        && icon_off.is_none()
+                        && size == 2
+                        && (0x200..0x400).contains(&offset)
+                        && (imm == Some(0xffff) || (ffff_reg.is_some() && reg == ffff_reg))
+                    {
+                        icon_off = Some(offset as usize);
+                    }
+                    if size == 4 && is_zero && (0x10..=0x100).contains(&offset) {
+                        zero_u32_offs.push(offset as usize);
+                    }
+                    let max_icon_sz_off = button_label_off.unwrap_or(0x200) as i64;
+                    if button_icon_size_off.is_none()
+                        && size == 4
+                        && (0x100..max_icon_sz_off).contains(&offset)
+                        && (imm == Some(0xffff_ffff)
+                            || imm == Some(u64::MAX)
+                            || (neg1_reg.is_some() && reg == neg1_reg))
+                    {
+                        button_icon_size_off = Some(offset as usize);
+                    }
                 }
                 _ => {}
             }
         }
-        // Decode style override field offsets directly from `Button::new`'s zero-initialized `Option<*>` slots:
-        // `[bg, bg+0x10 (border), bg+0x20 (fg), bg+0x30 (height), bg+0x38 (padding_x)]`
-        // and `min_width = bg - 0x20`, plus `label: Option<SharedString>` (`str x*, [x8, #label+0x10]`).
-        let mut zero_u32_offs: Vec<usize> = bsteps
-            .iter()
-            .filter_map(|s| match s.op {
-                StepOp::Store {
-                    base: 8,
-                    offset,
-                    size: 4,
-                    imm: Some(0),
-                    ..
-                } if (0x10..=0x100).contains(&offset) => Some(offset as usize),
-                _ => None,
-            })
-            .collect();
+
         zero_u32_offs.sort_unstable();
         zero_u32_offs.dedup();
 
@@ -998,52 +1152,6 @@ pub fn locate_gpui_from_refs(
                 )
             })
             .unwrap_or((None, None, None, None, None));
-
-        // First 8-byte store from `x2` (`label: SharedString`) stores `len` at `label_off + 0x10`.
-        let button_label_off = bsteps.iter().take(6).find_map(|s| match s.op {
-            StepOp::Store {
-                base: 8,
-                offset,
-                size: 8,
-                imm: None,
-                ..
-            } if (0x100..=0x260).contains(&offset) => Some((offset as usize) - 0x10),
-            _ => None,
-        });
-
-        // `Button::new` initializes `icon_size: Option<IconSize>` (`u32` tag + `f32` custom px)
-        // to `-1u32` (`None`) via a 4-byte store right before `label_off` (e.g. `+0x180`).
-        let mut neg1_reg: Option<u8> = None;
-        let mut button_icon_size_off: Option<usize> = None;
-        let max_icon_sz_off = button_label_off.unwrap_or(0x200) as i64;
-        for s in &bsteps {
-            match s.op {
-                StepOp::MovImm { reg, value }
-                    if value == 0xffff_ffff || value == u64::MAX =>
-                {
-                    neg1_reg = Some(reg);
-                }
-                StepOp::MovImm { reg, .. } if Some(reg) == neg1_reg => {
-                    neg1_reg = None;
-                }
-                StepOp::Store {
-                    base: 8,
-                    reg,
-                    offset,
-                    size: 4,
-                    imm,
-                    ..
-                } if (0x100..max_icon_sz_off).contains(&offset)
-                    && (imm == Some(0xffff_ffff)
-                        || imm == Some(u64::MAX)
-                        || (neg1_reg.is_some() && reg == neg1_reg)) =>
-                {
-                    button_icon_size_off = Some(offset as usize);
-                    break;
-                }
-                _ => {}
-            }
-        }
 
         (
             from_ctor.or_else(|| from_caller.filter(|&o| o < 0x400)),
@@ -1127,11 +1235,12 @@ pub fn locate_gpui_from_refs(
         .ok_or_else(|| "div_into_any not found inside div_child_div".to_owned())?;
     let div_push_any_va = child_calls.get(1).copied();
 
-    // `div_child_str` sits right next to `div_child_div` (same shape before `ret`: calls `<SharedString as IntoElement>::into_any_element` then `div_push_any`).
+    // `div_child_str` sits right next to `div_child_div` (same shape before `ret`: calls `<SharedString as IntoElement>::into_any_element`
+    // then `div_push_any`, optionally followed by a `memcpy` on Windows MSVC).
     let div_child_str_va = div_push_any_va.and_then(|push_va| {
         let idx = img.function_starts.binary_search(&div_child_div_va).ok()?;
-        let start = idx.saturating_sub(2);
-        let end = (idx + 6).min(img.function_starts.len());
+        let start = idx.saturating_sub(3);
+        let end = (idx + 8).min(img.function_starts.len());
         for &cand in &img.function_starts[start..end] {
             if cand == div_child_div_va {
                 continue;
@@ -1144,8 +1253,10 @@ pub fn locate_gpui_from_refs(
                     _ => None,
                 })
                 .collect();
-            // `Div::child(SharedString)` makes exactly 2 calls before `ret`: `str_into_any`, then `div_push_any`.
-            if ccalls.len() == 2 && ccalls[1] == push_va && ccalls[0] != div_into_any_va {
+            if (ccalls.len() == 2 || ccalls.len() == 3)
+                && ccalls[1] == push_va
+                && ccalls[0] != div_into_any_va
+            {
                 return Some(cand);
             }
         }
@@ -1170,8 +1281,8 @@ pub fn locate_gpui_from_refs(
                         _ => None,
                     });
             }
-            // `Stateful<Div>::into_any` lives right next to `Div::into_any` and is called inside `lm_fn`
-            // (possibly through a 1-instruction tail-jump thunk).
+            // `Stateful<Div>::into_any` lives right next to `Div::into_any` (macOS) or is the first call
+            // inside `Div::child(Stateful<Div>)` called in `lm_fn` (Windows, next to `div_flex_col`).
             stateful_into_any_va = lm_steps.iter().rev().find_map(|s| {
                 let StepOp::Call { target } = s.op else {
                     return None;
@@ -1184,11 +1295,44 @@ pub fn locate_gpui_from_refs(
                 {
                     real = dst;
                 }
-                if real == div_into_any_va || real.abs_diff(div_into_any_va) > 0x2000 {
-                    return None;
+                if real != div_into_any_va && real.abs_diff(div_into_any_va) <= 0x2000 {
+                    let r = img.find_function(real)?;
+                    if r.end.saturating_sub(r.start) >= 0x100 {
+                        return Some(real);
+                    }
                 }
-                let r = img.find_function(real)?;
-                (r.end.saturating_sub(r.start) >= 0x100).then_some(real)
+                None
+            }).or_else(|| {
+                lm_steps.iter().rev().find_map(|s| {
+                    let StepOp::Call { target } = s.op else {
+                        return None;
+                    };
+                    let wrapper = resolve_real_call(img, target)?;
+                    let wr = img.find_function(wrapper)?;
+                    let wsz = wr.end.saturating_sub(wr.start);
+                    if !(0x40..=0x100).contains(&wsz) {
+                        return None;
+                    }
+                    let first_inner = func_decode::decode_func(img, wr.start, wr.end)
+                        .into_iter()
+                        .take(24)
+                        .find_map(|cs| match cs.op {
+                            StepOp::Call { target } => resolve_real_call(img, target),
+                            _ => None,
+                        })?;
+                    if first_inner == div_into_any_va || first_inner == div_flex_va || first_inner == div_flex_col_va {
+                        return None;
+                    }
+                    if first_inner.abs_diff(div_flex_col_va) <= 0x2000
+                        || first_inner.abs_diff(div_into_any_va) <= 0x2000
+                    {
+                        let r = img.find_function(first_inner)?;
+                        if r.end.saturating_sub(r.start) >= 0x100 {
+                            return Some(first_inner);
+                        }
+                    }
+                    None
+                })
             });
         }
     }

@@ -428,13 +428,27 @@ fn main() -> Result<()> {
             let app_path = platform::find_phoenix_app(app_arg)?;
             let loader_lib = resolve_loader_library(dylib_arg)?;
             let msg = patcher::patch_install(&app_path, &loader_lib)?;
+            #[cfg(target_os = "windows")]
+            if let Ok(exe_path) = platform::resolve_executable(&app_path) {
+                let self_exe = env::current_exe().ok();
+                if let Err(e) = phencord_common::windows_shell::register_windows_installation(
+                    &exe_path,
+                    &paths,
+                    CURRENT_VERSION,
+                    self_exe.as_deref(),
+                ) {
+                    eprintln!("Warning: Windows Control Panel/Start Menu registration skipped: {e}");
+                }
+            }
             println!("{msg}");
             Ok(())
         }
         "uninstall" => {
             let paths = PhencordPaths::resolve()?;
-            let app_path = platform::find_phoenix_app(app_arg)?;
-            let msg = patcher::unpatch_install(&app_path)?;
+            let msg = match platform::find_phoenix_app(app_arg) {
+                Ok(app_path) => patcher::unpatch_install(&app_path)?,
+                Err(_) => "Discord Phoenix binary already removed; cleaned up Phencord registration".to_owned(),
+            };
             platform::uninstall(&paths)?;
             println!("{msg}");
             Ok(())

@@ -755,10 +755,13 @@ enum PluginModal {
     ThemeInfo(String),
 }
 
+#[cfg(target_os = "macos")]
 const MODAL_OPEN_ANIM: Duration = Duration::from_millis(170);
+#[cfg(target_os = "macos")]
 const MODAL_CLOSE_ANIM: Duration = Duration::from_millis(130);
 
 #[derive(Clone, Debug)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 enum ModalState {
     Opening { modal: PluginModal, started: Instant },
     Open(PluginModal),
@@ -779,19 +782,25 @@ impl ModalState {
     /// Returns smooth eased animation progress in `0.0..=1.0` (`0` = hidden, `1` = fully open).
     fn progress(&self) -> f32 {
         match self {
+            #[cfg(target_os = "macos")]
             Self::Opening { started, .. } => {
                 let t = (started.elapsed().as_secs_f32() / MODAL_OPEN_ANIM.as_secs_f32())
                     .clamp(0.0, 1.0);
                 // Cubic ease-out (snappy Vencord/Discord spring feel).
                 1.0 - (1.0 - t).powi(3)
             }
+            #[cfg(not(target_os = "macos"))]
+            Self::Opening { .. } => 1.0,
             Self::Open(_) => 1.0,
+            #[cfg(target_os = "macos")]
             Self::Closing { started, .. } => {
                 let t = (started.elapsed().as_secs_f32() / MODAL_CLOSE_ANIM.as_secs_f32())
                     .clamp(0.0, 1.0);
                 // Quadratic ease-in fade-out.
                 (1.0 - t).powi(2)
             }
+            #[cfg(not(target_os = "macos"))]
+            Self::Closing { .. } => 0.0,
         }
     }
 }
@@ -820,6 +829,7 @@ static OPEN_PLUGIN_MODAL: LazyLock<Mutex<Option<ModalState>>> =
 static MODAL_ANIM_GEN: AtomicU64 = AtomicU64::new(0);
 static OPEN_SELECT: LazyLock<Mutex<OpenSelect>> = LazyLock::new(|| Mutex::new(OpenSelect::None));
 
+#[cfg(target_os = "macos")]
 fn spawn_modal_anim_ticker(gen: u64, duration: Duration, clear_on_done: bool) {
     std::thread::spawn(move || {
         let started = Instant::now();
@@ -854,14 +864,24 @@ fn open_modal(modal: PluginModal) {
     *OPEN_SELECT
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
-    *OPEN_PLUGIN_MODAL
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(ModalState::Opening {
-        modal,
-        started: Instant::now(),
-    });
-    let gen = MODAL_ANIM_GEN.fetch_add(1, Ordering::AcqRel) + 1;
-    spawn_modal_anim_ticker(gen, MODAL_OPEN_ANIM, false);
+    #[cfg(target_os = "macos")]
+    {
+        *OPEN_PLUGIN_MODAL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(ModalState::Opening {
+            modal,
+            started: Instant::now(),
+        });
+        let gen = MODAL_ANIM_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+        spawn_modal_anim_ticker(gen, MODAL_OPEN_ANIM, false);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        MODAL_ANIM_GEN.fetch_add(1, Ordering::AcqRel);
+        *OPEN_PLUGIN_MODAL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(ModalState::Open(modal));
+    }
 }
 
 pub fn selected_tab() -> Tab {
@@ -910,21 +930,33 @@ pub fn close_modal() {
     *OPEN_SELECT
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
-    let mut guard = OPEN_PLUGIN_MODAL
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let current_modal = match guard.as_ref() {
-        Some(ModalState::Opening { modal, .. } | ModalState::Open(modal)) => Some(modal.clone()),
-        _ => None,
-    };
-    if let Some(modal) = current_modal {
-        *guard = Some(ModalState::Closing {
-            modal,
-            started: Instant::now(),
-        });
-        drop(guard);
-        let gen = MODAL_ANIM_GEN.fetch_add(1, Ordering::AcqRel) + 1;
-        spawn_modal_anim_ticker(gen, MODAL_CLOSE_ANIM, true);
+    #[cfg(target_os = "macos")]
+    {
+        let mut guard = OPEN_PLUGIN_MODAL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let current_modal = match guard.as_ref() {
+            Some(ModalState::Opening { modal, .. } | ModalState::Open(modal)) => {
+                Some(modal.clone())
+            }
+            _ => None,
+        };
+        if let Some(modal) = current_modal {
+            *guard = Some(ModalState::Closing {
+                modal,
+                started: Instant::now(),
+            });
+            drop(guard);
+            let gen = MODAL_ANIM_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+            spawn_modal_anim_ticker(gen, MODAL_CLOSE_ANIM, true);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        MODAL_ANIM_GEN.fetch_add(1, Ordering::AcqRel);
+        *OPEN_PLUGIN_MODAL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 

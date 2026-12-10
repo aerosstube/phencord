@@ -751,6 +751,7 @@ fn locate_window_refresh(
     let Ok(idx) = img.function_starts.binary_search(&notify_va) else {
         return (None, None, None);
     };
+    let arg1 = func_decode::arg1_reg(img);
     let start = idx.saturating_sub(24);
     for &cand in img.function_starts[start..idx].iter().rev() {
         let Some(range) = img.find_function(cand) else {
@@ -762,28 +763,46 @@ fn locate_window_refresh(
         let steps = func_decode::decode_func(img, range.start, range.end);
         let Some((load_i, inv_off)) = steps.iter().enumerate().find_map(|(i, s)| match s.op {
             StepOp::Load {
-                reg: 0,
                 base,
                 offset,
                 size: 8,
-            } if base != 31 && (0x2000..=0x6000).contains(&offset) => Some((i, offset as usize)),
+                ..
+            } if !func_decode::is_stack_reg(img.arch, base)
+                && (0x2000..=0x6000).contains(&offset) =>
+            {
+                Some((i, offset as usize))
+            }
             _ => None,
         }) else {
             continue;
         };
         for (rel, s) in steps[load_i + 1..].iter().enumerate() {
-            let StepOp::MovImm { value, .. } = s.op else {
-                continue;
+            let ref_off = match s.op {
+                StepOp::MovImm { value, .. }
+                    if (0x2000..=0x6000).contains(&value) && value as usize != inv_off =>
+                {
+                    value as usize
+                }
+                StepOp::Store {
+                    base,
+                    offset,
+                    size: 1,
+                    imm: Some(1),
+                    ..
+                } if !func_decode::is_stack_reg(img.arch, base)
+                    && (0x2000..=0x6000).contains(&offset)
+                    && offset as usize != inv_off =>
+                {
+                    offset as usize
+                }
+                _ => continue,
             };
-            if !(0x2000..=0x6000).contains(&value) || value as usize == inv_off {
-                continue;
-            }
             let pos = load_i + 1 + rel;
             let tail = &steps[pos + 1..];
             let has_set_one = tail
                 .iter()
                 .take(6)
-                .any(|n| matches!(n.op, StepOp::MovImm { reg: 1, value: 1 }));
+                .any(|n| matches!(n.op, StepOp::MovImm { reg, value: 1 } if reg == arg1));
             let call_va = tail.iter().take(7).find_map(|n| match n.op {
                 StepOp::Call { target } => resolve_real_call(img, target),
                 _ => None,
@@ -792,7 +811,7 @@ fn locate_window_refresh(
                 return (
                     Some(img.va_to_rva(dirty_va)),
                     Some(inv_off),
-                    Some(value as usize),
+                    Some(ref_off),
                 );
             }
         }
@@ -1012,7 +1031,11 @@ pub fn locate_settings_from_refs(
                 offset,
                 size: 1,
                 ..
-            } if base != 31 && (0x100..0x2000).contains(&offset) => Some(offset as usize),
+            } if !func_decode::is_stack_reg(img.arch, base)
+                && (0x100..0x2000).contains(&offset) =>
+            {
+                Some(offset as usize)
+            }
             _ => None,
         })
     });
@@ -1125,20 +1148,41 @@ pub fn locate_settings_from_refs(
             }
 
             // Separator tag: immediate written right before the `push` preceding `USER_SETTINGS_UTILITY_SECTION`.
-            let back_start = util_idx.saturating_sub(10);
+            // Prefer 4-byte discriminant stores (`mov dword ptr [rdx], 7`) or values `>= 2` so Windows SEH
+            // drop-flag writes (`mov al, 1; mov [rbp+...], al`) never mask the enum tag.
+            let back_start = util_idx.saturating_sub(12);
             if let Some(push_rel) = sidebar_steps[back_start..util_idx].iter().rposition(|s| {
                 matches!(s.op, StepOp::Call { target } if func_decode::through_outlined(img, target) == p_fn)
             }) {
                 let push_idx = back_start + push_rel;
-                separator_tag = sidebar_steps[push_idx.saturating_sub(5)..push_idx]
+                let win = &sidebar_steps[push_idx.saturating_sub(8)..push_idx];
+                separator_tag = win
                     .iter()
                     .rev()
                     .find_map(|s| match s.op {
-                        StepOp::MovImm { value, .. } if value < 32 => Some(value as u32),
                         StepOp::Store {
-                            imm: Some(value), ..
-                        } if value > 0 && value < 32 => Some(value as u32),
+                            base,
+                            offset: 0,
+                            size: 4,
+                            imm: Some(value),
+                            ..
+                        } if !func_decode::is_stack_reg(img.arch, base)
+                            && (2..32).contains(&value) =>
+                        {
+                            Some(value as u32)
+                        }
                         _ => None,
+                    })
+                    .or_else(|| {
+                        win.iter().rev().find_map(|s| match s.op {
+                            StepOp::MovImm { value, .. } if (2..32).contains(&value) => {
+                                Some(value as u32)
+                            }
+                            StepOp::Store {
+                                imm: Some(value), ..
+                            } if (2..32).contains(&value) => Some(value as u32),
+                            _ => None,
+                        })
                     });
             }
         }

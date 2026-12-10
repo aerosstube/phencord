@@ -81,7 +81,7 @@ phencord-loader (injected cdylib: libphencord.dylib / phencord.dll / libphencord
 | `themes/` | Built-in starter `.theme.css` theme (`phencord-glass.theme.css`) |
 | `assets/` | App icons (`Phencord.icns`, `phencord.ico`, `phencord.png`, `phencord-128.png`) and Retina DMG background (`dmg-background.png`) |
 | `scripts/` | `check-file-lines.sh`, `check-git-conventions.sh`, `package-macos.sh`, `create-dmg.sh`, `gen-dmg-background.m`, `package-windows.ps1`, `package-linux.sh`, `install.sh`, `install.ps1` |
-| `.github/workflows/` | `ci.yml` (line-limit check + Linux/macOS/Windows tests + strict clippy), `conventions.yml`, `release.yml` (stable `v*` and beta `v*-beta.N` releases), `nightly.yml` (versioned `vX.Y.Z-nightly.YYYYMMDD.<run>` prereleases from `main`) |
+| `.github/workflows/` | `ci.yml` (line-limit check + Linux/macOS/Windows tests + strict clippy), `conventions.yml`, `release.yml` (stable `v*` and beta `v*-beta.N` releases), `nightly.yml` (scheduled daily / manual `vX.Y.Z-nightly.YYYYMMDD.<run>` prereleases from `main`) |
 
 ### Key Architectural Entry Points
 
@@ -176,7 +176,7 @@ Note on Cargo output: upstream `block v0.1.6` (pulled transitively on macOS) emi
 - **Release channels:**
   - `stable` — git tags `vX.Y.Z` via `.github/workflows/release.yml` (`make_latest: true`).
   - `beta` — git tags `vX.Y.Z-alpha.N` / `vX.Y.Z-beta.N` / `vX.Y.Z-rc.N` via `.github/workflows/release.yml` (`prerelease: true`, `make_latest: false`).
-  - `nightly` — versioned `vX.Y.Z-nightly.YYYYMMDD.<run>` prereleases built on `main` pushes and daily at `03:00 UTC` via `.github/workflows/nightly.yml` (`prerelease: true`, `make_latest: false`).
+  - `nightly` — versioned `vX.Y.Z-nightly.YYYYMMDD.<run>` prereleases built daily at `03:00 UTC` (when `main` has new changes) or manually via `.github/workflows/nightly.yml` (`prerelease: true`, `make_latest: false`).
   - Users can switch channels in Discord Settings (`Phencord > Updater > Release Channel`), via `phencord update --channel <stable|beta|nightly>`, or via `PHENCORD_CHANNEL` in `scripts/install.sh` / `scripts/install.ps1`.
 
 ---

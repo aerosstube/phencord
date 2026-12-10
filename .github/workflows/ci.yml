@@ -7,6 +7,11 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -24,6 +29,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-linux
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Run sigscan all-targets tests
@@ -32,6 +40,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   test-macos:
+    if: github.event_name != 'push'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -39,6 +48,9 @@ jobs:
         with:
           components: clippy
           targets: x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-macos
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Run strict clippy
@@ -53,6 +65,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-windows
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Run strict clippy

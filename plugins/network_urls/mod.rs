@@ -22,8 +22,7 @@ mod tests_b;
 use crate::plugins::api::NativePlugin;
 
 #[allow(unused_imports)]
-pub use open_in_app::map_url_to_native_app_uri;
-pub use open_in_app::rewrite_external_url_if_active;
+pub use open_in_app::{map_url_to_native_app_uri, rewrite_external_url_if_active};
 
 /// Returns all 18 native plugins in the `network_urls` batch.
 pub fn plugins() -> Vec<Box<dyn NativePlugin>> {

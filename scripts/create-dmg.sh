@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds a styled macOS drag-to-Applications DMG (`Phencord-Installer.dmg`)
+# Builds a styled macOS drag-to-Applications DMG (`PhencordInstaller-macos-universal.dmg`)
 # with Retina background artwork, custom volume icon, and Finder icon layout.
 #
 # Usage: scripts/create-dmg.sh <app-bundle-path> <output-dmg-path> [volume-name]

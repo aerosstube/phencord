@@ -136,14 +136,14 @@ jobs:
           codesign --force --deep --sign - "dist/Phencord Installer.app"
           codesign --verify --deep --strict "dist/Phencord Installer.app"
           chmod +x scripts/create-dmg.sh
-          ./scripts/create-dmg.sh "dist/Phencord Installer.app" "dist/Phencord-Installer.dmg" "Phencord Installer"
+          ./scripts/create-dmg.sh "dist/Phencord Installer.app" "dist/PhencordInstaller-macos-universal.dmg" "Phencord Installer"
           tar -czf dist/Phencord-macos-universal.tar.gz -C dist Phencord.app "Phencord Installer.app"
       - uses: actions/upload-artifact@v7
         with:
           name: macos-universal
           path: |
             dist/Phencord-macos-universal.tar.gz
-            dist/Phencord-Installer.dmg
+            dist/PhencordInstaller-macos-universal.dmg
 
   build-windows:
     needs: [meta]

@@ -130,7 +130,7 @@ Note on Cargo output: `tao 0.30.8` currently emits a known upstream future-incom
 
 ## 5. Packaging & Release Channels
 
-- **macOS:** `./scripts/package-macos.sh` builds `dist/Phencord Installer.app` (ad-hoc signed) and styled Retina `dist/Phencord-Installer.dmg` via `scripts/create-dmg.sh` and `assets/dmg-background.png` (regenerate artwork with `scripts/gen-dmg-background.m`).
+- **macOS:** `./scripts/package-macos.sh` builds `dist/Phencord Installer.app` (ad-hoc signed) and styled Retina `dist/PhencordInstaller-macos-universal.dmg` via `scripts/create-dmg.sh` and `assets/dmg-background.png` (regenerate artwork with `scripts/gen-dmg-background.m`).
 - **Windows:** `./scripts/package-windows.ps1` builds loader + launcher, embeds both plus `assets/phencord.ico` (with `windows_subsystem = "windows"`, no console window) into standalone `dist/PhencordInstaller-windows-<arch>.exe`, plus `dist/phencord-windows-<arch>.zip`.
 - **Linux:** `./scripts/package-linux.sh` builds standalone `dist/PhencordInstaller-linux-<arch>` plus `dist/phencord-linux-<arch>.tar.gz`.
 - **Release channels:**

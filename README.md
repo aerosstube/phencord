@@ -61,7 +61,7 @@ Classic Discord client mods like **Vencord**, **BetterDiscord**, **Equicord**, a
 
 Download the installer for your platform from the [Releases](https://github.com/aerosstube/phencord/releases) page:
 
-- **macOS (Apple Silicon & Intel Universal):** Download `Phencord-Installer.dmg`, drag **Phencord Installer** to **Applications**, and open it.
+- **macOS (Apple Silicon & Intel Universal):** Download `PhencordInstaller-macos-universal.dmg`, drag **Phencord Installer** to **Applications**, and open it.
 - **Windows (`x86_64` & `arm64`):** Download standalone `PhencordInstaller-windows-x86_64.exe` (or `aarch64.exe`) and double-click — no zip extraction required.
 - **Linux (`x86_64` & `arm64`):** Download `PhencordInstaller-linux-x86_64` (or `aarch64`), run `chmod +x` and launch it.
 
@@ -147,7 +147,7 @@ cargo build --release --workspace
 ### Package Local Installers
 
 ```sh
-# macOS — builds dist/Phencord Installer.app + styled dist/Phencord-Installer.dmg
+# macOS — builds dist/Phencord Installer.app + styled dist/PhencordInstaller-macos-universal.dmg
 ./scripts/package-macos.sh
 
 # Linux — builds standalone dist/PhencordInstaller-linux-<arch> + tar.gz

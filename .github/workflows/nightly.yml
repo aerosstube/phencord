@@ -120,14 +120,14 @@ jobs:
           codesign --force --deep --sign - "dist/Phencord Installer.app"
           codesign --verify --deep --strict "dist/Phencord Installer.app"
           chmod +x scripts/create-dmg.sh
-          ./scripts/create-dmg.sh "dist/Phencord Installer.app" "dist/Phencord-Installer.dmg" "Phencord Installer"
+          ./scripts/create-dmg.sh "dist/Phencord Installer.app" "dist/PhencordInstaller-macos-universal.dmg" "Phencord Installer"
           tar -czf dist/Phencord-macos-universal.tar.gz -C dist Phencord.app "Phencord Installer.app"
       - uses: actions/upload-artifact@v7
         with:
           name: macos-universal
           path: |
             dist/Phencord-macos-universal.tar.gz
-            dist/Phencord-Installer.dmg
+            dist/PhencordInstaller-macos-universal.dmg
 
   build-windows:
     needs: [meta]
@@ -214,6 +214,18 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -f nightly "${GITHUB_SHA}"
           git push -f origin refs/tags/nightly
+      - name: Remove stale assets from rolling nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view nightly --json assets --jq '.assets[].name' >/tmp/old_assets.txt 2>/dev/null; then
+            while IFS= read -r name; do
+              [ -n "$name" ] || continue
+              if [ ! -f "release-files/$name" ]; then
+                gh release delete-asset nightly "$name" --yes || true
+              fi
+            done < /tmp/old_assets.txt
+          fi
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: nightly
@@ -227,7 +239,7 @@ jobs:
             - Built: `${{ needs.meta.outputs.date }}` (UTC)
             - Channel: `nightly`
 
-            macOS: download `Phencord-Installer.dmg`.
+            macOS: download `PhencordInstaller-macos-universal.dmg`.
             Windows: download standalone `PhencordInstaller-windows-x86_64.exe` (or `aarch64`).
             Linux: download standalone `PhencordInstaller-linux-x86_64` (or `aarch64`).
           files: release-files/*

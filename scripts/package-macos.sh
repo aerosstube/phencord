@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds a self-contained macOS `Phencord Installer.app` bundle and `Phencord-Installer.dmg`.
+# Builds a self-contained macOS `Phencord Installer.app` bundle and `PhencordInstaller-macos-universal.dmg`.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
 APP="$DIST/Phencord Installer.app"
-DMG="$DIST/Phencord-Installer.dmg"
+DMG="$DIST/PhencordInstaller-macos-universal.dmg"
 
 VERSION="$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' "$ROOT/Cargo.toml")"
 if [ -z "$VERSION" ]; then

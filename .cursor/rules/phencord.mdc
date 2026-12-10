@@ -1,20 +1,24 @@
 ---
-description: Core Phencord architecture, graphify navigation, and safety invariants for Cursor agents
+description: Core Phencord architecture, module map, and safety invariants for Cursor agents
 globs:
 alwaysApply: true
 ---
 
 # Phencord Cursor Rules
 
-Read `@AGENTS.md` for full repository conventions, architecture, and build commands.
+Read `@AGENTS.md` for full repository architecture, crate/module map, runtime flows, and build commands.
 
-## Knowledge Graph First
-- Check `@graphify-out/GRAPH_REPORT.md` or run `graphify query "<topic>"` / `graphify explain "<symbol>"` / `graphify affected "<symbol>"` before broad grep/glob scans across the workspace.
-- Refresh the graph after structural code or Cargo changes with `./scripts/refresh-graph.sh`.
+## Architecture Quick Map
+- `crates/phencord-loader/src/` — injected `cdylib`: `lib.rs` (bootstrap + watcher), `settings.rs` (User Settings hooks), `gpui.rs` (Vencord 1-to-1 GPUI UI + modals), `native_input.rs` (keyboard capture), `theme_hook.rs` (`AtomicPtr<FastEntry>` color override), `plugin_bus.rs` (lazy event router).
+- `plugins/` — all 180 native Rust plugins (`api.rs`, `fakenitro/mod.rs`, and 10 thematic group modules).
+- `crates/phencord-sigscan/src/` — Mach-O/ELF/PE parsers, signature locators (`SCAN_SCHEMA_VERSION`), reversible binary patcher (`patcher.rs`).
+- `crates/phencord-hook/src/` — ARM64/x86_64 inline detour & `sret` hooker (`attach_into` / `attach_sret_into`).
+- `crates/phencord-themes`, `phencord-backdrop`, `phencord-runtime`, `phencord-updater`, `phencord-installer`, `phencord-launcher`, `phencord-common` — themes, Metal backdrop, QuickJS sandbox, multi-channel updater, WebView installer, CLI launcher, shared config/paths/logs.
 
 ## Hard Safety Rules
 - **NEVER** re-sign `/Applications/Discord Development.app` or run `phencord install` against an already-patched dev install (breaks CDHash and triggers macOS Keychain `SecurityAgent`). Hot-swap only `libphencord.dylib` and verify `SECURITY_AGENT=false`.
 - **NEVER** touch `/Applications/Discord.app` or `~/Library/Application Support/Vencord`.
 - Always use `InlineHook::attach_into` / `attach_sret_into` for atomic trampoline publication before patching prologues.
 - Keep zero `innerHTML` in `crates/phencord-installer/src/installer.html`, keep `https://` + SSRF guards + SHA-256-before-extraction in updater/cloud code, and keep hot message hooks free of synchronous disk I/O.
+- Keep `#[cfg(...)]` code clean under `cargo clippy --workspace --all-targets -- -D warnings` on Linux, macOS, and Windows.
 - Before finishing changes, run `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.

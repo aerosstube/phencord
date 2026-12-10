@@ -6,64 +6,94 @@ Phencord is a cross-platform (`macOS arm64 + x86_64`, `Windows x86_64 + arm64`, 
 
 ---
 
-## 1. Start With the Knowledge Graph (`graphify`)
+## 1. Architecture & Core Flows
 
-Before grepping or reading many files across this ~60K LOC codebase, orient yourself via the prebuilt AST + Cargo dependency graph (`4,380` nodes, `11,059` edges, `~178x` token reduction):
+### Crate Dependency Overview
 
-- Architecture overview: `graphify-out/GRAPH_REPORT.md`
-- Interactive visual explorers: `graphify-out/graph.html` and `graphify-out/GRAPH_TREE.html`
-- Machine-readable graph: `graphify-out/graph.json`
+```text
+phencord-installer (GUI WebView installer, embeds loader + launcher in release)
+phencord-launcher  (CLI: check | run | safe | init | install | uninstall | update | download-phoenix)
+  ├── phencord-common   (paths, atomic config, rotating 0600 logs, health registry)
+  ├── phencord-sigscan  (Mach-O / ELF / PE parsers, signature locators, binary patcher)
+  └── phencord-updater  (GitHub Releases stable/beta/nightly checker, Phoenix full.distro downloader)
 
-Use the `graphify` CLI from the repository root:
-
-```sh
-graphify god-nodes --top 20
-graphify query "PluginBus" --budget 1500
-graphify explain "phencord-loader"
-graphify explain "InlineHook" --all
-graphify path "phencord-installer" "phencord-sigscan"
-graphify path "PhencordConfig" "ThemeEngine" --undirected
-graphify affected "InlineHook" --depth 2
+phencord-loader (injected cdylib: libphencord.dylib / phencord.dll / libphencord.so)
+  ├── phencord-common
+  ├── phencord-sigscan
+  ├── phencord-hook     (ARM64 + x86_64 inline detour & sret hooker, W^X memory, thread park)
+  ├── phencord-themes   (.theme.css parser, color math, live ManaTheme applicator)
+  ├── phencord-backdrop (macOS Metal wallpaper backdrop, safe image decoder, update toast)
+  ├── phencord-runtime  (sandboxed QuickJS user-plugin runtime)
+  ├── phencord-updater
+  └── plugins/          (180 native Rust plugins compiled lazily into phencord-loader)
 ```
 
-After adding, renaming, or refactoring files or Cargo dependencies, refresh the graph with zero API cost:
+### Runtime Lifecycle Inside Discord Phoenix
 
-```sh
-./scripts/refresh-graph.sh
-```
+1. **Injection & Bootstrap (`crates/phencord-loader/src/lib.rs`):**
+   - Library ctor (`#[ctor]` on Unix, `DllMain` on Windows) spawns the bootstrap thread so Discord's main thread never stalls.
+   - Loads `PhencordConfig` (`phencord-common`), verifies safe-mode flag, initializes rotating `0600` logging, and opens a live image view of the running Discord Phoenix binary (`phencord-sigscan::open_live_main()`).
+   - Runs signature scan (or loads validated cache gated by `SCAN_SCHEMA_VERSION`) to locate GPUI widget constructors, User Settings sidebar/content/overlay hooks, `ManaTheme` color table, message/voice/capability functions, and icon tables.
+2. **Native GPUI Settings UI (`settings.rs` + `gpui.rs` + `native_input.rs`):**
+   - `settings.rs` hooks Discord's User Settings sidebar builder, settings page router, and outer overlay renderer. It caches live `*mut Window` / `*mut App` pointers only while Settings is open and validates window liveness (`is_window_alive()`) before every UI refresh.
+   - `gpui.rs` builds native GPUI `RawDiv` / `Builder` / `Action` trees matching Vencord's 1-to-1 layout (`Phencord`, `Plugins`, `Themes`, `Updater`, `Cloud`, `Backup & Restore`, plus modal plugin settings popups rendered over the dimmed Settings overlay).
+   - `native_input.rs` captures OS keyboard input (macOS `NSEvent` monitor) strictly while an input field inside Phencord Settings is focused, enforces UTF-8 length caps, and blurs automatically when Settings closes or tabs switch.
+3. **Lazy Native Plugin System (`plugins/api.rs` + `crates/phencord-loader/src/plugins/` + `plugin_bus.rs`):**
+   - All 180 native plugins declare static metadata (`PluginSpec`, settings schema, category, authors) without allocating hooks at startup.
+   - `plugin_bus.rs` dispatches message/edit/incoming/voice/UI events only to **enabled** plugins. Disabled plugins attach zero hooks and perform zero background work.
+   - `plugins/fakenitro/mod.rs` hooks `UserCapabilities` (using `#[repr(C, align(16))]` `AlignedCaps`), emoji/sticker sending, Nitro themes, and streaming quality gates.
+   - Optional user JS plugins live under `PhencordPaths::plugins_dir` and execute inside `phencord-runtime` (QuickJS with execution timeout interrupt handler, stack cap, and strict directory containment).
+4. **Live Themes & macOS Metal Backdrop (`theme_hook.rs` + `phencord-themes` + `phencord-backdrop`):**
+   - `phencord-themes` parses Vencord/BetterDiscord `.theme.css` files with cycle/DAG Billion-Laughs protection (`MAX_RESOLVED_LEN`), computes semantic colors, and patches Discord's `ManaTheme` table via immutable `AtomicPtr<FastEntry>` snapshots in `theme_hook.rs`.
+   - `phencord-backdrop/src/macos.rs` attaches an event-driven `CAMetalLayer` child window behind Discord's transparent window with zero idle redraws; `picture.rs` guards image decoding against decompression bombs; `toast.rs` renders the bottom-right update toast.
+   - Hot-reload file watcher in `crates/phencord-loader/src/lib.rs` watches config/themes while explicitly excluding `plugin-data/`.
+5. **Installer, Patcher & Updater (`phencord-installer` + `phencord-launcher` + `phencord-sigscan/patcher.rs` + `phencord-updater`):**
+   - `patcher.rs` performs reversible binary patching: Mach-O `LC_LOAD_DYLIB @executable_path/libphencord.dylib` injection + ad-hoc signing on macOS, `LD_PRELOAD` wrapper + `.phencord-orig` backup on Linux, and side-by-side DLL/launcher placement on Windows.
+   - `phencord-installer` renders Vencord-style GUI via `tao` + `wry` (`installer.html` + `main.rs` + `actions.rs`), supports self-contained embedded payloads (`cfg(phencord_embedded_payload)`), and downloads/verifies official Discord Phoenix `full.distro` archives via `phencord-updater/src/phoenix.rs`.
+   - `phencord-updater/src/github.rs` resolves GitHub Releases across `stable`, `beta`, and `nightly` (`vX.Y.Z-nightly.YYYYMMDD.<run>`) channels with SemVer 2.0.0 ordering and SHA-256 verification.
 
-### Top Architectural Hubs (from `graphify god-nodes`)
+---
+
+## 2. Workspace & Module Map
+
+### Crates
+
+| Path | Key Files & Responsibilities |
+|---|---|
+| `crates/phencord-common` | `paths.rs` (`PhencordPaths`, symlink-safe `resolve_contained`), `config.rs` (`PhencordConfig`, `UpdateConfig`, sanitization, atomic `0600` save), `logging.rs` (rotating `0600` logger), `health.rs` (subsystem status registry) |
+| `crates/phencord-hook` | `lib.rs` (`InlineHook::attach_into`, `attach_sret_into`, atomic trampoline publication), `arm64.rs` (ARM64 instruction relocation & trampoline builder), `x64.rs` (x86_64 `iced-x86` decoder/relocator), `memory.rs` (W^X page protection, thread parking, icache flush) |
+| `crates/phencord-sigscan` | `lib.rs` (`BinaryImage`, `locate_all()`, `SCAN_SCHEMA_VERSION`), `macho.rs`, `elf.rs`, `pe.rs`, `arch_arm64.rs`, `arch_x64.rs`, `func_decode.rs`, `locate.rs`, `locate_settings.rs`, `locate_gpui.rs`, `patcher.rs` (reversible OS patching) |
+| `crates/phencord-themes` | `css.rs` (`.theme.css` parser, `@meta` headers, Billion-Laughs safe `var()` resolver), `color.rs` (hex/rgba/hsl color math), `engine.rs` (`ThemeEngine`, `ManaTheme` semantic table applicator) |
+| `crates/phencord-backdrop` | `lib.rs` (UNC/path guards), `macos.rs` (event-driven Metal `CAMetalLayer` backdrop, `AutoreleasePool`, `OwnedId`), `picture.rs` (dimension + allocation-bounded image decoder), `toast.rs` (native bottom-right update toast) |
+| `crates/phencord-runtime` | `lib.rs` (sandboxed QuickJS `PluginRuntime`, interrupt timeout, stack limit, directory-bound script loading) |
+| `crates/phencord-updater` | `lib.rs` (`UpdateBannerState`, `compute_banner`, `BUILD_CHANNEL`, `BUILD_COMMIT`), `github.rs` (`UpdateChannel`, `check_release`, `select_beta_release`, `select_nightly_release`, `is_update_available`, SHA-256 check), `phoenix.rs` (Discord CDN manifest fetch, SHA-256-before-decompression, Tar-Slip safe atomic swap), `build.rs` |
+| `crates/phencord-loader` | `lib.rs` (bootstrap, ctor/`DllMain`, hot-reload watcher), `settings.rs` (User Settings hooks, window lifetime guards), `gpui.rs` (`Builder`, `Action`, `RawDiv`, `dispatch_action()`, Vencord 1-to-1 Settings UI & modals), `native_input.rs` (focused keyboard capture & editing), `theme_hook.rs` (lock-free `AtomicPtr<FastEntry>` color override), `plugin_bus.rs` (event router & lazy hook registry), `plugins.rs` (compiles `plugins/` registry) |
+| `crates/phencord-launcher` | `main.rs` (CLI commands), `platform.rs` (macOS/Linux/Windows Phoenix discovery, shadow/APC/LD_PRELOAD launch, uninstall), `build.rs` (Windows PE icon/version resource) |
+| `crates/phencord-installer` | `main.rs` (`tao` + `wry` window, strict CSP, navigation/new-window guards, `InFlightGuard`), `installer.html` (DOM-only UI, zero `innerHTML`), `actions.rs` (install/uninstall/repair/download-phoenix/update actions, embedded payload materialization, `validate_phoenix_target`, `validate_external_url`), `build.rs` (Windows PE icon + optional embedded payload env wiring) |
+
+### Plugins, Assets, Themes & Scripts
+
+| Path | Purpose |
+|---|---|
+| `plugins/api.rs` | `NativePlugin` trait, `PluginSpec`, `PluginContext`, typed settings schema, per-plugin JSON store |
+| `plugins/fakenitro/mod.rs` | Native FakeNitro implementation (capabilities, emojis/stickers, themes, stream quality) |
+| `plugins/*.rs` | 10 thematic group modules covering all **180 built-in native Rust plugins** (chat input, core API, UI rendering, voice/audio, network/URL, notifications/typing, permissions/RPC/DevTools, etc.) |
+| `themes/` | Built-in starter `.theme.css` theme (`phencord-glass.theme.css`) |
+| `assets/` | App icons (`Phencord.icns`, `phencord.ico`, `phencord.png`, `phencord-128.png`) and Retina DMG background (`dmg-background.png`) |
+| `scripts/` | `package-macos.sh`, `create-dmg.sh`, `gen-dmg-background.m`, `package-windows.ps1`, `package-linux.sh`, `install.sh`, `install.ps1` |
+| `.github/workflows/` | `ci.yml` (Linux/macOS/Windows tests + strict clippy), `release.yml` (stable `v*` and beta `v*-beta.N` releases), `nightly.yml` (versioned `vX.Y.Z-nightly.YYYYMMDD.<run>` prereleases from `main`) |
+
+### Key Architectural Entry Points
 
 | Symbol | Role | Location |
 |---|---|---|
 | `PluginContext` / `PluginSpec` / `NativePlugin` | Native plugin contract, settings schema, store, and hook capabilities | `plugins/api.rs` |
-| `Builder` / `Action` / `RawDiv` / `dispatch_action()` | Native GPUI settings page builder (Vencord 1-to-1 UI) | `crates/phencord-loader/src/gpui.rs` |
-| `BinaryImage` / `locate_all()` | Mach-O / ELF / PE parser and signature scanner for Discord Phoenix | `crates/phencord-sigscan/src/` |
-| `InlineHook` | Atomic cross-platform ARM64/x86_64 inline detour + `sret` hooker | `crates/phencord-hook/src/` |
+| `Builder` / `Action` / `RawDiv` / `dispatch_action()` | Native GPUI settings page & modal builder (Vencord 1-to-1 UI) | `crates/phencord-loader/src/gpui.rs` |
+| `BinaryImage` / `locate_all()` | Mach-O / ELF / PE parser and signature scanner for Discord Phoenix | `crates/phencord-sigscan/src/lib.rs` |
+| `InlineHook::attach_into` / `attach_sret_into` | Atomic cross-platform ARM64/x86_64 inline detour + `sret` hooker | `crates/phencord-hook/src/lib.rs` |
 | `PhencordConfig` / `PhencordPaths` | Atomic `0600` config persistence, sanitization, and OS paths | `crates/phencord-common/src/` |
-| `ThemeEngine` | CSS variable resolver and `ManaTheme` live semantic color patcher | `crates/phencord-themes/src/` |
-
----
-
-## 2. Workspace Layout
-
-| Path | Purpose |
-|---|---|
-| `crates/phencord-common` | OS paths (`resolve_contained`), atomic `PhencordConfig` + `UpdateConfig`, rotating `0600` logger, subsystem health registry |
-| `crates/phencord-hook` | Inline function hooking (`arm64.rs`, `x64.rs`, W^X `memory.rs`, thread parking, icache flush) |
-| `crates/phencord-sigscan` | Binary parsers (`macho.rs`, `elf.rs`, `pe.rs`), signature locators (`locate*.rs`, `SCAN_SCHEMA_VERSION`), load-command/wrapper patcher (`patcher.rs`) |
-| `crates/phencord-themes` | Vencord/BetterDiscord `.theme.css` parser (Billion-Laughs safe), color math, `ManaTheme` table applicator |
-| `crates/phencord-backdrop` | macOS event-driven Metal wallpaper backdrop (`macos.rs`), decompression-bomb-safe image loader (`picture.rs`), bottom-right update toast (`toast.rs`) |
-| `crates/phencord-runtime` | Sandboxed QuickJS user-plugin runtime (interrupt handler, stack cap, directory-bound enablement) |
-| `crates/phencord-updater` | GitHub Releases checker (`stable` / `beta` / `nightly` channels + build commit stamping) and Discord Phoenix `full.distro` downloader |
-| `crates/phencord-loader` | Injected `cdylib` (`libphencord`): bootstrap, settings sidebar/overlay hooks, GPUI UI, `native_input`, `theme_hook`, `plugin_bus`, `plugins` registry |
-| `crates/phencord-launcher` | CLI (`phencord check|run|safe|init|install|uninstall|update|download-phoenix`) and Windows PE resource embedding |
-| `crates/phencord-installer` | Native WebView GUI installer (`tao` + `wry`, Vencord style) with optional self-contained embedded payload (`cfg(phencord_embedded_payload)`) |
-| `plugins/` | All **180 native Rust plugins** (`api.rs`, `fakenitro/`, and 10 thematic plugin group modules compiled into `phencord-loader`) |
-| `themes/` | Built-in starter `.theme.css` theme (`phencord-glass.theme.css`) |
-| `assets/` | App icons (`Phencord.icns`, `phencord.ico`, `phencord.png`, `phencord-128.png`) and Retina DMG background (`dmg-background.png`) |
-| `scripts/` | `package-macos.sh`, `create-dmg.sh`, `gen-dmg-background.m`, `package-windows.ps1`, `package-linux.sh`, `install.sh`, `install.ps1`, `refresh-graph.sh` |
-| `.github/workflows/` | `release.yml` (stable `v*` and beta `v*-beta.N` tags) and `nightly.yml` (versioned `vX.Y.Z-nightly.YYYYMMDD.<run>` prereleases from `main`) |
+| `ThemeEngine` | CSS variable resolver and `ManaTheme` live semantic color patcher | `crates/phencord-themes/src/engine.rs` |
+| `check_release` / `is_update_available` | Multi-channel GitHub release resolver (`stable` / `beta` / `nightly`) | `crates/phencord-updater/src/github.rs` |
 
 ---
 
@@ -124,7 +154,7 @@ PHENCORD_EMBED_LAUNCHER_PATH="$PWD/target/release/phencord" \
   cargo clippy -p phencord-installer --all-targets -- -D warnings
 ```
 
-Note on Cargo output: `tao 0.30.8` currently emits a known upstream future-incompat warning for `block v0.1.6`; do not bump `tao`/`wry` major versions casually without re-testing WebView IPC on macOS/Windows/Linux.
+Note on Cargo output: upstream `block v0.1.6` (pulled transitively on macOS) emits a known future-incompat warning; do not bump `tao`/`wry` major versions casually without re-testing WebView IPC on macOS/Windows/Linux.
 
 ---
 
@@ -144,6 +174,7 @@ Note on Cargo output: `tao 0.30.8` currently emits a known upstream future-incom
 ## 6. Code Style & UI Conventions
 
 - All in-Discord UI copy, settings labels, and tooltips are **English** and match Vencord's layout, spacing, and native Discord GPUI components 1-to-1. Do not alter card geometry, padding, or modal layout unless explicitly requested.
+- Keep cross-platform `#[cfg(...)]` code warning-free under `cargo clippy --workspace --all-targets -- -D warnings` on Linux, macOS, and Windows (gate macOS-only helpers/imports/tests properly).
 - When bumping signature scanner structs or offsets in `crates/phencord-sigscan`, increment `SCAN_SCHEMA_VERSION` so stale user caches invalidate cleanly.
 - Every new security boundary, parser hardening, or plugin pipeline change should include focused unit tests.
 - Keep `git` commits clean and explicit; never commit `target/`, `dist/`, `.DS_Store`, or local logs.

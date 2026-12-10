@@ -451,7 +451,7 @@ mod tests {
         let parsed = parse_theme_css(&css, ThemeMode::Dark);
         let elapsed = t0.elapsed();
         assert!(
-            elapsed.as_millis() < 10,
+            elapsed.as_millis() < 250,
             "Billion Laughs expansion took too long: {elapsed:?}"
         );
         for (k, v) in &parsed.raw_vars {

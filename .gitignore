@@ -3,5 +3,3 @@
 **/*.rs.bk
 .DS_Store
 *.log
-/graphify-out/cache/
-/graphify-out/.*

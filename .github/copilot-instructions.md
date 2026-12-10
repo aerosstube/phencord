@@ -1,10 +1,11 @@
 # Phencord — Copilot Instructions
 
-Follow `AGENTS.md` at the repository root as the authoritative project guide.
+Follow `AGENTS.md` at the repository root as the authoritative project guide, crate/module map, and architecture reference.
 
-## Navigation
-- Start with `graphify-out/GRAPH_REPORT.md` and `graphify query` / `graphify explain` / `graphify affected` against `graphify-out/graph.json` before broad searches.
-- Run `./scripts/refresh-graph.sh` after structural refactors.
+## Repository Map
+- `crates/phencord-loader/src/` — injected native library (`lib.rs`, `settings.rs`, `gpui.rs`, `native_input.rs`, `theme_hook.rs`, `plugin_bus.rs`).
+- `plugins/` — 180 lazy native Rust plugins (`api.rs`, `fakenitro/mod.rs`, and 10 thematic modules).
+- `crates/phencord-sigscan`, `phencord-hook`, `phencord-themes`, `phencord-backdrop`, `phencord-runtime`, `phencord-updater`, `phencord-installer`, `phencord-launcher`, `phencord-common`.
 
 ## Non-Negotiable Rules
 - Never re-sign `/Applications/Discord Development.app` during macOS dev testing; hot-swap only `libphencord.dylib`.
@@ -12,4 +13,5 @@ Follow `AGENTS.md` at the repository root as the authoritative project guide.
 - Always use `InlineHook::attach_into` / `attach_sret_into` so trampolines are published before prologue patching.
 - Keep `crates/phencord-installer/src/installer.html` free of `innerHTML` and preserve CSP/navigation/URL/path validation.
 - Keep all 180 native plugins in `plugins/` strictly lazy with zero synchronous disk I/O in message hooks.
+- Keep cross-platform `#[cfg(...)]` code warning-free on Linux, macOS, and Windows under `cargo clippy --workspace --all-targets -- -D warnings`.
 - Run `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` before finalizing edits.

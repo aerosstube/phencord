@@ -22,6 +22,7 @@ const WM_DEADCHAR: u32 = 0x0103;
 const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_IME_CHAR: u32 = 0x0286;
 const WM_PHENCORD_REFRESH: u32 = 0x8000 + 0x0417; // WM_APP + 0x417
+const WM_PHENCORD_SYNC_NO_F1: u32 = 0x8000 + 0x0418; // WM_APP + 0x418
 
 const PM_NOREMOVE: u32 = 0x0000;
 const GW_OWNER: u32 = 4;
@@ -278,6 +279,10 @@ unsafe extern "system" fn subclass_proc(
         let _ = std::panic::catch_unwind(|| {
             crate::settings::refresh_cached_ui();
         });
+        return 0;
+    }
+    if msg == WM_PHENCORD_SYNC_NO_F1 {
+        let _ = std::panic::catch_unwind(no_f1::sync);
         return 0;
     }
 

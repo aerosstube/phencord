@@ -8,7 +8,10 @@ use std::ptr;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
-use super::{GetWindowThreadProcessId, Msg, ATTACHED_HWND, WM_KEYDOWN};
+use super::{
+    GetCurrentThreadId, GetWindowThreadProcessId, Msg, PostMessageW, ATTACHED_HWND, WM_KEYDOWN,
+    WM_PHENCORD_SYNC_NO_F1,
+};
 
 const WH_GETMESSAGE: i32 = 3;
 const HC_ACTION: i32 = 0;
@@ -36,7 +39,8 @@ static HOOK: Mutex<usize> = Mutex::new(0);
 /// Installs or removes the hook to match the `NoF1` plugin state.
 ///
 /// Called on every plugin toggle (from any thread) and when the subclass attaches, because at boot
-/// the plugin is enabled before Discord has a window to take the UI thread from.
+/// the plugin is enabled before Discord has a window to take the UI thread from. Windows drops a
+/// hook when the thread that installed it exits, so other threads leave installing to the UI thread.
 pub fn sync() {
     let mut hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
     let active = crate::plugins::is_no_f1_active();
@@ -54,11 +58,12 @@ pub fn sync() {
     if hwnd == 0 {
         return;
     }
-    // SAFETY: A stale `hwnd` yields thread `0`, which is rejected. `hide_f1` lives in this process,
-    // so hooking one of its own threads takes no module handle.
+    // SAFETY: A stale `hwnd` yields thread `0`, so it is only posted to, which fails harmlessly.
+    // `hide_f1` lives in this process, so hooking its own thread takes no module handle.
     let installed = unsafe {
         let thread = GetWindowThreadProcessId(hwnd as *mut c_void, ptr::null_mut());
-        if thread == 0 {
+        if thread != GetCurrentThreadId() {
+            let _ = PostMessageW(hwnd as *mut c_void, WM_PHENCORD_SYNC_NO_F1, 0, 0);
             return;
         }
         SetWindowsHookExW(WH_GETMESSAGE, hide_f1, ptr::null_mut(), thread)

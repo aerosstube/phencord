@@ -37,6 +37,12 @@ pub fn ensure_ui_thread_hook() {
     windows::ensure_attached_on_ui_thread();
 }
 
+/// Applies a `NoF1` plugin toggle to the Windows message hook (macOS checks the plugin per event).
+pub fn sync_no_f1() {
+    #[cfg(target_os = "windows")]
+    windows::no_f1::sync();
+}
+
 /// Fast-path check used on Windows UI hooks to attach the window subclass on the first frame.
 #[cfg(target_os = "windows")]
 pub fn needs_ui_attach() -> bool {

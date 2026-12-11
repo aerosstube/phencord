@@ -44,11 +44,13 @@ impl NativePlugin for NoF1 {
 
     fn on_enable(&self, ctx: &PluginContext<'_>) {
         NO_F1_ACTIVE.store(true, Ordering::Release);
+        crate::native_input::sync_no_f1();
         self.sync_theme(ctx);
     }
 
     fn on_disable(&self, ctx: &PluginContext<'_>) {
         NO_F1_ACTIVE.store(false, Ordering::Release);
+        crate::native_input::sync_no_f1();
         ctx.clear_css();
         ctx.clear_semantic_tokens();
     }

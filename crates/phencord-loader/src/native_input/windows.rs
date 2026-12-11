@@ -1,5 +1,9 @@
 //! Windows Win32 window subclass keyboard/clipboard hook and UI refresh dispatcher.
 
+pub mod no_f1;
+#[cfg(test)]
+mod tests;
+
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
@@ -18,6 +22,7 @@ const WM_DEADCHAR: u32 = 0x0103;
 const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_IME_CHAR: u32 = 0x0286;
 const WM_PHENCORD_REFRESH: u32 = 0x8000 + 0x0417; // WM_APP + 0x417
+const WM_PHENCORD_SYNC_NO_F1: u32 = 0x8000 + 0x0418; // WM_APP + 0x418
 
 const PM_NOREMOVE: u32 = 0x0000;
 const GW_OWNER: u32 = 4;
@@ -32,7 +37,6 @@ const VK_A: usize = 0x41;
 const VK_C: usize = 0x43;
 const VK_V: usize = 0x56;
 const VK_X: usize = 0x58;
-const VK_F1: usize = 0x70;
 
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 0x0002;
@@ -277,16 +281,16 @@ unsafe extern "system" fn subclass_proc(
         });
         return 0;
     }
+    if msg == WM_PHENCORD_SYNC_NO_F1 {
+        let _ = std::panic::catch_unwind(no_f1::sync);
+        return 0;
+    }
 
     // SAFETY: Runs on the window's UI thread inside `catch_unwind`; all Win32 calls use the live `hwnd`.
     let handled = std::panic::catch_unwind(|| unsafe {
         match msg {
             WM_MBUTTONDOWN => crate::plugins::is_no_middle_click_paste_active(),
             WM_KEYDOWN => {
-                // NoF1 plugin: swallow F1 globally across Discord when enabled.
-                if wparam == VK_F1 && crate::plugins::is_no_f1_active() {
-                    return true;
-                }
                 if !ensure_settings_open_for_key_event() {
                     return false;
                 }
@@ -424,6 +428,7 @@ pub fn ensure_attached_on_ui_thread() {
                 "native_input: attached Win32 window subclass (hwnd={:#x}) for in-Discord text inputs",
                 hwnd as usize
             );
+            no_f1::sync();
         }
     }
 }

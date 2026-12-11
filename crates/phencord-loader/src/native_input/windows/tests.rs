@@ -1,0 +1,207 @@
+//! Real Win32 key messages through a GPUI-like loop on a real window.
+//!
+//! GPUI runs key bindings on the message `GetMessageW` returned, before `DispatchMessageW`, so the
+//! tests check that message and not what reaches the window procedure.
+
+use std::sync::{MutexGuard, PoisonError};
+
+use phencord_common::PhencordConfig;
+
+use super::*;
+
+const PM_REMOVE: u32 = 0x0001;
+const WM_SYSKEYDOWN: u32 = 0x0104;
+const WM_KEYLAST: u32 = 0x0109;
+const WS_POPUP_VISIBLE: u32 = 0x9000_0000;
+const WH_GETMESSAGE: i32 = 3;
+const VK_F1: usize = 0x70;
+
+type HookProc = unsafe extern "system" fn(code: i32, wparam: usize, lparam: isize) -> isize;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn CreateWindowExW(
+        ex_style: u32,
+        class_name: *const u16,
+        window_name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: *mut c_void,
+        menu: *mut c_void,
+        instance: *mut c_void,
+        param: *mut c_void,
+    ) -> *mut c_void;
+    fn DestroyWindow(hwnd: *mut c_void) -> i32;
+    fn DispatchMessageW(msg: *const Msg) -> isize;
+    fn SetWindowsHookExW(id: i32, proc: HookProc, module: *mut c_void, thread: u32) -> *mut c_void;
+    fn UnhookWindowsHookEx(hook: *mut c_void) -> i32;
+}
+
+/// Serializes the global input, theme and plugin state, and leaves `NoF1` off afterwards.
+struct TestEnv {
+    _input: MutexGuard<'static, ()>,
+    _theme: MutexGuard<'static, ()>,
+}
+
+impl TestEnv {
+    fn acquire() -> Self {
+        Self {
+            _input: crate::native_input::INPUT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            _theme: crate::plugins::api::THEME_TEST_LOCK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        }
+    }
+}
+
+impl Drop for TestEnv {
+    fn drop(&mut self) {
+        set_no_f1(false);
+        crate::plugins::reset_for_tests();
+    }
+}
+
+fn set_no_f1(enabled: bool) {
+    let mut cfg = PhencordConfig::default();
+    cfg.plugins.insert("noF1".to_owned(), enabled);
+    crate::plugins::apply_config(&cfg);
+}
+
+/// Stands in for Discord's window; the test thread is its UI thread.
+struct AppWindow(*mut c_void);
+
+impl AppWindow {
+    fn open() -> Self {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let null = ptr::null_mut();
+        // SAFETY: `STATIC` is a system class and `class` is NUL-terminated.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                ptr::null(),
+                WS_POPUP_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                null,
+                null,
+                null,
+                null,
+            )
+        };
+        assert!(!hwnd.is_null(), "{}", std::io::Error::last_os_error());
+        ensure_attached_on_ui_thread();
+        assert_eq!(attached(), hwnd);
+        Self(hwnd)
+    }
+
+    /// Posts a key message and returns the key messages the app gets before dispatching them.
+    fn press(&self, message: u32, key: usize) -> Vec<(u32, usize)> {
+        let mut seen = Vec::new();
+        let mut msg = Msg::zeroed();
+        // SAFETY: Pumps this thread's own queue into `msg`, which outlives every call.
+        unsafe {
+            assert_ne!(PostMessageW(self.0, message, key, 0), 0);
+            while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if (WM_KEYDOWN..=WM_KEYLAST).contains(&msg.message) {
+                    seen.push((msg.message, msg.wparam));
+                }
+                let _ = DispatchMessageW(&msg);
+            }
+        }
+        seen
+    }
+}
+
+impl Drop for AppWindow {
+    fn drop(&mut self) {
+        // SAFETY: The window was created by this thread.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+fn attached() -> *mut c_void {
+    ATTACHED_HWND.load(Ordering::Acquire) as *mut c_void
+}
+
+#[test]
+fn no_f1_hides_only_f1_and_only_while_enabled() {
+    let _env = TestEnv::acquire();
+    let app = AppWindow::open();
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), [(WM_KEYDOWN, VK_F1)]);
+
+    set_no_f1(true);
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), []);
+    assert_eq!(app.press(WM_SYSKEYDOWN, VK_F1), []);
+    assert_eq!(app.press(WM_KEYDOWN, VK_A), [(WM_KEYDOWN, VK_A)]);
+
+    set_no_f1(false);
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), [(WM_KEYDOWN, VK_F1)]);
+}
+
+#[test]
+fn no_f1_enabled_at_boot_covers_windows_opened_later() {
+    let _env = TestEnv::acquire();
+    set_no_f1(true);
+    let app = AppWindow::open();
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), []);
+
+    // Discord closes to tray and reopens with a new window on the same thread.
+    drop(app);
+    let app = AppWindow::open();
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), []);
+
+    // A second hook stacked by the reopened window would survive this.
+    set_no_f1(false);
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), [(WM_KEYDOWN, VK_F1)]);
+}
+
+#[test]
+fn no_f1_toggled_by_the_config_watcher_reaches_the_ui_thread() {
+    let _env = TestEnv::acquire();
+    let app = AppWindow::open();
+
+    std::thread::spawn(|| set_no_f1(true)).join().unwrap();
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), []);
+
+    std::thread::spawn(|| set_no_f1(false)).join().unwrap();
+    assert_eq!(app.press(WM_KEYDOWN, VK_F1), [(WM_KEYDOWN, VK_F1)]);
+}
+
+#[test]
+fn no_f1_passes_messages_on_to_other_hooks() {
+    thread_local! {
+        static SEEN: Cell<u32> = const { Cell::new(0) };
+    }
+    unsafe extern "system" fn other_hook(_code: i32, _wparam: usize, _lparam: isize) -> isize {
+        SEEN.set(SEEN.get() + 1);
+        0
+    }
+
+    let _env = TestEnv::acquire();
+    let app = AppWindow::open();
+    // SAFETY: Hooks this thread with a procedure from this binary; removed before the test ends.
+    let other = unsafe {
+        SetWindowsHookExW(
+            WH_GETMESSAGE,
+            other_hook,
+            ptr::null_mut(),
+            GetCurrentThreadId(),
+        )
+    };
+    assert!(!other.is_null(), "{}", std::io::Error::last_os_error());
+
+    set_no_f1(true);
+    SEEN.set(0);
+    let _ = app.press(WM_KEYDOWN, VK_F1);
+    assert_ne!(SEEN.get(), 0);
+    // SAFETY: `other` is the live hook installed above.
+    let _ = unsafe { UnhookWindowsHookEx(other) };
+}

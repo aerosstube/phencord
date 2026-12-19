@@ -172,11 +172,12 @@ pub(super) fn is_safe_plain_wasm_filename(name: &str) -> bool {
 fn is_safe_plugin_id(id: &str) -> bool {
    !id.is_empty()
       && id.len() <= 128
-      && !id.starts_with('.')
-      && !id.starts_with('-')
+      && !id.starts_with(['.', '-'])
+      && !id.ends_with('.')
+      && !id.contains("..")
       && id
          .bytes()
-         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Normalizes a flat tar entry path inside `phencord-plugins-wasm.tar.gz`.

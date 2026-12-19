@@ -70,10 +70,7 @@ use super::{
    sync_theme,
    table::Table,
 };
-use crate::plugins::{
-   UiPlugin,
-   api::PluginContext,
-};
+use crate::plugins::UiPlugin;
 
 const WINDOW: usize = 0x1000;
 
@@ -375,17 +372,8 @@ fn a_config_saved_for_other_settings_keeps_the_table() {
    assert_eq!(take_relayouts(), [WINDOW], "a setting of the UI plugin");
 }
 
-/// Whether IrcColors colours a name in the member list with the config the tap
-/// hands it.
-fn colours_member_list() -> bool {
-   let table = TABLE.read().unwrap().clone().expect("the tap is on");
-   let spec = crate::plugins::find_spec("ircColors").expect("IrcColors is registered");
-   let ctx = PluginContext::new(spec, &table.config);
-   crate::plugins::css_theming::should_apply_irc_color(false, false, true, &ctx)
-}
-
 #[test]
-fn member_list_colors_apply_without_a_restart() {
+fn ui_plugin_setting_change_rebuilds_table_and_relayouts_without_restart() {
    let _g = setup_sync(false);
    set_main_window(WINDOW);
    let irc = UiPlugin {
@@ -398,15 +386,25 @@ fn member_list_colors_apply_without_a_restart() {
    UI_PLUGINS.set(Some((vec![irc], Arc::new(config.clone()))));
    sync(true);
    on_ui_thread();
+   let gen_before = GENERATION.load(Ordering::Acquire);
    assert_eq!(take_relayouts(), [WINDOW]);
-   assert!(colours_member_list());
 
    let off = with_setting(&config, "ircColors", "memberListColors", false);
    UI_PLUGINS.set(Some((vec![irc], Arc::new(off))));
    sync(true);
    on_ui_thread();
+   assert_ne!(GENERATION.load(Ordering::Acquire), gen_before);
    assert_eq!(take_relayouts(), [WINDOW], "the window is laid out again");
-   assert!(!colours_member_list(), "the names keep their role colours");
+   let table = TABLE.read().unwrap().clone().expect("the tap is on");
+   assert_eq!(
+      table
+         .config
+         .plugin_settings
+         .get("ircColors")
+         .and_then(|m| m.get("memberListColors"))
+         .and_then(serde_json::Value::as_bool),
+      Some(false),
+   );
 }
 
 #[test]

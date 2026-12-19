@@ -18,15 +18,9 @@ use phencord_common::PhencordConfig;
 use serde_json::json;
 
 use super::*;
-use crate::{
-   actions::tests::{
-      ACTIONS_TEST_LOCK,
-      EnvGuard,
-   },
-   plugins::{
-      api::PluginContext,
-      find_spec,
-   },
+use crate::actions::tests::{
+   ACTIONS_TEST_LOCK,
+   EnvGuard,
 };
 
 pub(crate) static DETOUR_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -115,35 +109,122 @@ unsafe extern "C" fn fake_hover_bar_shift(
    out
 }
 
+fn install_picker_callbacks() {
+   use phencord_sdk::types_v2_rest::{
+      PickerSendEvent,
+      PickerVerdict,
+   };
+   crate::wasm_v2_io::set_callbacks(crate::wasm_v2_io::IoCallbacks {
+      on_picker_send: Some(std::sync::Arc::new(|_, ev| {
+         match ev {
+            PickerSendEvent::GifUrl(url) => PickerVerdict::InsertIntoComposer(url.clone()),
+            PickerSendEvent::StickerId(id) => {
+               if id.len() >= 17 && id.bytes().all(|b| b.is_ascii_digit()) {
+                  PickerVerdict::InsertIntoComposer(format!("sticker:{id} "))
+               } else {
+                  PickerVerdict::Pass
+               }
+            },
+         }
+      })),
+      ..crate::wasm_v2_io::IoCallbacks::default()
+   });
+}
+
 fn enable_plugin(id: &str, cfg: &PhencordConfig) {
-   let spec = find_spec(id).expect("spec");
-   let ctx = PluginContext::new(spec, cfg);
-   for p in crate::plugins::chat_input::plugins()
-      .into_iter()
-      .chain(crate::plugins::ui_rendering_b::plugins())
-   {
-      if p.spec().id == id {
-         p.on_enable(&ctx);
-         return;
-      }
+   use phencord_sdk::types_v2_system::{
+      ClientUiPolicyPatch,
+      ShowAllButtonsConfig,
+      SuperReactionConfig,
+   };
+   match id {
+      "gifPaste" => {
+         install_picker_callbacks();
+         crate::wasm_v2_io::set_picker_send_policy(id, true, false).unwrap();
+      },
+      "stickerPaste" => {
+         install_picker_callbacks();
+         crate::wasm_v2_io::set_picker_send_policy(id, false, true).unwrap();
+      },
+      "noMaskedUrlPaste" => {
+         crate::wasm_bridge::set_client_ui_policy(id, &ClientUiPolicyPatch::NoMaskedUrlPaste(true))
+            .unwrap();
+      },
+      "moreQuickReactions" => {
+         let count = cfg
+            .plugin_settings
+            .get(id)
+            .and_then(|m| m.get("reactionCount"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(3) as u32;
+         crate::wasm_bridge::set_client_ui_policy(
+            id,
+            &ClientUiPolicyPatch::QuickReactionCount(Some(count)),
+         )
+         .unwrap();
+      },
+      "showAllMessageButtons" => {
+         let hide_reactions = cfg
+            .plugin_settings
+            .get(id)
+            .and_then(|m| m.get("noReactions"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+         crate::wasm_bridge::set_client_ui_policy(
+            id,
+            &ClientUiPolicyPatch::ShowAllMessageButtons(Some(ShowAllButtonsConfig {
+               no_delete_safety: false,
+               hide_reactions,
+            })),
+         )
+         .unwrap();
+      },
+      "superReactionTweaks" => {
+         let by_default = cfg
+            .plugin_settings
+            .get(id)
+            .and_then(|m| m.get("superReactByDefault"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+         let unlimited = cfg
+            .plugin_settings
+            .get(id)
+            .and_then(|m| m.get("unlimitedSuperReactionPlaying"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+         let limit = cfg
+            .plugin_settings
+            .get(id)
+            .and_then(|m| m.get("superReactionPlayingLimit"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(8) as u32;
+         crate::wasm_bridge::set_client_ui_policy(
+            id,
+            &ClientUiPolicyPatch::SuperReactionPolicy(Some(SuperReactionConfig {
+               disable_super_reaction_by_default: !by_default,
+               unlimited_super_reaction_playing:  unlimited,
+               super_reaction_playing_limit:      limit,
+            })),
+         )
+         .unwrap();
+      },
+      other => panic!("unexpected plugin {other}"),
    }
-   panic!("missing plugin {id}");
 }
 
 fn disable_plugin(id: &str) {
-   let cfg = PhencordConfig::default();
-   let spec = find_spec(id).expect("spec");
-   let ctx = PluginContext::new(spec, &cfg);
-   for p in crate::plugins::chat_input::plugins()
-      .into_iter()
-      .chain(crate::plugins::ui_rendering_b::plugins())
-   {
-      if p.spec().id == id {
-         p.on_disable(&ctx);
-         return;
-      }
+   match id {
+      "gifPaste" | "stickerPaste" => {
+         crate::wasm_v2_io::revoke_plugin(id);
+      },
+      "noMaskedUrlPaste"
+      | "moreQuickReactions"
+      | "showAllMessageButtons"
+      | "superReactionTweaks" => {
+         crate::wasm_bridge::revoke_plugin_v2_resources(id);
+      },
+      other => panic!("unexpected plugin {other}"),
    }
-   panic!("missing plugin {id}");
 }
 
 struct DetourResetGuard;
@@ -225,18 +306,18 @@ fn gif_and_sticker_picker_detours_intercept_state_zero_and_fallback_otherwise() 
       format!("true:{url}")
    )]);
 
-   // Disabling gifPaste before drain drops its plugin-scoped job instead of
-   // inserting.
+   // Revoking gifPaste before the next click forwards straight to original poll.
+   disable_plugin("gifPaste");
    unsafe { detour_gif_picker_send(&raw mut out, gif_fut.as_ptr(), std::ptr::null_mut()) };
-   env.set_plugin_active("gifPaste", false);
+   assert_eq!(ORIG_CALLS.load(Ordering::Acquire), 1);
    env.drain();
    assert!(env.take_calls().is_empty());
 
    // State != 0 (already in-flight): forwards to original poll.
-   env.set_plugin_active("gifPaste", true);
+   enable_plugin("gifPaste", &PhencordConfig::default());
    gif_fut[0x60] = 3;
    unsafe { detour_gif_picker_send(&raw mut out, gif_fut.as_ptr(), std::ptr::null_mut()) };
-   assert_eq!(ORIG_CALLS.load(Ordering::Acquire), 1);
+   assert_eq!(ORIG_CALLS.load(Ordering::Acquire), 2);
    disable_plugin("gifPaste");
 
    // Sticker future with valid snowflake at +0x28 and state=0 at +0x40.
@@ -265,6 +346,7 @@ fn gif_and_sticker_picker_detours_intercept_state_zero_and_fallback_otherwise() 
 
    // State != 0 (already in-flight): forwards to original poll instead of
    // re-inserting.
+   ORIG_CALLS.store(0, Ordering::Release);
    st_fut[0x40] = 3;
    unsafe { detour_sticker_picker_send(&raw mut out, st_fut.as_ptr(), std::ptr::null_mut()) };
    assert_eq!(ORIG_CALLS.load(Ordering::Acquire), 1);

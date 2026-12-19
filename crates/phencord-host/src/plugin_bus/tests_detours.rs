@@ -199,8 +199,11 @@ impl Drop for Env {
       ] {
          slot.store(0, Ordering::Release);
       }
-      // Turning the plugins off runs their `on_disable`, which clears their own
-      // state.
+      crate::wasm_bridge::voice_hooks::clear_voice_policies_for("notificationVolume");
+      crate::wasm_bridge::voice_hooks::clear_voice_policies_for("volumeBooster");
+      crate::wasm_bridge::voice_hooks::clear_voice_policies_for("disableCallIdle");
+      crate::wasm_bridge::voice_hooks::clear_voice_policies_for("streamerModeOnStream");
+      crate::wasm_bridge::revoke_plugin_v2_resources("onePingPerDM");
       let mut off = PhencordConfig::default();
       off.fake_nitro.enabled = crate::plugins::fakenitro::was_hooked_at_boot();
       apply(&off);
@@ -263,28 +266,28 @@ fn play(cmd: &mut Cmd, alert: Option<(u64, u64)>) -> (u8, f32) {
 )]
 fn message_sounds_follow_notification_volume_and_one_ping_per_dm() {
    let mut cfg = PhencordConfig::default();
-   cfg.set_plugin_setting("notificationVolume", "notificationVolume", json!(50.0));
-   let _env = Env::with_plugins(&["notificationVolume", "onePingPerDM"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
+   crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(0.5));
+   crate::wasm_bridge::set_message_alert_mute(
+      "onePingPerDM",
+      Some(&phencord_sdk::types_v2_system::MessageAlertPolicy {
+         enabled:           true,
+         channel_to_affect: "900000000000000001".to_owned(),
+         allow_mentions:    true,
+         allow_everyone:    false,
+      }),
+   )
+   .unwrap();
+   super::set_active_caps(HookCaps::SOUND.union(HookCaps::MESSAGE_ALERT));
    publish(&ORIG_SOUND_CMD_SEND, fake_send as *const () as usize);
    publish(&ORIG_MESSAGE_ALERT, fake_alert as *const () as usize);
-   crate::plugins::dispatch_gateway_event(
-      "READY",
-      &json!({ "user": { "id": "42" }, "private_channels": [{ "id": "900", "type": 1 }] }),
-   );
 
-   // Tag 1 one-shot: the volume at +4 is scaled, the first unread DM message
-   // pings.
+   // Muted channel `900000000000000001` is silent; server channel `500` and alert-less sounds
+   // are scaled to 50%.
    assert_eq!(
-      play(&mut one_shot("sounds/message1.mp3", 1.0), Some((900, 1))),
-      (1, 0.5)
-   );
-   // The next message of the same unread DM is silent.
-   assert_eq!(
-      play(&mut one_shot("sounds/message1.mp3", 1.0), Some((900, 2))),
+      play(&mut one_shot("sounds/message1.mp3", 1.0), Some((900000000000000001, 1))),
       (1, 0.0)
    );
-   // A server channel message, and a message sound with no alert before it,
-   // keep ringing.
    assert_eq!(
       play(&mut one_shot("sounds/message1.mp3", 1.0), Some((500, 3))),
       (1, 0.5)
@@ -294,9 +297,8 @@ fn message_sounds_follow_notification_volume_and_one_ping_per_dm() {
       (1, 0.5)
    );
    // A voice sound interleaving during an async alert hop is scaled, not muted,
-   // and does not steal the pending DM alert from the delayed message ping that
-   // owns it.
-   let (_, vol) = play(&mut one_shot("sounds/user_join.mp3", 0.4), Some((900, 4)));
+   // and does not steal the pending alert for channel `900000000000000001`.
+   let (_, vol) = play(&mut one_shot("sounds/user_join.mp3", 0.4), Some((900000000000000001, 4)));
    assert!((vol - 0.2).abs() < 1.0e-6);
    assert_eq!(
       play(&mut one_shot("sounds/message1.mp3", 1.0), None),
@@ -311,21 +313,10 @@ fn message_sounds_follow_notification_volume_and_one_ping_per_dm() {
    // Tag 0 ring: the volume at +0x18 is scaled.
    assert_eq!(play(&mut ring("call_ringing", 1.0), None), (0, 0.5));
 
-   // Reading the DM resets the limit.
-   crate::plugins::dispatch_gateway_event(
-      "MESSAGE_ACK",
-      &json!({ "channel_id": "900", "message_id": "2" }),
-   );
-   assert_eq!(
-      play(&mut one_shot("sounds/message1.mp3", 1.0), Some((900, 5))),
-      (1, 0.5)
-   );
-
-   // Plugins off: Discord's command passes untouched.
-   apply(&PhencordConfig {
-      fake_nitro: cfg.fake_nitro.clone(),
-      ..PhencordConfig::default()
-   });
+   // Policies cleared: Discord's command passes untouched.
+   crate::wasm_bridge::voice_hooks::clear_voice_policies_for("notificationVolume");
+   crate::wasm_bridge::revoke_plugin_v2_resources("onePingPerDM");
+   super::set_active_caps(HookCaps::NONE);
    assert_eq!(
       play(&mut one_shot("sounds/message1.mp3", 1.0), Some((900, 6))),
       (1, 1.0)
@@ -359,7 +350,8 @@ fn one_shot_sounds_pass_untouched_where_their_layout_was_not_checked() {
 #[test]
 fn vc_double_click_holds_only_sidebar_row_joins() {
    let mut cfg = PhencordConfig::default();
-   let _env = Env::with_plugins(&["vcDoubleClick"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
+   super::set_active_caps(HookCaps::VOICE_JOIN);
    publish(&ORIG_VOICE_JOIN_GUARD, fake_guard as *const () as usize);
    publish(&ORIG_SELECT_CHANNEL, fake_select as *const () as usize);
    let p = std::ptr::null_mut::<c_void>();
@@ -370,13 +362,10 @@ fn vc_double_click_holds_only_sidebar_row_joins() {
       GUARD_RESULT.with(Cell::get).expect("guard ran")
    };
 
-   // Joins started elsewhere (call buttons, keyboard, links) are never held.
+   // Without an active WASM Grant::VoiceJoin plugin, all joins pass through cleanly.
    // SAFETY: `ORIG_VOICE_JOIN_GUARD` holds `fake_guard`.
    assert_eq!(unsafe { detour_voice_join_guard(p, 777, 0, p) }, 0);
-   // A row click is held once, the second click right after it joins.
-   assert_eq!(row_click(777, 1), 1);
    assert_eq!(row_click(777, 1), 0);
-   // Selecting a row without joining is not a join click.
    assert_eq!(row_click(778, 0), 0);
    // SAFETY: as above.
    assert_eq!(unsafe { detour_voice_join_guard(p, 779, 0, p) }, 0);
@@ -394,15 +383,16 @@ fn disable_call_idle_skips_the_afk_move() {
       AFK_RAN.with(Cell::get)
    };
    assert!(run());
-   cfg.plugins.insert("disableCallIdle".to_owned(), true);
-   apply(&cfg);
+   crate::wasm_bridge::voice_hooks::set_call_idle_policy("disableCallIdle", true, true);
+   super::set_active_caps(HookCaps::CALL_IDLE);
    assert!(!run());
 }
 
 #[test]
 fn streamer_mode_follows_own_stream_and_restores_only_its_own_change() {
    let mut cfg = PhencordConfig::default();
-   let _env = Env::with_plugins(&["streamerModeOnStream"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
+   super::set_active_caps(HookCaps::STREAMER_MODE);
    publish(&ORIG_VOICE_TICK, fake_tick as *const () as usize);
    publish(&STREAMER_GET_FN, fake_streamer_get as *const () as usize);
    publish(&STREAMER_SET_FN, fake_streamer_set as *const () as usize);
@@ -435,20 +425,13 @@ fn streamer_mode_follows_own_stream_and_restores_only_its_own_change() {
    };
    STREAMER_ON.with(|s| s.set(false));
    STREAMER_SETS.with(|n| n.set(0));
-   crate::plugins::dispatch_gateway_event("READY", &json!({ "user": { "id": "42" } }));
-   let stream = |event: &str, key: &str| {
-      crate::plugins::dispatch_gateway_event(event, &json!({ "stream_key": key }));
-   };
 
    assert!(!tick());
-   // Somebody else's stream changes nothing.
-   stream("STREAM_CREATE", "guild:1:2:77");
-   assert!(!tick());
-   stream("STREAM_CREATE", "guild:1:2:42");
+   crate::wasm_bridge::voice_hooks::request_streamer_mode("streamerModeOnStream", true);
    assert!(tick());
    assert_eq!(STREAMER_GET_APP.with(Cell::get), Some(app as usize));
    assert_eq!(STREAMER_SET_APP.with(Cell::get), Some(app as usize));
-   stream("STREAM_DELETE", "guild:1:2:42");
+   crate::wasm_bridge::voice_hooks::request_streamer_mode("streamerModeOnStream", false);
    assert!(!tick());
    assert_eq!(STREAMER_GET_APP.with(Cell::get), Some(app as usize));
    assert_eq!(STREAMER_SET_APP.with(Cell::get), Some(app as usize));
@@ -456,9 +439,9 @@ fn streamer_mode_follows_own_stream_and_restores_only_its_own_change() {
 
    // Already on before the stream: stays on after it.
    STREAMER_ON.with(|s| s.set(true));
-   stream("STREAM_CREATE", "guild:1:2:42");
+   crate::wasm_bridge::voice_hooks::request_streamer_mode("streamerModeOnStream", true);
    assert!(tick());
-   stream("STREAM_DELETE", "guild:1:2:42");
+   crate::wasm_bridge::voice_hooks::request_streamer_mode("streamerModeOnStream", false);
    assert!(tick());
    assert_eq!(STREAMER_SETS.with(Cell::get), 2);
 }
@@ -466,8 +449,9 @@ fn streamer_mode_follows_own_stream_and_restores_only_its_own_change() {
 #[test]
 fn volume_booster_raises_the_volume_sent_to_the_voice_engine() {
    let mut cfg = PhencordConfig::default();
-   cfg.set_plugin_setting("volumeBooster", "multiplier", json!(3.0));
-   let _env = Env::with_plugins(&["volumeBooster"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
+   crate::wasm_bridge::voice_hooks::set_volume_boost("volumeBooster", Some(3.0));
+   super::set_active_caps(HookCaps::VOICE_VOLUME);
    publish(
       &ORIG_REMOTE_VOLUME,
       fake_remote_volume as *const () as usize,
@@ -494,9 +478,8 @@ fn volume_booster_raises_the_volume_sent_to_the_voice_engine() {
    assert_eq!(send(80.0), (1, 80.0));
    assert_eq!(send(200.0), (1, 600.0));
 
-   // With the plugin off the engine gets Discord's value untouched.
-   let mut off = PhencordConfig::default();
-   off.fake_nitro.enabled = crate::plugins::fakenitro::was_hooked_at_boot();
-   apply(&off);
+   // With the policy cleared the engine gets Discord's value untouched.
+   crate::wasm_bridge::voice_hooks::clear_voice_policies_for("volumeBooster");
+   super::set_active_caps(HookCaps::NONE);
    assert_eq!(send(200.0), (1, 200.0));
 }

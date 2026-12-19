@@ -7,7 +7,6 @@ use std::sync::{
    OnceLock,
    atomic::{
       AtomicBool,
-      AtomicU64,
       Ordering,
    },
 };
@@ -69,7 +68,6 @@ use crate::plugins::api::actions::{
 };
 
 static LOCAL_ZONE: OnceLock<Option<LocalZone>> = OnceLock::new();
-static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
 // Dirty flags recorded while `BRIDGE` is locked and drained strictly after
 // `BRIDGE` is released so OS hooks, swizzles, and clipboard writes never run
 // under the bridge mutex.
@@ -113,7 +111,7 @@ pub(super) fn mark_bus_sync_dirty() {
    POLICY_BUS_SYNC_DIRTY.store(true, Ordering::Release);
 }
 
-fn mark_notif_sync_dirty() {
+pub(super) fn mark_notif_sync_dirty() {
    POLICY_NOTIF_SYNC_DIRTY.store(true, Ordering::Release);
 }
 
@@ -136,7 +134,7 @@ pub(super) fn refresh_bus_caps_if_live() {
 
 /// Executes deferred policy hook, notification, input, and clipboard side
 /// effects. Callers must NOT hold `BRIDGE`.
-pub(super) fn flush_deferred_policy_side_effects() {
+pub(crate) fn flush_deferred_policy_side_effects() {
    #[cfg(not(test))]
    let pending_copy = PENDING_CLIPBOARD_COPY
       .lock()
@@ -195,7 +193,7 @@ pub(super) fn clear_panel_snapshot(plugin_id: &str, panel_id: &str) -> Result<()
    Ok(())
 }
 
-pub(super) fn set_typing_suppression(
+pub(crate) fn set_typing_suppression(
    plugin_id: &str,
    enabled: bool,
    excluded: &[String],
@@ -206,7 +204,7 @@ pub(super) fn set_typing_suppression(
    Ok(())
 }
 
-pub(super) fn set_message_alert_mute(
+pub(crate) fn set_message_alert_mute(
    plugin_id: &str,
    policy: Option<&MessageAlertPolicy>,
 ) -> Result<(), HostError> {
@@ -223,7 +221,7 @@ pub(super) fn set_message_alert_mute(
    Ok(())
 }
 
-pub(super) fn set_custom_idle_policy(
+pub(crate) fn set_custom_idle_policy(
    plugin_id: &str,
    policy: Option<&CustomIdlePolicy>,
 ) -> Result<(), HostError> {
@@ -294,7 +292,7 @@ pub(super) fn own_rpc_app_ids(_plugin_id: &str) -> Result<Vec<String>, HostError
    Ok(out)
 }
 
-pub(super) fn set_client_ui_policy(
+pub(crate) fn set_client_ui_policy(
    plugin_id: &str,
    patch: &ClientUiPolicyPatch,
 ) -> Result<(), HostError> {
@@ -305,14 +303,14 @@ pub(super) fn set_client_ui_policy(
    Ok(())
 }
 
-pub(super) fn set_experiments_enabled(plugin_id: &str, enabled: bool) -> Result<(), HostError> {
+pub(crate) fn set_experiments_enabled(plugin_id: &str, enabled: bool) -> Result<(), HostError> {
    if v2_policy_state::set_experiments_enabled(plugin_id, enabled) {
       mark_bus_sync_dirty();
    }
    Ok(())
 }
 
-pub(super) fn set_input_policy(
+pub(crate) fn set_input_policy(
    plugin_id: &str,
    no_f1: Option<bool>,
    no_middle_click_paste: Option<bool>,
@@ -323,7 +321,7 @@ pub(super) fn set_input_policy(
    Ok(())
 }
 
-pub(super) fn set_system_badge_suppressed(
+pub(crate) fn set_system_badge_suppressed(
    plugin_id: &str,
    suppressed: bool,
 ) -> Result<(), HostError> {
@@ -395,20 +393,7 @@ pub(super) fn navigate(_plugin_id: &str, route: &NavRoute) -> Result<NavigateSta
 }
 
 pub(super) fn request_visible_channel(plugin_id: &str) -> Result<u64, HostError> {
-   let req_id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
-   let pid = plugin_id.to_owned();
-   #[cfg(not(test))]
-   {
-      if !crate::actions::visible_channel(move |ch| {
-         let s = ch.map(|id| id.to_string());
-         super::dispatch_visible_channel(&pid, req_id, s.as_deref());
-      }) {
-         return Err(HostError::Unavailable);
-      }
-   }
-   #[cfg(test)]
-   let _ = pid;
-   Ok(req_id)
+   crate::wasm_v2_io::request_visible_channel(plugin_id)
 }
 
 pub(super) fn local_utc_offset_at(unix_secs: i64) -> Result<Option<i32>, HostError> {
@@ -499,8 +484,9 @@ pub(super) fn send_local_overlay_notification(
    v2_overlay::enqueue(req)
 }
 
-pub(super) fn revoke_plugin_v2_resources(plugin_id: &str) {
+pub(crate) fn revoke_plugin_v2_resources(plugin_id: &str) {
    v2_timers::cancel_all_for_plugin(plugin_id);
+   crate::wasm_v2_io::revoke_plugin(plugin_id);
    let effects = v2_policy_state::revoke_plugin(plugin_id);
    if let Some(status) = effects.restore_status {
       #[cfg(test)]

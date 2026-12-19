@@ -1,5 +1,6 @@
 //! Plugin specifications, hook capabilities, settings schema types, and user ID
 //! state.
+#![allow(dead_code)]
 
 use std::{
    cell::Cell,

@@ -123,22 +123,19 @@ fn custom_idle_never_rewrites_a_presence_packet() {
    let _guard = crate::plugins::api::THEME_TEST_LOCK
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
-   let list = crate::plugins::permissions_rpc_dev::plugins();
-   let idle = list
-      .iter()
-      .find(|p| p.spec().id == "customIdle")
-      .expect("customIdle");
-   for minutes in [0, 1, 10, 30] {
-      let mut cfg = phencord_common::PhencordConfig::default();
-      cfg.set_plugin_setting("customIdle", "idleTimeout", serde_json::json!(minutes));
-      let ctx = crate::plugins::api::PluginContext::new(idle.spec(), &cfg);
-      idle.on_enable(&ctx);
+   for minutes in [0u64, 1, 10, 30] {
+      let policy = phencord_sdk::types_v2_system::CustomIdlePolicy {
+         disable_auto_idle: minutes == 0,
+         timeout_ms:        minutes.saturating_mul(60_000),
+      };
+      crate::wasm_bridge::set_custom_idle_policy("customIdle", Some(&policy)).unwrap();
       for status in 0..=5 {
          assert_eq!(
             super::super::transform_outbound_presence_status(status, false),
             status
          );
       }
-      idle.on_disable(&ctx);
+      crate::wasm_bridge::set_custom_idle_policy("customIdle", None).unwrap();
    }
+   crate::wasm_bridge::revoke_plugin_v2_resources("customIdle");
 }

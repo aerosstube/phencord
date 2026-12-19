@@ -112,12 +112,14 @@ pub struct MusicTypedConfig {
 static CONTROLLER: LazyLock<Arc<RpcController>> = LazyLock::new(RpcController::new_production);
 
 /// Publishes updated `CustomRPC` configuration to the lazy local IPC worker.
+#[cfg_attr(test, allow(dead_code))]
 pub fn update_custom_rpc(snapshot: CustomRpcSnapshot) {
    CONTROLLER.update_custom_rpc(snapshot);
 }
 
 /// Publishes updated `MusicRichPresence` configuration to the lazy local IPC
 /// worker.
+#[cfg_attr(test, allow(dead_code))]
 pub fn update_music_rpc(snapshot: MusicRpcSnapshot) {
    CONTROLLER.update_music_rpc(snapshot, None);
 }

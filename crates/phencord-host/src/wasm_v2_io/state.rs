@@ -574,7 +574,7 @@ pub(crate) fn dispatch_visible_channel(plugin_id: &str, req_id: u64, channel_id:
 pub(crate) static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 #[cfg(test)]
-pub(super) fn reset_for_tests() {
+pub(crate) fn reset_for_tests() {
    {
       let mut st = lock_state();
       for req in st.in_flight.values() {

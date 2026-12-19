@@ -109,6 +109,7 @@ pub(crate) struct StoreActionsTestGuard {
    _lock: std::sync::MutexGuard<'static, ()>,
 }
 
+#[allow(dead_code)]
 impl StoreActionsTestGuard {
    pub(crate) fn new() -> Self {
       let lock = tests::ACTIONS_TEST_LOCK

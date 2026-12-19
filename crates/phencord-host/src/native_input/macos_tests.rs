@@ -206,11 +206,7 @@ fn no_f1_gates_on_cmd_ctrl_opt_modifiers() {
 #[test]
 fn key_down_monitor_no_f1_respects_real_nsevent_modifiers() {
    let _env = NoF1TestEnv::acquire();
-   let mut cfg = phencord_common::PhencordConfig::default();
-   cfg.fake_nitro.enabled = false;
-   cfg.plugins.insert("noF1".to_owned(), true);
-   crate::plugins::init_at_boot(&cfg);
-   crate::plugins::apply_config(&cfg);
+   crate::wasm_bridge::set_input_policy("noF1", Some(true), None).unwrap();
 
    // SAFETY: Pool lives in this stack frame and drops in LIFO order on this
    // thread.
@@ -233,6 +229,7 @@ fn key_down_monitor_no_f1_respects_real_nsevent_modifiers() {
       let ev_ctrl = make_key_event(MOD_CTRL | MOD_FN, "\u{F704}", "\u{F704}", KEY_CODE_F1);
       assert_eq!(key_down_monitor_invoke(ptr::null(), ev_ctrl), ev_ctrl);
    }
+   crate::wasm_bridge::revoke_plugin_v2_resources("noF1");
 }
 
 #[test]

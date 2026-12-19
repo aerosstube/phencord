@@ -832,3 +832,25 @@ fn rejects_case_insensitive_collisions_and_windows_illegal_or_reserved_names() {
 
    let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn accepts_discord_desktop_dotted_plugin_ids_and_rejects_malformed_dots() {
+   let comp = fake_component(b"desktop");
+   for good in [
+      "autoDndWhilePlaying.discordDesktop",
+      "noSystemBadge.discordDesktop",
+   ] {
+      let m = build_manifest_json(&[(good, "desktop.wasm", &comp)]);
+      assert!(
+         parse_and_validate_manifest(&m).is_ok(),
+         "expected valid id {good:?}"
+      );
+   }
+   for bad in [".evil", "evil.", "a..b", "../x"] {
+      let m = build_manifest_json(&[(bad, "desktop.wasm", &comp)]);
+      assert!(
+         parse_and_validate_manifest(&m).is_err(),
+         "expected invalid id {bad:?}"
+      );
+   }
+}

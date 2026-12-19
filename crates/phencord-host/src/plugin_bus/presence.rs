@@ -197,6 +197,7 @@ fn activity_flags(
 /// `(Spotify shown, another activity shown)` in the last presence Discord sent
 /// (before any Phencord filter), for `MusicRichPresence`'s Hide With Spotify /
 /// Hide With Activity.
+#[cfg_attr(test, allow(dead_code))]
 pub fn outgoing_activity_flags() -> (bool, bool) {
    let flags = OUTGOING_ACTIVITIES.load(Ordering::Acquire);
    (

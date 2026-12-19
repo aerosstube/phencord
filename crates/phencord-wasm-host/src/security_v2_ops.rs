@@ -227,11 +227,8 @@ pub fn sanitize_upload_filename(raw: &str) -> Option<String> {
         }
         cleaned.push(ch);
     }
-    let trimmed = cleaned
-        .trim_end()
-        .trim_end_matches(['.', ' '])
-        .trim_start();
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if trimmed.is_empty() || trimmed.contains("..") {
         return None;
     }
     let stem = trimmed.split('.').next().unwrap_or(trimmed).trim_end();

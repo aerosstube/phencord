@@ -253,7 +253,7 @@ pub fn validate_client_ui_policy_patch(
             Ok(ClientUiPolicyPatch::LoadingQuote(Some(q)))
         }
         ClientUiPolicyPatch::SearchQueryPolicy(Some(ref cfg)) => {
-            if cfg.default_sort.is_some_and(|s| s > 1) {
+            if cfg.default_sort.is_some_and(|s| s > 2) {
                 return Err(HostError::InvalidArgument);
             }
             Ok(patch)

@@ -55,7 +55,7 @@ static HOOK: Mutex<usize> = Mutex::new(0);
 /// installed it exits, so other threads leave installing to the UI thread.
 pub fn sync() {
    let mut hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
-   let active = crate::plugins::is_no_f1_active();
+   let active = crate::native_input::is_no_f1_active();
    if active == (*hook != 0) {
       return;
    }

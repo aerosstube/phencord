@@ -199,6 +199,7 @@ impl EnvGuard {
       Self::new(Some(full_fake_addrs()), 0x20_0000)
    }
 
+   #[allow(dead_code)]
    pub(crate) fn set_visible_channel(&self, ch: Option<u64>) {
       HOOKS
          .lock()
@@ -210,6 +211,7 @@ impl EnvGuard {
       set_fake_plugin_active(id, active);
    }
 
+   #[allow(dead_code)]
    pub(crate) fn set_composer_text(&self, text: Option<String>) {
       HOOKS
          .lock()
@@ -258,10 +260,12 @@ impl Drop for EnvGuard {
    }
 }
 
+#[allow(dead_code)]
 pub(crate) fn pending_jobs_for_tests() -> usize {
    jobs::pending_len()
 }
 
+#[allow(dead_code)]
 pub(super) fn set_drain_once_on_post(val: bool) {
    HOOKS
       .lock()

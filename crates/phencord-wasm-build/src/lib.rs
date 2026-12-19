@@ -38,7 +38,7 @@ pub use manifest_json::{
     BUNDLE_SCHEMA_VERSION, PLUGINS_MANIFEST_FILENAME, WIT_PACKAGE_VERSION, WIT_V2_PACKAGE_VERSION,
 };
 pub use package::{
-    build_all_pilots, build_crate_to_component, build_crate_to_component_any,
+    build_all_pilots, build_all_pilots_any, build_crate_to_component, build_crate_to_component_any,
     embed_manifest_section, embed_manifest_v2_section, encode_component, package_core_wasm,
     package_core_wasm_any, read_package_name, write_atomic, MANIFEST_SECTION_NAME,
     MANIFEST_V2_SECTION_NAME,

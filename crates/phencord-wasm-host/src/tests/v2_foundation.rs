@@ -265,9 +265,10 @@ fn rest_blacklist_route_filename_loopback_and_ui_caps_hold() {
     }))
     .is_err());
 
+    assert_eq!(sanitize_upload_filename("dir/../evil\u{202E}:name.txt... "), None);
     assert_eq!(
-        sanitize_upload_filename("dir/../evil\u{202E}:name.txt... "),
-        Some("dir..evilname.txt".to_owned())
+        sanitize_upload_filename("dir/evil\u{202E}:name.txt... "),
+        Some("direvilname.txt".to_owned())
     );
     assert_eq!(sanitize_upload_filename(".."), None);
     assert!(sanitize_upload_filename(&"a".repeat(200)).unwrap().len() <= 128);

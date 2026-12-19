@@ -2,6 +2,7 @@
 //! `Interactivity`, `StyleRefinement`, and `GlobalElementId` buffers so
 //! `#[forbid(unsafe_code)]` plugins and core `ui_tap` unit tests can exercise
 //! `background()`, `view_id()`, `on_click()`, etc. end-to-end.
+#![allow(dead_code)]
 
 use std::{
    cell::RefCell,

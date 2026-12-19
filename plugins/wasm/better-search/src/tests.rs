@@ -223,7 +223,22 @@ fn wires_query_policy_hot_reload_css_and_copy_button() {
                 strip_default_filters: false,
                 preserve_user_filters: true,
                 include_nsfw: Some(true),
-                default_sort: None,
+                default_sort: Some(1),
+            }
+        )))
+    );
+
+    host.inner.set_string("defaultSort", "newest");
+    host.inner.set_string("includeNsfw", "default");
+    plugin.apply_setting_change(&mut CxV2::new(&mut host), "defaultSort");
+    assert_eq!(
+        host.policies.last(),
+        Some(&ClientUiPolicyPatch::SearchQueryPolicy(Some(
+            SearchQueryPolicy {
+                strip_default_filters: false,
+                preserve_user_filters: true,
+                include_nsfw: None,
+                default_sort: Some(0),
             }
         )))
     );
@@ -238,7 +253,7 @@ fn wires_query_policy_hot_reload_css_and_copy_button() {
                 strip_default_filters: true,
                 preserve_user_filters: true,
                 include_nsfw: Some(false),
-                default_sort: Some(1),
+                default_sort: Some(2),
             }
         )))
     );

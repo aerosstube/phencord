@@ -101,6 +101,27 @@ impl WasmPluginHost {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn register_v2_slot_for_tests(&mut self, manifest: PluginManifestV2) {
+        let id = manifest.base.id.clone();
+        let grants = GrantSet::from_all_grants(&manifest.base.needs, &manifest.needs_v2);
+        self.slots.insert(
+            id,
+            PluginSlot {
+                manifest: DiscoveredManifest::V2(manifest),
+                grants,
+                sha256: [0u8; 32],
+                wasm_bytes: None,
+                compiled: None,
+                source_path: None,
+                source: PluginSource::User,
+                active: None,
+                breaker: CircuitBreaker::new(),
+                permission_denials: Arc::new(AtomicU64::new(0)),
+            },
+        );
+    }
+
     pub(super) fn bump_revision(&self) {
         self.state_revision.fetch_add(1, Ordering::Release);
     }

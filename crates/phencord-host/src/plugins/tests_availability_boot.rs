@@ -221,7 +221,6 @@ fn unavailable_plugins_and_required_no_track_match_their_support_status() {
 
    // 1. Unavailable `_core/settings` never activates; partially-available
    //    `_core/noTrack` DOES activate.
-   let mut scan = scan;
    scan.settings = false;
    set_runtime_scan_for_tests(Some(scan));
    let mut cfg = base_config_matching_boot_fakenitro();

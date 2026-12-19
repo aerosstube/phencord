@@ -12,7 +12,6 @@ use std::{
 };
 
 use phencord_common::PhencordConfig;
-use serde_json::json;
 
 use super::{
    ORIG_MESSAGE_ALERT,
@@ -97,6 +96,8 @@ impl Drop for Env {
       ORIG_SOUND_CMD_SEND.store(0, Ordering::Release);
       ORIG_MESSAGE_ALERT.store(0, Ordering::Release);
       clear_message_alerts();
+      crate::wasm_bridge::voice_hooks::clear_voice_policies_for("notificationVolume");
+      crate::wasm_bridge::revoke_plugin_v2_resources("onePingPerDM");
       let mut off = PhencordConfig::default();
       off.fake_nitro.enabled = crate::plugins::fakenitro::was_hooked_at_boot();
       apply(&off);
@@ -147,28 +148,34 @@ fn play_one_shot(path: &'static str, volume: f32) -> f32 {
 )]
 fn concurrent_and_cross_thread_alerts_do_not_mispair() {
    let mut cfg = PhencordConfig::default();
-   let _env = Env::with_plugins(&["onePingPerDM"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
+   crate::wasm_bridge::set_message_alert_mute(
+      "onePingPerDM",
+      Some(&phencord_sdk::types_v2_system::MessageAlertPolicy {
+         enabled:           true,
+         channel_to_affect: "900000000000000001".to_owned(),
+         allow_mentions:    true,
+         allow_everyone:    false,
+      }),
+   )
+   .unwrap();
+   super::set_active_caps(HookCaps::SOUND.union(HookCaps::MESSAGE_ALERT));
    ORIG_SOUND_CMD_SEND.store(fake_send as *const () as usize, Ordering::Release);
    ORIG_MESSAGE_ALERT.store(fake_alert as *const () as usize, Ordering::Release);
-   crate::plugins::dispatch_gateway_event(
-      "READY",
-      &json!({ "user": { "id": "42" }, "private_channels": [{ "id": "900", "type": 1 }] }),
-   );
 
-   // Two DM alerts fire back-to-back before either async sound callback
+   // Two channel-900 alerts fire back-to-back before either async sound callback
    // completes.
-   record_alert(900, 1);
-   record_alert(900, 2);
+   record_alert(900000000000000001, 1);
+   record_alert(900000000000000001, 2);
 
    // Interleaved voice sound must not consume either message alert.
    assert!((play_one_shot("sounds/user_join.mp3", 0.4) - 0.4).abs() < 1.0e-6);
-   // First unread DM message plays; second unread DM message is muted.
-   assert!((play_one_shot("sounds/message1.mp3", 1.0) - 1.0).abs() < 1.0e-6);
+   assert!((play_one_shot("sounds/message1.mp3", 1.0) - 0.0).abs() < 1.0e-6);
    assert!((play_one_shot("sounds/message1.mp3", 1.0) - 0.0).abs() < 1.0e-6);
 
    // Alert recorded on another thread is still paired when sound fires on this
    // thread.
-   std::thread::spawn(|| record_alert(900, 3)).join().unwrap();
+   std::thread::spawn(|| record_alert(900000000000000001, 3)).join().unwrap();
    assert!((play_one_shot("sounds/message1.mp3", 1.0) - 0.0).abs() < 1.0e-6);
 }
 
@@ -184,13 +191,20 @@ fn macos_os_notification_sound_enforces_one_ping_and_notification_volume() {
    };
 
    let mut cfg = PhencordConfig::default();
-   cfg.set_plugin_setting("notificationVolume", "notificationVolume", json!(50.0));
-   let _env = Env::with_plugins(&["onePingPerDM", "notificationVolume"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
+   crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(0.5));
+   crate::wasm_bridge::set_message_alert_mute(
+      "onePingPerDM",
+      Some(&phencord_sdk::types_v2_system::MessageAlertPolicy {
+         enabled:           true,
+         channel_to_affect: "900000000000000001".to_owned(),
+         allow_mentions:    true,
+         allow_everyone:    false,
+      }),
+   )
+   .unwrap();
+   super::set_active_caps(HookCaps::SOUND.union(HookCaps::MESSAGE_ALERT));
    ORIG_MESSAGE_ALERT.store(fake_alert as *const () as usize, Ordering::Release);
-   crate::plugins::dispatch_gateway_event(
-      "READY",
-      &json!({ "user": { "id": "42" }, "private_channels": [{ "id": "900", "type": 1 }] }),
-   );
 
    // Real Discord Phoenix staged filename format passed to
    // `+[UNNotificationSound soundNamed:]`.
@@ -198,31 +212,28 @@ fn macos_os_notification_sound_enforces_one_ping_and_notification_volume() {
 
    // Enqueue DM alert + guild alert concurrently, then resolve out of order via
    // threadIdentifier.
-   record_alert(900, 1);
+   record_alert(900000000000000001, 1);
    record_alert(500, 10);
-   record_alert(900, 2);
+   record_alert(900000000000000001, 2);
 
-   // Guild channel 500 finishes first: not muted by onePingPerDM, scaled to
-   // 50%.
+   // Guild channel 500 finishes first: not muted, scaled to 50%.
    assert_eq!(
       evaluate_os_notification_sound(Some("500"), Some(staged)),
       OsNotificationSoundAction::ReplaceWithScaled { volume: 0.5 }
    );
-   // DM 900 msg 1 finishes next: first unread DM allowed, scaled to 50%.
+   // DM 900000000000000001 msg 1 finishes next: muted by MessageAlertPolicy.
    assert_eq!(
-      evaluate_os_notification_sound(Some("900"), Some(staged)),
-      OsNotificationSoundAction::ReplaceWithScaled { volume: 0.5 }
+      evaluate_os_notification_sound(Some("900000000000000001"), Some(staged)),
+      OsNotificationSoundAction::Suppress
    );
-   // DM 900 msg 2 (sound-only notification with no threadIdentifier): muted by
-   // onePingPerDM.
+   // DM 900 msg 2 (sound-only notification with no threadIdentifier): muted.
    assert_eq!(
       evaluate_os_notification_sound(None, Some(staged)),
       OsNotificationSoundAction::Suppress
    );
 
    // At 0% notificationVolume, even guild notifications are suppressed.
-   cfg.set_plugin_setting("notificationVolume", "notificationVolume", json!(0.0));
-   apply(&cfg);
+   crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(0.0));
    record_alert(500, 11);
    assert_eq!(
       evaluate_os_notification_sound(Some("500"), Some(staged)),
@@ -230,17 +241,16 @@ fn macos_os_notification_sound_enforces_one_ping_and_notification_volume() {
    );
 
    // At 100% notificationVolume, unmuted pings pass through untouched.
-   cfg.set_plugin_setting("notificationVolume", "notificationVolume", json!(100.0));
-   apply(&cfg);
+   crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(1.0));
    record_alert(500, 12);
    assert_eq!(
       evaluate_os_notification_sound(Some("500"), Some(staged)),
       OsNotificationSoundAction::PassThrough
    );
-   // Repeat DM ping still suppressed even at 100% volume.
-   record_alert(900, 3);
+   // Muted channel 900000000000000001 ping still suppressed even at 100% volume.
+   record_alert(900000000000000001, 3);
    assert_eq!(
-      evaluate_os_notification_sound(Some("900"), Some(staged)),
+      evaluate_os_notification_sound(Some("900000000000000001"), Some(staged)),
       OsNotificationSoundAction::Suppress
    );
 
@@ -367,18 +377,16 @@ fn macos_notification_swizzle_stays_lazy_until_one_ping_or_volume_enabled() {
    use super::mac_notifications::take_sync_events_for_tests;
 
    let mut cfg = PhencordConfig::default();
-   let _env = Env::with_plugins(&["secretRingTone"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
    let _ = take_sync_events_for_tests();
 
-   // Only `secretRingTone` active: OS notification sound swizzle must stay
-   // disabled (false).
+   // Only `Grant::Sound` active: OS notification sound swizzle stays disabled.
    super::ensure_caps(HookCaps::SOUND);
    assert_eq!(take_sync_events_for_tests(), vec![false]);
 
-   // Enabling `notificationVolume` activates OS notification sound
-   // interception.
-   cfg.plugins.insert("notificationVolume".to_owned(), true);
-   apply(&cfg);
+   // Enabling WASM notificationVolume activates OS notification sound sync.
+   crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(0.5));
+   super::ensure_caps(HookCaps::SOUND);
    assert!(
       take_sync_events_for_tests().contains(&true),
       "notificationVolume must activate macOS notification sound sync"
@@ -389,14 +397,23 @@ fn macos_notification_swizzle_stays_lazy_until_one_ping_or_volume_enabled() {
    super::ensure_caps(HookCaps::OUTGOING_MESSAGE);
    assert_eq!(take_sync_events_for_tests(), vec![true]);
 
-   // Disabling `notificationVolume` deactivates it cleanly.
-   cfg.plugins.insert("notificationVolume".to_owned(), false);
-   apply(&cfg);
+   // Disabling notificationVolume deactivates it cleanly.
+   crate::wasm_bridge::voice_hooks::clear_voice_policies_for("notificationVolume");
+   super::ensure_caps(HookCaps::NONE);
    assert_eq!(take_sync_events_for_tests().last(), Some(&false));
 
-   // Enabling `onePingPerDM` alone also activates OS notification sound
+   // Enabling WASM MessageAlertPolicy alone also activates OS notification sound
    // interception.
-   cfg.plugins.insert("onePingPerDM".to_owned(), true);
-   apply(&cfg);
+   crate::wasm_bridge::set_message_alert_mute(
+      "onePingPerDM",
+      Some(&phencord_sdk::types_v2_system::MessageAlertPolicy {
+         enabled:           true,
+         channel_to_affect: "900000000000000001".to_owned(),
+         allow_mentions:    true,
+         allow_everyone:    false,
+      }),
+   )
+   .unwrap();
+   super::ensure_caps(HookCaps::MESSAGE_ALERT);
    assert_eq!(take_sync_events_for_tests().last(), Some(&true));
 }

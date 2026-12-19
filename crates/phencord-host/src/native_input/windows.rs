@@ -264,7 +264,7 @@ unsafe extern "system" fn subclass_proc(
    // calls use the live `hwnd`.
    let handled = std::panic::catch_unwind(|| unsafe {
       match msg {
-         WM_MBUTTONDOWN => crate::plugins::is_no_middle_click_paste_active(),
+         WM_MBUTTONDOWN => super::is_no_middle_click_paste_active(),
          WM_KEYDOWN => {
             if !ensure_settings_open_for_key_event() {
                return false;

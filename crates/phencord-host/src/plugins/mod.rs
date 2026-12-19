@@ -75,7 +75,6 @@ mod tests_probes;
 mod tests_support_marks;
 #[forbid(unsafe_code)] mod ui_dispatch;
 
-#[cfg(test)] pub use host_helpers::css_theming;
 pub use host_helpers::{
    chat_input,
    message_pipeline,

@@ -81,8 +81,11 @@ pub use presence::{
    outgoing_activity_flags,
    transform_outbound_presence_status,
 };
+#[cfg_attr(test, allow(unused_imports))]
 pub use presence_loop::request_presence_publish;
-#[cfg(test)] pub use tests_gateway::observe_ready_for_tests;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub use tests_gateway::observe_ready_for_tests;
 
 pub(super) struct BusTargets {
    pub(super) base_live: usize,

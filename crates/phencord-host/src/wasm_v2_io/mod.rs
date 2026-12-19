@@ -85,6 +85,7 @@ pub(crate) use state::{
    wants_gif_picker,
    wants_sticker_picker,
 };
+#[cfg(test)] pub(crate) use state::reset_for_tests;
 #[allow(unused_imports)]
 pub(crate) use ui_table::{
    WasmUiHit,

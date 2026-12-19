@@ -1,6 +1,7 @@
 //! Safe registry, callback slot table, ID + label deduplication, and lazy
 //! feature state for context menus, search-query policies, and floating motion
 //! fade overrides.
+#![allow(dead_code)]
 
 use std::{
    collections::{

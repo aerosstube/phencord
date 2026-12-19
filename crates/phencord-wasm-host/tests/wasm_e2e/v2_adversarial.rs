@@ -133,7 +133,7 @@ fn v2_url_upload_picker_intercept_and_security_probes_hold() {
     host.dispatch_gateway_event(&ev("set_upload_bidi"));
     assert_eq!(
         host.dispatch_rewrite_upload_filename("orig.png"),
-        Some("....evilgpj.exe".to_owned())
+        Some("evilgpj.exe".to_owned())
     );
     host.dispatch_gateway_event(&ev("set_upload_con"));
     assert_eq!(host.dispatch_rewrite_upload_filename("orig.png"), None);

@@ -957,30 +957,28 @@ fn policy_sync_atomics_marks_dirty_for_all_flags_and_flushes_outside_bridge_lock
 }
 
 #[test]
-fn revoking_wasm_system_badge_preserves_native_no_system_badge() {
+fn revoking_wasm_system_badge_preserves_sibling_wasm_plugin_and_clears_when_last_removed() {
    let _g = TestGuard::acquire();
    crate::system_badge::reset_sync_active_for_tests();
 
-   let mut cfg = PhencordConfig::default();
-   cfg.fake_nitro.enabled = false;
-   cfg.plugins.insert("noSystemBadge.discordDesktop".to_owned(), true);
-   crate::plugins::apply_config(&cfg);
-   assert_eq!(crate::system_badge::last_sync_active_for_tests(), Some(true));
-   assert!(!crate::system_badge::saw_sync_false_for_tests());
-
-   let backend = LoaderHostBackend::new(Arc::new(RwLock::new(Arc::new(cfg.clone()))));
-   backend.set_system_badge_suppressed("wasmBadge", true).unwrap();
-   backend.revoke_plugin_v2_resources("wasmBadge");
+   let cfg = PhencordConfig::default();
+   let backend = LoaderHostBackend::new(Arc::new(RwLock::new(Arc::new(cfg))));
+   backend.set_system_badge_suppressed("wasmBadgeA", true).unwrap();
+   backend.set_system_badge_suppressed("wasmBadgeB", true).unwrap();
    v2_backend_policy::flush_deferred_policy_side_effects();
-   crate::plugin_bus::ensure_caps(crate::plugins::active_caps());
-   assert!(
-      !crate::system_badge::saw_sync_false_for_tests(),
-      "revoking WASM badge plugin must never unpatch active native NoSystemBadge"
-   );
-   assert_eq!(crate::system_badge::last_sync_active_for_tests(), Some(true));
+   assert!(v2_policy_state::should_suppress_system_badge());
 
-   // Disabling native NoSystemBadge restores the badge cleanly.
-   cfg.plugins.insert("noSystemBadge.discordDesktop".to_owned(), false);
-   crate::plugins::apply_config(&cfg);
-   assert_eq!(crate::system_badge::last_sync_active_for_tests(), Some(false));
+   backend.revoke_plugin_v2_resources("wasmBadgeA");
+   v2_backend_policy::flush_deferred_policy_side_effects();
+   assert!(
+      v2_policy_state::should_suppress_system_badge(),
+      "revoking one WASM badge plugin must preserve sibling suppression"
+   );
+
+   backend.revoke_plugin_v2_resources("wasmBadgeB");
+   v2_backend_policy::flush_deferred_policy_side_effects();
+   assert!(
+      !v2_policy_state::should_suppress_system_badge(),
+      "revoking the last WASM badge plugin must clear suppression"
+   );
 }

@@ -35,7 +35,7 @@ use super::{
 
 /// Publishes updated hook atomics and returns deferred UI/health notifications
 /// only when a slot's health or active state actually flipped.
-fn publish_after_dispatch(st: &mut WasmBridgeState) -> Option<(health::HookState, String, bool)> {
+pub(super) fn publish_after_dispatch(st: &mut WasmBridgeState) -> Option<(health::HookState, String, bool)> {
    let prev_caps = active_hook_caps();
    st.publish_atomics();
    if active_hook_caps() != prev_caps {
@@ -44,7 +44,7 @@ fn publish_after_dispatch(st: &mut WasmBridgeState) -> Option<(health::HookState
    st.refresh_snapshot_on_health_change()
 }
 
-fn flush_dispatch_transition(transition: Option<(health::HookState, String, bool)>) {
+pub(super) fn flush_dispatch_transition(transition: Option<(health::HookState, String, bool)>) {
    v2_backend_policy::flush_deferred_policy_side_effects();
    let Some((state, detail, dt_changed)) = transition else {
       return;
@@ -287,22 +287,6 @@ pub(crate) fn dispatch_timer(plugin_id: &str, timer_id: u64, now_ms: u64) {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
       if let Some(host) = st.host.as_mut() {
          host.dispatch_timer(plugin_id, timer_id, now_ms);
-      }
-      publish_after_dispatch(&mut st)
-   };
-   flush_dispatch_transition(transition);
-}
-
-/// Delivers a `request_visible_channel` completion to an active WASM plugin.
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn dispatch_visible_channel(plugin_id: &str, req_id: u64, channel_id: Option<&str>) {
-   let Some(lock) = bridge_get() else {
-      return;
-   };
-   let transition = {
-      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
-      if let Some(host) = st.host.as_mut() {
-         host.dispatch_visible_channel(plugin_id, req_id, channel_id);
       }
       publish_after_dispatch(&mut st)
    };

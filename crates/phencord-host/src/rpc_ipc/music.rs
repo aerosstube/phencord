@@ -1,5 +1,6 @@
 //! `MusicRichPresence` external API polling with SSRF URL validation and
 //! bounded HTTP reads.
+#![cfg_attr(test, allow(dead_code))]
 
 #[cfg(not(test))] use std::time::Duration;
 

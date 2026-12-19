@@ -75,6 +75,7 @@ impl Drop for Env {
 /// Shows the `READY` of `account` on `connection` to the Gateway observer as
 /// Discord would, with the flags `ensure_caps` raises for the plugins that are
 /// on. The caller holds the plugin test lock.
+#[allow(dead_code)]
 pub fn observe_ready_for_tests(connection: usize, account: u64) {
    let gateway_plugins = crate::plugins::has_active_cap(HookCaps::GATEWAY);
    ensure_caps(if gateway_plugins {
@@ -125,17 +126,18 @@ fn incoming_plugins_get_the_gateway_observer_but_fakenitro_alone_does_not() {
    ensure_caps(fakenitro);
    assert!(!ACTIVE_ACCOUNTS.load(Ordering::Acquire));
 
-   let mut cfg = PhencordConfig::default();
-   cfg.fake_nitro.enabled = crate::plugins::fakenitro::was_hooked_at_boot();
-   crate::plugins::init_at_boot(&cfg);
-   cfg.plugins.insert("messageLogger".to_owned(), true);
-   crate::plugins::apply_config(&cfg);
+   // A WASM incoming plugin activates `ACTIVE_ACCOUNTS` while leaving
+   // `ACTIVE_GATEWAY` false when no gateway grant is active.
+   crate::wasm_bridge::set_active_grants_for_tests(phencord_wasm_host::GrantSet::from_grants(&[
+      phencord_sdk::types::Grant::IncomingMessage,
+   ]));
    ensure_caps(fakenitro);
    assert!(ACTIVE_ACCOUNTS.load(Ordering::Acquire));
    assert!(
       !ACTIVE_GATEWAY.load(Ordering::Acquire),
       "no gateway plugin is on"
    );
+   crate::wasm_bridge::set_active_grants_for_tests(phencord_wasm_host::GrantSet::EMPTY);
 }
 
 #[test]

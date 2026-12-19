@@ -372,16 +372,24 @@ pub(crate) fn process_sound_play(
 }
 
 /// Dispatches `VoiceEvent::VoiceVolume` to active WASM plugins holding
-/// [`Grant::VoiceVolume`].
+/// [`Grant::VoiceVolume`], falling back to a pushed `set_volume_boost`
+/// multiplier when no pull-hook decision overrides `vol`.
 pub(crate) fn apply_volume_booster(vol: f32) -> Option<f32> {
-   if !super::has_active_grant(Grant::VoiceVolume) {
-      return None;
+   if super::has_active_grant(Grant::VoiceVolume) {
+      let event = VoiceEvent::VoiceVolume(vol);
+      if let VoiceDecision::Volume(next) = super::dispatch_voice_event(&event) {
+         if next.is_finite() {
+            return Some(next.clamp(0.0, 1000.0));
+         }
+      }
    }
-   let event = VoiceEvent::VoiceVolume(vol);
-   match super::dispatch_voice_event(&event) {
-      VoiceDecision::Volume(next) if next.is_finite() => Some(next.clamp(0.0, 1000.0)),
-      _ => None,
-   }
+   let mult = volume_boost_multiplier()? as f32;
+   let boosted = if vol <= 100.0 {
+      vol.max(0.0)
+   } else {
+      (100.0 + (vol - 100.0) * (2.0 * mult - 1.0)).clamp(0.0, 1000.0)
+   };
+   Some(boosted)
 }
 
 /// Dispatches `VoiceEvent::VoiceJoin` to active WASM plugins holding

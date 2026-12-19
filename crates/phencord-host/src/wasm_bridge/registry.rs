@@ -31,12 +31,16 @@ pub(super) static WASM_ACTIVE_GRANTS: AtomicU32 = AtomicU32::new(0);
 pub(super) static WASM_ACTIVE_GRANTS_U64: AtomicU64 = AtomicU64::new(0);
 pub(super) static WASM_SHADOWED_COUNT: AtomicUsize = AtomicUsize::new(0);
 pub(super) static WASM_ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static TEST_EXTRA_GRANTS_U64: AtomicU64 = AtomicU64::new(0);
 
 /// Decoupled leaf snapshots so `is_shadowed()` and `is_plugin_active()` never
 /// lock `BRIDGE`.
 static SHADOWED_IDS: LazyLock<RwLock<HashSet<String>>> =
    LazyLock::new(|| RwLock::new(HashSet::new()));
 static ACTIVE_IDS: LazyLock<RwLock<HashSet<String>>> =
+   LazyLock::new(|| RwLock::new(HashSet::new()));
+static UI_MOUSE_GRANT_IDS: LazyLock<RwLock<HashSet<String>>> =
    LazyLock::new(|| RwLock::new(HashSet::new()));
 
 pub(super) fn set_shadowed_snapshot(next: HashSet<String>) -> bool {
@@ -48,10 +52,21 @@ pub(super) fn set_shadowed_snapshot(next: HashSet<String>) -> bool {
    changed
 }
 
-pub(super) fn publish_active_snapshot(active_set: HashSet<String>, grants: GrantSet) {
+pub(super) fn publish_active_snapshot(
+   active_set: HashSet<String>,
+   ui_mouse_ids: HashSet<String>,
+   grants: GrantSet,
+) {
+   #[cfg(test)]
+   let grants = GrantSet::from_bits_u64(
+      grants.bits_u64() | TEST_EXTRA_GRANTS_U64.load(Ordering::Acquire),
+   );
    let caps = grants_to_hook_caps(grants);
    let active_len = active_set.len();
    *ACTIVE_IDS.write().unwrap_or_else(PoisonError::into_inner) = active_set;
+   *UI_MOUSE_GRANT_IDS
+      .write()
+      .unwrap_or_else(PoisonError::into_inner) = ui_mouse_ids;
    WASM_ACTIVE_COUNT.store(active_len, Ordering::Release);
    WASM_ACTIVE_GRANTS.store(grants.bits(), Ordering::Release);
    WASM_ACTIVE_GRANTS_U64.store(grants.bits_u64(), Ordering::Release);
@@ -207,13 +222,40 @@ pub(crate) fn has_active_grant_v2(grant: GrantV2) -> bool {
    (WASM_ACTIVE_GRANTS_U64.load(Ordering::Acquire) & GrantSet::bit_v2(grant)) != 0
 }
 
+/// Lock-free-when-empty check whether `id` is an active (or restarting) WASM
+/// plugin holding `GrantV2::UiTapMouse`.
+#[inline]
+pub(super) fn plugin_has_ui_mouse_grant(id: &str) -> bool {
+   if !has_active_grant_v2(GrantV2::UiTapMouse) {
+      return false;
+   }
+   UI_MOUSE_GRANT_IDS
+      .read()
+      .map(|s| s.contains(id))
+      .unwrap_or(false)
+}
+
+#[cfg(test)]
+pub(crate) fn set_active_grants_for_tests(grants: GrantSet) {
+   TEST_EXTRA_GRANTS_U64.store(grants.bits_u64(), Ordering::Release);
+   let caps = grants_to_hook_caps(grants);
+   WASM_ACTIVE_GRANTS.store(grants.bits(), Ordering::Release);
+   WASM_ACTIVE_GRANTS_U64.store(grants.bits_u64(), Ordering::Release);
+   WASM_ACTIVE_CAPS.store(caps.0, Ordering::Release);
+}
+
 #[cfg(test)]
 pub(super) fn reset_snapshots_for_tests() {
+   TEST_EXTRA_GRANTS_U64.store(0, Ordering::Release);
    SHADOWED_IDS
       .write()
       .unwrap_or_else(PoisonError::into_inner)
       .clear();
    ACTIVE_IDS
+      .write()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clear();
+   UI_MOUSE_GRANT_IDS
       .write()
       .unwrap_or_else(PoisonError::into_inner)
       .clear();

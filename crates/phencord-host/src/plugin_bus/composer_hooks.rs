@@ -36,6 +36,50 @@ use crate::plugins::{
    ui_rendering_b::show_all_buttons_config,
 };
 
+fn effective_no_masked_url_paste() -> bool {
+   is_no_masked_url_paste_active() || crate::wasm_bridge::is_no_masked_url_paste_active()
+}
+
+fn effective_quick_reaction_count() -> Option<usize> {
+   crate::wasm_bridge::quick_reaction_count()
+      .map(|c| c as usize)
+      .or_else(quick_reaction_count_override)
+}
+
+fn effective_show_all_buttons() -> (bool, bool) {
+   if let Some(cfg) = crate::wasm_bridge::show_all_message_buttons_policy() {
+      return (true, cfg.hide_reactions);
+   }
+   let legacy = show_all_buttons_config();
+   (legacy.enabled, legacy.no_reactions)
+}
+
+fn effective_super_reaction_config() -> crate::plugins::chat_input::SuperReactionConfig {
+   if let Some(cfg) = crate::wasm_bridge::super_reaction_policy() {
+      return crate::plugins::chat_input::SuperReactionConfig {
+         enabled:                true,
+         super_react_by_default: !cfg.disable_super_reaction_by_default,
+         unlimited:              cfg.unlimited_super_reaction_playing,
+         playing_limit:          cfg.super_reaction_playing_limit as usize,
+      };
+   }
+   super_reaction_config()
+}
+
+fn apply_burst_playing_limit(
+   actual: usize,
+   cfg: crate::plugins::chat_input::SuperReactionConfig,
+) -> usize {
+   if !cfg.enabled {
+      return effective_burst_playing_count(actual, cfg);
+   }
+   if cfg.unlimited || actual < cfg.playing_limit {
+      0
+   } else {
+      usize::MAX
+   }
+}
+
 /// `Poll::Ready(Ok(()))` discriminant written into `sret` for
 /// `chat_send_gif_link` (`u32`) and `chat_send_sticker_now` (`u64`
 /// zero-extended `0x0000_0000_FFFF_FFFF`).
@@ -130,7 +174,7 @@ pub(super) unsafe fn sync_composer_hooks(
    }
 
    if effective_needed.contains(HookCaps::CLIENT_GATES) {
-      if is_no_masked_url_paste_active() {
+      if effective_no_masked_url_paste() {
          // SAFETY: `masked_url_paste_rva` is the verified `sret` paste
          // formatter.
          if unsafe {
@@ -146,7 +190,7 @@ pub(super) unsafe fn sync_composer_hooks(
             attached = attached.union(HookCaps::CLIENT_GATES);
          }
       }
-      if super_reaction_config().enabled {
+      if effective_super_reaction_config().enabled {
          // SAFETY: `burst_playing_count_rva` is the verified 3-arg concurrent
          // burst counter.
          if unsafe {
@@ -198,7 +242,7 @@ pub(super) unsafe fn sync_composer_hooks(
             }
          }
       }
-      if quick_reaction_count_override().is_some() {
+      if effective_quick_reaction_count().is_some() {
          // SAFETY: `quick_reactions_take_rva` is the verified `sret`
          // `Take::collect` entry.
          if unsafe {
@@ -214,7 +258,7 @@ pub(super) unsafe fn sync_composer_hooks(
             attached = attached.union(HookCaps::CLIENT_GATES);
          }
       }
-      if show_all_buttons_config().enabled {
+      if effective_show_all_buttons().0 {
          // SAFETY: `hover_bar_shift_rva` is the verified `sret` hover-bar
          // visibility resolver.
          if unsafe {
@@ -415,7 +459,7 @@ unsafe extern "C" fn detour_masked_url_paste(
    paste_ptr: *const u8,
    paste_len: usize,
 ) -> *mut i64 {
-   if is_no_masked_url_paste_active() && !out.is_null() {
+   if effective_no_masked_url_paste() && !out.is_null() {
       // SAFETY: `out` is the `sret` `Option<String>` slot; `-1` is Discord's
       // `None` niche.
       unsafe { out.write(-1) };
@@ -441,7 +485,7 @@ unsafe extern "C" fn detour_burst_playing_count(a0: usize, a1: usize, a2: usize)
    let orig: BurstPlayingCountFn = unsafe { std::mem::transmute(tramp) };
    // SAFETY: Forwarding Discord's original arguments unchanged.
    let actual = unsafe { orig(a0, a1, a2) };
-   effective_burst_playing_count(actual, super_reaction_config())
+   apply_burst_playing_limit(actual, effective_super_reaction_config())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -466,7 +510,7 @@ unsafe extern "C" fn detour_open_emoji_picker(
    // SAFETY: Forwarding Discord's original arguments unchanged.
    unsafe { orig(chat_pane, a2, a3, x, y, a6, a7, window, cx) };
 
-   let cfg = super_reaction_config();
+   let cfg = effective_super_reaction_config();
    if !cfg.enabled
       || !cfg.super_react_by_default
       || chat_pane.is_null()
@@ -518,7 +562,7 @@ unsafe extern "C" fn detour_open_emoji_picker(
 }
 
 unsafe extern "C" fn detour_quick_reactions_take(out: *mut u8, take_iter: *mut u8) -> *mut u8 {
-   if let Some(count) = quick_reaction_count_override() {
+   if let Some(count) = effective_quick_reaction_count() {
       if !take_iter.is_null() {
          // SAFETY: `take_iter + 0x20` is `Take.n: usize` verified on Win64 and
          // macOS arm64.
@@ -547,8 +591,8 @@ unsafe extern "C" fn detour_hover_bar_shift(
    dev_mode: u8,
    flag: u8,
 ) -> *mut u8 {
-   let cfg = show_all_buttons_config();
-   let effective_shift = if cfg.enabled { 1 } else { shift_held };
+   let (enabled, no_reactions) = effective_show_all_buttons();
+   let effective_shift = if enabled { 1 } else { shift_held };
    let tramp = ORIG_HOVER_BAR_SHIFT.load(Ordering::Acquire);
    if tramp == 0 {
       return out;
@@ -559,7 +603,7 @@ unsafe extern "C" fn detour_hover_bar_shift(
    // SAFETY: Forwarding Discord's original arguments with `shift_held`
    // overridden when enabled.
    let res = unsafe { orig(out, caps, effective_shift, dev_mode, flag) };
-   if cfg.enabled && !cfg.no_reactions && !out.is_null() {
+   if enabled && !no_reactions && !out.is_null() {
       // SAFETY: `out` is the `0x20`-byte visibility struct; `+0x19` is
       // `show_quick_reactions`.
       unsafe { out.add(HOVER_BAR_SHOW_QUICK_REACTIONS_OFF).write(1) };

@@ -54,6 +54,7 @@ pub(crate) use listen::decode_click_event;
 #[allow(unused_imports)] pub use node::AncestorInfo;
 pub use node::UiNode;
 #[cfg(test)]
+#[allow(unused_imports)]
 pub(crate) use node_fixture::{
    TestNodeSpec,
    TestPathEntry,
@@ -73,7 +74,9 @@ pub(crate) use raw::{
    ElementId,
    IdPath,
 };
-#[cfg(test)] pub(crate) use refresh::tests as refresh_tests;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use refresh::tests as refresh_tests;
 #[cfg(target_os = "windows")]
 pub use refresh::{
    forget_window,
@@ -89,6 +92,7 @@ pub use text::{
    UiText,
 };
 #[cfg(test)]
+#[allow(unused_imports)]
 pub(crate) use text_fixture::{
    with_test_ui_text,
    with_test_ui_text_runs,

@@ -418,10 +418,7 @@ fn wrapper_component_matches_anonymous_div_once_and_within_propagates_to_anonymo
 #[test]
 fn better_search_target_matches_named_integer_search_result_row() {
    use crate::{
-      plugins::{
-         api::NativePlugin,
-         ui_rendering_a::BetterSearchPlugin,
-      },
+      plugins::ui_rendering_a::BetterSearchPlugin,
       ui_tap::node::{
          self,
          UiNode,

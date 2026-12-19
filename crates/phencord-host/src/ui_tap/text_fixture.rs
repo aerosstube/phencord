@@ -1,6 +1,7 @@
 //! Safe test fixture that constructs a live `UiText` over fake GPUI text-model
 //! and `Interactivity` buffers so `#[forbid(unsafe_code)]` plugins can
 //! unit-test `on_ui_text` end-to-end.
+#![allow(dead_code)]
 
 use std::ptr;
 

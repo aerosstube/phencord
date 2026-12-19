@@ -93,8 +93,6 @@ mod tests {
       PoisonError,
    };
 
-   use phencord_common::PhencordConfig;
-
    use crate::plugins::voice_audio::NarratorUtterance;
 
    struct PluginTestGuard {
@@ -163,22 +161,21 @@ mod tests {
    }
 
    #[test]
-   fn disabling_vc_narrator_triggers_speech_stop() {
+   fn stop_cancels_queued_and_active_speech() {
       let _guard = PluginTestGuard::new(crate::plugins::TargetPlatform::MACOS_ARM64);
 
-      let mut cfg = PhencordConfig::default();
-      cfg.plugins.insert("vcNarrator".to_owned(), true);
-      crate::plugins::init_at_boot(&cfg);
-      crate::plugins::apply_config(&cfg);
-      let (_, stops_while_enabled) = super::test_recorder::take_snapshot();
-      assert_eq!(stops_while_enabled, 0);
+      super::speak(NarratorUtterance {
+         text:   "Alice joined".to_owned(),
+         voice:  None,
+         volume: 0.8,
+         rate:   1.0,
+      });
+      let (spoken, stops_before) = super::test_recorder::take_snapshot();
+      assert_eq!(spoken.len(), 1);
+      assert_eq!(stops_before, 0);
 
-      cfg.plugins.insert("vcNarrator".to_owned(), false);
-      crate::plugins::apply_config(&cfg);
-      let (_, stops_after_disable) = super::test_recorder::take_snapshot();
-      assert_eq!(
-         stops_after_disable, 1,
-         "disabling vcNarrator must cancel queued/active speech"
-      );
+      super::stop();
+      let (_, stops_after) = super::test_recorder::take_snapshot();
+      assert_eq!(stops_after, 1, "stop must cancel queued/active speech");
    }
 }

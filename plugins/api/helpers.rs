@@ -1,5 +1,6 @@
 //! Shared pure-Rust color, Markdown, snowflake, JSON, and URL helpers for
 //! native plugins.
+#![allow(dead_code)]
 
 use phencord_themes::Color;
 

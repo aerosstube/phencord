@@ -8,8 +8,6 @@
 //! implementation in [`super::startup_timings`].
 
 pub mod chat_input {
-   #[cfg(test)] use crate::plugins::api::NativePlugin;
-
    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
    pub struct SuperReactionConfig {
       pub enabled:                bool,
@@ -57,37 +55,11 @@ pub mod chat_input {
    pub fn anonymise_upload_filename(_orig_name: &str) -> Option<String> {
       None
    }
-
-   #[cfg(test)]
-   pub fn plugins() -> Vec<Box<dyn NativePlugin>> {
-      Vec::new()
-   }
-}
-
-pub mod css_theming {
-   #[cfg(test)] use crate::plugins::api::PluginContext;
-
-   #[cfg(test)]
-   pub fn should_apply_irc_color(
-      _is_dm: bool,
-      _has_role_color: bool,
-      _in_member_list: bool,
-      _ctx: &PluginContext<'_>,
-   ) -> bool {
-      false
-   }
 }
 
 pub mod message_pipeline {
-   #[cfg(test)] use crate::plugins::api::NativePlugin;
-
    pub fn is_no_unblock_to_jump_active() -> bool {
       false
-   }
-
-   #[cfg(test)]
-   pub fn plugins() -> Vec<Box<dyn NativePlugin>> {
-      Vec::new()
    }
 }
 
@@ -142,7 +114,6 @@ pub mod permissions_rpc_dev {
    use phencord_common::PhencordConfig;
    use serde_json::Value;
 
-   #[cfg(test)] use crate::plugins::api::NativePlugin;
    pub use crate::plugins::startup_timings::{
       record_startup_timing,
       startup_timings_snapshot,
@@ -262,11 +233,6 @@ pub mod permissions_rpc_dev {
       false
    }
 
-   #[cfg(test)]
-   pub fn live_server_info_snapshot() -> Vec<ServerInfoSummary> {
-      Vec::new()
-   }
-
    pub fn server_info_picker_snapshot() -> (
       Vec<ServerInfoSummary>,
       Option<String>,
@@ -280,11 +246,6 @@ pub mod permissions_rpc_dev {
    pub fn refresh_server_info_from_store() {}
 
    pub fn select_server_info_guild(_guild_id: &str) {}
-
-   #[cfg(test)]
-   pub fn plugins() -> Vec<Box<dyn NativePlugin>> {
-      Vec::new()
-   }
 }
 
 pub mod ui_rendering_a {
@@ -317,8 +278,6 @@ pub mod ui_rendering_a {
 }
 
 pub mod ui_rendering_b {
-   #[cfg(test)] use crate::plugins::api::NativePlugin;
-
    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
    pub struct ShowAllButtonsConfig {
       pub enabled:      bool,
@@ -327,11 +286,6 @@ pub mod ui_rendering_b {
 
    pub fn show_all_buttons_config() -> ShowAllButtonsConfig {
       ShowAllButtonsConfig::default()
-   }
-
-   #[cfg(test)]
-   pub fn plugins() -> Vec<Box<dyn NativePlugin>> {
-      Vec::new()
    }
 }
 

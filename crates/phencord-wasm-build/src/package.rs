@@ -259,6 +259,20 @@ pub fn build_all_pilots(
     target_dir: &Path,
     filter_slug: Option<&str>,
 ) -> Result<Vec<(PathBuf, PluginManifest)>> {
+    Ok(build_all_pilots_any(workspace_root, out_dir, target_dir, filter_slug)?
+        .into_iter()
+        .map(|(p, m)| (p, m.into_base()))
+        .collect())
+}
+
+/// Discovers crates under `<workspace_root>/plugins/wasm/*`, builds `<out_dir>/<slug>.wasm`,
+/// and preserves full ABI v1/v2 manifests for reporting.
+pub fn build_all_pilots_any(
+    workspace_root: &Path,
+    out_dir: &Path,
+    target_dir: &Path,
+    filter_slug: Option<&str>,
+) -> Result<Vec<(PathBuf, ExtractedManifest)>> {
     if let Some(wanted) = filter_slug {
         validate_artifact_name(wanted, "plugin slug")?;
     }
@@ -320,10 +334,7 @@ pub fn build_all_pilots(
         &results_any,
         Some(env!("CARGO_PKG_VERSION")),
     )?;
-    Ok(results_any
-        .into_iter()
-        .map(|(p, m)| (p, m.into_base()))
-        .collect())
+    Ok(results_any)
 }
 
 pub(crate) fn resolve_parent(path: &Path) -> &Path {

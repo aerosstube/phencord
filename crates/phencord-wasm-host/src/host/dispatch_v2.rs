@@ -105,19 +105,21 @@ impl WasmPluginHost {
         }
     }
 
-    /// Dispatches a UI text snapshot to `id`, enforcing snapshot byte, `<= 64` ops, and token bounds.
+    /// Dispatches a UI text snapshot to `id`, enforcing slot/grant checks, snapshot byte,
+    /// `<= 64` ops, and token bounds.
     pub fn dispatch_ui_text(&mut self, id: &str, snap: &UiTextSnapshot) -> Vec<UiTextOp> {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::UiTapText)
+                && Self::slot_implements_hook(s, ImplementedHooks::UI_TEXT)
+                && (s.active.is_some() || s.breaker.needs_restart())
+        }) {
+            return Vec::new();
+        }
         if snap.text.len() > MAX_UI_TEXT_BYTES {
             log::warn!(
                 "skipping ui text dispatch for `{id}`: {} bytes exceeds {MAX_UI_TEXT_BYTES}",
                 snap.text.len()
             );
-            return Vec::new();
-        }
-        if !self.slots.get(id).is_some_and(|s| {
-            s.grants.contains_v2(GrantV2::UiTapText)
-                && Self::slot_implements_hook(s, ImplementedHooks::UI_TEXT)
-        }) {
             return Vec::new();
         }
         if !self.prepare_dispatch(id) {
@@ -186,29 +188,61 @@ impl WasmPluginHost {
         self.invoke_on_slot(id, |i, wd| i.call_on_menu_click(wd, item_id, target));
     }
 
+    /// Runs `on-picker-send` for a single plugin, enforcing `<= MAX_COMPOSER_INSERT_BYTES`.
+    pub fn dispatch_picker_send_for(&mut self, id: &str, ev: &PickerSendEvent) -> PickerVerdict {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::PickerSend)
+                && Self::slot_implements_hook(s, ImplementedHooks::PICKER_SEND)
+                && (s.active.is_some() || s.breaker.needs_restart())
+        }) || !self.prepare_dispatch(id)
+        {
+            return PickerVerdict::Pass;
+        }
+        let Some(v) = self.invoke_on_slot(id, |i, wd| i.call_on_picker_send(wd, ev)) else {
+            return PickerVerdict::Pass;
+        };
+        match v {
+            PickerVerdict::InsertIntoComposer(ref text)
+                if text.len() > MAX_COMPOSER_INSERT_BYTES =>
+            {
+                log::warn!(
+                    "wasm plugin `{id}` picker insert exceeded {MAX_COMPOSER_INSERT_BYTES} bytes"
+                );
+                PickerVerdict::Pass
+            }
+            other => other,
+        }
+    }
+
     /// Runs `on-picker-send`, enforcing `<= MAX_COMPOSER_INSERT_BYTES` on composer insertions.
     pub fn dispatch_picker_send(&mut self, ev: &PickerSendEvent) -> PickerVerdict {
         for id in self.eligible_ids_for_v2_hook(GrantV2::PickerSend, ImplementedHooks::PICKER_SEND)
         {
-            if !self.prepare_dispatch(&id) {
-                continue;
-            }
-            if let Some(v) = self.invoke_on_slot(&id, |i, wd| i.call_on_picker_send(wd, ev)) {
-                match v {
-                    PickerVerdict::Pass => continue,
-                    PickerVerdict::InsertIntoComposer(ref text)
-                        if text.len() > MAX_COMPOSER_INSERT_BYTES =>
-                    {
-                        log::warn!(
-                            "wasm plugin `{id}` picker insert exceeded {MAX_COMPOSER_INSERT_BYTES} bytes"
-                        );
-                        continue;
-                    }
-                    other => return other,
-                }
+            let verdict = self.dispatch_picker_send_for(&id, ev);
+            if !matches!(verdict, PickerVerdict::Pass) {
+                return verdict;
             }
         }
         PickerVerdict::Pass
+    }
+
+    /// Runs `rewrite-upload-filename` for a single plugin with strict sanitization.
+    pub fn dispatch_rewrite_upload_filename_for(
+        &mut self,
+        id: &str,
+        original_name: &str,
+    ) -> Option<String> {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::UploadFilename)
+                && Self::slot_implements_hook(s, ImplementedHooks::UPLOAD_FILENAME)
+                && (s.active.is_some() || s.breaker.needs_restart())
+        }) || !self.prepare_dispatch(id)
+        {
+            return None;
+        }
+        let raw = self
+            .invoke_on_slot(id, |i, wd| i.call_rewrite_upload_filename(wd, original_name))??;
+        sanitize_upload_filename(&raw)
     }
 
     /// Runs `rewrite-upload-filename` across active `upload-filename` plugins with strict sanitization.
@@ -216,15 +250,8 @@ impl WasmPluginHost {
         for id in self
             .eligible_ids_for_v2_hook(GrantV2::UploadFilename, ImplementedHooks::UPLOAD_FILENAME)
         {
-            if !self.prepare_dispatch(&id) {
-                continue;
-            }
-            if let Some(Some(raw)) =
-                self.invoke_on_slot(&id, |i, wd| i.call_rewrite_upload_filename(wd, original_name))
-            {
-                if let Some(clean) = sanitize_upload_filename(&raw) {
-                    return Some(clean);
-                }
+            if let Some(clean) = self.dispatch_rewrite_upload_filename_for(&id, original_name) {
+                return Some(clean);
             }
         }
         None
@@ -242,6 +269,38 @@ impl WasmPluginHost {
         }
     }
 
+    /// Runs `on-rest-intercept` for a single plugin with strict input and `Verdict::Modified` bounds.
+    pub fn dispatch_rest_intercept_for(&mut self, id: &str, ev: &RestInterceptEvent) -> Verdict {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::DiscordRestIntercept)
+                && Self::slot_implements_hook(s, ImplementedHooks::ASYNC_CALLBACKS)
+                && (s.active.is_some() || s.breaker.needs_restart())
+        }) {
+            return Verdict::Pass;
+        }
+        if ev.body_json.len() > MAX_REST_INTERCEPT_BODY_BYTES {
+            log::warn!(
+                "skipping rest intercept for `{id}`: body {} bytes exceeds {MAX_REST_INTERCEPT_BODY_BYTES}",
+                ev.body_json.len()
+            );
+            return Verdict::Pass;
+        }
+        if !self.prepare_dispatch(id) {
+            return Verdict::Pass;
+        }
+        let max_out = max_modified_message_len(ev.body_json.len());
+        let Some(v) = self.invoke_on_slot(id, |i, wd| i.call_on_rest_intercept(wd, ev)) else {
+            return Verdict::Pass;
+        };
+        match v {
+            Verdict::Modified(ref next) if next.len() > max_out => {
+                log::warn!("wasm plugin `{id}` rest intercept output exceeded {max_out} bytes");
+                Verdict::Pass
+            }
+            other => other,
+        }
+    }
+
     /// Runs `on-rest-intercept` with strict input and `Verdict::Modified` output bounds.
     pub fn dispatch_rest_intercept(&mut self, ev: &RestInterceptEvent) -> Verdict {
         if ev.body_json.len() > MAX_REST_INTERCEPT_BODY_BYTES {
@@ -251,25 +310,13 @@ impl WasmPluginHost {
             );
             return Verdict::Pass;
         }
-        let max_out = max_modified_message_len(ev.body_json.len());
         for id in self.eligible_ids_for_v2_hook(
             GrantV2::DiscordRestIntercept,
             ImplementedHooks::ASYNC_CALLBACKS,
         ) {
-            if !self.prepare_dispatch(&id) {
-                continue;
-            }
-            if let Some(v) = self.invoke_on_slot(&id, |i, wd| i.call_on_rest_intercept(wd, ev)) {
-                match v {
-                    Verdict::Pass => continue,
-                    Verdict::Modified(ref next) if next.len() > max_out => {
-                        log::warn!(
-                            "wasm plugin `{id}` rest intercept output exceeded {max_out} bytes"
-                        );
-                        continue;
-                    }
-                    other => return other,
-                }
+            let verdict = self.dispatch_rest_intercept_for(&id, ev);
+            if !matches!(verdict, Verdict::Pass) {
+                return verdict;
             }
         }
         Verdict::Pass

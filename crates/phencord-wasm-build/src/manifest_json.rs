@@ -78,11 +78,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn is_safe_bundle_id(id: &str) -> bool {
    !id.is_empty()
       && id.len() <= 128
-      && !id.starts_with('.')
-      && !id.starts_with('-')
+      && !id.starts_with(['.', '-'])
+      && !id.ends_with('.')
+      && !id.contains("..")
       && id
          .bytes()
-         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn is_windows_reserved_stem(name: &str) -> bool {
@@ -467,5 +468,37 @@ mod tests {
          )
          .is_err()
       );
+   }
+
+   #[test]
+   fn allows_single_internal_dot_for_discord_desktop_ids_and_rejects_bad_dots() {
+      let data = b"\x00asm\x0d\x00\x01\x00x";
+      for good in [
+         "autoDndWhilePlaying.discordDesktop",
+         "noSystemBadge.discordDesktop",
+      ] {
+         let m = mk_manifest(good, "1.0.0", Vec::new());
+         assert!(
+            build_bundle_manifest(
+               &[("good.wasm".to_owned(), data.as_slice(), &m)],
+               Some("0.1.0"),
+               WIT_PACKAGE_VERSION
+            )
+            .is_ok(),
+            "expected valid id {good:?}"
+         );
+      }
+      for bad in [".evil", "evil.", "a..b", "../x"] {
+         let m = mk_manifest(bad, "1.0.0", Vec::new());
+         assert!(
+            build_bundle_manifest(
+               &[("bad.wasm".to_owned(), data.as_slice(), &m)],
+               Some("0.1.0"),
+               WIT_PACKAGE_VERSION
+            )
+            .is_err(),
+            "expected invalid id {bad:?}"
+         );
+      }
    }
 }

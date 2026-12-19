@@ -205,6 +205,7 @@ fn rpc_upload_filename_ui_queries_and_policies_validate_strictly() {
     .is_err());
 
     assert_eq!(sanitize_upload_filename("CON.txt"), None);
+    assert_eq!(sanitize_upload_filename("../../CON.txt\u{202E}"), None);
     assert_eq!(sanitize_upload_filename("CON .txt"), None);
     assert_eq!(sanitize_upload_filename("lpt1"), None);
     assert_eq!(sanitize_upload_filename("a*?\"<>|b\u{0085}\u{200F}.png\u{00A0}"), Some("ab.png".to_owned()));
@@ -294,7 +295,7 @@ fn rpc_upload_filename_ui_queries_and_policies_validate_strictly() {
             strip_default_filters: true,
             preserve_user_filters: false,
             include_nsfw: Some(true),
-            default_sort: Some(1),
+            default_sort: Some(2),
         }
     )))
     .is_ok());
@@ -303,7 +304,7 @@ fn rpc_upload_filename_ui_queries_and_policies_validate_strictly() {
             strip_default_filters: false,
             preserve_user_filters: false,
             include_nsfw: None,
-            default_sort: Some(2),
+            default_sort: Some(3),
         }
     )))
     .is_err());
@@ -498,19 +499,26 @@ fn wit_v2_parity_media_command_idle_auto_dnd_gateway_and_ui_text_guard_hold() {
         60_000
     );
 
-    // Oversized UI text snapshot is defensively dropped without calling guest.
+    // Oversized UI text snapshot is defensively dropped when slot holds UiTapText + UI_TEXT,
+    // and skipped immediately for unknown slots.
     let mut host = crate::WasmPluginHost::new(Arc::clone(&backend) as Arc<_>);
-    let ops = host.dispatch_ui_text(
-        "nonexistent",
-        &phencord_sdk::types_v2_ui::UiTextSnapshot {
-            matched_scope_idx: 0,
-            text: "a".repeat(crate::security_v2_ops::MAX_UI_TEXT_BYTES + 1),
-            context: phencord_sdk::types_v2_ui::TextContext::MessageAuthor,
-            has_plain_color: false,
-            id_path: Vec::new(),
-            ancestor_divs: 0,
-            runs: Vec::new(),
-        },
-    );
-    assert!(ops.is_empty());
+    let mut base = sample_manifest("uiTextGuard");
+    base.abi_version = ABI_VERSION_V2;
+    host.register_v2_slot_for_tests(PluginManifestV2 {
+        base,
+        needs_v2: vec![GrantV2::UiTapText],
+        gateway_events: Vec::new(),
+        hooks: ImplementedHooks::UI_TEXT,
+    });
+    let oversized = phencord_sdk::types_v2_ui::UiTextSnapshot {
+        matched_scope_idx: 0,
+        text: "a".repeat(crate::security_v2_ops::MAX_UI_TEXT_BYTES + 1),
+        context: phencord_sdk::types_v2_ui::TextContext::MessageAuthor,
+        has_plain_color: false,
+        id_path: Vec::new(),
+        ancestor_divs: 0,
+        runs: Vec::new(),
+    };
+    assert!(host.dispatch_ui_text("uiTextGuard", &oversized).is_empty());
+    assert!(host.dispatch_ui_text("nonexistent", &oversized).is_empty());
 }

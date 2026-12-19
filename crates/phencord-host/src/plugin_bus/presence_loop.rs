@@ -52,6 +52,7 @@ const NEVER_IDLE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Asks Discord to send the current presence again at the next user input (at
 /// most about a second later), so an activity filter change reaches other
 /// people at once.
+#[cfg_attr(test, allow(dead_code))]
 pub fn request_presence_publish() {
    FORCE_GEN.fetch_add(1, Ordering::AcqRel);
 }

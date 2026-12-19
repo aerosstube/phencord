@@ -280,7 +280,7 @@ unsafe extern "C" fn key_down_monitor_invoke(
          // NoMiddleClickPaste: swallow middle mouse button (buttonNumber == 2)
          // when active.
          if msg0_isize(ns_event, c"buttonNumber") == 2
-            && crate::plugins::is_no_middle_click_paste_active()
+            && super::is_no_middle_click_paste_active()
          {
             return ptr::null_mut();
          }
@@ -293,7 +293,7 @@ unsafe extern "C" fn key_down_monitor_invoke(
       let mods = msg0_u64(ns_event, c"modifierFlags");
       // NoF1 plugin: swallow unmodified F1 (macOS keyCode 122) across Discord
       // when enabled.
-      if should_suppress_f1(key_code, mods, crate::plugins::is_no_f1_active()) {
+      if should_suppress_f1(key_code, mods, super::is_no_f1_active()) {
          return ptr::null_mut();
       }
       // Never capture keystrokes once Phencord Settings is closed; auto-blur

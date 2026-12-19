@@ -116,8 +116,9 @@ pub fn derive_search_policy(
     };
     let default_sort = match sort {
         SearchSortMode::Newest => Some(0),
-        SearchSortMode::Relevant => Some(1),
-        SearchSortMode::Default | SearchSortMode::Oldest => None,
+        SearchSortMode::Oldest => Some(1),
+        SearchSortMode::Relevant => Some(2),
+        SearchSortMode::Default => None,
     };
     let policy = if sort == SearchSortMode::Default && include_nsfw.is_none() {
         None

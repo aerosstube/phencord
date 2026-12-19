@@ -13,6 +13,7 @@ mod settings_diff;
 mod snapshot;
 mod store;
 mod v2_backend_policy;
+mod v2_dispatch;
 mod v2_overlay;
 mod v2_policy_state;
 mod v2_timers;
@@ -54,7 +55,6 @@ pub(crate) use dispatch::{
    dispatch_incoming_message,
    dispatch_outgoing_message,
    dispatch_timer,
-   dispatch_visible_channel,
    evaluate_open_url,
 };
 use host_impl::LoaderHostBackend;
@@ -124,6 +124,7 @@ pub(crate) use v2_policy_state::{
 pub(crate) use registry::{
    grants_to_hook_caps,
    is_shadowed,
+   set_active_grants_for_tests,
    shadowed_count,
 };
 #[cfg(test)]
@@ -149,7 +150,21 @@ use snapshot::{
    host_dynamic_theme_fingerprint,
    publish_ui_snapshot,
 };
-#[cfg(test)] pub(crate) use worker::drain_worker_for_tests;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use v2_backend_policy::{
+   flush_deferred_policy_side_effects,
+   revoke_plugin_v2_resources,
+   set_client_ui_policy,
+   set_custom_idle_policy,
+   set_experiments_enabled,
+   set_input_policy,
+   set_message_alert_mute,
+   set_system_badge_suppressed,
+   set_typing_suppression,
+};
+#[cfg(test)]
+pub(crate) use worker::drain_worker_for_tests;
 pub(crate) use worker::{
    enqueue_rescan,
    enqueue_sync_config,
@@ -201,6 +216,7 @@ impl WasmBridgeState {
    }
 
    fn ensure_host(&mut self) -> (&mut WasmPluginHost, Arc<LoaderHostBackend>) {
+      let created_backend = self.backend.is_none();
       let backend = self
          .backend
          .get_or_insert_with(|| Arc::new(LoaderHostBackend::new(Arc::clone(&self.config))))
@@ -208,11 +224,15 @@ impl WasmBridgeState {
       let host = self
          .host
          .get_or_insert_with(|| WasmPluginHost::new(Arc::clone(&backend) as Arc<_>));
+      if created_backend {
+         v2_dispatch::register_io_callbacks();
+      }
       (host, backend)
    }
 
    pub(super) fn publish_atomics(&self) {
       let mut active_set = HashSet::new();
+      let mut ui_mouse_ids = HashSet::new();
       let mut gw_events = BTreeSet::new();
       let grants = self.host.as_ref().map_or(GrantSet::EMPTY, |host| {
          let mut combined = host.active_grants();
@@ -231,6 +251,12 @@ impl WasmBridgeState {
                combined |= GrantSet::from_grants(&m.needs);
                if let Some(m2) = host.manifest_v2(&m.id) {
                   combined |= GrantSet::from_grants_v2(&m2.needs_v2);
+                  if m2
+                     .needs_v2
+                     .contains(&phencord_sdk::types_v2::GrantV2::UiTapMouse)
+                  {
+                     ui_mouse_ids.insert(m.id.clone());
+                  }
                   if m.needs.contains(&Grant::Gateway) {
                      gw_events.extend(m2.gateway_events.iter().cloned());
                   }
@@ -242,7 +268,7 @@ impl WasmBridgeState {
       v2_policy_state::set_active_gateway_events_mask(v2_policy_state::compute_gateway_events_mask(
          &gw_events,
       ));
-      publish_active_snapshot(active_set, grants);
+      publish_active_snapshot(active_set, ui_mouse_ids, grants);
    }
 
    /// Rebuilds `WasmUiSnapshot` from current host state and returns
@@ -692,6 +718,7 @@ pub(crate) fn reset_for_tests() {
    v2_timers::reset_for_tests();
    v2_policy_state::reset_for_tests();
    v2_backend_policy::reset_for_tests();
+   crate::wasm_v2_io::reset_for_tests();
 }
 
 #[cfg(test)]

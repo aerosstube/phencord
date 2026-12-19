@@ -55,9 +55,23 @@ pub fn ensure_ui_thread_hook() {
 
 /// Applies a `NoF1` plugin toggle to the Windows message hook (macOS checks the
 /// plugin per event).
+#[cfg_attr(test, allow(dead_code))]
 pub fn sync_no_f1() {
    #[cfg(target_os = "windows")]
    windows::no_f1::sync();
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[inline]
+pub(super) fn is_no_f1_active() -> bool {
+   crate::plugins::is_no_f1_active() || crate::wasm_bridge::is_no_f1_active()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[inline]
+pub(super) fn is_no_middle_click_paste_active() -> bool {
+   crate::plugins::is_no_middle_click_paste_active()
+      || crate::wasm_bridge::is_no_middle_click_paste_active()
 }
 
 /// Fast-path check used on Windows UI hooks to attach the window subclass on

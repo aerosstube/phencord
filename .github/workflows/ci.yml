@@ -410,7 +410,7 @@ jobs:
               sys.exit("plugins-manifest.json contains no plugins")
           if len(plugins) > 512:
               sys.exit(f"too many plugins: {len(plugins)}")
-          id_re = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$")
+          id_re = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
           file_re = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,249}\.wasm$")
           reserved = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
           hex64 = re.compile(r"^[0-9a-f]{64}$")
@@ -426,7 +426,7 @@ jobs:
               fname = entry.get("file")
               size = entry.get("size")
               sha = entry.get("sha256")
-              if not isinstance(pid, str) or not id_re.match(pid):
+              if not isinstance(pid, str) or ".." in pid or pid.endswith(".") or not id_re.fullmatch(pid):
                   sys.exit(f"invalid plugin id: {pid!r}")
               if pid in seen_ids:
                   sys.exit(f"duplicate plugin id: {pid!r}")

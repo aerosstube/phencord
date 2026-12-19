@@ -49,13 +49,7 @@ use crate::{
       },
       set_active_caps,
    },
-   plugins::{
-      api::{
-         HookCaps,
-         PluginContext,
-      },
-      find_spec,
-   },
+   plugins::api::HookCaps,
 };
 
 static ORIG_JUMP_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -150,23 +144,39 @@ unsafe extern "C" fn fake_orig_upload_slot(
    sret
 }
 
-fn toggle_plugin(id: &str, cfg: &PhencordConfig, enable: bool) {
-   let spec = find_spec(id).expect("spec");
-   let ctx = PluginContext::new(spec, cfg);
-   for p in crate::plugins::message_pipeline::plugins()
-      .into_iter()
-      .chain(crate::plugins::chat_input::plugins())
-   {
-      if p.spec().id == id {
-         if enable {
-            p.on_enable(&ctx);
-         } else {
-            p.on_disable(&ctx);
-         }
-         return;
-      }
+fn toggle_plugin(id: &str, _cfg: &PhencordConfig, enable: bool) {
+   use phencord_sdk::{
+      types_v2_rest::{
+         FilenameAnonymiseMode,
+         UploadFilenamePolicy,
+      },
+      types_v2_system::ClientUiPolicyPatch,
+   };
+   match id {
+      "noUnblockToJump" => {
+         crate::wasm_bridge::set_client_ui_policy(id, &ClientUiPolicyPatch::NoUnblockToJump(enable))
+            .unwrap();
+      },
+      "noMaskedUrlPaste" => {
+         crate::wasm_bridge::set_client_ui_policy(
+            id,
+            &ClientUiPolicyPatch::NoMaskedUrlPaste(enable),
+         )
+         .unwrap();
+      },
+      "anonymiseFileNames" => {
+         let policy = enable.then(|| {
+            UploadFilenamePolicy {
+               mode:                 FilenameAnonymiseMode::Consistent,
+               name_length:          16,
+               consistent_name:      "anon_file".to_owned(),
+               anonymise_by_default: true,
+            }
+         });
+         crate::wasm_v2_io::set_upload_filename_policy(id, policy.as_ref()).unwrap();
+      },
+      other => panic!("unexpected plugin {other}"),
    }
-   panic!("missing plugin {id}");
 }
 
 struct MessageGatesResetGuard;

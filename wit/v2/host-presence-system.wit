@@ -88,7 +88,7 @@ interface host-system {
         strip-default-filters: bool,
         preserve-user-filters: bool,
         include-nsfw: option<bool>,
-        /// 0 = recent, 1 = relevant.
+        /// 0 = newest, 1 = oldest, 2 = relevant.
         default-sort: option<u8>,
     }
 

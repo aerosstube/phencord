@@ -260,8 +260,8 @@ fn handle_open_url_wires_rewrite_and_handler_check() {
          vec!["https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"]
       );
 
-      // HTTP(S) rewrite (Google -> DuckDuckGo) bypasses workspace probe and
-      // opens rewritten URL.
+      // Without an active WASM open-url plugin, HTTP(S) URLs pass through
+      // untouched (openInApp and replaceGoogleSearch are WASM-only).
       RECORDED
          .lock()
          .unwrap_or_else(PoisonError::into_inner)
@@ -272,7 +272,7 @@ fn handle_open_url_wires_rewrite_and_handler_check() {
       assert_eq!(res, 1);
       assert_eq!(
          *RECORDED.lock().unwrap_or_else(PoisonError::into_inner),
-         vec!["https://duckduckgo.com/?q=phencord"]
+         vec!["https://google.com/search?q=phencord"]
       );
    }
 }

@@ -346,8 +346,7 @@ impl HostBackend for LoaderHostBackend {
       scale: Option<f32>,
    ) -> Result<(), HostError> {
       voice_hooks::set_notification_volume_scale(plugin_id, scale);
-      #[cfg(not(test))]
-      crate::plugin_bus::sync_mac_notifications();
+      v2_backend_policy::mark_notif_sync_dirty();
       Ok(())
    }
 
@@ -558,23 +557,25 @@ impl HostBackend for LoaderHostBackend {
    fn send_local_overlay_notification(&self, p: &str, req: &LocalOverlayRequest) -> Result<(), HostError> { v2_backend_policy::send_local_overlay_notification(p, req) }
    fn revoke_plugin_v2_resources(&self, p: &str) { v2_backend_policy::revoke_plugin_v2_resources(p); }
 
-   // ---- Stage 0C-2 hook-in stubs (ui_tap / menus / composer / rest / store-read) ----
+   // ---- Stage 0C-2 delegation (ui_tap / menus / composer / rest / store-read) ----
 
-   fn set_ui_targets(&self, _p: &str, _t: &[UiTarget]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn set_ui_text_scopes(&self, _p: &str, _s: &[UiTarget]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn notify_view(&self, _p: &str, _v: u64) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn register_menu_contributor(&self, _p: &str, _k: &[MenuKind]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn unregister_menu_contributors(&self, _p: &str) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn request_composer_text(&self, _p: &str) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn composer_insert(&self, _p: &str, _t: &str, _f: bool) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn composer_mention(&self, _p: &str, _c: &str, _u: &str) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn set_picker_send_policy(&self, _p: &str, _g: bool, _s: bool) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn set_upload_filename_policy(&self, _p: &str, _pol: Option<&UploadFilenamePolicy>) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn set_upload_filename_callback(&self, _p: &str, _en: bool) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn rest_send(&self, _p: &str, _r: &RestRoute) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn cancel_request(&self, _p: &str, _id: u64) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn subscribe_rest_responses(&self, _p: &str, _c: &[RestInterceptClass]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn is_valid_attachment_url(&self, _u: &str) -> bool { false } // Stage 0C-2 hook-in
-   fn fetch_attachment(&self, _p: &str, _u: &str) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
-   fn store_read(&self, _p: &str, _q: &[StoreQuery]) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn set_ui_targets(&self, p: &str, t: &[UiTarget]) -> Result<(), HostError> { crate::wasm_v2_io::set_ui_targets(p, t) }
+   fn set_ui_text_scopes(&self, p: &str, s: &[UiTarget]) -> Result<(), HostError> { crate::wasm_v2_io::set_ui_text_scopes(p, s) }
+   fn notify_view(&self, _p: &str, v: u64) -> Result<(), HostError> {
+      if crate::actions::notify_view(v) { Ok(()) } else { Err(HostError::Unavailable) }
+   }
+   fn register_menu_contributor(&self, p: &str, k: &[MenuKind]) -> Result<(), HostError> { crate::wasm_v2_io::register_menu_contributor(p, k) }
+   fn unregister_menu_contributors(&self, p: &str) -> Result<(), HostError> { crate::wasm_v2_io::unregister_menu_contributors(p) }
+   fn request_composer_text(&self, p: &str) -> Result<u64, HostError> { crate::wasm_v2_io::request_composer_text(p) }
+   fn composer_insert(&self, p: &str, t: &str, f: bool) -> Result<(), HostError> { crate::wasm_v2_io::composer_insert(p, t, f) }
+   fn composer_mention(&self, p: &str, c: &str, u: &str) -> Result<(), HostError> { crate::wasm_v2_io::composer_mention(p, c, u) }
+   fn set_picker_send_policy(&self, p: &str, g: bool, s: bool) -> Result<(), HostError> { crate::wasm_v2_io::set_picker_send_policy(p, g, s) }
+   fn set_upload_filename_policy(&self, p: &str, pol: Option<&UploadFilenamePolicy>) -> Result<(), HostError> { crate::wasm_v2_io::set_upload_filename_policy(p, pol) }
+   fn set_upload_filename_callback(&self, p: &str, en: bool) -> Result<(), HostError> { crate::wasm_v2_io::set_upload_filename_callback(p, en) }
+   fn rest_send(&self, p: &str, r: &RestRoute) -> Result<u64, HostError> { crate::wasm_v2_io::rest_send(p, r) }
+   fn cancel_request(&self, p: &str, id: u64) -> Result<(), HostError> { crate::wasm_v2_io::cancel_request(p, id) }
+   fn subscribe_rest_responses(&self, p: &str, c: &[RestInterceptClass]) -> Result<(), HostError> { crate::wasm_v2_io::subscribe_rest_responses(p, c) }
+   fn is_valid_attachment_url(&self, u: &str) -> bool { crate::wasm_v2_io::is_valid_attachment_url(u) }
+   fn fetch_attachment(&self, p: &str, u: &str) -> Result<u64, HostError> { crate::wasm_v2_io::fetch_attachment(p, u) }
+   fn store_read(&self, p: &str, q: &[StoreQuery]) -> Result<u64, HostError> { crate::wasm_v2_io::store_read(p, q) }
 }

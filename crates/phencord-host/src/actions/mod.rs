@@ -97,11 +97,13 @@ pub(crate) use store_addrs::{
 pub(crate) use workspace::refresh_all_live_windows;
 
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn clear_store_addrs_for_tests() {
    store_addrs::set_store_addrs_for_tests(None);
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn rest_slot_count_for_tests() -> usize {
    rest::rest_slot_count_for_tests()
 }

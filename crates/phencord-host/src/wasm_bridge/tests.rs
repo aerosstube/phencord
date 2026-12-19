@@ -208,16 +208,17 @@ fn discovered_disabled_wasm_shadows_native_voice_plugin_without_starting_engine(
    );
    assert!(!crate::plugins::voice_audio::call_idle_policy().suppress_dm_disconnect);
 
-   // Deleting the .wasm file removes the shadow and restores native activation.
+   // Deleting the .wasm file removes the shadow marker; retired native
+   // disableCallIdle stays inactive because it is now WASM-only.
    fs::remove_file(&wasm_path).expect("remove fake wasm");
    reload_from_disk(&paths, &cfg);
    assert_eq!(shadowed_count(), 0);
    assert!(!is_shadowed("disableCallIdle"));
    assert!(
-      crate::plugins::is_active("disableCallIdle"),
-      "removing .wasm must restore native disableCallIdle"
+      !crate::plugins::is_active("disableCallIdle"),
+      "retired native disableCallIdle must stay inactive without a loaded .wasm"
    );
-   assert!(crate::plugins::voice_audio::call_idle_policy().suppress_dm_disconnect);
+   assert!(!crate::plugins::voice_audio::call_idle_policy().suppress_dm_disconnect);
 }
 
 #[test]

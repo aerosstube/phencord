@@ -1,4 +1,5 @@
 //! Runtime [`PluginContext`] and [`NativePlugin`] lifecycle/hook trait.
+#![allow(dead_code)]
 
 #[cfg(not(test))] use std::fs;
 use std::{

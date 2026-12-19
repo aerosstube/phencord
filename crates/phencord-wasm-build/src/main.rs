@@ -16,9 +16,9 @@ use anyhow::{
    Result,
    bail,
 };
-use phencord_sdk::PluginManifest;
 use phencord_wasm_build::{
-   build_all_pilots,
+   ExtractedManifest,
+   build_all_pilots_any,
    build_crate_to_component_any,
    read_package_name,
    validate_artifact_name,
@@ -81,22 +81,22 @@ fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<Str
       .with_context(|| format!("missing value for `{flag}`\n\n{USAGE}"))
 }
 
-fn report_built(path: &Path, byte_len: usize, manifest: &PluginManifest) {
+fn report_built(path: &Path, byte_len: usize, manifest: &ExtractedManifest) {
    let kib = byte_len as f64 / 1024.0;
-   let grants = if manifest.needs.is_empty() {
+   let base = manifest.base();
+   let mut all_grants: Vec<&str> = base.needs.iter().map(|g| g.as_str()).collect();
+   if let ExtractedManifest::V2(m2) = manifest {
+      all_grants.extend(m2.needs_v2.iter().map(|g| g.as_str()));
+   }
+   let grants = if all_grants.is_empty() {
       "none".to_owned()
    } else {
-      manifest
-         .needs
-         .iter()
-         .map(|g| g.as_str())
-         .collect::<Vec<_>>()
-         .join(", ")
+      all_grants.join(", ")
    };
    println!(
       "{} ({kib:.1} KiB) — id={} grants=[{grants}]",
       path.display(),
-      manifest.id
+      base.id
    );
 }
 
@@ -132,12 +132,12 @@ fn main() -> Result<()> {
          &[(out_path.clone(), manifest.clone())],
          Some(env!("CARGO_PKG_VERSION")),
       )?;
-      report_built(&out_path, bytes.len(), manifest.base());
+      report_built(&out_path, bytes.len(), &manifest);
       return Ok(());
    }
 
    let workspace_root = env::current_dir().context("failed to determine current directory")?;
-   let built = build_all_pilots(
+   let built = build_all_pilots_any(
       &workspace_root,
       &args.out_dir,
       &args.target_dir,

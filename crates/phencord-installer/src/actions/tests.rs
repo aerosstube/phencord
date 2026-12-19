@@ -17,7 +17,10 @@ use phencord_updater::{
 };
 
 use super::{
-   ops::launch_phencord,
+   ops::{
+      cleanup_managed_dirs,
+      launch_phencord,
+   },
    payload::materialize_payload_file,
    target::validate_phoenix_target,
    update::{
@@ -27,6 +30,7 @@ use super::{
       validate_external_url,
       write_exclusive_temp,
    },
+   wasm_payload::resolve_wasm_bundle_in_dirs,
 };
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -382,6 +386,101 @@ fn find_all_installs_deduplicates_by_canonical_executable() {
          false,
       );
       assert_eq!(found.len(), 1);
+   }
+
+   let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn wasm_bundle_prefers_sibling_over_embedded_and_rejects_symlink() {
+   let root = temp_dir("wasm-sibling");
+   let exe_dir = root.join("MacOS");
+   let resources_dir = root.join("Resources");
+   fs::create_dir_all(&exe_dir).unwrap();
+   fs::create_dir_all(&resources_dir).unwrap();
+
+   let dirs = vec![exe_dir.clone(), resources_dir.clone()];
+   let embedded_bundle = b"\x1f\x8b-embedded";
+   let embedded_manifest = b"{\"embedded\":true}";
+   let embedded_sha = "a".repeat(64);
+   let fb = Some((
+      embedded_bundle.as_slice(),
+      embedded_manifest.as_slice(),
+      embedded_sha.as_str(),
+   ));
+
+   // Falls back to embedded when no sibling exists.
+   let from_embed = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
+   assert_eq!(from_embed.bundle.as_ref(), embedded_bundle);
+   assert_eq!(
+      from_embed.manifest.as_deref(),
+      Some(embedded_manifest.as_slice())
+   );
+   assert_eq!(from_embed.expected_sha256, Some(embedded_sha.as_str()));
+
+   // Prefers Resources sibling over embedded.
+   let res_bundle = b"\x1f\x8b-resources";
+   let res_manifest = b"{\"resources\":true}";
+   fs::write(
+      resources_dir.join("phencord-plugins-wasm.tar.gz"),
+      res_bundle,
+   )
+   .unwrap();
+   fs::write(resources_dir.join("plugins-manifest.json"), res_manifest).unwrap();
+   let from_res = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
+   assert_eq!(from_res.bundle.as_ref(), res_bundle);
+   assert_eq!(from_res.manifest.as_deref(), Some(res_manifest.as_slice()));
+   assert_eq!(from_res.expected_sha256, None);
+
+   // Prefers exe_dir sibling over Resources sibling.
+   let exe_bundle = b"\x1f\x8b-exedir";
+   fs::write(exe_dir.join("phencord-plugins-wasm.tar.gz"), exe_bundle).unwrap();
+   let from_exe = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
+   assert_eq!(from_exe.bundle.as_ref(), exe_bundle);
+   assert_eq!(from_exe.manifest, None);
+
+   // Rejects symlinked sibling bundle.
+   #[cfg(unix)]
+   {
+      let outside = root.join("outside.tar.gz");
+      fs::write(&outside, b"\x1f\x8b-outside").unwrap();
+      fs::remove_file(exe_dir.join("phencord-plugins-wasm.tar.gz")).unwrap();
+      std::os::unix::fs::symlink(&outside, exe_dir.join("phencord-plugins-wasm.tar.gz")).unwrap();
+      assert!(resolve_wasm_bundle_in_dirs(&dirs, fb).is_err());
+   }
+
+   let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cleanup_managed_dirs_removes_builtin_preserves_user_data_and_blocks_symlink() {
+   let root = temp_dir("cleanup-managed");
+   let paths = PhencordPaths::from_root(root.join("home"));
+   paths.ensure_dirs().unwrap();
+   fs::create_dir_all(paths.builtin_plugins_dir()).unwrap();
+   fs::write(paths.builtin_plugins_dir().join("builtin.wasm"), b"B").unwrap();
+   fs::write(paths.plugins_dir.join("user.wasm"), b"U").unwrap();
+   let pdata = paths.root.join("plugin-data");
+   fs::create_dir_all(&pdata).unwrap();
+   fs::write(pdata.join("user.json"), b"{\"ok\":true}").unwrap();
+   fs::write(paths.shadow_dir.join("s"), b"S").unwrap();
+   fs::write(paths.cache_dir.join("c"), b"C").unwrap();
+
+   cleanup_managed_dirs(&paths).unwrap();
+   assert!(!paths.builtin_plugins_dir().exists());
+   assert!(!paths.shadow_dir.exists());
+   assert!(!paths.cache_dir.exists());
+   assert_eq!(fs::read(paths.plugins_dir.join("user.wasm")).unwrap(), b"U");
+   assert_eq!(fs::read(pdata.join("user.json")).unwrap(), b"{\"ok\":true}");
+
+   #[cfg(unix)]
+   {
+      let outside = root.join("outside");
+      fs::create_dir_all(&outside).unwrap();
+      fs::write(outside.join("keep.txt"), b"SAFE").unwrap();
+      std::os::unix::fs::symlink(&outside, paths.builtin_plugins_dir()).unwrap();
+      assert!(cleanup_managed_dirs(&paths).is_err());
+      assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"SAFE");
    }
 
    let _ = fs::remove_dir_all(&root);

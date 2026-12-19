@@ -12,10 +12,20 @@ fn make_temp_dir(label: &str) -> PathBuf {
 fn make_fake_installer_bundle(root: &Path, marker: &str) -> PathBuf {
    let app = root.join(INSTALLER_BUNDLE_NAME);
    let macos = app.join("Contents/MacOS");
+   let resources = app.join("Contents/Resources");
    fs::create_dir_all(&macos).unwrap();
+   fs::create_dir_all(&resources).unwrap();
    fs::write(
       app.join("Contents/Info.plist"),
       format!("<plist>{marker}</plist>"),
+   )
+   .unwrap();
+   let mut fake_bundle = vec![0x1F, 0x8B];
+   fake_bundle.extend_from_slice(format!("-bundle-{marker}").as_bytes());
+   fs::write(resources.join("phencord-plugins-wasm.tar.gz"), &fake_bundle).unwrap();
+   fs::write(
+      resources.join("plugins-manifest.json"),
+      format!("{{\"marker\":\"{marker}\"}}"),
    )
    .unwrap();
    let mut macho = 0xFEED_FACFu32.to_le_bytes().to_vec();
@@ -96,6 +106,14 @@ fn replaces_existing_installer_bundle_and_falls_back_when_primary_readonly() {
       fs::read_to_string(installed.join("Contents/Info.plist"))
          .unwrap()
          .contains("v0.2.0")
+   );
+   assert_eq!(
+      fs::read(installed.join("Contents/Resources/phencord-plugins-wasm.tar.gz")).unwrap(),
+      b"\x1f\x8b-bundle-v0.2.0"
+   );
+   assert_eq!(
+      fs::read_to_string(installed.join("Contents/Resources/plugins-manifest.json")).unwrap(),
+      "{\"marker\":\"v0.2.0\"}"
    );
    assert!(!user_apps.exists());
 

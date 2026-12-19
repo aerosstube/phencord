@@ -20,6 +20,13 @@ use anyhow::{
 use flate2::read::GzDecoder;
 use tar::EntryType;
 
+use crate::wasm_bundle::{
+   MAX_WASM_BUNDLE_BYTES,
+   MAX_WASM_MANIFEST_BYTES,
+   WASM_BUNDLE_ASSET_NAME,
+   WASM_MANIFEST_ASSET_NAME,
+};
+
 /// Maximum uncompressed size allowed for the injected loader library
 /// (`libphencord.{dylib,so}` / `phencord.dll`).
 pub const MAX_LOADER_BYTES: usize = 64 * 1024 * 1024;
@@ -55,11 +62,14 @@ impl ArchiveTarget {
    }
 }
 
-/// Verified binaries extracted from a Phencord release archive.
+/// Verified binaries (and optional bundled built-in WASM plugin archive)
+/// extracted from a Phencord release archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtractedUpdate {
-   pub loader_bytes:   Vec<u8>,
-   pub launcher_bytes: Option<Vec<u8>>,
+   pub loader_bytes:        Vec<u8>,
+   pub launcher_bytes:      Option<Vec<u8>>,
+   pub wasm_bundle_bytes:   Option<Vec<u8>>,
+   pub wasm_manifest_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +77,8 @@ pub(super) enum EntryRole {
    Ignore,
    Loader,
    Launcher,
+   WasmBundle,
+   WasmManifest,
 }
 
 /// Validates that `bytes` begins with the expected native executable/library
@@ -202,6 +214,28 @@ pub(super) fn classify_payload_entry(
                segments.join("/")
             );
          }
+         let is_app_resource = segments.len() == 4
+            && segments[0] == "Phencord.app"
+            && segments[1] == "Contents"
+            && segments[2] == "Resources";
+         if (is_app_resource || segments.len() == 1) && last == WASM_BUNDLE_ASSET_NAME {
+            return Ok(EntryRole::WasmBundle);
+         }
+         if last == WASM_BUNDLE_ASSET_NAME {
+            bail!(
+               "ambiguous macOS WASM bundle path in archive: {}",
+               segments.join("/")
+            );
+         }
+         if (is_app_resource || segments.len() == 1) && last == WASM_MANIFEST_ASSET_NAME {
+            return Ok(EntryRole::WasmManifest);
+         }
+         if last == WASM_MANIFEST_ASSET_NAME {
+            bail!(
+               "ambiguous macOS WASM manifest path in archive: {}",
+               segments.join("/")
+            );
+         }
          Ok(EntryRole::Ignore)
       },
       ArchiveTarget::Linux => {
@@ -220,6 +254,24 @@ pub(super) fn classify_payload_entry(
          if last == "phencord" {
             bail!(
                "ambiguous Linux launcher path in archive: {}",
+               segments.join("/")
+            );
+         }
+         if segments.len() == 1 && last == WASM_BUNDLE_ASSET_NAME {
+            return Ok(EntryRole::WasmBundle);
+         }
+         if last == WASM_BUNDLE_ASSET_NAME {
+            bail!(
+               "ambiguous Linux WASM bundle path in archive: {}",
+               segments.join("/")
+            );
+         }
+         if segments.len() == 1 && last == WASM_MANIFEST_ASSET_NAME {
+            return Ok(EntryRole::WasmManifest);
+         }
+         if last == WASM_MANIFEST_ASSET_NAME {
+            bail!(
+               "ambiguous Linux WASM manifest path in archive: {}",
                segments.join("/")
             );
          }
@@ -244,15 +296,43 @@ pub(super) fn classify_payload_entry(
                segments.join("/")
             );
          }
+         if segments.len() == 1 && last.eq_ignore_ascii_case(WASM_BUNDLE_ASSET_NAME) {
+            return Ok(EntryRole::WasmBundle);
+         }
+         if last.eq_ignore_ascii_case(WASM_BUNDLE_ASSET_NAME) {
+            bail!(
+               "ambiguous Windows WASM bundle path in archive: {}",
+               segments.join("/")
+            );
+         }
+         if segments.len() == 1 && last.eq_ignore_ascii_case(WASM_MANIFEST_ASSET_NAME) {
+            return Ok(EntryRole::WasmManifest);
+         }
+         if last.eq_ignore_ascii_case(WASM_MANIFEST_ASSET_NAME) {
+            bail!(
+               "ambiguous Windows WASM manifest path in archive: {}",
+               segments.join("/")
+            );
+         }
          Ok(EntryRole::Ignore)
       },
    }
 }
 
-struct BoundedReader<R> {
+pub(crate) struct BoundedReader<R> {
    inner:       R,
    read_so_far: u64,
    limit:       u64,
+}
+
+impl<R> BoundedReader<R> {
+   pub(crate) fn new(inner: R, limit: u64) -> Self {
+      Self {
+         inner,
+         read_so_far: 0,
+         limit,
+      }
+   }
 }
 
 impl<R: Read> Read for BoundedReader<R> {
@@ -272,7 +352,7 @@ impl<R: Read> Read for BoundedReader<R> {
    }
 }
 
-fn read_entry_capped<R: Read>(
+pub(crate) fn read_entry_capped<R: Read>(
    reader: R,
    declared_size: u64,
    cap: usize,
@@ -302,15 +382,13 @@ fn extract_tar_gz_with_limit(
    stream_limit: u64,
 ) -> Result<ExtractedUpdate> {
    let gz = GzDecoder::new(Cursor::new(bytes));
-   let bounded = BoundedReader {
-      inner:       gz,
-      read_so_far: 0,
-      limit:       stream_limit,
-   };
+   let bounded = BoundedReader::new(gz, stream_limit);
    let mut archive = tar::Archive::new(bounded);
 
    let mut loader_bytes: Option<Vec<u8>> = None;
    let mut launcher_bytes: Option<Vec<u8>> = None;
+   let mut wasm_bundle_bytes: Option<Vec<u8>> = None;
+   let mut wasm_manifest_bytes: Option<Vec<u8>> = None;
    let mut count: usize = 0;
 
    for raw_entry in archive.entries().context("failed to read tar.gz stream")? {
@@ -359,15 +437,45 @@ fn extract_tar_gz_with_limit(
                "launcher",
             )?);
          },
+         EntryRole::WasmBundle => {
+            if wasm_bundle_bytes.is_some() {
+               bail!("duplicate WASM bundle entry in release archive: {raw_path:?}");
+            }
+            wasm_bundle_bytes = Some(read_entry_capped(
+               entry,
+               declared,
+               MAX_WASM_BUNDLE_BYTES,
+               WASM_BUNDLE_ASSET_NAME,
+            )?);
+         },
+         EntryRole::WasmManifest => {
+            if wasm_manifest_bytes.is_some() {
+               bail!("duplicate WASM manifest entry in release archive: {raw_path:?}");
+            }
+            wasm_manifest_bytes = Some(read_entry_capped(
+               entry,
+               declared,
+               MAX_WASM_MANIFEST_BYTES,
+               WASM_MANIFEST_ASSET_NAME,
+            )?);
+         },
       }
    }
 
-   finalize_extracted(loader_bytes, launcher_bytes, target)
+   finalize_extracted(
+      loader_bytes,
+      launcher_bytes,
+      wasm_bundle_bytes,
+      wasm_manifest_bytes,
+      target,
+   )
 }
 
 pub(super) fn finalize_extracted(
    loader_bytes: Option<Vec<u8>>,
    launcher_bytes: Option<Vec<u8>>,
+   wasm_bundle_bytes: Option<Vec<u8>>,
+   wasm_manifest_bytes: Option<Vec<u8>>,
    target: ArchiveTarget,
 ) -> Result<ExtractedUpdate> {
    let loader_bytes =
@@ -378,9 +486,14 @@ pub(super) fn finalize_extracted(
       validate_binary_magic(launcher, target)
          .context("extracted launcher binary failed binary magic validation")?;
    }
+   if wasm_manifest_bytes.is_some() && wasm_bundle_bytes.is_none() {
+      bail!("release archive contains {WASM_MANIFEST_ASSET_NAME} without {WASM_BUNDLE_ASSET_NAME}");
+   }
    Ok(ExtractedUpdate {
       loader_bytes,
       launcher_bytes,
+      wasm_bundle_bytes,
+      wasm_manifest_bytes,
    })
 }
 

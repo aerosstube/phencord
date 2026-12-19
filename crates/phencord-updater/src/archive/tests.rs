@@ -531,3 +531,200 @@ fn rejects_tar_gz_stream_exceeding_bounded_reader_limit() {
       .expect("tar stream within BoundedReader limit must succeed");
    assert_eq!(ok.loader_bytes, loader);
 }
+
+#[test]
+fn extracts_optional_wasm_bundle_and_manifest_and_rejects_partial_or_ambiguous() {
+   let mac_loader = fake_fat_macho(b"mac-loader");
+   let lin_loader = fake_elf(b"lin-loader");
+   let win_loader = fake_pe(b"win-loader");
+   let bundle = b"\x1f\x8b-fake-wasm-bundle";
+   let manifest = b"{\"schema_version\":1,\"plugins\":[]}";
+
+   // Legacy archive without WASM assets still extracts with None fields.
+   let legacy_mac = build_tar_gz(&[(
+      "Phencord.app/Contents/MacOS/libphencord.dylib",
+      EntryType::Regular,
+      &mac_loader,
+      None,
+   )]);
+   let legacy_out = extract_release_archive_for_target(
+      "Phencord-macos-universal.tar.gz",
+      &legacy_mac,
+      ArchiveTarget::MacOs,
+   )
+   .unwrap();
+   assert!(legacy_out.wasm_bundle_bytes.is_none());
+   assert!(legacy_out.wasm_manifest_bytes.is_none());
+
+   // macOS extracts from Phencord.app/Contents/Resources and ignores Phencord
+   // Installer.app.
+   let mac_tar = build_tar_gz(&[
+      (
+         "Phencord.app/Contents/MacOS/libphencord.dylib",
+         EntryType::Regular,
+         &mac_loader,
+         None,
+      ),
+      (
+         "Phencord.app/Contents/Resources/phencord-plugins-wasm.tar.gz",
+         EntryType::Regular,
+         bundle,
+         None,
+      ),
+      (
+         "Phencord.app/Contents/Resources/plugins-manifest.json",
+         EntryType::Regular,
+         manifest,
+         None,
+      ),
+      (
+         "Phencord Installer.app/Contents/Resources/phencord-plugins-wasm.tar.gz",
+         EntryType::Regular,
+         b"ignored-installer-copy",
+         None,
+      ),
+   ]);
+   let mac_out = extract_release_archive_for_target(
+      "Phencord-macos-universal.tar.gz",
+      &mac_tar,
+      ArchiveTarget::MacOs,
+   )
+   .unwrap();
+   assert_eq!(
+      mac_out.wasm_bundle_bytes.as_deref(),
+      Some(bundle.as_slice())
+   );
+   assert_eq!(
+      mac_out.wasm_manifest_bytes.as_deref(),
+      Some(manifest.as_slice())
+   );
+
+   // Linux flat root.
+   let lin_tar = build_tar_gz(&[
+      ("libphencord.so", EntryType::Regular, &lin_loader, None),
+      (
+         "phencord-plugins-wasm.tar.gz",
+         EntryType::Regular,
+         bundle,
+         None,
+      ),
+      ("plugins-manifest.json", EntryType::Regular, manifest, None),
+   ]);
+   let lin_out = extract_release_archive_for_target(
+      "phencord-linux-x86_64.tar.gz",
+      &lin_tar,
+      ArchiveTarget::Linux,
+   )
+   .unwrap();
+   assert_eq!(
+      lin_out.wasm_bundle_bytes.as_deref(),
+      Some(bundle.as_slice())
+   );
+   assert_eq!(
+      lin_out.wasm_manifest_bytes.as_deref(),
+      Some(manifest.as_slice())
+   );
+
+   // Windows zip flat root (case-insensitive).
+   let win_zip = build_zip(&[
+      ZipSpec {
+         name:            "phencord.dll",
+         data:            &win_loader,
+         deflate:         false,
+         data_descriptor: false,
+         version_made_by: 20,
+         external_attrs:  0,
+         corrupt_crc:     false,
+      },
+      ZipSpec {
+         name:            "Phencord-Plugins-Wasm.tar.gz",
+         data:            bundle,
+         deflate:         true,
+         data_descriptor: false,
+         version_made_by: 20,
+         external_attrs:  0,
+         corrupt_crc:     false,
+      },
+      ZipSpec {
+         name:            "Plugins-Manifest.json",
+         data:            manifest,
+         deflate:         true,
+         data_descriptor: false,
+         version_made_by: 20,
+         external_attrs:  0,
+         corrupt_crc:     false,
+      },
+   ]);
+   let win_out = extract_release_archive_for_target(
+      "phencord-windows-x86_64.zip",
+      &win_zip,
+      ArchiveTarget::Windows,
+   )
+   .unwrap();
+   assert_eq!(
+      win_out.wasm_bundle_bytes.as_deref(),
+      Some(bundle.as_slice())
+   );
+   assert_eq!(
+      win_out.wasm_manifest_bytes.as_deref(),
+      Some(manifest.as_slice())
+   );
+
+   // Manifest without bundle fails.
+   let partial_tar = build_tar_gz(&[
+      ("libphencord.so", EntryType::Regular, &lin_loader, None),
+      ("plugins-manifest.json", EntryType::Regular, manifest, None),
+   ]);
+   assert!(
+      extract_release_archive_for_target(
+         "phencord-linux-x86_64.tar.gz",
+         &partial_tar,
+         ArchiveTarget::Linux
+      )
+      .is_err()
+   );
+
+   // Duplicate bundle fails.
+   let dup_tar = build_tar_gz(&[
+      ("libphencord.so", EntryType::Regular, &lin_loader, None),
+      (
+         "phencord-plugins-wasm.tar.gz",
+         EntryType::Regular,
+         bundle,
+         None,
+      ),
+      (
+         "phencord-plugins-wasm.tar.gz",
+         EntryType::Regular,
+         bundle,
+         None,
+      ),
+   ]);
+   assert!(
+      extract_release_archive_for_target(
+         "phencord-linux-x86_64.tar.gz",
+         &dup_tar,
+         ArchiveTarget::Linux
+      )
+      .is_err()
+   );
+
+   // Ambiguous nested bundle fails.
+   let ambig_tar = build_tar_gz(&[
+      ("libphencord.so", EntryType::Regular, &lin_loader, None),
+      (
+         "nested/phencord-plugins-wasm.tar.gz",
+         EntryType::Regular,
+         bundle,
+         None,
+      ),
+   ]);
+   assert!(
+      extract_release_archive_for_target(
+         "phencord-linux-x86_64.tar.gz",
+         &ambig_tar,
+         ArchiveTarget::Linux
+      )
+      .is_err()
+   );
+}

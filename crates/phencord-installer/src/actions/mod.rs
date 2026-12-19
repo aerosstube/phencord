@@ -4,6 +4,7 @@ mod payload;
 mod target;
 #[cfg(test)] mod tests;
 mod update;
+mod wasm_payload;
 
 pub use ops::{
    download_official_phoenix,

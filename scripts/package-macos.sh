@@ -28,6 +28,37 @@ cp "$ROOT/target/release/libphencord.dylib"  "$APP/Contents/MacOS/libphencord.dy
 cp "$ROOT/assets/Phencord.icns"              "$APP/Contents/Resources/Phencord.icns"
 chmod +x "$APP/Contents/MacOS/phencord-installer" "$APP/Contents/MacOS/phencord" "$APP/Contents/MacOS/libphencord.dylib"
 
+EXPLICIT_WASM_DIR="${PHENCORD_WASM_DIR:-}"
+WASM_DIR="$EXPLICIT_WASM_DIR"
+if [ -z "$WASM_DIR" ]; then
+  if [ -d "$ROOT/dist/wasm-in" ]; then
+    WASM_DIR="$ROOT/dist/wasm-in"
+  elif [ -d "$ROOT/target/wasm-plugins" ]; then
+    WASM_DIR="$ROOT/target/wasm-plugins"
+  fi
+fi
+
+if [ -n "$WASM_DIR" ] && [ -f "$WASM_DIR/phencord-plugins-wasm.tar.gz" ] && [ -f "$WASM_DIR/plugins-manifest.json" ]; then
+  cp "$WASM_DIR/phencord-plugins-wasm.tar.gz" "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz"
+  cp "$WASM_DIR/plugins-manifest.json"        "$APP/Contents/Resources/plugins-manifest.json"
+  chmod 0644 "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz" "$APP/Contents/Resources/plugins-manifest.json"
+elif [ -n "$WASM_DIR" ] && [ -f "$WASM_DIR/plugins-manifest.json" ] && [ -n "$(find "$WASM_DIR" -maxdepth 1 -name '*.wasm' -print -quit)" ]; then
+  WASM_LIST="$(mktemp)"
+  trap 'rm -f "$WASM_LIST"' EXIT
+  {
+    printf '%s\n' "plugins-manifest.json"
+    (cd "$WASM_DIR" && find . -maxdepth 1 -type f -name '*.wasm' -exec basename {} \; | LC_ALL=C sort)
+  } > "$WASM_LIST"
+  tar -czf "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz" -C "$WASM_DIR" -T "$WASM_LIST"
+  cp "$WASM_DIR/plugins-manifest.json" "$APP/Contents/Resources/plugins-manifest.json"
+  chmod 0644 "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz" "$APP/Contents/Resources/plugins-manifest.json"
+elif [ -n "$EXPLICIT_WASM_DIR" ]; then
+  echo "PHENCORD_WASM_DIR='$EXPLICIT_WASM_DIR' is missing phencord-plugins-wasm.tar.gz and plugins-manifest.json" >&2
+  exit 1
+else
+  echo "Note: no WASM plugin bundle found; packaging without built-in WASM plugins." >&2
+fi
+
 cat <<EOF > "$APP/Contents/Info.plist"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

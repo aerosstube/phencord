@@ -11,7 +11,10 @@ use std::{
       self,
       OpenOptions,
    },
-   io::Write as _,
+   io::{
+      Read as _,
+      Write as _,
+   },
    path::{
       Path,
       PathBuf,
@@ -35,8 +38,12 @@ use anyhow::{
    Result,
    bail,
 };
+use phencord_common::PhencordPaths;
 use phencord_updater::{
    ArchiveTarget,
+   MAX_WASM_BUNDLE_BYTES,
+   MAX_WASM_MANIFEST_BYTES,
+   stage_builtin_plugins_from_bundle,
    validate_binary_magic,
 };
 
@@ -46,19 +53,23 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 struct ApplyUpdateArgs {
-   pid:          u32,
-   src:          PathBuf,
-   dst:          PathBuf,
-   relaunch:     PathBuf,
-   launcher_src: Option<PathBuf>,
-   launcher_dst: Option<PathBuf>,
+   pid:           u32,
+   src:           PathBuf,
+   dst:           PathBuf,
+   relaunch:      PathBuf,
+   launcher_src:  Option<PathBuf>,
+   launcher_dst:  Option<PathBuf>,
+   wasm_bundle:   Option<PathBuf>,
+   wasm_manifest: Option<PathBuf>,
+   wasm_sha256:   Option<String>,
 }
 
 fn print_apply_usage() {
    println!(
       "Usage:\n  \
          phencord apply-update --pid <pid> --src <staged_lib> --dst <live_lib> --relaunch <target> \
-         [--launcher-src <staged_cli> --launcher-dst <live_cli>]"
+         [--launcher-src <staged_cli> --launcher-dst <live_cli>] \
+         [--wasm-bundle <staged_tar_gz> [--wasm-manifest <staged_manifest>] [--wasm-sha256 <64-hex>]]"
    );
 }
 
@@ -73,6 +84,9 @@ fn parse_apply_args(args: &[String]) -> Result<Option<ApplyUpdateArgs>> {
    let mut relaunch: Option<PathBuf> = None;
    let mut launcher_src: Option<PathBuf> = None;
    let mut launcher_dst: Option<PathBuf> = None;
+   let mut wasm_bundle: Option<PathBuf> = None;
+   let mut wasm_manifest: Option<PathBuf> = None;
+   let mut wasm_sha256: Option<String> = None;
 
    let mut i = 0;
    while i < args.len() {
@@ -105,12 +119,30 @@ fn parse_apply_args(args: &[String]) -> Result<Option<ApplyUpdateArgs>> {
             launcher_dst = Some(PathBuf::from(&args[i + 1]));
             i += 2;
          },
+         "--wasm-bundle" if i + 1 < args.len() => {
+            wasm_bundle = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+         },
+         "--wasm-manifest" if i + 1 < args.len() => {
+            wasm_manifest = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+         },
+         "--wasm-sha256" if i + 1 < args.len() => {
+            wasm_sha256 = Some(args[i + 1].clone());
+            i += 2;
+         },
          other => bail!("unknown apply-update argument: {other}"),
       }
    }
 
    if launcher_src.is_some() != launcher_dst.is_some() {
       bail!("--launcher-src and --launcher-dst must be provided together");
+   }
+   if wasm_manifest.is_some() && wasm_bundle.is_none() {
+      bail!("--wasm-manifest requires --wasm-bundle");
+   }
+   if wasm_sha256.is_some() && wasm_bundle.is_none() {
+      bail!("--wasm-sha256 requires --wasm-bundle");
    }
 
    Ok(Some(ApplyUpdateArgs {
@@ -120,7 +152,38 @@ fn parse_apply_args(args: &[String]) -> Result<Option<ApplyUpdateArgs>> {
       relaunch: relaunch.context("missing required --relaunch <target>")?,
       launcher_src,
       launcher_dst,
+      wasm_bundle,
+      wasm_manifest,
+      wasm_sha256,
    }))
+}
+
+fn read_staged_regular_capped(src: &Path, cap: usize, label: &str) -> Result<Vec<u8>> {
+   let meta = fs::symlink_metadata(src)
+      .with_context(|| format!("{label} source missing: {}", src.display()))?;
+   if meta.file_type().is_symlink() || !meta.is_file() {
+      bail!(
+         "{label} source must be a regular non-symlink file: {}",
+         src.display()
+      );
+   }
+   if meta.len() > cap as u64 {
+      bail!(
+         "{label} source exceeds {cap} byte safety limit ({} bytes)",
+         meta.len()
+      );
+   }
+   let file =
+      fs::File::open(src).with_context(|| format!("failed opening {label} {}", src.display()))?;
+   let mut out = Vec::with_capacity((meta.len() as usize).min(1024 * 1024));
+   file
+      .take((cap as u64).saturating_add(1))
+      .read_to_end(&mut out)
+      .with_context(|| format!("failed reading {label} source {}", src.display()))?;
+   if out.len() > cap {
+      bail!("{label} source exceeded {cap} byte safety limit");
+   }
+   Ok(out)
 }
 
 fn validate_staged_source(src: &Path, label: &str) -> Result<Vec<u8>> {
@@ -238,7 +301,40 @@ fn rename_with_retry(from: &Path, to: &Path) -> Result<()> {
    }
 }
 
-fn swap_binary_file(src: &Path, dst: &Path, bytes: &[u8]) -> Result<()> {
+struct SwappedBinary {
+   src:    PathBuf,
+   dst:    PathBuf,
+   backup: Option<PathBuf>,
+}
+
+impl SwappedBinary {
+   fn rollback(self) {
+      if let Some(bak) = self.backup {
+         let _ = fs::remove_file(&self.dst);
+         let _ = rename_with_retry(&bak, &self.dst);
+      } else {
+         let _ = fs::remove_file(&self.dst);
+      }
+   }
+
+   fn finish(self) {
+      if let Some(bak) = self.backup {
+         let _ = fs::remove_file(bak);
+      }
+      cleanup_staged_file(&self.src);
+   }
+}
+
+fn cleanup_staged_file(path: &Path) {
+   let _ = fs::remove_file(path);
+   if let Some(stage_dir) = path.parent() {
+      if stage_dir.file_name().and_then(|n| n.to_str()) == Some("staged-update") {
+         let _ = fs::remove_dir(stage_dir);
+      }
+   }
+}
+
+fn swap_binary_file_keep_backup(src: &Path, dst: &Path, bytes: &[u8]) -> Result<SwappedBinary> {
    validate_dest_not_symlink(dst, "target")?;
    let parent = dst
       .parent()
@@ -326,14 +422,40 @@ fn swap_binary_file(src: &Path, dst: &Path, bytes: &[u8]) -> Result<()> {
       }
    }
 
-   if had_existing {
-      let _ = fs::remove_file(&sibling_bak);
+   Ok(SwappedBinary {
+      src:    src.to_path_buf(),
+      dst:    dst.to_path_buf(),
+      backup: had_existing.then_some(sibling_bak),
+   })
+}
+
+fn swap_binary_file(src: &Path, dst: &Path, bytes: &[u8]) -> Result<()> {
+   swap_binary_file_keep_backup(src, dst, bytes)?.finish();
+   Ok(())
+}
+
+fn apply_loader_and_wasm_with<F>(
+   loader_src: &Path,
+   loader_dst: &Path,
+   loader_bytes: &[u8],
+   wasm_bundle_src: Option<&Path>,
+   wasm_manifest_src: Option<&Path>,
+   commit_wasm: F,
+) -> Result<()>
+where
+   F: FnOnce() -> Result<()>,
+{
+   let swapped_loader = swap_binary_file_keep_backup(loader_src, loader_dst, loader_bytes)?;
+   if let Err(err) = commit_wasm() {
+      swapped_loader.rollback();
+      return Err(err).context("failed to commit built-in WASM plugins (rolled back loader)");
    }
-   let _ = fs::remove_file(src);
-   if let Some(stage_dir) = src.parent() {
-      if stage_dir.file_name().and_then(|n| n.to_str()) == Some("staged-update") {
-         let _ = fs::remove_dir(stage_dir);
-      }
+   swapped_loader.finish();
+   if let Some(m) = wasm_manifest_src {
+      cleanup_staged_file(m);
+   }
+   if let Some(b) = wasm_bundle_src {
+      cleanup_staged_file(b);
    }
    Ok(())
 }
@@ -393,12 +515,8 @@ fn relaunch_target(target: &Path) -> Result<()> {
    }
 }
 
-pub(crate) fn cmd_apply_update(args: &[String]) -> Result<()> {
-   let Some(parsed) = parse_apply_args(args)? else {
-      return Ok(());
-   };
-
-   // Validate all inputs before waiting or mutating files on disk.
+fn run_apply_update_with_paths(parsed: &ApplyUpdateArgs, paths: &PhencordPaths) -> Result<()> {
+   // Validate and stage all inputs before waiting or mutating live files.
    let loader_bytes = validate_staged_source(&parsed.src, "loader")?;
    validate_dest_not_symlink(&parsed.dst, "loader")?;
    let launcher_pair = match (&parsed.launcher_src, &parsed.launcher_dst) {
@@ -409,12 +527,48 @@ pub(crate) fn cmd_apply_update(args: &[String]) -> Result<()> {
       },
       _ => None,
    };
+   let staged_wasm = match &parsed.wasm_bundle {
+      Some(bundle_path) => {
+         let bundle_bytes =
+            read_staged_regular_capped(bundle_path, MAX_WASM_BUNDLE_BYTES, "WASM bundle")?;
+         let manifest_bytes = match &parsed.wasm_manifest {
+            Some(mp) => {
+               Some(read_staged_regular_capped(
+                  mp,
+                  MAX_WASM_MANIFEST_BYTES,
+                  "WASM manifest",
+               )?)
+            },
+            None => None,
+         };
+         Some(stage_builtin_plugins_from_bundle(
+            paths,
+            &bundle_bytes,
+            parsed.wasm_sha256.as_deref(),
+            manifest_bytes.as_deref(),
+            false,
+         )?)
+      },
+      None => None,
+   };
 
    if parsed.pid != 0 && parsed.pid != std::process::id() {
       wait_for_pid_exit(parsed.pid, PID_WAIT_TIMEOUT);
    }
 
-   swap_binary_file(&parsed.src, &parsed.dst, &loader_bytes)?;
+   apply_loader_and_wasm_with(
+      &parsed.src,
+      &parsed.dst,
+      &loader_bytes,
+      parsed.wasm_bundle.as_deref(),
+      parsed.wasm_manifest.as_deref(),
+      || {
+         if let Some(staged) = staged_wasm {
+            let _ = staged.commit()?;
+         }
+         Ok(())
+      },
+   )?;
 
    if let Some((l_src, l_dst, l_bytes)) = launcher_pair {
       if let Err(err) = swap_binary_file(l_src, l_dst, &l_bytes) {
@@ -422,5 +576,18 @@ pub(crate) fn cmd_apply_update(args: &[String]) -> Result<()> {
       }
    }
 
+   Ok(())
+}
+
+pub(crate) fn cmd_apply_update(args: &[String]) -> Result<()> {
+   let Some(parsed) = parse_apply_args(args)? else {
+      return Ok(());
+   };
+   let paths = PhencordPaths::resolve()?;
+   run_apply_update_with_paths(&parsed, &paths)?;
    relaunch_target(&parsed.relaunch)
 }
+
+#[cfg(test)]
+#[path = "apply_update_tests.rs"]
+mod tests;

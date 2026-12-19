@@ -33,6 +33,7 @@ use super::{
    loader_name,
    payload::resolve_bundled_binary,
    target::validate_phoenix_target,
+   wasm_payload::sync_bundled_wasm_plugins,
 };
 
 pub fn scan_phoenix_binary(app_path: &Path) -> Result<SigSummary> {
@@ -111,6 +112,7 @@ pub fn install_phencord(phoenix_app: &Path, repair: bool) -> Result<String> {
       let _ = fs::remove_dir_all(&paths.cache_dir);
       let _ = fs::create_dir_all(&paths.cache_dir);
    }
+   let _ = sync_bundled_wasm_plugins(&paths, repair)?;
    let loader = resolve_bundled_binary(loader_name())
       .context("Phencord loader library was not found next to the installer")?;
    #[cfg(target_os = "macos")]
@@ -139,11 +141,17 @@ pub fn install_phencord(phoenix_app: &Path, repair: bool) -> Result<String> {
    }
 }
 
+pub(super) fn cleanup_managed_dirs(paths: &PhencordPaths) -> Result<()> {
+   phencord_updater::remove_builtin_plugins(paths)?;
+   let _ = fs::remove_dir_all(&paths.shadow_dir);
+   let _ = fs::remove_dir_all(&paths.cache_dir);
+   Ok(())
+}
+
 pub fn uninstall_phencord(phoenix_app: &Path) -> Result<String> {
    let target = validate_phoenix_target(phoenix_app)?;
    if let Ok(paths) = PhencordPaths::resolve() {
-      let _ = fs::remove_dir_all(&paths.shadow_dir);
-      let _ = fs::remove_dir_all(&paths.cache_dir);
+      cleanup_managed_dirs(&paths)?;
    }
    #[cfg(target_os = "macos")]
    {

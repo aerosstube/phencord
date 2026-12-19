@@ -5,6 +5,7 @@ mod check;
 mod check_actions;
 mod download_phoenix;
 mod platform;
+mod wasm_sync;
 
 use std::{
    env,
@@ -44,7 +45,7 @@ fn print_usage() {
            phencord check [--app <path>] [--json]\n\
            phencord download-phoenix [--out <dir>] [--platform <osx|win|linux>] [--arch <arm64|x64>] [--channel <development|canary|ptb|stable> | --url <https://...> --sha256 <64-hex> --size <bytes>]\n\
            phencord update [--channel <beta|nightly>]\n\
-           phencord apply-update --pid <pid> --src <lib> --dst <lib> --relaunch <target>\n\
+           phencord apply-update --pid <pid> --src <lib> --dst <lib> --relaunch <target> [--wasm-bundle <tar.gz> [--wasm-manifest <json>] [--wasm-sha256 <64-hex>]]\n\
            phencord init"
    );
 }
@@ -58,6 +59,7 @@ pub(crate) fn ensure_starter_assets(paths: &PhencordPaths) -> Result<()> {
    if !glass_path.exists() {
       fs::write(&glass_path, SAMPLE_GLASS_THEME)?;
    }
+   let _ = wasm_sync::sync_sibling_wasm_plugins(paths, false)?;
    Ok(())
 }
 

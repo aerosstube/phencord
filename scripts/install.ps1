@@ -99,6 +99,11 @@ try {
             throw "Extracted archive is missing $Required."
         }
     }
+    $HasWasmBundle = Test-Path (Join-Path $Stage "phencord-plugins-wasm.tar.gz") -PathType Leaf
+    $HasWasmManifest = Test-Path (Join-Path $Stage "plugins-manifest.json") -PathType Leaf
+    if ($HasWasmBundle -ne $HasWasmManifest) {
+        throw "Extracted archive must include both phencord-plugins-wasm.tar.gz and plugins-manifest.json."
+    }
 
     $Dest = Join-Path $env:LOCALAPPDATA "Phencord\bin"
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null

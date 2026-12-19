@@ -18,6 +18,10 @@ use super::{
    MAX_ARCHIVE_ENTRIES,
    MAX_LAUNCHER_BYTES,
    MAX_LOADER_BYTES,
+   MAX_WASM_BUNDLE_BYTES,
+   MAX_WASM_MANIFEST_BYTES,
+   WASM_BUNDLE_ASSET_NAME,
+   WASM_MANIFEST_ASSET_NAME,
    classify_payload_entry,
    finalize_extracted,
    normalize_entry_path,
@@ -209,6 +213,8 @@ pub(super) fn extract_zip(bytes: &[u8], target: ArchiveTarget) -> Result<Extract
    let mut cursor = eocd.cd_offset;
    let mut loader_bytes: Option<Vec<u8>> = None;
    let mut launcher_bytes: Option<Vec<u8>> = None;
+   let mut wasm_bundle_bytes: Option<Vec<u8>> = None;
+   let mut wasm_manifest_bytes: Option<Vec<u8>> = None;
 
    for _ in 0..eocd.entry_count {
       if cursor + 46 > cd_end {
@@ -289,8 +295,36 @@ pub(super) fn extract_zip(bytes: &[u8], target: ArchiveTarget) -> Result<Extract
                "launcher",
             )?);
          },
+         EntryRole::WasmBundle => {
+            if wasm_bundle_bytes.is_some() {
+               bail!("duplicate WASM bundle entry in zip archive: {raw_name:?}");
+            }
+            wasm_bundle_bytes = Some(decompress_zip_entry(
+               bytes,
+               &meta,
+               MAX_WASM_BUNDLE_BYTES,
+               WASM_BUNDLE_ASSET_NAME,
+            )?);
+         },
+         EntryRole::WasmManifest => {
+            if wasm_manifest_bytes.is_some() {
+               bail!("duplicate WASM manifest entry in zip archive: {raw_name:?}");
+            }
+            wasm_manifest_bytes = Some(decompress_zip_entry(
+               bytes,
+               &meta,
+               MAX_WASM_MANIFEST_BYTES,
+               WASM_MANIFEST_ASSET_NAME,
+            )?);
+         },
       }
    }
 
-   finalize_extracted(loader_bytes, launcher_bytes, target)
+   finalize_extracted(
+      loader_bytes,
+      launcher_bytes,
+      wasm_bundle_bytes,
+      wasm_manifest_bytes,
+      target,
+   )
 }

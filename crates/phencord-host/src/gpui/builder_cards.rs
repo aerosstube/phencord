@@ -335,12 +335,31 @@ impl Builder {
       Some(self.push_div(self.h_row_auto(0.0, false), pill))
    }
 
-   pub(super) fn wasm_card_badges(&self, health: &phencord_wasm_host::PluginHealth) -> RawDiv {
+   pub(super) fn wasm_source_pill(&self, source: phencord_wasm_host::PluginSource) -> RawDiv {
+      match source {
+         phencord_wasm_host::PluginSource::Builtin => {
+            self.status_pill("Built-in", self.pal.card_bg, self.pal.modal_border, self.pal.text_muted)
+         },
+         phencord_wasm_host::PluginSource::User => {
+            self.status_pill("User", NOTICE_BG, NOTICE_BORDER, TAB_ACTIVE_LINE)
+         },
+         phencord_wasm_host::PluginSource::UserOverride => {
+            self.status_pill("Override", self.pal.warn_bg, self.pal.warn_border, AMBER_BTN_BG)
+         },
+      }
+   }
+
+   pub(super) fn wasm_card_badges(
+      &self,
+      health: &phencord_wasm_host::PluginHealth,
+      source: phencord_wasm_host::PluginSource,
+   ) -> RawDiv {
       let mut row = self.h_row_auto(6.0, true);
       row = self.push_div(
          row,
          self.status_pill("WASM", NOTICE_BG, NOTICE_BORDER, TAB_ACTIVE_LINE),
       );
+      row = self.push_div(row, self.wasm_source_pill(source));
       match health {
          phencord_wasm_host::PluginHealth::NeedsRestart => {
             row = self.push_div(
@@ -417,6 +436,7 @@ impl Builder {
       has_settings: bool,
       open_action: Action,
       health: &phencord_wasm_host::PluginHealth,
+      source: phencord_wasm_host::PluginSource,
       error: Option<&str>,
    ) -> RawDiv {
       self.vencord_plugin_card_inner(
@@ -427,7 +447,7 @@ impl Builder {
          has_settings,
          open_action,
          &PluginSupport::Native,
-         Some(health),
+         Some((health, source)),
          error,
       )
    }
@@ -442,7 +462,10 @@ impl Builder {
       has_settings: bool,
       open_action: Action,
       support: &PluginSupport,
-      wasm_health: Option<&phencord_wasm_host::PluginHealth>,
+      wasm_meta: Option<(
+         &phencord_wasm_host::PluginHealth,
+         phencord_wasm_host::PluginSource,
+      )>,
       error: Option<&str>,
    ) -> RawDiv {
       let mut card = self.card(8.0, 14.0, 12.0, self.pal.card_bg, self.pal.card_border);
@@ -500,8 +523,8 @@ impl Builder {
          s.min_height(gpui_px(36.0));
       });
       card = self.push_div(card, self.push_str(desc_div, description));
-      if let Some(health) = wasm_health {
-         card = self.push_div(card, self.wasm_card_badges(health));
+      if let Some((health, source)) = wasm_meta {
+         card = self.push_div(card, self.wasm_card_badges(health, source));
       } else if let Some(badge) = self.support_badge_pill(support) {
          card = self.push_div(card, badge);
       }

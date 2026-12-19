@@ -9,6 +9,36 @@
 //!   (Windows 11 build 28000). A scheme no program is registered for keeps the
 //!   web link.
 
+/// Outcome of evaluating an external URL through WASM v0.2 `open-url` plugins
+/// and the native `openInApp` / `replaceGoogleSearch` rewrite chain.
+pub(crate) enum OpenUrlAction {
+   Pass,
+   Rewrite(String),
+   Block,
+}
+
+#[cfg_attr(all(not(any(target_os = "macos", target_os = "windows")), not(test)), allow(dead_code))]
+pub(crate) fn evaluate_external_url(raw: &str) -> OpenUrlAction {
+   let verdict = crate::wasm_bridge::evaluate_open_url(raw);
+   match verdict {
+      phencord_sdk::types_v2::UrlVerdict::Block => OpenUrlAction::Block,
+      phencord_sdk::types_v2::UrlVerdict::Rewrite(next) => OpenUrlAction::Rewrite(next),
+      // Confirmation UI is not yet wired on the host; fall through to native
+      // rewrites instead of skipping them (blocked schemes and private IPs are
+      // already rejected by `validate_url_verdict`).
+      phencord_sdk::types_v2::UrlVerdict::Confirm(_)
+      | phencord_sdk::types_v2::UrlVerdict::Pass => {
+         if matches!(verdict, phencord_sdk::types_v2::UrlVerdict::Confirm(_)) {
+            log::debug!("open_in_app: UrlVerdict::Confirm has no host confirmation UI yet");
+         }
+         match crate::plugins::network_urls::rewrite_external_url_if_active(raw) {
+            Some(next) => OpenUrlAction::Rewrite(next),
+            None => OpenUrlAction::Pass,
+         }
+      },
+   }
+}
+
 /// Records where the Windows hook would go. Attaches nothing.
 pub fn init(base_live: usize, sigs: &phencord_sigscan::PluginHookSigs) {
    #[cfg(all(target_os = "windows", not(test)))]
@@ -219,14 +249,21 @@ mod macos {
       // SAFETY: `_pool` stays in this stack frame and drops in LIFO order on
       // this thread.
       let _pool = unsafe { AutoreleasePool::new() };
-      let rewritten = std::panic::catch_unwind(|| {
+      let action = std::panic::catch_unwind(|| {
          // SAFETY: `ns_url` is the `NSURL*` argument passed to `-[NSWorkspace
          // openURL:]`.
          let raw = unsafe { nsurl_to_rust(ns_url) }?;
-         crate::plugins::network_urls::rewrite_external_url_if_active(&raw)
+         Some(super::evaluate_external_url(&raw))
       })
       .ok()
-      .flatten();
+      .flatten()
+      .unwrap_or(super::OpenUrlAction::Pass);
+
+      let rewritten = match action {
+         super::OpenUrlAction::Block => return 0,
+         super::OpenUrlAction::Rewrite(uri) => Some(uri),
+         super::OpenUrlAction::Pass => None,
+      };
 
       open_rewritten_or_fallback(
          rewritten.as_deref(),
@@ -432,23 +469,33 @@ mod windows {
          };
       };
 
-      let rewritten = std::panic::catch_unwind(|| {
+      let action = std::panic::catch_unwind(|| {
          // SAFETY: `lp_file` is the NUL-terminated UTF-16 target passed to
          // `ShellExecuteW`.
          let raw = unsafe { wide_to_rust_capped(lp_file, 4096) }?;
          if !(raw.starts_with("https://") || raw.starts_with("http://")) {
             return None;
          }
-         let uri = crate::plugins::network_urls::rewrite_external_url_if_active(&raw)?;
-         if has_handler(&uri) {
-            Some(uri)
-         } else {
-            log::info!("open_in_app: no program for {uri:.12}..., opening the web link");
-            None
+         match super::evaluate_external_url(&raw) {
+            super::OpenUrlAction::Block => Some(super::OpenUrlAction::Block),
+            super::OpenUrlAction::Rewrite(uri) if has_handler(&uri) => {
+               Some(super::OpenUrlAction::Rewrite(uri))
+            },
+            super::OpenUrlAction::Rewrite(uri) => {
+               log::info!("open_in_app: no program for {uri:.12}..., opening the web link");
+               None
+            },
+            super::OpenUrlAction::Pass => None,
          }
       })
       .ok()
       .flatten();
+
+      let rewritten = match action {
+         Some(super::OpenUrlAction::Block) => return 33,
+         Some(super::OpenUrlAction::Rewrite(uri)) => Some(uri),
+         Some(super::OpenUrlAction::Pass) | None => None,
+      };
 
       if let Some(uri) = rewritten {
          let wide: Vec<u16> = uri.encode_utf16().chain(Some(0)).collect();

@@ -61,6 +61,7 @@ use crate::plugins::api::HookCaps;
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn sync_mac_notifications() {
    let want_os_notif_sound = crate::plugins::notifications_state::is_one_ping_per_dm_enabled()
+      || crate::wasm_bridge::is_message_alert_active()
       || crate::plugins::voice_audio::notification_volume_state().enabled
       || crate::wasm_bridge::voice_hooks::notification_volume_state().is_some();
    mac_notifications::sync_active(want_os_notif_sound);

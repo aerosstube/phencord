@@ -299,3 +299,63 @@ fn handshake_set_activity_and_ping_use_distinct_deadlines() {
    );
    srv.join();
 }
+
+#[test]
+fn music_rpc_snapshot_debug_redacts_api_key_and_settings() {
+   let secret = "super-secret-lastfm-key-98765";
+   let snap = super::MusicRpcSnapshot {
+      active:           true,
+      backend:          "lastfm".to_owned(),
+      username:         "alice".to_owned(),
+      api_key:          secret.to_owned(),
+      custom_endpoint:  String::new(),
+      app_id:           "1108588077900898414".to_owned(),
+      hide_when_paused: false,
+      settings:         Some(std::sync::Arc::new(phencord_common::PhencordConfig::default())),
+   };
+   let dbg = format!("{snap:?}");
+   assert!(!dbg.contains(secret), "Debug leaked api_key: {dbg}");
+   assert!(dbg.contains("<redacted>"), "Debug missing <redacted>: {dbg}");
+   assert!(dbg.contains("<config>"), "Debug missing <config>: {dbg}");
+
+   let empty = super::MusicRpcSnapshot::default();
+   let empty_dbg = format!("{empty:?}");
+   assert!(
+      !empty_dbg.contains("<redacted>"),
+      "empty api_key should not be shown as <redacted>: {empty_dbg}"
+   );
+}
+
+#[test]
+fn music_activity_from_typed_percent_encodes_profile_username() {
+   let typed = super::MusicTypedConfig {
+      provider:        "lastfm".to_owned(),
+      username:        "alice smith/1?x=2#frag".to_owned(),
+      share_username:  true,
+      app_name:        "Music".to_owned(),
+      name_format:     2,
+      clickable_links: false,
+      ..Default::default()
+   };
+   let track = crate::plugins::permissions_rpc_dev::MusicTrackInfo {
+      title:  "Resonance".to_owned(),
+      artist: "HOME".to_owned(),
+      ..Default::default()
+   };
+   let act = super::music_activity_from_typed(&typed, &track, true).expect("activity");
+   assert_eq!(
+      act["metadata"]["button_urls"][0].as_str(),
+      Some("https://www.last.fm/user/alice%20smith%2F1%3Fx%3D2%23frag")
+   );
+
+   let lb_typed = super::MusicTypedConfig {
+      provider: "listenbrainz".to_owned(),
+      username: "bob + carol".to_owned(),
+      ..typed
+   };
+   let lb_act = super::music_activity_from_typed(&lb_typed, &track, true).expect("lb activity");
+   assert_eq!(
+      lb_act["metadata"]["button_urls"][0].as_str(),
+      Some("https://listenbrainz.org/user/bob%20%2B%20carol")
+   );
+}

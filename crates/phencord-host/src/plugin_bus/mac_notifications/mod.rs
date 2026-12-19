@@ -118,10 +118,29 @@ mod macos {
       raw_sound_name: Option<&str>,
    ) -> OsNotificationSoundAction {
       let channel_hint = thread_id.and_then(parse_channel_id_from_thread_id);
-      let one_ping_muted = if crate::plugins::notifications_state::is_one_ping_per_dm_enabled()
+      let wasm_alert_active = crate::wasm_bridge::is_message_alert_active();
+      let one_ping_muted = if (crate::plugins::notifications_state::is_one_ping_per_dm_enabled()
+         || wasm_alert_active)
          && should_consume_alert_for_os_sound(raw_sound_name, channel_hint)
       {
          take_message_alert_matching(channel_hint, None).is_some_and(|(ch, msg)| {
+            if crate::wasm_bridge::should_mute_message_alert(ch) {
+               return true;
+            }
+            if crate::wasm_bridge::voice_hooks::has_sound_grant() {
+               let ch_str = ch.to_string();
+               let msg_str = msg.to_string();
+               if crate::wasm_bridge::voice_hooks::process_sound_play(
+                  "message1",
+                  1.0,
+                  Some(&ch_str),
+                  Some(&msg_str),
+               )
+               .is_some_and(|(_, _, mute)| mute)
+               {
+                  return true;
+               }
+            }
             crate::plugins::notifications_state::should_mute_message_ping(ch, msg)
          })
       } else {

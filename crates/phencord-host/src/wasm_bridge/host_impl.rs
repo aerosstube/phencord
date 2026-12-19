@@ -26,14 +26,45 @@ use phencord_common::{
    PhencordConfig,
    PhencordPaths,
 };
-use phencord_sdk::types::{
-   HostError,
-   LogLevel,
-   NarratorUtterance,
-   ThemeToken,
-   UiBadge,
-   UiMenuItem,
-   UiPanelItem,
+use phencord_sdk::{
+   types::{
+      HostError,
+      LogLevel,
+      NarratorUtterance,
+      ThemeToken,
+      UiBadge,
+      UiMenuItem,
+      UiPanelItem,
+   },
+   types_v2::{
+      ToastKind,
+      UrlConfirmPolicy,
+   },
+   types_v2_rest::{
+      RestInterceptClass,
+      RestRoute,
+      StoreQuery,
+      UploadFilenamePolicy,
+   },
+   types_v2_system::{
+      AutoDndPolicy,
+      ClientUiPolicyPatch,
+      CustomIdlePolicy,
+      CustomRpcSnapshot,
+      LocalOverlayRequest,
+      MediaCommand,
+      MediaTrackSnapshot,
+      MessageAlertPolicy,
+      MusicRpcSnapshot,
+      NavRoute,
+      NavigateStatus,
+      PresenceFilterPolicy,
+      UserStatus,
+   },
+   types_v2_ui::{
+      MenuKind,
+      UiTarget,
+   },
 };
 use phencord_themes::{
    Color,
@@ -57,6 +88,7 @@ use super::{
       UiDescriptors,
    },
    store,
+   v2_backend_policy,
    voice_hooks,
 };
 
@@ -204,11 +236,14 @@ impl HostBackend for LoaderHostBackend {
 
    fn get_setting_string(&self, plugin_id: &str, key: &str) -> Option<String> {
       self.read_setting(|cfg| {
-         cfg.plugin_settings
-            .get(plugin_id)?
-            .get(key)?
-            .as_str()
-            .map(str::to_owned)
+         let val = cfg.plugin_settings.get(plugin_id)?.get(key)?;
+         match val {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Object(_) | serde_json::Value::Array(_) => {
+               super::settings_diff::serialize_setting_json_bounded(val)
+            },
+            _ => None,
+         }
       })
    }
 
@@ -487,4 +522,59 @@ impl HostBackend for LoaderHostBackend {
          .unwrap_or_else(PoisonError::into_inner)
          .remove_plugin(plugin_id);
    }
+
+   // ---- ABI v2 host methods (Stage 0C-1 policy/presence/system/timers/media/RPC) ----
+
+   fn set_url_intercept_enabled(&self, p: &str, en: bool) -> Result<(), HostError> { v2_backend_policy::set_url_intercept_enabled(p, en) }
+   fn set_url_confirm_policy(&self, p: &str, pol: Option<&UrlConfirmPolicy>) -> Result<(), HostError> { v2_backend_policy::set_url_confirm_policy(p, pol) }
+   fn publish_panel_snapshot(&self, p: &str, id: &str, json: &str) -> Result<(), HostError> { v2_backend_policy::publish_panel_snapshot(p, id, json) }
+   fn clear_panel_snapshot(&self, p: &str, id: &str) -> Result<(), HostError> { v2_backend_policy::clear_panel_snapshot(p, id) }
+   fn set_typing_suppression(&self, p: &str, en: bool, ex: &[String]) -> Result<(), HostError> { v2_backend_policy::set_typing_suppression(p, en, ex) }
+   fn set_message_alert_mute(&self, p: &str, pol: Option<&MessageAlertPolicy>) -> Result<(), HostError> { v2_backend_policy::set_message_alert_mute(p, pol) }
+   fn set_custom_idle_policy(&self, p: &str, pol: Option<&CustomIdlePolicy>) -> Result<(), HostError> { v2_backend_policy::set_custom_idle_policy(p, pol) }
+   fn set_presence_filter(&self, p: &str, pol: Option<&PresenceFilterPolicy>) -> Result<(), HostError> { v2_backend_policy::set_presence_filter(p, pol) }
+   fn set_auto_dnd_policy(&self, p: &str, pol: Option<&AutoDndPolicy>) -> Result<(), HostError> { v2_backend_policy::set_auto_dnd_policy(p, pol) }
+   fn set_status(&self, p: &str, st: UserStatus, dur: Option<u64>) -> Result<(), HostError> { v2_backend_policy::set_status(p, st, dur) }
+   fn restore_status_on_disable(&self, p: &str, st: Option<UserStatus>) -> Result<(), HostError> { v2_backend_policy::restore_status_on_disable(p, st) }
+   fn request_presence_publish(&self, p: &str) -> Result<(), HostError> { v2_backend_policy::request_presence_publish(p) }
+   fn own_rpc_app_ids(&self, p: &str) -> Result<Vec<String>, HostError> { v2_backend_policy::own_rpc_app_ids(p) }
+   fn set_client_ui_policy(&self, p: &str, patch: &ClientUiPolicyPatch) -> Result<(), HostError> { v2_backend_policy::set_client_ui_policy(p, patch) }
+   fn set_experiments_enabled(&self, p: &str, en: bool) -> Result<(), HostError> { v2_backend_policy::set_experiments_enabled(p, en) }
+   fn set_input_policy(&self, p: &str, f1: Option<bool>, mid: Option<bool>) -> Result<(), HostError> { v2_backend_policy::set_input_policy(p, f1, mid) }
+   fn set_system_badge_suppressed(&self, p: &str, sup: bool) -> Result<(), HostError> { v2_backend_policy::set_system_badge_suppressed(p, sup) }
+   fn show_typed_toast(&self, p: &str, body: &str, kind: ToastKind) -> Result<(), HostError> { v2_backend_policy::show_typed_toast(p, body, kind) }
+   fn copy_text(&self, p: &str, text: &str) -> Result<bool, HostError> { v2_backend_policy::copy_text(p, text) }
+   fn navigate(&self, p: &str, route: &NavRoute) -> Result<NavigateStatus, HostError> { v2_backend_policy::navigate(p, route) }
+   fn request_visible_channel(&self, p: &str) -> Result<u64, HostError> { v2_backend_policy::request_visible_channel(p) }
+   fn local_utc_offset_at(&self, unix_secs: i64) -> Result<Option<i32>, HostError> { v2_backend_policy::local_utc_offset_at(unix_secs) }
+   fn set_timer(&self, p: &str, ms: u64, rep: bool) -> Result<u64, HostError> { v2_backend_policy::set_timer(p, ms, rep) }
+   fn cancel_timer(&self, p: &str, id: u64) -> Result<(), HostError> { v2_backend_policy::cancel_timer(p, id) }
+   fn get_media_snapshot(&self, p: &str) -> Result<Option<MediaTrackSnapshot>, HostError> { v2_backend_policy::get_media_snapshot(p) }
+   fn request_media_refresh(&self, p: &str) -> Result<(), HostError> { v2_backend_policy::request_media_refresh(p) }
+   fn send_media_command(&self, p: &str, cmd: MediaCommand) -> Result<(), HostError> { v2_backend_policy::send_media_command(p, cmd) }
+   fn update_custom_rpc(&self, p: &str, s: Option<&CustomRpcSnapshot>) -> Result<(), HostError> { v2_backend_policy::update_custom_rpc(p, s) }
+   fn update_music_rpc(&self, p: &str, s: Option<&MusicRpcSnapshot>) -> Result<(), HostError> { v2_backend_policy::update_music_rpc(p, s) }
+   fn validate_listenbrainz_base(&self, url: &str) -> Result<Option<String>, HostError> { v2_backend_policy::validate_listenbrainz_base(url) }
+   fn send_local_overlay_notification(&self, p: &str, req: &LocalOverlayRequest) -> Result<(), HostError> { v2_backend_policy::send_local_overlay_notification(p, req) }
+   fn revoke_plugin_v2_resources(&self, p: &str) { v2_backend_policy::revoke_plugin_v2_resources(p); }
+
+   // ---- Stage 0C-2 hook-in stubs (ui_tap / menus / composer / rest / store-read) ----
+
+   fn set_ui_targets(&self, _p: &str, _t: &[UiTarget]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn set_ui_text_scopes(&self, _p: &str, _s: &[UiTarget]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn notify_view(&self, _p: &str, _v: u64) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn register_menu_contributor(&self, _p: &str, _k: &[MenuKind]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn unregister_menu_contributors(&self, _p: &str) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn request_composer_text(&self, _p: &str) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn composer_insert(&self, _p: &str, _t: &str, _f: bool) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn composer_mention(&self, _p: &str, _c: &str, _u: &str) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn set_picker_send_policy(&self, _p: &str, _g: bool, _s: bool) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn set_upload_filename_policy(&self, _p: &str, _pol: Option<&UploadFilenamePolicy>) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn set_upload_filename_callback(&self, _p: &str, _en: bool) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn rest_send(&self, _p: &str, _r: &RestRoute) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn cancel_request(&self, _p: &str, _id: u64) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn subscribe_rest_responses(&self, _p: &str, _c: &[RestInterceptClass]) -> Result<(), HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn is_valid_attachment_url(&self, _u: &str) -> bool { false } // Stage 0C-2 hook-in
+   fn fetch_attachment(&self, _p: &str, _u: &str) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
+   fn store_read(&self, _p: &str, _q: &[StoreQuery]) -> Result<u64, HostError> { Err(HostError::Unavailable) } // Stage 0C-2 hook-in
 }

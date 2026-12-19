@@ -30,6 +30,7 @@ pub const MAX_IDLE_TIMEOUT_MS: u64 = 86_400_000;
 pub const MIN_QUICK_REACTION_COUNT: u32 = 0;
 pub const MAX_QUICK_REACTION_COUNT: u32 = 42;
 pub const MIN_TIMER_INTERVAL_MS: u64 = 1_000;
+pub const MAX_TIMER_INTERVAL_MS: u64 = 86_400_000;
 pub const MAX_TIMERS_PER_PLUGIN: usize = 4;
 pub const MIN_LOOPBACK_PORT: u16 = 1_024;
 pub const MAX_OVERLAY_PAYLOAD_BYTES: usize = 16 * 1024;

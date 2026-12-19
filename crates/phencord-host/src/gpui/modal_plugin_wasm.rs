@@ -201,6 +201,7 @@ pub(super) fn build_wasm_plugin_popup_card(
       tags,
       b.status_pill("WASM", NOTICE_BG, NOTICE_BORDER, TAB_ACTIVE_LINE),
    );
+   tags = b.push_div(tags, b.wasm_source_pill(plugin.source));
    for tag in &m.tags {
       tags = b.push_div(tags, b.tag_pill(tag));
    }
@@ -242,7 +243,9 @@ pub(super) fn build_wasm_plugin_popup_card(
       PluginHealth::Disabled | PluginHealth::Active => {},
    }
 
-   if crate::plugins::find_spec(&m.id).is_some() && !is_shadow_forbidden(&m.id) {
+   if plugin.source == phencord_wasm_host::PluginSource::UserOverride
+      || (crate::plugins::find_spec(&m.id).is_some() && !is_shadow_forbidden(&m.id))
+   {
       body = b.push_div(
          body,
          b.warning_card(

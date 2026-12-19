@@ -17,24 +17,34 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use phencord_common::PhencordPaths;
 use phencord_sdk::types::PluginManifest;
 use phencord_sdk::types_v2::PluginManifestV2;
 use wasmtime::component::Component;
 
 use self::discovery::{
-    collect_sorted_wasm_names, read_bounded_wasm, read_verified_wasm_from_disk, sha256_bytes,
+    path_under_any, read_verified_wasm_from_disk, sha256_bytes, stage_scan_dirs,
 };
 use crate::backend::HostBackend;
 use crate::breaker::{CircuitBreaker, PluginHealth};
 use crate::engine::EngineRuntime;
 use crate::instance::{compile_and_audit_for_abi, instantiate_and_verify_discovered, ActiveInstance};
-use crate::limits::MAX_DISCOVERED_PLUGINS;
 use crate::manifest::{
     extract_discovered_manifest_from_wasm, DiscoveredManifest, GrantSet, HostInitError,
 };
 
-/// Summary returned by [`WasmPluginHost::scan_dir`].
+/// Origin directory of a discovered `.wasm` plugin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PluginSource {
+    /// Bundled built-in plugin loaded from `<root>/plugins/builtin/`.
+    Builtin,
+    /// User-installed plugin loaded from `<root>/plugins/` or registered in memory.
+    #[default]
+    User,
+    /// User-installed plugin in `<root>/plugins/` overriding a `Builtin` plugin with the same ID.
+    UserOverride,
+}
+
+/// Summary returned by [`WasmPluginHost::scan_dir`] and [`WasmPluginHost::scan_dirs`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {
     pub discovered: Vec<String>,
@@ -49,6 +59,7 @@ pub struct DiscoveredPlugin {
     pub manifest: PluginManifest,
     pub file_name: Option<String>,
     pub source_path: Option<PathBuf>,
+    pub source: PluginSource,
     pub grants: GrantSet,
     pub health: PluginHealth,
     pub is_active: bool,
@@ -63,6 +74,7 @@ struct PluginSlot {
     wasm_bytes: Option<Vec<u8>>,
     compiled: Option<Arc<Component>>,
     source_path: Option<PathBuf>,
+    source: PluginSource,
     active: Option<ActiveInstance>,
     breaker: CircuitBreaker,
     permission_denials: Arc<AtomicU64>,
@@ -98,78 +110,68 @@ impl WasmPluginHost {
     /// Rejects escaping symlinks, non-regular files, oversized binaries, duplicate IDs owned by
     /// another source, and entries beyond [`MAX_DISCOVERED_PLUGINS`].
     pub fn scan_dir(&mut self, dir: &Path) -> Result<ScanReport, HostInitError> {
-        let mut report = ScanReport::default();
-        let Some(names) = collect_sorted_wasm_names(dir, &mut report)? else {
-            self.remove_stale_dir_slots(dir, &BTreeSet::new());
-            return Ok(report);
-        };
+        self.scan_dirs_with_sources(&[(dir, PluginSource::User)])
+    }
 
-        let paths = PhencordPaths::from_root(dir.to_path_buf());
-        let mut seen_canon = BTreeSet::new();
-        let mut seen_ids = BTreeSet::new();
+    /// Scans multiple plugin directories in precedence order using `wasmparser` only.
+    ///
+    /// Index `0` is treated as the managed built-in directory ([`PluginSource::Builtin`]);
+    /// subsequent directories are treated as user directories ([`PluginSource::User`]),
+    /// overriding matching built-in plugin IDs as [`PluginSource::UserOverride`].
+    pub fn scan_dirs(&mut self, dirs: &[&Path]) -> Result<ScanReport, HostInitError> {
+        let tagged: Vec<(&Path, PluginSource)> = dirs
+            .iter()
+            .enumerate()
+            .map(|(idx, &dir)| {
+                let src = if idx == 0 {
+                    PluginSource::Builtin
+                } else {
+                    PluginSource::User
+                };
+                (dir, src)
+            })
+            .collect();
+        self.scan_dirs_with_sources(&tagged)
+    }
 
-        for name in names {
-            let raw_path = dir.join(&name);
-            let Some(resolved) = paths.resolve_contained(&name) else {
-                report.rejected.push((
-                    raw_path,
-                    HostInitError::Io("path escapes plugin directory via symlink".to_owned()),
-                ));
-                continue;
-            };
-            if !seen_canon.insert(resolved.clone()) {
-                continue;
-            }
-            if seen_ids.len() >= MAX_DISCOVERED_PLUGINS {
-                report.rejected.push((
-                    resolved,
-                    HostInitError::Io(format!(
-                        "exceeded maximum discovered plugins ({MAX_DISCOVERED_PLUGINS})"
-                    )),
-                ));
-                continue;
-            }
-
-            let bytes = match read_bounded_wasm(&resolved) {
-                Ok(Some(data)) => data,
-                Ok(None) => continue,
-                Err(err) => {
-                    report.rejected.push((resolved, err));
-                    continue;
-                }
-            };
-            let manifest = match extract_discovered_manifest_from_wasm(&bytes) {
-                Ok(m) => m,
-                Err(err) => {
-                    log::warn!("rejecting wasm plugin `{}`: {err}", resolved.display());
-                    report.rejected.push((resolved, err));
-                    continue;
-                }
-            };
-            let id = manifest.id().to_owned();
-            if seen_ids.contains(&id) {
-                report
-                    .rejected
-                    .push((resolved, HostInitError::DuplicatePluginId(id)));
-                continue;
-            }
-            if let Some(existing) = self.slots.get(&id) {
-                if existing.source_path.as_ref() != Some(&resolved) {
-                    report
-                        .rejected
-                        .push((resolved, HostInitError::DuplicatePluginId(id)));
-                    continue;
-                }
-            }
-
-            let digest = sha256_bytes(&bytes);
-            seen_ids.insert(id.clone());
-            self.upsert_slot(manifest, digest, None, Some(resolved));
-            report.discovered.push(id);
+    fn scan_dirs_with_sources(
+        &mut self,
+        dirs: &[(&Path, PluginSource)],
+    ) -> Result<ScanReport, HostInitError> {
+        if dirs.is_empty() {
+            return Ok(ScanReport::default());
         }
+        let roots: Vec<(PathBuf, PathBuf)> = dirs
+            .iter()
+            .map(|(dir, _)| {
+                let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+                (canon, dir.to_path_buf())
+            })
+            .collect();
+        let existing_external: BTreeMap<String, Option<PathBuf>> = self
+            .slots
+            .iter()
+            .filter(|(_, slot)| {
+                slot.source_path
+                    .as_ref()
+                    .is_none_or(|p| !path_under_any(p, &roots))
+            })
+            .map(|(id, slot)| (id.clone(), slot.source_path.clone()))
+            .collect();
 
-        self.remove_stale_dir_slots(dir, &seen_ids);
-        report.discovered.sort();
+        let (staged, report) = stage_scan_dirs(dirs, &existing_external)?;
+        let mut kept_ids = BTreeSet::new();
+        for (id, entry) in staged {
+            kept_ids.insert(id);
+            self.upsert_slot(
+                entry.manifest,
+                entry.sha256,
+                None,
+                Some(entry.path),
+                entry.source,
+            );
+        }
+        self.remove_stale_dir_slots(&roots, &kept_ids);
         Ok(report)
     }
 
@@ -187,7 +189,7 @@ impl WasmPluginHost {
             return Err(HostInitError::DuplicatePluginId(id));
         }
         let out = manifest.base().clone();
-        self.upsert_slot(manifest, digest, Some(bytes), None);
+        self.upsert_slot(manifest, digest, Some(bytes), None, PluginSource::User);
         Ok(out)
     }
 
@@ -379,6 +381,7 @@ impl WasmPluginHost {
                     manifest: s.manifest.base().clone(),
                     file_name,
                     source_path: s.source_path.clone(),
+                    source: s.source,
                     grants: s.grants,
                     health: s.breaker.health().clone(),
                     is_active: s.active.is_some(),
@@ -497,10 +500,15 @@ impl WasmPluginHost {
         sha256: [u8; 32],
         wasm_bytes: Option<Vec<u8>>,
         path: Option<PathBuf>,
+        source: PluginSource,
     ) {
         let id = manifest.id().to_owned();
-        if let Some(existing) = self.slots.get(&id) {
+        if let Some(existing) = self.slots.get_mut(&id) {
             if existing.sha256 == sha256 && existing.source_path == path {
+                if existing.source != source {
+                    existing.source = source;
+                    self.bump_revision();
+                }
                 return;
             }
         }
@@ -515,6 +523,7 @@ impl WasmPluginHost {
                 wasm_bytes,
                 compiled: None,
                 source_path: path,
+                source,
                 active: None,
                 breaker: CircuitBreaker::new(),
                 permission_denials: Arc::new(AtomicU64::new(0)),
@@ -523,8 +532,7 @@ impl WasmPluginHost {
         self.bump_revision();
     }
 
-    fn remove_stale_dir_slots(&mut self, dir: &Path, kept_ids: &BTreeSet<String>) {
-        let canon_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    fn remove_stale_dir_slots(&mut self, roots: &[(PathBuf, PathBuf)], kept_ids: &BTreeSet<String>) {
         let stale: Vec<String> = self
             .slots
             .iter()
@@ -533,7 +541,7 @@ impl WasmPluginHost {
                     && slot
                         .source_path
                         .as_ref()
-                        .is_some_and(|p| p.starts_with(&canon_dir) || p.starts_with(dir))
+                        .is_some_and(|p| path_under_any(p, roots))
             })
             .map(|(id, _)| id.clone())
             .collect();

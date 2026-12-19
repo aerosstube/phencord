@@ -40,7 +40,7 @@ mod tests;
 pub use backend::HostBackend;
 pub use breaker::{BreakerOutcome, CircuitBreaker, PluginHealth, BREAKER_MAX_TRAPS, BREAKER_WINDOW_MS};
 pub use engine::{build_pulley_engine, EpochWatchdog, InFlightGuard, EPOCH_TICK_INTERVAL};
-pub use host::{DiscoveredPlugin, ScanReport, WasmPluginHost};
+pub use host::{DiscoveredPlugin, PluginSource, ScanReport, WasmPluginHost};
 pub use limits::{
     build_store_limits, truncate_utf8, CallBudget, TokenBucket, BUDGET_EVENT, BUDGET_HOT_VOICE,
     BUDGET_LIFECYCLE, BUDGET_MANIFEST, DENIAL_WARN_WINDOW_MS, HOSTCALL_FUEL_BYTES, LOG_WINDOW_MS,

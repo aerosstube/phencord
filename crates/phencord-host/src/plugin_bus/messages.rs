@@ -407,7 +407,8 @@ pub(super) unsafe extern "C" fn detour_trigger_typing(
    if ACTIVE_TYPING.load(Ordering::Relaxed) {
       let suppress = panic::catch_unwind(|| {
          let cid = channel_id.to_string();
-         crate::plugins::notifications_state::should_suppress_typing(&cid, None)
+         crate::wasm_bridge::should_suppress_typing(&cid, None)
+            || crate::plugins::notifications_state::should_suppress_typing(&cid, None)
       })
       .unwrap_or(false);
       if suppress {

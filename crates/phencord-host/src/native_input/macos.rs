@@ -109,6 +109,26 @@ unsafe extern "C" {
    fn objc_getClass(name: *const c_char) -> *mut c_void;
    fn sel_registerName(name: *const c_char) -> *mut c_void;
    fn objc_msgSend();
+   fn objc_autoreleasePoolPush() -> *mut c_void;
+   fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+struct AutoreleasePool(*mut c_void);
+
+impl AutoreleasePool {
+   /// # Safety
+   /// Must be dropped in strict LIFO order on the creating thread.
+   unsafe fn new() -> Self {
+      // SAFETY: Paired with `objc_autoreleasePoolPop` in `Drop`.
+      Self(unsafe { objc_autoreleasePoolPush() })
+   }
+}
+
+impl Drop for AutoreleasePool {
+   fn drop(&mut self) {
+      // SAFETY: `self.0` came from `objc_autoreleasePoolPush` on this thread.
+      unsafe { objc_autoreleasePoolPop(self.0) };
+   }
 }
 
 static BLOCK_DESC: BlockDescriptor = BlockDescriptor {
@@ -215,6 +235,9 @@ unsafe fn read_clipboard() -> Option<String> {
 }
 
 pub(super) unsafe fn write_clipboard(text: &str) {
+   // SAFETY: `_pool` stays in this frame and drains on drop so worker-thread
+   // clipboard writes do not leak autoreleased Objective-C objects.
+   let _pool = unsafe { AutoreleasePool::new() };
    let cls = unsafe { objc_getClass(c"NSPasteboard".as_ptr()) };
    if cls.is_null() {
       return;

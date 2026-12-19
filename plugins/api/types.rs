@@ -160,6 +160,9 @@ impl HookCaps {
    /// Native client gates for paste masking, super reactions, quick reactions,
    /// hover bar buttons, and blocked/ignored message jump confirmation dialogs.
    pub const CLIENT_GATES: Self = Self(1 << 26);
+   /// Read-only observer hook on Discord's `RequestFuture` poll/drop lifecycle
+   /// for allowlisted REST responses.
+   pub const REST_INTERCEPT: Self = Self(1 << 27);
 
    #[inline]
    pub const fn union(self, other: Self) -> Self {
@@ -306,6 +309,7 @@ mod tests {
          HookCaps::STREAMER_MODE,
          HookCaps::PICKER_SEND,
          HookCaps::CLIENT_GATES,
+         HookCaps::REST_INTERCEPT,
       ];
       let mut seen = 0u32;
       for cap in caps {
@@ -316,6 +320,7 @@ mod tests {
       assert_eq!(HookCaps::UI.0, 1 << 22);
       assert_eq!(HookCaps::PICKER_SEND.0, 1 << 25);
       assert_eq!(HookCaps::CLIENT_GATES.0, 1 << 26);
-      assert_eq!(seen, (1 << 27) - 1);
+      assert_eq!(HookCaps::REST_INTERCEPT.0, 1 << 27);
+      assert_eq!(seen, (1 << 28) - 1);
    }
 }

@@ -285,7 +285,7 @@ fn push_meta(
    children: usize,
    scopes: u64,
 ) {
-   let mut meta = enter_div(stack, id, label, || children);
+   let mut meta = enter_div(stack, id, None, label, || children);
    meta.scopes = scopes;
    stack.push(meta);
 }
@@ -432,6 +432,23 @@ fn frames_build_text_context_for_member_rows_and_nested_divs() {
       text_ordinal:            1,
       is_reply_author:         false,
       member_avatar_label_len: 4,
+   });
+   s.pop();
+
+   // Next member row with automation-only `member-avatar-` anchor records
+   // avatar label length cleanly.
+   let mut row = enter_div(&mut s, None, Some("member-row-2-0"), Some("eve Eve"), || 2);
+   row.scopes = 1;
+   s.push(row);
+   let mut avatar = enter_div(&mut s, None, Some("member-avatar-2"), Some("eve"), || 1);
+   avatar.scopes = 1;
+   s.push(avatar);
+   s.pop();
+   assert_eq!(next_text_context(&mut s), TextContext {
+      div_ordinal:             0,
+      text_ordinal:            1,
+      is_reply_author:         false,
+      member_avatar_label_len: 3,
    });
    s.pop();
 

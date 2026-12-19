@@ -141,8 +141,16 @@ pub fn should_apply_irc_color(
    true
 }
 
-/// Messages (`msg#<message id>`) and member list rows (`member#<user id>`).
-const IRC_TEXT_SCOPES: &[UiTarget] = &[UiTarget::Id("msg"), UiTarget::Id("member")];
+/// Messages (`message-row-*` / legacy `msg#<id>`) and member list rows
+/// (`member-row-*` / legacy `member#<id>`).
+const IRC_TEXT_SCOPES: &[UiTarget] = &[
+   UiTarget::IdOrAutomationPrefix(crate::ui_tap::anchors::MESSAGE_ROW_PREFIX),
+   UiTarget::IdOrAutomation(crate::ui_tap::anchors::MESSAGE_ROW),
+   UiTarget::Id(crate::ui_tap::anchors::LEGACY_MSG),
+   UiTarget::IdOrAutomationPrefix(crate::ui_tap::anchors::MEMBER_ROW_PREFIX),
+   UiTarget::IdOrAutomation(crate::ui_tap::anchors::MEMBER_ROW),
+   UiTarget::Id(crate::ui_tap::anchors::LEGACY_MEMBER),
+];
 /// DM channels remembered at most.
 pub(super) const MAX_DM_CHANNELS: usize = 16_384;
 
@@ -229,7 +237,7 @@ impl NativePlugin for IrcColorsPlugin {
          text.id_path(),
          text.context(),
          text.ancestor_divs(),
-         || text.ancestor_number("msg"),
+         || text.ancestor_message_id(),
          || text.ancestor_number("chat-rows"),
       ) else {
          return;

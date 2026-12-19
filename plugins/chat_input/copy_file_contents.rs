@@ -333,7 +333,7 @@ impl NativePlugin for CopyFileContents {
    }
 
    fn on_ui(&self, node: &mut UiNode<'_>, _ctx: &PluginContext<'_>) {
-      let Some(msg_id) = node.ancestor_number("msg") else {
+      let Some(msg_id) = node.ancestor_message_id() else {
          return;
       };
       if let Some(btn) = self.copy_button_for(msg_id, node.id_name()) {

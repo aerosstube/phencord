@@ -457,7 +457,7 @@ impl NativePlugin for UnsuppressEmbedsPlugin {
    }
 
    fn on_ui(&self, node: &mut UiNode<'_>, _ctx: &PluginContext<'_>) {
-      let Some(msg_id) = node.ancestor_number("msg") else {
+      let Some(msg_id) = node.ancestor_message_id() else {
          return;
       };
       match node.target() {

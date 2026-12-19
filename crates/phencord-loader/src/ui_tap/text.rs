@@ -8,7 +8,10 @@ use super::{
       drop_shared_string,
       owned_shared_string,
    },
-   node::Ancestors,
+   node::{
+      AncestorInfo,
+      Ancestors,
+   },
    raw::{
       IdPath,
       shared_str,
@@ -93,6 +96,41 @@ impl<'a> UiText<'a> {
    /// example the message id from `msg`.
    pub fn ancestor_number(&self, id_name: &str) -> Option<u64> {
       self.ancestors.number(id_name)
+   }
+
+   /// Nearest enclosing `automation_id` starting with `prefix`.
+   pub fn ancestor_automation_id(&self, prefix: &str) -> Option<&str> {
+      self.ancestors.automation_id(prefix)
+   }
+
+   /// Enclosing `Div` identifiers including `automation_id`.
+   pub fn ancestor_infos(&self) -> impl Iterator<Item = AncestorInfo<'_>> + '_ {
+      self.ancestors.ancestor_infos()
+   }
+
+   /// Extracts a snowflake ID from enclosing `Div` / `GlobalElementId` prefixes
+   /// with optional legacy `ElementId::NamedInteger` fallback.
+   pub fn ancestor_snowflake(
+      &self,
+      prefixes: &[&str],
+      legacy_named_int: Option<&str>,
+   ) -> Option<u64> {
+      self.ancestors.snowflake(prefixes, legacy_named_int)
+   }
+
+   /// Enclosing Discord message snowflake ID (`2.0.101686` `message-row-*` /
+   /// `message-header-*` / `message-author-*` / `message-content-*` /
+   /// `chat-row-*`, with legacy `2.0.101081` `NamedInteger("msg", id)`
+   /// fallback).
+   pub fn ancestor_message_id(&self) -> Option<u64> {
+      self.ancestors.message_id()
+   }
+
+   /// Enclosing Discord member snowflake ID (`2.0.101686` `member-row-*` /
+   /// `member-styled-name-*` / `member-avatar-*`, with legacy `2.0.101081`
+   /// `NamedInteger("member", id)` fallback).
+   pub fn ancestor_member_id(&self) -> Option<u64> {
+      self.ancestors.member_id()
    }
 
    /// Accessibility label of the nearest enclosing element whose id is called

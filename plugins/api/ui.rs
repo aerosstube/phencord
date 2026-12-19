@@ -28,6 +28,14 @@ pub enum UiTarget {
    IdPrefix(&'static str),
    /// Automation id, for example `chat-composer` or `cm1-root-reply`.
    Automation(&'static str),
+   /// Prefix match on `Interactivity::automation_id` (`+0xd0`).
+   AutomationPrefix(&'static str),
+   /// Exact match on either `element_id.name` or `automation_id` (emits at most
+   /// one hit per `Div`).
+   IdOrAutomation(&'static str),
+   /// Prefix match on either `element_id.name` or `automation_id` (emits at
+   /// most one hit per `Div`).
+   IdOrAutomationPrefix(&'static str),
    /// Accessibility label, for example `Message Actions`.
    Label(&'static str),
    /// The element that directly contains an element picked by the inner target,

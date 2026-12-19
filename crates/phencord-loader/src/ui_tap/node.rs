@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use super::{
    TapSyms,
+   anchors,
    listen,
    raw::{
       self,
@@ -46,6 +47,16 @@ pub(super) unsafe fn names_of<'a>(
    }
 }
 
+/// Identifier snapshot for one enclosing `Div` frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct AncestorInfo<'a> {
+   pub id_name:       Option<&'a str>,
+   pub id_number:     Option<u64>,
+   pub automation_id: Option<&'a str>,
+   pub label:         Option<&'a str>,
+}
+
 /// Whether an element with these names is picked by `target` (`ParentOf` never
 /// matches here).
 pub(super) fn matches(
@@ -58,6 +69,14 @@ pub(super) fn matches(
       UiTarget::Id(name) => id.is_some_and(|i| i.name == name),
       UiTarget::IdPrefix(prefix) => id.is_some_and(|i| i.name.starts_with(prefix)),
       UiTarget::Automation(name) => automation == Some(name),
+      UiTarget::AutomationPrefix(prefix) => automation.is_some_and(|a| a.starts_with(prefix)),
+      UiTarget::IdOrAutomation(name) => {
+         id.is_some_and(|i| i.name == name) || automation == Some(name)
+      },
+      UiTarget::IdOrAutomationPrefix(prefix) => {
+         id.is_some_and(|i| i.name.starts_with(prefix))
+            || automation.is_some_and(|a| a.starts_with(prefix))
+      },
       UiTarget::Label(name) => label == Some(name),
       UiTarget::ParentOf(_) | UiTarget::Within(_) => false,
    }
@@ -133,6 +152,73 @@ impl<'a> Ancestors<'a> {
       self
          .names()
          .map(|(id, _, label)| (id.map(|i| i.name), label))
+   }
+
+   /// Enclosing `Div` frames from nearest to outermost including
+   /// `automation_id` and `id_number`.
+   pub(super) fn ancestor_infos(&self) -> impl Iterator<Item = AncestorInfo<'a>> + '_ {
+      self.names().map(|(id, automation_id, label)| {
+         AncestorInfo {
+            id_name: id.map(|i| i.name),
+            id_number: id.and_then(|i| i.number),
+            automation_id,
+            label,
+         }
+      })
+   }
+
+   pub(super) fn automation_id(&self, prefix: &str) -> Option<&'a str> {
+      self
+         .names()
+         .find_map(|(_, auto, _)| auto.filter(|a| a.starts_with(prefix)))
+   }
+
+   /// Extracts a snowflake ID from enclosing `Div`s (`id_name` and
+   /// `automation_id`) matching `prefixes`, then falls back to the
+   /// `GlobalElementId` path matching `prefixes` or legacy
+   /// `ElementId::NamedInteger(legacy_named_int, Some(id))`.
+   pub(super) fn snowflake(
+      &self,
+      prefixes: &[&str],
+      legacy_named_int: Option<&str>,
+   ) -> Option<u64> {
+      for (id, automation, _) in self.names() {
+         for &prefix in prefixes {
+            if let Some(id_name) = id.map(|i| i.name) {
+               if let Some(n) = anchors::parse_prefixed_snowflake(id_name, prefix) {
+                  return Some(n);
+               }
+            }
+            if let Some(auto) = automation {
+               if let Some(n) = anchors::parse_prefixed_snowflake(auto, prefix) {
+                  return Some(n);
+               }
+            }
+         }
+      }
+      for id in self.ids() {
+         for &prefix in prefixes {
+            if let Some(n) = anchors::parse_prefixed_snowflake(id.name, prefix) {
+               return Some(n);
+            }
+         }
+         if let Some(legacy) = legacy_named_int {
+            if id.name == legacy {
+               if let Some(n) = id.number {
+                  return Some(n);
+               }
+            }
+         }
+      }
+      None
+   }
+
+   pub(super) fn message_id(&self) -> Option<u64> {
+      self.snowflake(anchors::MESSAGE_ID_PREFIXES, Some(anchors::LEGACY_MSG))
+   }
+
+   pub(super) fn member_id(&self) -> Option<u64> {
+      self.snowflake(anchors::MEMBER_ID_PREFIXES, Some(anchors::LEGACY_MEMBER))
    }
 
    pub(super) fn number(&self, id_name: &str) -> Option<u64> {
@@ -231,6 +317,41 @@ impl<'a> UiNode<'a> {
    /// example the message id from `msg`.
    pub fn ancestor_number(&self, id_name: &str) -> Option<u64> {
       self.ancestors.number(id_name)
+   }
+
+   /// Nearest enclosing `automation_id` starting with `prefix`.
+   pub fn ancestor_automation_id(&self, prefix: &str) -> Option<&str> {
+      self.ancestors.automation_id(prefix)
+   }
+
+   /// Enclosing `Div` identifiers including `automation_id`.
+   pub fn ancestor_infos(&self) -> impl Iterator<Item = AncestorInfo<'_>> + '_ {
+      self.ancestors.ancestor_infos()
+   }
+
+   /// Extracts a snowflake ID from enclosing `Div` / `GlobalElementId` prefixes
+   /// with optional legacy `ElementId::NamedInteger` fallback.
+   pub fn ancestor_snowflake(
+      &self,
+      prefixes: &[&str],
+      legacy_named_int: Option<&str>,
+   ) -> Option<u64> {
+      self.ancestors.snowflake(prefixes, legacy_named_int)
+   }
+
+   /// Enclosing Discord message snowflake ID (`2.0.101686` `message-row-*` /
+   /// `message-header-*` / `message-author-*` / `message-content-*` /
+   /// `chat-row-*`, with legacy `2.0.101081` `NamedInteger("msg", id)`
+   /// fallback).
+   pub fn ancestor_message_id(&self) -> Option<u64> {
+      self.ancestors.message_id()
+   }
+
+   /// Enclosing Discord member snowflake ID (`2.0.101686` `member-row-*` /
+   /// `member-styled-name-*` / `member-avatar-*`, with legacy `2.0.101081`
+   /// `NamedInteger("member", id)` fallback).
+   pub fn ancestor_member_id(&self) -> Option<u64> {
+      self.ancestors.member_id()
    }
 
    /// Accessibility label of the nearest enclosing element whose id is called

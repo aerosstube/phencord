@@ -15,6 +15,7 @@
 //! the main window ([`request_refresh`]).
 
 mod alloc;
+#[allow(dead_code)] pub(crate) mod anchors;
 mod hook;
 mod listen;
 #[cfg(target_os = "macos")] mod mac_window;
@@ -23,6 +24,7 @@ mod node;
 mod raw;
 mod refresh;
 mod table;
+#[cfg(test)] mod tests_decor_anchors;
 mod text;
 #[cfg(test)] mod text_fixture;
 mod theme_rules;
@@ -49,6 +51,7 @@ use std::sync::{
 };
 
 pub(crate) use listen::decode_click_event;
+#[allow(unused_imports)] pub use node::AncestorInfo;
 pub use node::UiNode;
 #[cfg(test)]
 pub(crate) use node_fixture::{

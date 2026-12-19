@@ -13,6 +13,7 @@ mod native_input;
 pub(crate) mod open_in_app;
 pub(crate) mod plugin_bus;
 pub(crate) mod plugins;
+pub(crate) mod rest_intercept;
 #[forbid(unsafe_code)] pub(crate) mod rpc_ipc;
 pub(crate) mod self_update;
 mod settings;

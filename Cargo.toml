@@ -7,6 +7,7 @@ members = [
     "crates/phencord-themes",
     "crates/phencord-backdrop",
     "crates/phencord-updater",
+    "crates/phencord-host",
     "crates/phencord-loader",
     "crates/phencord-launcher",
     "crates/phencord-installer",
@@ -78,6 +79,7 @@ phencord-sigscan = { path = "crates/phencord-sigscan" }
 phencord-themes = { path = "crates/phencord-themes" }
 phencord-backdrop = { path = "crates/phencord-backdrop" }
 phencord-updater = { path = "crates/phencord-updater" }
+phencord-host = { path = "crates/phencord-host" }
 phencord-sdk = { path = "crates/phencord-sdk" }
 phencord-sdk-macros = { path = "crates/phencord-sdk-macros" }
 phencord-wasm-host = { path = "crates/phencord-wasm-host" }

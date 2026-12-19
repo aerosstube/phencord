@@ -54,7 +54,7 @@ fn bootstrap_run_plugin_boot_publishes_scan_gates_fakenitro_and_records_health()
    assert!(boot.bus_caps.contains(fn_bus));
    assert_eq!(boot.active_count, active_count() + 1);
    assert!(boot.partial_plugins.is_empty());
-   assert_eq!(plugin_support("vcDoubleClick"), PluginSupport::Native);
+   assert_eq!(plugin_support("_core/settings"), PluginSupport::Native);
    assert_eq!(plugin_support(FAKENITRO_SPEC.id), PluginSupport::Native);
    assert_eq!(
       health::snapshot()
@@ -64,13 +64,13 @@ fn bootstrap_run_plugin_boot_publishes_scan_gates_fakenitro_and_records_health()
       Some(HookState::Active)
    );
 
-   // 2. Missing voice_join_guard_rva in report -> published into runtime
-   //    support by run_plugin_boot.
+   // 2. Missing settings hook in report -> published into runtime support by
+   //    run_plugin_boot.
    set_runtime_scan_for_tests(None);
-   let mut no_vc = full_report.clone();
-   no_vc.plugin_hooks.as_mut().unwrap().voice_join_guard_rva = None;
-   let _ = crate::bootstrap::run_plugin_boot(&no_vc, &cfg, |_| Ok("10 nitro hooks".to_owned()));
-   assert!(plugin_support("vcDoubleClick").is_unavailable_on_platform());
+   let mut no_settings = full_report.clone();
+   no_settings.settings = Err("missing settings hooks".to_owned());
+   let _ = crate::bootstrap::run_plugin_boot(&no_settings, &cfg, |_| Ok("10 nitro hooks".to_owned()));
+   assert!(plugin_support("_core/settings").is_unavailable_on_platform());
 
    // 3. Partial FakeNitro (missing outgoing + custom themes): still installs,
    //    reports partial at boot.
@@ -219,19 +219,19 @@ fn unavailable_plugins_and_required_no_track_match_their_support_status() {
    set_platform_for_tests(Some(TargetPlatform::WINDOWS_X64));
    set_runtime_scan_for_tests(Some(scan));
 
-   // 1. Unavailable `silentTyping` never activates; partially-available
+   // 1. Unavailable `_core/settings` never activates; partially-available
    //    `_core/noTrack` DOES activate.
+   let mut scan = scan;
+   scan.settings = false;
+   set_runtime_scan_for_tests(Some(scan));
    let mut cfg = base_config_matching_boot_fakenitro();
    cfg.fake_nitro.enabled = false;
    fakenitro::apply_config(&cfg.fake_nitro);
-   cfg.plugins.insert("silentTyping".to_owned(), true);
-   cfg.plugins.insert("volumeBooster".to_owned(), true);
+   cfg.plugins.insert("startupTimings".to_owned(), true);
    init_at_boot(&cfg);
 
-   assert!(!is_active("silentTyping"));
-   assert!(!has_active_cap(HookCaps::TYPING));
-   assert!(is_active("volumeBooster"));
-   assert!(has_active_cap(HookCaps::VOICE_VOLUME));
+   assert!(!is_active("_core/settings"));
+   assert!(is_active("startupTimings"));
    assert_eq!(plugin_support("_core/noTrack"), PluginSupport::Native);
    assert!(is_active("_core/noTrack"));
    assert!(plugin_partial_notice("_core/noTrack").is_some());
@@ -253,21 +253,12 @@ fn unavailable_plugins_and_required_no_track_match_their_support_status() {
    assert!(nt_body.contains("analytics uploads are not blocked"));
    assert!(nt_body.contains("Crash-report blocking"));
 
-   // 3. Hot-reload: enabling another unavailable plugin attaches no hook;
-   //    restoring hook activates it.
-   scan.expand_roles = false;
+   // 3. Restoring `_core/settings` hook makes it Native and active on boot.
+   scan.settings = true;
    set_runtime_scan_for_tests(Some(scan));
-   cfg.plugins.insert("alwaysExpandRoles".to_owned(), true);
-   apply_config(&cfg);
-   assert!(!is_active("alwaysExpandRoles"));
-   assert!(!has_active_cap(HookCaps::EXPAND_ROLES));
-
-   scan.trigger_typing = true;
-   set_runtime_scan_for_tests(Some(scan));
-   apply_config(&cfg);
-   assert_eq!(plugin_support("silentTyping"), PluginSupport::Native);
-   assert!(is_active("silentTyping"));
-   assert!(has_active_cap(HookCaps::TYPING));
+   init_at_boot(&cfg);
+   assert_eq!(plugin_support("_core/settings"), PluginSupport::Native);
+   assert!(is_active("_core/settings"));
 }
 
 #[test]
@@ -289,11 +280,11 @@ fn availability_cache_reuses_snapshot_until_scan_updates() {
    );
 
    let mut updated = report;
-   updated.plugin_hooks.as_mut().unwrap().voice_join_guard_rva = None;
+   updated.settings = Err("missing settings hooks".to_owned());
    set_runtime_scan(&updated);
    assert_eq!(cache_build_count(), builds_after_scan + 1);
-   let sup_a = plugin_support("vcDoubleClick");
-   let sup_b = plugin_support("vcDoubleClick");
+   let sup_a = plugin_support("_core/settings");
+   let sup_b = plugin_support("_core/settings");
    assert!(sup_a.is_unavailable_on_platform());
    // Repeated lookups share the cached `Arc<str>` buffer with zero per-card
    // allocation.
@@ -304,8 +295,8 @@ fn availability_cache_reuses_snapshot_until_scan_updates() {
       ) => assert_eq!(m1.as_ptr(), m2.as_ptr()),
       other => panic!("expected UnavailableOnPlatform, got {other:?}"),
    }
-   let (nt1_t, nt1_b) = plugin_modal_notice("vcDoubleClick").unwrap();
-   let (nt2_t, nt2_b) = plugin_modal_notice("vcDoubleClick").unwrap();
+   let (nt1_t, nt1_b) = plugin_modal_notice("_core/settings").unwrap();
+   let (nt2_t, nt2_b) = plugin_modal_notice("_core/settings").unwrap();
    assert_eq!(nt1_t.as_ptr(), nt2_t.as_ptr());
    assert_eq!(nt1_b.as_ptr(), nt2_b.as_ptr());
 }
@@ -327,12 +318,13 @@ fn plugin_search_reaches_required_plugins_and_matches_visible_text_only() {
    set_platform_for_tests(Some(TargetPlatform::WINDOWS_X64));
    set_runtime_scan_for_tests(Some(scan));
 
-   let vc = find_spec("vcDoubleClick").unwrap();
-   let vc_sup = plugin_support(vc.id);
+   let vc = super::tests_probes::availability_probe("vcDoubleClick");
+   let vc_sup =
+      super::availability::support_entry(&vc, TargetPlatform::WINDOWS_X64, Some(&scan)).support;
 
    // Visible pill badge matches regular cards and Required Plugins via the real
    // `required_cards` path.
-   assert!(plugin_matches_search(vc, &vc_sup, "not available"));
+   assert!(plugin_matches_search(&vc, &vc_sup, "not available"));
    let req_unavail = required_cards("not available");
    assert!(
       req_unavail
@@ -351,15 +343,17 @@ fn plugin_search_reaches_required_plugins_and_matches_visible_text_only() {
 
    // Hidden modal-only reason text ("guard hook", "settings ui hooks") must NOT
    // match card search.
-   assert!(!plugin_matches_search(vc, &vc_sup, "guard hook"));
+   assert!(!plugin_matches_search(&vc, &vc_sup, "guard hook"));
    assert!(required_cards("settings ui hooks").is_empty());
 
    // Arch-specific pill text is searchable too.
-   set_platform_for_tests(Some(TargetPlatform::WINDOWS_ARM64));
-   let one_ping = find_spec("onePingPerDM").unwrap();
+   let one_ping = super::tests_probes::availability_probe("onePingPerDM");
+   let one_ping_sup =
+      super::availability::support_entry(&one_ping, TargetPlatform::WINDOWS_ARM64, Some(&scan))
+         .support;
    assert!(plugin_matches_search(
-      one_ping,
-      &plugin_support(one_ping.id),
+      &one_ping,
+      &one_ping_sup,
       "windows arm64"
    ));
 
@@ -372,10 +366,10 @@ fn plugin_search_reaches_required_plugins_and_matches_visible_text_only() {
       plugin_modal_notice(FAKENITRO_SPEC.id).expect("FakeNitro partial modal notice");
    assert_eq!(&*fn_t, "Limited on this Discord build");
    assert!(fn_b.contains("edit message hook"));
-   let (vc_t, vc_b) =
-      plugin_modal_notice("vcDoubleClick").expect("vcDoubleClick unavailable modal notice");
-   assert_eq!(&*vc_t, "Not available on Windows");
-   assert!(vc_b.contains("voice join guard hook"));
+   let (st_t, st_b) =
+      plugin_modal_notice("_core/settings").expect("_core/settings unavailable modal notice");
+   assert_eq!(&*st_t, "Not available on Windows");
+   assert!(st_b.contains("Settings UI hooks"));
    let (nt_t, nt_b) = plugin_modal_notice("_core/noTrack").expect("noTrack partial modal notice");
    assert_eq!(&*nt_t, "Limited on this Discord build");
    assert!(nt_b.contains("analytics uploads are not blocked"));

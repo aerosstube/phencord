@@ -1,28 +1,18 @@
-//! Unified Native Plugin Registry & Strictly Lazy Lifecycle Manager.
+//! Unified Host-Resident Plugin Registry, Compact Declarative Catalog &
+//! Strictly Lazy Lifecycle Manager.
 //!
-//! Every built-in native plugin lives in the top-level `plugins/` directory:
-//! - `plugins/api.rs` — shared `NativePlugin` trait, `PluginSpec`,
-//!   `SettingDef`, `HookCaps`, helpers
+//! Host-resident `Native` plugins (17 total):
 //! - `plugins/fakenitro/mod.rs` — native FakeNitro (emoji/sticker/GoLive/client
 //!   themes)
-//! - `plugins/core_api/mod.rs` — required core plugins & lazy `_api/*`
+//! - `plugins/core_api/mod.rs` — 15 host-resident `Native` core & lazy `_api/*`
 //!   dependency modules
-//! - `plugins/message_pipeline/mod.rs` — message logging, filtering, formatting
-//!   & embeds
-//! - `plugins/chat_input/mod.rs` — chat composer, commands, attachments,
-//!   reactions & shortcuts
-//! - `plugins/network_urls/mod.rs` — URL sanitizers, embed fixers, translation
-//!   & external tools
-//! - `plugins/css_theming/mod.rs` — live CSS & `ManaTheme` `SemanticColors`
-//!   customization plugins
-//! - `plugins/ui_rendering_a/mod.rs` — UI/UX enhancements (A–M)
-//! - `plugins/ui_rendering_b/mod.rs` — UI/UX enhancements (M–V)
-//! - `plugins/voice_audio/mod.rs` — voice channels, call UX, audio & stream
-//!   helpers
-//! - `plugins/notifications_state/mod.rs` — notifications, state tracking,
-//!   typing & telemetry hygiene
-//! - `plugins/permissions_rpc_dev/mod.rs` — roles/permissions, rich presence,
-//!   devtools & menus
+//! - `startup_timings.rs` — monotonic `StartupTimings` diagnostics plugin
+//!
+//! Compact declarative catalog (`plugins/catalog/`):
+//! - 88 non-Native stub entries (`10` `UnsupportedOnPhoenix`, `75`
+//!   `NotYetWorking`, `3` `BuiltIntoDiscord`) preserving all 115 `SettingDef`
+//!   keys
+//! - 1 hidden platform-unavailable marker (`noMiddleClickPaste`)
 //!
 //! **Lazy loading guarantee:** disabled plugins NEVER invoke `on_enable()`,
 //! NEVER attach native hooks, NEVER register CSS/theme tokens, and NEVER
@@ -39,46 +29,13 @@ pub mod fakenitro;
 #[path = "../../../../plugins/core_api/mod.rs"]
 pub mod core_api;
 
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/message_pipeline/mod.rs"]
-pub mod message_pipeline;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/chat_input/mod.rs"]
-pub mod chat_input;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/network_urls/mod.rs"]
-pub mod network_urls;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/css_theming/mod.rs"]
-pub mod css_theming;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/ui_rendering_a/mod.rs"]
-pub mod ui_rendering_a;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/ui_rendering_b/mod.rs"]
-pub mod ui_rendering_b;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/voice_audio/mod.rs"]
-pub mod voice_audio;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/notifications_state/mod.rs"]
-pub mod notifications_state;
-
-#[forbid(unsafe_code)]
-#[path = "../../../../plugins/permissions_rpc_dev/mod.rs"]
-pub mod permissions_rpc_dev;
-
 #[forbid(unsafe_code)] mod availability;
+#[forbid(unsafe_code)] mod catalog;
 #[forbid(unsafe_code)] mod dispatch;
+#[forbid(unsafe_code)] mod host_helpers;
 #[forbid(unsafe_code)] mod lifecycle;
 #[forbid(unsafe_code)] mod registry;
+#[forbid(unsafe_code)] mod startup_timings;
 #[forbid(unsafe_code)] mod support;
 #[cfg(test)]
 #[forbid(unsafe_code)]
@@ -100,6 +57,9 @@ mod tests_availability_partial;
 mod tests_availability_rules;
 #[cfg(test)]
 #[forbid(unsafe_code)]
+mod tests_catalog;
+#[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests_inventory;
 #[cfg(test)]
 #[forbid(unsafe_code)]
@@ -109,8 +69,23 @@ mod tests_lifecycle;
 mod tests_pipeline;
 #[cfg(test)]
 #[forbid(unsafe_code)]
+mod tests_probes;
+#[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests_support_marks;
 #[forbid(unsafe_code)] mod ui_dispatch;
+
+#[cfg(test)] pub use host_helpers::css_theming;
+pub use host_helpers::{
+   chat_input,
+   message_pipeline,
+   network_urls,
+   notifications_state,
+   permissions_rpc_dev,
+   ui_rendering_a,
+   ui_rendering_b,
+   voice_audio,
+};
 
 pub use availability::set_runtime_scan;
 #[cfg(test)]

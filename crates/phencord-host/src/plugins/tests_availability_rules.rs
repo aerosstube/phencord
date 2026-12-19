@@ -445,7 +445,7 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
    ];
 
    for &(id, drop_hook, expected_phrase) in cases {
-      let spec = find_spec(id).unwrap_or_else(|| panic!("missing spec {id}"));
+      let spec = &super::tests_probes::availability_probe(id);
       assert_eq!(
          support_entry(spec, TargetPlatform::WINDOWS_X64, Some(&full)).support,
          PluginSupport::Native,
@@ -480,7 +480,7 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
    no_presence.presence_update = false;
    assert_eq!(
       support_entry(
-         find_spec("customIdle").unwrap(),
+         &super::tests_probes::availability_probe("customIdle"),
          TargetPlatform::WINDOWS_X64,
          Some(&no_presence)
       )
@@ -494,7 +494,7 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
    no_text_tap.ui_tap_text = false;
    assert_eq!(
       support_entry(
-         find_spec("characterCounter").unwrap(),
+         &super::tests_probes::availability_probe("characterCounter"),
          TargetPlatform::WINDOWS_X64,
          Some(&no_text_tap),
       )
@@ -506,7 +506,7 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
 #[test]
 fn server_info_degrades_cleanly_between_live_store_and_gateway_across_platforms() {
    let full = ScanAvailability::all_present();
-   let spec = find_spec("serverInfo").unwrap();
+   let spec = &super::tests_probes::availability_probe("serverInfo");
 
    // Windows x64 and macOS arm64 (with actions enabled) -> Native, no partial
    // notice; missing store or missing Gateway degrades cleanly with a truthful
@@ -591,14 +591,18 @@ fn message_gate_and_attachment_plugins_report_truthful_partial_availability() {
       TargetPlatform::MACOS_ARM64,
       TargetPlatform::LINUX_X64,
    ] {
-      let e = support_entry(find_spec("noUnblockToJump").unwrap(), plat, Some(&full));
+      let e = support_entry(
+         &super::tests_probes::availability_probe("noUnblockToJump"),
+         plat,
+         Some(&full),
+      );
       assert_eq!(e.support, PluginSupport::Native, "{plat:?}");
       assert!(e.partial.is_none());
    }
 
    // `anonymiseFileNames` degrades partially when upload-slot, forum-post, or
    // outgoing is missing.
-   let anon = find_spec("anonymiseFileNames").unwrap();
+   let anon = &super::tests_probes::availability_probe("anonymiseFileNames");
    let mut no_slot = full;
    no_slot.upload_slot_rename = false;
    let e1 = support_entry(anon, TargetPlatform::WINDOWS_X64, Some(&no_slot));
@@ -623,7 +627,7 @@ fn message_gate_and_attachment_plugins_report_truthful_partial_availability() {
    no_gw.gateway_dispatch = false;
    for id in ["unsuppressEmbeds", "whoReacted"] {
       let e = support_entry(
-         find_spec(id).unwrap(),
+         &super::tests_probes::availability_probe(id),
          TargetPlatform::WINDOWS_X64,
          Some(&no_gw),
       );
@@ -637,7 +641,7 @@ fn message_gate_and_attachment_plugins_report_truthful_partial_availability() {
    no_jump_gate.jump_gate = false;
    assert!(
       support_entry(
-         find_spec("noUnblockToJump").unwrap(),
+         &super::tests_probes::availability_probe("noUnblockToJump"),
          TargetPlatform::WINDOWS_X64,
          Some(&no_jump_gate),
       )
@@ -651,7 +655,7 @@ fn message_gate_and_attachment_plugins_report_truthful_partial_availability() {
       "superReactionTweaks",
    ] {
       let e = support_entry(
-         find_spec(sibling).unwrap(),
+         &super::tests_probes::availability_probe(sibling),
          TargetPlatform::WINDOWS_X64,
          Some(&no_jump_gate),
       );

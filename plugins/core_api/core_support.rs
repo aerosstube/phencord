@@ -50,6 +50,7 @@ struct ExtractedComponentsState {
 static EXTRACTED_COMPONENTS: LazyLock<RwLock<ExtractedComponentsState>> =
    LazyLock::new(|| RwLock::new(ExtractedComponentsState::default()));
 
+#[cfg(test)]
 const EXTRACTOR_SPEC: PluginSpec = PluginSpec {
    id:               "_core/concatenatedComponentExtractor",
    name:             "ConcatenatedComponentExtractor",
@@ -65,8 +66,10 @@ const EXTRACTOR_SPEC: PluginSpec = PluginSpec {
    settings:         &[],
 };
 
+#[cfg(test)]
 pub(super) struct ConcatenatedComponentExtractorPlugin;
 
+#[cfg(test)]
 impl NativePlugin for ConcatenatedComponentExtractorPlugin {
    fn spec(&self) -> &'static PluginSpec {
       &EXTRACTOR_SPEC

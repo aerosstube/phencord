@@ -17,29 +17,23 @@ use super::{
       NativePlugin,
       PluginSpec,
    },
-   chat_input,
+   catalog,
    core_api,
-   css_theming,
-   message_pipeline,
-   network_urls,
-   notifications_state,
-   permissions_rpc_dev,
-   ui_rendering_a,
-   ui_rendering_b,
-   voice_audio,
+   startup_timings,
 };
 
-/// Returns `true` when the native `NoF1` plugin is currently enabled.
+/// Returns `true` when the native `NoF1` plugin is currently enabled (always
+/// `false` after WASM cutover).
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn is_no_f1_active() -> bool {
-   chat_input::is_no_f1_active()
+   false
 }
 
-/// Returns `true` when the native `NoMiddleClickPaste` plugin is currently
-/// enabled.
+/// Returns `true` when the hidden `NoMiddleClickPaste` plugin is currently
+/// enabled (always `false` until a Linux middle-click paste backend exists).
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn is_no_middle_click_paste_active() -> bool {
-   chat_input::is_no_middle_click_paste_active()
+   false
 }
 
 /// Legacy slug aliases preserved so existing user `config.json` entries keep
@@ -97,17 +91,10 @@ pub(super) struct Registry {
 
 impl Registry {
    fn build() -> Self {
-      let mut plugins: Vec<Box<dyn NativePlugin>> = Vec::with_capacity(192);
-      plugins.extend(core_api::plugins());
-      plugins.extend(message_pipeline::plugins());
-      plugins.extend(chat_input::plugins());
-      plugins.extend(network_urls::plugins());
-      plugins.extend(css_theming::plugins());
-      plugins.extend(ui_rendering_a::plugins());
-      plugins.extend(ui_rendering_b::plugins());
-      plugins.extend(voice_audio::plugins());
-      plugins.extend(notifications_state::plugins());
-      plugins.extend(permissions_rpc_dev::plugins());
+      let mut plugins: Vec<Box<dyn NativePlugin>> = Vec::with_capacity(112);
+      plugins.extend(core_api::native_plugins());
+      plugins.extend(startup_timings::plugins());
+      plugins.extend(catalog::plugins());
 
       let mut by_id = HashMap::with_capacity(plugins.len());
       for (idx, p) in plugins.iter().enumerate() {

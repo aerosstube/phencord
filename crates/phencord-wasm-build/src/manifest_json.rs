@@ -16,7 +16,10 @@ use anyhow::{
    Result,
    bail,
 };
-use phencord_sdk::PluginManifest;
+use phencord_sdk::{
+   PluginManifest,
+   PluginManifestV2,
+};
 use serde::{
    Deserialize,
    Serialize,
@@ -26,7 +29,10 @@ use sha2::{
    Sha256,
 };
 
-use crate::package::write_atomic;
+use crate::{
+   manifest_extract_v2::ExtractedManifest,
+   package::write_atomic,
+};
 
 /// Output filename written alongside packaged `.wasm` components.
 pub const PLUGINS_MANIFEST_FILENAME: &str = "plugins-manifest.json";
@@ -34,6 +40,8 @@ pub const PLUGINS_MANIFEST_FILENAME: &str = "plugins-manifest.json";
 pub const BUNDLE_SCHEMA_VERSION: u32 = 1;
 /// WIT package version matching `wit/phencord-plugin.wit`.
 pub const WIT_PACKAGE_VERSION: &str = "0.1.0";
+/// WIT package version matching `wit/v2/`.
+pub const WIT_V2_PACKAGE_VERSION: &str = "0.2.0";
 
 const MAX_BUNDLE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BUNDLE_PLUGINS: usize = 512;
@@ -119,7 +127,58 @@ fn is_safe_bundle_filename(name: &str) -> bool {
       && !is_windows_reserved_stem(name)
 }
 
-/// Builds a validated, deterministically sorted schema-v1 [`BundleManifest`].
+fn build_entry(
+   file: &str,
+   bytes: &[u8],
+   id: &str,
+   version: &str,
+   wit_version: &str,
+   mut grants: Vec<String>,
+   seen_ids: &mut BTreeSet<String>,
+   seen_files_ci: &mut BTreeSet<String>,
+) -> Result<BundlePluginEntry> {
+   if !is_safe_bundle_id(id) {
+      bail!("plugin id {id:?} is incompatible with {PLUGINS_MANIFEST_FILENAME}");
+   }
+   if !is_safe_bundle_filename(file) {
+      bail!("plugin filename {file:?} is incompatible with {PLUGINS_MANIFEST_FILENAME}");
+   }
+   if bytes.len() > MAX_BUNDLE_ENTRY_BYTES {
+      bail!(
+         "plugin {file:?} is {} bytes, exceeding bundle component limit {MAX_BUNDLE_ENTRY_BYTES}",
+         bytes.len()
+      );
+   }
+   if !seen_ids.insert(id.to_owned()) {
+      bail!("duplicate plugin id {id:?} in {PLUGINS_MANIFEST_FILENAME}");
+   }
+   if !seen_files_ci.insert(file.to_ascii_lowercase()) {
+      bail!("case-insensitive duplicate plugin filename {file:?}");
+   }
+   grants.sort();
+   grants.dedup();
+   Ok(BundlePluginEntry {
+      id: id.to_owned(),
+      file: file.to_owned(),
+      version: version.to_owned(),
+      wit_version: wit_version.to_owned(),
+      size: bytes.len() as u64,
+      sha256: sha256_hex(bytes),
+      grants,
+   })
+}
+
+fn manifest_v2_grants(m: &PluginManifestV2) -> Vec<String> {
+   m.base
+      .needs
+      .iter()
+      .map(|g| g.as_str().to_owned())
+      .chain(m.needs_v2.iter().map(|g| g.as_str().to_owned()))
+      .collect()
+}
+
+/// Builds a validated, deterministically sorted schema-v1 [`BundleManifest`]
+/// for ABI v1 manifests.
 pub fn build_bundle_manifest(
    entries: &[(String, &[u8], &PluginManifest)],
    phencord_version: Option<&str>,
@@ -140,48 +199,74 @@ pub fn build_bundle_manifest(
    let mut plugins = Vec::with_capacity(entries.len());
 
    for (file, bytes, manifest) in entries {
-      if !is_safe_bundle_id(&manifest.id) {
-         bail!(
-            "plugin id {:?} is incompatible with {PLUGINS_MANIFEST_FILENAME}",
-            manifest.id
-         );
-      }
-      if !is_safe_bundle_filename(file) {
-         bail!("plugin filename {file:?} is incompatible with {PLUGINS_MANIFEST_FILENAME}");
-      }
-      if bytes.len() > MAX_BUNDLE_ENTRY_BYTES {
-         bail!(
-            "plugin {file:?} is {} bytes, exceeding bundle component limit {MAX_BUNDLE_ENTRY_BYTES}",
-            bytes.len()
-         );
-      }
-      if !seen_ids.insert(manifest.id.clone()) {
-         bail!(
-            "duplicate plugin id {:?} in {PLUGINS_MANIFEST_FILENAME}",
-            manifest.id
-         );
-      }
-      if !seen_files_ci.insert(file.to_ascii_lowercase()) {
-         bail!("case-insensitive duplicate plugin filename {file:?}");
-      }
-
-      let mut grants: Vec<String> = manifest
+      let grants = manifest
          .needs
          .iter()
          .map(|g| g.as_str().to_owned())
          .collect();
-      grants.sort();
-      grants.dedup();
-
-      plugins.push(BundlePluginEntry {
-         id: manifest.id.clone(),
-         file: file.clone(),
-         version: manifest.version.clone(),
-         wit_version: wit_version.to_owned(),
-         size: bytes.len() as u64,
-         sha256: sha256_hex(bytes),
+      plugins.push(build_entry(
+         file,
+         bytes,
+         &manifest.id,
+         &manifest.version,
+         wit_version,
          grants,
-      });
+         &mut seen_ids,
+         &mut seen_files_ci,
+      )?);
+   }
+
+   plugins.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.id.cmp(&b.id)));
+   Ok(BundleManifest {
+      schema_version: BUNDLE_SCHEMA_VERSION,
+      phencord_version: phencord_version.map(str::to_owned),
+      plugins,
+   })
+}
+
+/// Builds a validated, deterministically sorted schema-v1 [`BundleManifest`]
+/// supporting both ABI v1 (`0.1.0`) and ABI v2 (`0.2.0`) packaged components.
+pub fn build_bundle_manifest_any(
+   entries: &[(String, &[u8], &ExtractedManifest)],
+   phencord_version: Option<&str>,
+) -> Result<BundleManifest> {
+   if entries.is_empty() {
+      bail!("cannot emit {PLUGINS_MANIFEST_FILENAME}: no plugins built");
+   }
+   if entries.len() > MAX_BUNDLE_PLUGINS {
+      bail!(
+         "cannot emit {PLUGINS_MANIFEST_FILENAME}: {} plugins exceeds limit {MAX_BUNDLE_PLUGINS}",
+         entries.len()
+      );
+   }
+
+   let mut seen_ids = BTreeSet::new();
+   let mut seen_files_ci = BTreeSet::new();
+   let mut plugins = Vec::with_capacity(entries.len());
+
+   for (file, bytes, manifest) in entries {
+      let (base, wit_version, grants) = match manifest {
+         ExtractedManifest::V1(m) => (
+            m,
+            WIT_PACKAGE_VERSION,
+            m.needs.iter().map(|g| g.as_str().to_owned()).collect(),
+         ),
+         ExtractedManifest::V2(m) => (
+            &m.base,
+            WIT_V2_PACKAGE_VERSION,
+            manifest_v2_grants(m),
+         ),
+      };
+      plugins.push(build_entry(
+         file,
+         bytes,
+         &base.id,
+         &base.version,
+         wit_version,
+         grants,
+         &mut seen_ids,
+         &mut seen_files_ci,
+      )?);
    }
 
    plugins.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.id.cmp(&b.id)));
@@ -208,6 +293,20 @@ pub fn write_bundle_manifest(
    artifacts: &[(PathBuf, PluginManifest)],
    phencord_version: Option<&str>,
 ) -> Result<PathBuf> {
+   let wrapped: Vec<(PathBuf, ExtractedManifest)> = artifacts
+      .iter()
+      .map(|(p, m)| (p.clone(), ExtractedManifest::V1(m.clone())))
+      .collect();
+   write_bundle_manifest_any(out_dir, &wrapped, phencord_version)
+}
+
+/// Reads built ABI v1 or v2 `.wasm` artifacts from disk and writes schema-v1
+/// `plugins-manifest.json` atomically into `out_dir`.
+pub fn write_bundle_manifest_any(
+   out_dir: &Path,
+   artifacts: &[(PathBuf, ExtractedManifest)],
+   phencord_version: Option<&str>,
+) -> Result<PathBuf> {
    let mut loaded = Vec::with_capacity(artifacts.len());
    for (path, manifest) in artifacts {
       let file = path
@@ -219,11 +318,11 @@ pub fn write_bundle_manifest(
          .with_context(|| format!("failed to read packaged component {}", path.display()))?;
       loaded.push((file, bytes, manifest));
    }
-   let refs: Vec<(String, &[u8], &PluginManifest)> = loaded
+   let refs: Vec<(String, &[u8], &ExtractedManifest)> = loaded
       .iter()
       .map(|(file, bytes, manifest)| (file.clone(), bytes.as_slice(), *manifest))
       .collect();
-   let bundle = build_bundle_manifest(&refs, phencord_version, WIT_PACKAGE_VERSION)?;
+   let bundle = build_bundle_manifest_any(&refs, phencord_version)?;
    let json = encode_bundle_manifest_json(&bundle)?;
    let out_path = out_dir.join(PLUGINS_MANIFEST_FILENAME);
    write_atomic(&out_path, &json)?;
@@ -294,6 +393,45 @@ mod tests {
       assert_eq!(parsed.plugins[0].sha256, sha256_hex(bytes_a));
       assert_eq!(parsed.plugins[0].grants, vec!["voice-call-idle"]);
       assert_eq!(parsed.plugins[1].grants, vec!["gateway", "time"]);
+   }
+
+   #[test]
+   fn emits_mixed_v1_and_v2_bundle_manifest_entries() {
+      use phencord_sdk::{
+         ABI_VERSION_V2,
+         GrantV2,
+         ImplementedHooks,
+      };
+
+      let m_v1 = ExtractedManifest::V1(mk_manifest("alphaV1", "0.1.0", vec![Grant::Time]));
+      let mut base_v2 = mk_manifest("betaV2", "0.2.0", vec![Grant::Gateway]);
+      base_v2.abi_version = ABI_VERSION_V2;
+      let m_v2 = ExtractedManifest::V2(PluginManifestV2 {
+         base: base_v2,
+         needs_v2: vec![GrantV2::MediaControl, GrantV2::OpenUrl],
+         gateway_events: vec!["PRESENCE_UPDATE".to_owned()],
+         hooks: ImplementedHooks::URL_EVAL,
+      });
+      let b1 = b"\x00asm\x0d\x00\x01\x00v1";
+      let b2 = b"\x00asm\x0d\x00\x01\x00v2";
+      let bundle = build_bundle_manifest_any(
+         &[
+            ("alpha.wasm".to_owned(), b1.as_slice(), &m_v1),
+            ("beta.wasm".to_owned(), b2.as_slice(), &m_v2),
+         ],
+         Some("0.2.0"),
+      )
+      .unwrap();
+      let json = encode_bundle_manifest_json(&bundle).unwrap();
+      let parsed = phencord_updater::parse_and_validate_manifest(&json).unwrap();
+      assert_eq!(parsed.plugins.len(), 2);
+      assert_eq!(parsed.plugins[0].wit_version, WIT_PACKAGE_VERSION);
+      assert_eq!(parsed.plugins[0].grants, vec!["time"]);
+      assert_eq!(parsed.plugins[1].wit_version, WIT_V2_PACKAGE_VERSION);
+      assert_eq!(
+         parsed.plugins[1].grants,
+         vec!["gateway", "media-control", "open-url"]
+      );
    }
 
    #[test]

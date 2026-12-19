@@ -11,12 +11,17 @@ members = [
     "crates/phencord-launcher",
     "crates/phencord-installer",
     "crates/phencord-sdk",
+    "crates/phencord-sdk-abi-v2",
     "crates/phencord-sdk-macros",
     "crates/phencord-wasm-host",
     "crates/phencord-wasm-build",
     "plugins/wasm/*",
 ]
-exclude = ["crates/phencord-wasm-host/test-fixtures/faulty-plugin"]
+exclude = [
+    "crates/phencord-wasm-host/test-fixtures/faulty-plugin",
+    "crates/phencord-wasm-host/test-fixtures/faulty-plugin-v2",
+    "crates/phencord-wasm-host/test-fixtures/slim-plugin-v2",
+]
 
 [workspace.package]
 version = "0.1.0"

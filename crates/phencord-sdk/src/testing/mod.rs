@@ -3,6 +3,9 @@
 #![forbid(unsafe_code)]
 
 mod harness;
+mod harness_v2;
+mod mock_v2_api;
+mod v2;
 
 use std::collections::{
    BTreeMap,
@@ -10,6 +13,8 @@ use std::collections::{
 };
 
 pub use harness::TestHarness;
+pub use harness_v2::TestHarnessV2;
+pub use v2::MockHostV2;
 
 use crate::{
    plugin::{

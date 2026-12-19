@@ -19,11 +19,11 @@ use anyhow::{
 use phencord_sdk::PluginManifest;
 use phencord_wasm_build::{
    build_all_pilots,
-   build_crate_to_component,
+   build_crate_to_component_any,
    read_package_name,
    validate_artifact_name,
    write_atomic,
-   write_bundle_manifest,
+   write_bundle_manifest_any,
 };
 
 const USAGE: &str = "\
@@ -124,15 +124,15 @@ fn main() -> Result<()> {
          .unwrap_or(&package_name);
       validate_artifact_name(stem, "output plugin name")?;
       let (bytes, manifest) =
-         build_crate_to_component(manifest_path, &package_name, &args.target_dir)?;
+         build_crate_to_component_any(manifest_path, &package_name, &args.target_dir)?;
       let out_path = args.out_dir.join(format!("{stem}.wasm"));
       write_atomic(&out_path, &bytes)?;
-      write_bundle_manifest(
+      write_bundle_manifest_any(
          &args.out_dir,
          &[(out_path.clone(), manifest.clone())],
          Some(env!("CARGO_PKG_VERSION")),
       )?;
-      report_built(&out_path, bytes.len(), &manifest);
+      report_built(&out_path, bytes.len(), manifest.base());
       return Ok(());
    }
 

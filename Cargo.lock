@@ -2356,10 +2356,18 @@ dependencies = [
 name = "phencord-sdk"
 version = "0.1.0"
 dependencies = [
+ "phencord-sdk-abi-v2",
  "phencord-sdk-macros",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "phencord-sdk-abi-v2"
+version = "0.1.0"
+dependencies = [
  "wit-bindgen",
 ]
 

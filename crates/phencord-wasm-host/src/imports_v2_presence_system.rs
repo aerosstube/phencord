@@ -10,10 +10,11 @@ use crate::bindings_v2::phencord::plugin0_2_0::{host_presence, host_system, type
 use crate::convert::host_error_to_wit;
 use crate::convert_v2::toast_kind_from_wit;
 use crate::convert_v2_system::{
-    auto_dnd_policy_from_wit, client_ui_policy_patch_from_wit, custom_rpc_snapshot_from_wit,
-    local_overlay_request_from_wit, media_track_snapshot_to_wit, message_alert_policy_from_wit,
-    music_rpc_snapshot_from_wit, nav_route_from_wit, navigate_status_to_wit,
-    presence_filter_policy_from_wit, user_status_from_wit,
+    auto_dnd_policy_from_wit, client_ui_policy_patch_from_wit, custom_idle_policy_from_wit,
+    custom_rpc_snapshot_from_wit, local_overlay_request_from_wit, media_command_from_wit,
+    media_track_snapshot_to_wit, message_alert_policy_from_wit, music_rpc_snapshot_from_wit,
+    nav_route_from_wit, navigate_status_to_wit, presence_filter_policy_from_wit,
+    user_status_from_wit,
 };
 use crate::limits::{truncate_utf8, MAX_TEXT_BYTES};
 use crate::security_v2::{validate_listenbrainz_base as host_validate_lb, MAX_CLIPBOARD_BYTES};
@@ -74,18 +75,23 @@ impl host_presence::Host for PluginStoreState {
 
     fn set_custom_idle_policy(
         &mut self,
-        idle_timeout_ms: Option<u64>,
+        policy: Option<host_presence::CustomIdlePolicy>,
     ) -> Result<(), wt::HostError> {
         self.require_grant_v2(
             GrantV2::PresenceControl,
             "host-presence::set-custom-idle-policy",
         )
         .map_err(host_error_to_wit)?;
-        let clamped = idle_timeout_ms.map(|ms| ms.clamp(MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS));
+        let normalized = policy.map(custom_idle_policy_from_wit).map(|mut p| {
+            if !p.disable_auto_idle {
+                p.timeout_ms = p.timeout_ms.clamp(MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS);
+            }
+            p
+        });
         self.backend
-            .set_custom_idle_policy(&self.plugin_id, clamped)
+            .set_custom_idle_policy(&self.plugin_id, normalized.as_ref())
             .map_err(host_error_to_wit)?;
-        self.owned_v2.has_custom_idle_policy = clamped.is_some();
+        self.owned_v2.has_custom_idle_policy = normalized.is_some();
         Ok(())
     }
 
@@ -374,6 +380,21 @@ impl host_system::Host for PluginStoreState {
         }
         self.backend
             .request_media_refresh(&self.plugin_id)
+            .map_err(host_error_to_wit)
+    }
+
+    fn send_media_command(
+        &mut self,
+        cmd: host_system::MediaCommand,
+    ) -> Result<(), wt::HostError> {
+        self.require_grant_v2(GrantV2::MediaControl, "host-system::send-media-command")
+            .map_err(host_error_to_wit)?;
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.media_command.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
+        self.backend
+            .send_media_command(&self.plugin_id, media_command_from_wit(cmd))
             .map_err(host_error_to_wit)
     }
 

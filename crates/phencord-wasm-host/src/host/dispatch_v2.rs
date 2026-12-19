@@ -23,7 +23,7 @@ use crate::security_v2::{
 };
 use crate::security_v2_ops::{
     sanitize_upload_filename, validate_and_bound_ui_ops, validate_and_bound_ui_text_ops,
-    MAX_DYNAMIC_MENU_ITEMS,
+    MAX_DYNAMIC_MENU_ITEMS, MAX_UI_TEXT_BYTES,
 };
 use crate::security_v2_validate::is_valid_dynamic_menu_item;
 
@@ -105,8 +105,15 @@ impl WasmPluginHost {
         }
     }
 
-    /// Dispatches a UI text snapshot to `id`, enforcing the `<= 64` ops cap and token bounds.
+    /// Dispatches a UI text snapshot to `id`, enforcing snapshot byte, `<= 64` ops, and token bounds.
     pub fn dispatch_ui_text(&mut self, id: &str, snap: &UiTextSnapshot) -> Vec<UiTextOp> {
+        if snap.text.len() > MAX_UI_TEXT_BYTES {
+            log::warn!(
+                "skipping ui text dispatch for `{id}`: {} bytes exceeds {MAX_UI_TEXT_BYTES}",
+                snap.text.len()
+            );
+            return Vec::new();
+        }
         if !self.slots.get(id).is_some_and(|s| {
             s.grants.contains_v2(GrantV2::UiTapText)
                 && Self::slot_implements_hook(s, ImplementedHooks::UI_TEXT)

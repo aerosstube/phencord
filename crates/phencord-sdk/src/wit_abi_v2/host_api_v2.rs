@@ -275,8 +275,11 @@ impl HostApiV2 for WasmHostApiV2 {
         let wit = policy.map(Into::into);
         wh_pres::set_message_alert_mute(wit.as_ref()).map_err(Into::into)
     }
-    fn set_custom_idle_policy(&mut self, idle_timeout_ms: Option<u64>) -> Result<(), types::HostError> {
-        wh_pres::set_custom_idle_policy(idle_timeout_ms).map_err(Into::into)
+    fn set_custom_idle_policy(
+        &mut self,
+        policy: Option<st_sys::CustomIdlePolicy>,
+    ) -> Result<(), types::HostError> {
+        wh_pres::set_custom_idle_policy(policy.map(Into::into)).map_err(Into::into)
     }
     fn set_presence_filter(
         &mut self,
@@ -360,6 +363,9 @@ impl HostApiV2 for WasmHostApiV2 {
     }
     fn request_media_refresh(&mut self) -> Result<(), types::HostError> {
         wh_sys::request_media_refresh().map_err(Into::into)
+    }
+    fn send_media_command(&mut self, cmd: st_sys::MediaCommand) -> Result<(), types::HostError> {
+        wh_sys::send_media_command(cmd.into()).map_err(Into::into)
     }
     fn update_custom_rpc(
         &mut self,

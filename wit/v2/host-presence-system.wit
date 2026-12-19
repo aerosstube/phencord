@@ -34,6 +34,12 @@ interface host-presence {
     record auto-dnd-policy {
         enabled: bool,
         exclude-invisible: bool,
+        target-status: user-status,
+    }
+
+    record custom-idle-policy {
+        disable-auto-idle: bool,
+        timeout-ms: u64,
     }
 
     /// Requires grant-v2::typing-policy. Max 256 excluded channel IDs.
@@ -42,8 +48,10 @@ interface host-presence {
     /// Requires grant-v2::message-alert-policy (arch-gated to one-shot sound layout).
     set-message-alert-mute: func(policy: option<message-alert-policy>) -> result<_, host-error>;
 
-    /// Requires grant-v2::presence-control. Timeout clamped to 60_000..=86_400_000 ms.
-    set-custom-idle-policy: func(idle-timeout-ms: option<u64>) -> result<_, host-error>;
+    /// Requires grant-v2::presence-control. When disable-auto-idle is true, timeout-ms is ignored
+    /// and may be 0; otherwise timeout-ms is clamped to 60_000..=86_400_000 ms. Passing none restores
+    /// stock Discord 10-min auto-idle.
+    set-custom-idle-policy: func(policy: option<custom-idle-policy>) -> result<_, host-error>;
 
     /// Requires grant-v2::presence-control.
     set-presence-filter: func(policy: option<presence-filter-policy>) -> result<_, host-error>;
@@ -79,6 +87,9 @@ interface host-system {
     record search-query-policy {
         strip-default-filters: bool,
         preserve-user-filters: bool,
+        include-nsfw: option<bool>,
+        /// 0 = recent, 1 = relevant.
+        default-sort: option<u8>,
     }
 
     record super-reaction-config {
@@ -118,6 +129,12 @@ interface host-system {
         unavailable,
     }
 
+    enum media-command {
+        previous,
+        play-pause,
+        next,
+    }
+
     record media-track-snapshot {
         is-playing: bool,
         title: string,
@@ -152,6 +169,14 @@ interface host-system {
         provider: string,
         username: string,
         api-base: option<string>,
+        api-key: option<string>,
+        share-username: bool,
+        clickable-links: bool,
+        status-display-type: u8,
+        name-format: u8,
+        missing-art: u8,
+        show-logo: bool,
+        show-album-cover: bool,
         app-name: string,
         activity-type: u8,
         hide-when-paused: bool,
@@ -211,6 +236,9 @@ interface host-system {
 
     /// Requires grant-v2::media-control (rate-limited).
     request-media-refresh: func() -> result<_, host-error>;
+
+    /// Requires grant-v2::media-control (rate-limited 4/s, burst 8).
+    send-media-command: func(cmd: media-command) -> result<_, host-error>;
 
     /// Requires grant-v2::rpc-ipc.
     update-custom-rpc: func(snapshot: option<custom-rpc-snapshot>) -> result<_, host-error>;

@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -38,6 +40,13 @@ pub struct PresenceFilterPolicy {
 pub struct AutoDndPolicy {
     pub enabled: bool,
     pub exclude_invisible: bool,
+    pub target_status: UserStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomIdlePolicy {
+    pub disable_auto_idle: bool,
+    pub timeout_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +59,9 @@ pub struct ShowAllButtonsConfig {
 pub struct SearchQueryPolicy {
     pub strip_default_filters: bool,
     pub preserve_user_filters: bool,
+    pub include_nsfw: Option<bool>,
+    /// 0 = recent, 1 = relevant.
+    pub default_sort: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +121,14 @@ pub enum NavigateStatus {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaCommand {
+    Previous,
+    PlayPause,
+    Next,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaTrackSnapshot {
     pub is_playing: bool,
@@ -142,16 +162,47 @@ pub struct CustomRpcSnapshot {
     pub buttons: Vec<RpcButton>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MusicRpcSnapshot {
     pub provider: String,
     pub username: String,
     pub api_base: Option<String>,
+    pub api_key: Option<String>,
+    pub share_username: bool,
+    pub clickable_links: bool,
+    pub status_display_type: u8,
+    pub name_format: u8,
+    pub missing_art: u8,
+    pub show_logo: bool,
+    pub show_album_cover: bool,
     pub app_name: String,
     pub activity_type: u8,
     pub hide_when_paused: bool,
     pub show_timestamps: bool,
     pub use_listening_status: bool,
+}
+
+impl fmt::Debug for MusicRpcSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MusicRpcSnapshot")
+            .field("provider", &self.provider)
+            .field("username", &self.username)
+            .field("api_base", &self.api_base)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("share_username", &self.share_username)
+            .field("clickable_links", &self.clickable_links)
+            .field("status_display_type", &self.status_display_type)
+            .field("name_format", &self.name_format)
+            .field("missing_art", &self.missing_art)
+            .field("show_logo", &self.show_logo)
+            .field("show_album_cover", &self.show_album_cover)
+            .field("app_name", &self.app_name)
+            .field("activity_type", &self.activity_type)
+            .field("hide_when_paused", &self.hide_when_paused)
+            .field("show_timestamps", &self.show_timestamps)
+            .field("use_listening_status", &self.use_listening_status)
+            .finish()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -48,6 +48,16 @@ impl From<&st::AutoDndPolicy> for wh_pres::AutoDndPolicy {
         Self {
             enabled: p.enabled,
             exclude_invisible: p.exclude_invisible,
+            target_status: p.target_status.into(),
+        }
+    }
+}
+
+impl From<st::CustomIdlePolicy> for wh_pres::CustomIdlePolicy {
+    fn from(p: st::CustomIdlePolicy) -> Self {
+        Self {
+            disable_auto_idle: p.disable_auto_idle,
+            timeout_ms: p.timeout_ms,
         }
     }
 }
@@ -68,6 +78,8 @@ impl From<&st::ClientUiPolicyPatch> for wh_sys::ClientUiPolicyPatch {
                 Self::SearchQueryPolicy(cfg.as_ref().map(|c| wh_sys::SearchQueryPolicy {
                     strip_default_filters: c.strip_default_filters,
                     preserve_user_filters: c.preserve_user_filters,
+                    include_nsfw: c.include_nsfw,
+                    default_sort: c.default_sort,
                 }))
             }
             st::ClientUiPolicyPatch::NoUnblockToJump(v) => Self::NoUnblockToJump(*v),
@@ -106,6 +118,16 @@ impl From<wh_sys::NavigateStatus> for st::NavigateStatus {
             wh_sys::NavigateStatus::Navigated => Self::Navigated,
             wh_sys::NavigateStatus::AlreadyThere => Self::AlreadyThere,
             wh_sys::NavigateStatus::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+impl From<st::MediaCommand> for wh_sys::MediaCommand {
+    fn from(c: st::MediaCommand) -> Self {
+        match c {
+            st::MediaCommand::Previous => Self::Previous,
+            st::MediaCommand::PlayPause => Self::PlayPause,
+            st::MediaCommand::Next => Self::Next,
         }
     }
 }
@@ -156,6 +178,14 @@ impl From<&st::MusicRpcSnapshot> for wh_sys::MusicRpcSnapshot {
             provider: r.provider.clone(),
             username: r.username.clone(),
             api_base: r.api_base.clone(),
+            api_key: r.api_key.clone(),
+            share_username: r.share_username,
+            clickable_links: r.clickable_links,
+            status_display_type: r.status_display_type,
+            name_format: r.name_format,
+            missing_art: r.missing_art,
+            show_logo: r.show_logo,
+            show_album_cover: r.show_album_cover,
             app_name: r.app_name.clone(),
             activity_type: r.activity_type,
             hide_when_paused: r.hide_when_paused,

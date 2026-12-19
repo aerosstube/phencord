@@ -124,6 +124,13 @@ impl PluginV2 for FaultyPluginV2 {
             "set_intercept_huge" => self.intercept_mode = "huge".to_owned(),
             "security_probes" => run_security_probes(cx),
             "timer_probes" => run_timer_probes(cx),
+            "attachment_probe" => {
+                let req_id = cx
+                    .rest()
+                    .fetch_attachment("https://cdn.discordapp.com/attachments/1/2/a.png")
+                    .unwrap_or(0);
+                let _ = cx.ui().set_css(&format!("/* attach_req:{req_id} */"));
+            }
             "rate_limit_probes" => run_rate_limit_probes(cx),
             "panic_trap" => panic!("v2 intentional panic"),
             "SESSIONS_REPLACE" => {
@@ -340,6 +347,14 @@ fn run_security_probes(cx: &mut CxV2<'_, FaultyV2Settings>) {
             provider: "lb".to_owned(),
             username: "u".to_owned(),
             api_base: Some("http://169.254.169.254/latest".to_owned()),
+            api_key: None,
+            share_username: false,
+            clickable_links: false,
+            status_display_type: 0,
+            name_format: 0,
+            missing_art: 0,
+            show_logo: false,
+            show_album_cover: false,
             app_name: "Music".to_owned(),
             activity_type: 2,
             hide_when_paused: false,

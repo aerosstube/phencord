@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use phencord_sdk::types_v2::{ToastKind, UrlConfirmPolicy};
 use phencord_sdk::types_v2_rest::{RestInterceptClass, RestRoute, StoreQuery, UploadFilenamePolicy};
 use phencord_sdk::types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, PresenceFilterPolicy,
-    UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
+    PresenceFilterPolicy, UserStatus,
 };
 use phencord_sdk::types_v2_ui::{MenuKind, UiTarget};
 
@@ -41,7 +41,7 @@ pub struct MockHostStateV2 {
     pub store_reads: Vec<(String, u64, Vec<StoreQuery>)>,
     pub typing_policies: BTreeMap<String, (bool, Vec<String>)>,
     pub message_alert_policies: BTreeMap<String, MessageAlertPolicy>,
-    pub custom_idle_policies: BTreeMap<String, u64>,
+    pub custom_idle_policies: BTreeMap<String, CustomIdlePolicy>,
     pub presence_filters: BTreeMap<String, PresenceFilterPolicy>,
     pub auto_dnd_policies: BTreeMap<String, AutoDndPolicy>,
     pub status_updates: Vec<(String, UserStatus, Option<u64>)>,
@@ -57,6 +57,7 @@ pub struct MockHostStateV2 {
     pub active_timers: BTreeMap<String, BTreeMap<u64, (u64, bool)>>,
     pub cancelled_timers: Vec<(String, u64)>,
     pub media_refreshes: Vec<String>,
+    pub media_commands: Vec<(String, MediaCommand)>,
     pub custom_rpcs: BTreeMap<String, CustomRpcSnapshot>,
     pub music_rpcs: BTreeMap<String, MusicRpcSnapshot>,
     pub overlay_notifications: Vec<(String, LocalOverlayRequest)>,

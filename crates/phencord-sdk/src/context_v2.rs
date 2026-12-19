@@ -11,9 +11,9 @@ use crate::types::HostError;
 use crate::types_v2::{ToastKind, UrlConfirmPolicy};
 use crate::types_v2_rest::{RestInterceptClass, RestRoute, StoreQuery, UploadFilenamePolicy};
 use crate::types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, NavigateStatus,
-    PresenceFilterPolicy, UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
+    NavigateStatus, PresenceFilterPolicy, UserStatus,
 };
 use crate::types_v2_ui::{MenuKind, UiTarget};
 
@@ -271,8 +271,11 @@ impl PresenceHandle<'_> {
         self.host.set_message_alert_mute(policy)
     }
 
-    pub fn set_custom_idle_policy(&mut self, idle_timeout_ms: Option<u64>) -> Result<(), HostError> {
-        self.host.set_custom_idle_policy(idle_timeout_ms)
+    pub fn set_custom_idle_policy(
+        &mut self,
+        policy: Option<CustomIdlePolicy>,
+    ) -> Result<(), HostError> {
+        self.host.set_custom_idle_policy(policy)
     }
 
     pub fn set_presence_filter(
@@ -369,6 +372,10 @@ impl SystemHandle<'_> {
 
     pub fn request_media_refresh(&mut self) -> Result<(), HostError> {
         self.host.request_media_refresh()
+    }
+
+    pub fn send_media_command(&mut self, cmd: MediaCommand) -> Result<(), HostError> {
+        self.host.send_media_command(cmd)
     }
 
     pub fn update_custom_rpc(

@@ -130,13 +130,13 @@ fn is_safe_bundle_filename(name: &str) -> bool {
 fn build_entry(
    file: &str,
    bytes: &[u8],
-   id: &str,
-   version: &str,
+   base: &PluginManifest,
    wit_version: &str,
    mut grants: Vec<String>,
    seen_ids: &mut BTreeSet<String>,
    seen_files_ci: &mut BTreeSet<String>,
 ) -> Result<BundlePluginEntry> {
+   let id = &base.id;
    if !is_safe_bundle_id(id) {
       bail!("plugin id {id:?} is incompatible with {PLUGINS_MANIFEST_FILENAME}");
    }
@@ -149,7 +149,7 @@ fn build_entry(
          bytes.len()
       );
    }
-   if !seen_ids.insert(id.to_owned()) {
+   if !seen_ids.insert(id.clone()) {
       bail!("duplicate plugin id {id:?} in {PLUGINS_MANIFEST_FILENAME}");
    }
    if !seen_files_ci.insert(file.to_ascii_lowercase()) {
@@ -158,9 +158,9 @@ fn build_entry(
    grants.sort();
    grants.dedup();
    Ok(BundlePluginEntry {
-      id: id.to_owned(),
+      id: id.clone(),
       file: file.to_owned(),
-      version: version.to_owned(),
+      version: base.version.clone(),
       wit_version: wit_version.to_owned(),
       size: bytes.len() as u64,
       sha256: sha256_hex(bytes),
@@ -207,8 +207,7 @@ pub fn build_bundle_manifest(
       plugins.push(build_entry(
          file,
          bytes,
-         &manifest.id,
-         &manifest.version,
+         manifest,
          wit_version,
          grants,
          &mut seen_ids,
@@ -260,8 +259,7 @@ pub fn build_bundle_manifest_any(
       plugins.push(build_entry(
          file,
          bytes,
-         &base.id,
-         &base.version,
+         base,
          wit_version,
          grants,
          &mut seen_ids,

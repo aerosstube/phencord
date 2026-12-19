@@ -79,6 +79,7 @@ pub fn validate_music_rpc_snapshot(
     check_bounded_text(&snap.provider, MAX_RPC_TEXT_BYTES, true)?;
     check_bounded_text(&snap.username, MAX_RPC_TEXT_BYTES, true)?;
     check_bounded_text(&snap.app_name, MAX_RPC_TEXT_BYTES, true)?;
+    check_opt_text(snap.api_key.as_deref(), MAX_RPC_TEXT_BYTES)?;
     let api_base = match snap.api_base.as_deref() {
         Some(raw) => validate_listenbrainz_base(raw)?,
         None => None,
@@ -250,6 +251,12 @@ pub fn validate_client_ui_policy_patch(
                 return Err(HostError::LimitExceeded);
             }
             Ok(ClientUiPolicyPatch::LoadingQuote(Some(q)))
+        }
+        ClientUiPolicyPatch::SearchQueryPolicy(Some(ref cfg)) => {
+            if cfg.default_sort.is_some_and(|s| s > 1) {
+                return Err(HostError::InvalidArgument);
+            }
+            Ok(patch)
         }
         ClientUiPolicyPatch::SuperReactionPolicy(Some(mut cfg)) => {
             cfg.super_reaction_playing_limit =

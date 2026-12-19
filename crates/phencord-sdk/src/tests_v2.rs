@@ -359,3 +359,57 @@ fn test_harness_v2_dispatches_cxv2_lifecycle_and_v1_fallback() {
     assert!(harness.plugin().disabled_v2);
     assert!(!harness.host().url_intercept);
 }
+
+#[test]
+fn mock_host_v2_refresh_grants_media_command_and_redacted_music_debug() {
+    use crate::types_v2_system::{MediaCommand, MusicRpcSnapshot};
+
+    for g in [
+        GrantV2::UiTapLayout,
+        GrantV2::UiTapText,
+        GrantV2::SettingsPanelSnapshot,
+    ] {
+        let mut h = crate::testing::MockHostV2::new([], [g]);
+        assert!(h.request_refresh().is_ok(), "grant {g:?} must allow request_refresh");
+        assert_eq!(h.v1.refresh_requests, 1);
+    }
+    let mut denied = crate::testing::MockHostV2::empty();
+    assert_eq!(denied.request_refresh(), Err(HostError::PermissionDenied));
+    assert_eq!(denied.send_media_command(MediaCommand::PlayPause), Err(HostError::PermissionDenied));
+
+    let mut media_host = crate::testing::MockHostV2::new([], [GrantV2::MediaControl]);
+    media_host.send_media_command(MediaCommand::Next).unwrap();
+    assert_eq!(media_host.media_commands, vec![MediaCommand::Next]);
+
+    for ev in [
+        "GUILD_ROLE_CREATE",
+        "GUILD_ROLE_UPDATE",
+        "GUILD_ROLE_DELETE",
+        "MESSAGE_REACTION_REMOVE_ALL",
+        "MESSAGE_REACTION_REMOVE_EMOJI",
+    ] {
+        assert!(ALLOWED_GATEWAY_EVENTS.contains(&ev), "missing {ev}");
+    }
+
+    let snap = MusicRpcSnapshot {
+        provider: "lastfm".to_owned(),
+        username: "u".to_owned(),
+        api_base: None,
+        api_key: Some("super-secret-api-key".to_owned()),
+        share_username: true,
+        clickable_links: true,
+        status_display_type: 1,
+        name_format: 0,
+        missing_art: 0,
+        show_logo: true,
+        show_album_cover: true,
+        app_name: "Music".to_owned(),
+        activity_type: 2,
+        hide_when_paused: false,
+        show_timestamps: true,
+        use_listening_status: true,
+    };
+    let dbg = format!("{snap:?}");
+    assert!(!dbg.contains("super-secret-api-key"));
+    assert!(dbg.contains("<redacted>"));
+}

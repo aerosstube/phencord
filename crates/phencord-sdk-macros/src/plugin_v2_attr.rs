@@ -8,7 +8,7 @@ use syn::parse::ParseStream;
 use syn::{bracketed, Ident, LitStr, Token};
 
 /// Maximum explicit Gateway event subscriptions allowed in `PluginManifestV2`.
-pub(crate) const MAX_GATEWAY_EVENTS: usize = 32;
+pub(crate) const MAX_GATEWAY_EVENTS: usize = 64;
 
 /// Keep synchronized with `phencord_sdk::types_v2::ALLOWED_GATEWAY_EVENTS`.
 pub(crate) const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
@@ -19,6 +19,9 @@ pub(crate) const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
     "GUILD_DELETE",
     "GUILD_MEMBER_UPDATE",
     "GUILD_MEMBER_LIST_UPDATE",
+    "GUILD_ROLE_CREATE",
+    "GUILD_ROLE_UPDATE",
+    "GUILD_ROLE_DELETE",
     "CHANNEL_CREATE",
     "CHANNEL_UPDATE",
     "CHANNEL_DELETE",
@@ -35,6 +38,8 @@ pub(crate) const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
     "MESSAGE_DELETE",
     "MESSAGE_REACTION_ADD",
     "MESSAGE_REACTION_REMOVE",
+    "MESSAGE_REACTION_REMOVE_ALL",
+    "MESSAGE_REACTION_REMOVE_EMOJI",
     "RELATIONSHIP_ADD",
     "RELATIONSHIP_REMOVE",
     "RELATIONSHIP_UPDATE",

@@ -44,6 +44,8 @@ pub(crate) struct V2RateLimiters {
     pub navigate: TokenBucket,
     /// `2 / s`, burst `4`.
     pub rpc_update: TokenBucket,
+    /// `4 / s`, burst `8`.
+    pub media_command: TokenBucket,
 }
 
 impl Default for V2RateLimiters {
@@ -57,6 +59,7 @@ impl Default for V2RateLimiters {
             copy_text: TokenBucket::new(10, 2_000),
             navigate: TokenBucket::new(4, 1_000),
             rpc_update: TokenBucket::new(4, 2_000),
+            media_command: TokenBucket::new(8, 2_000),
         }
     }
 }

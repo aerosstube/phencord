@@ -16,7 +16,8 @@ use phencord_sdk::types_v2_rest::{
 };
 use phencord_sdk::types_v2_system::{
     ClientUiPolicyPatch, CustomRpcSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
-    PresenceFilterPolicy, RpcButton, ShowAllButtonsConfig, SuperReactionConfig,
+    PresenceFilterPolicy, RpcButton, SearchQueryPolicy, ShowAllButtonsConfig, SuperReactionConfig,
+    UserStatus,
 };
 use phencord_sdk::types_v2_ui::{
     DynamicMenuItem, UiBoxSpec, UiElement, UiLeafElement, UiLeafTarget, UiOp, UiTarget,
@@ -145,6 +146,14 @@ fn rpc_upload_filename_ui_queries_and_policies_validate_strictly() {
         provider: "lb".to_owned(),
         username: "u".to_owned(),
         api_base: Some("http://169.254.169.254/latest/meta-data/".to_owned()),
+        api_key: None,
+        share_username: false,
+        clickable_links: false,
+        status_display_type: 0,
+        name_format: 0,
+        missing_art: 0,
+        show_logo: false,
+        show_album_cover: false,
         app_name: "Music".to_owned(),
         activity_type: 2,
         hide_when_paused: false,
@@ -157,6 +166,14 @@ fn rpc_upload_filename_ui_queries_and_policies_validate_strictly() {
         provider: "lb".to_owned(),
         username: "u".to_owned(),
         api_base: Some("https://api.listenbrainz.org/".to_owned()),
+        api_key: Some("secret-token-value".to_owned()),
+        share_username: true,
+        clickable_links: true,
+        status_display_type: 1,
+        name_format: 2,
+        missing_art: 1,
+        show_logo: true,
+        show_album_cover: true,
         app_name: "Music".to_owned(),
         activity_type: 2,
         hide_when_paused: false,
@@ -168,8 +185,27 @@ fn rpc_upload_filename_ui_queries_and_policies_validate_strictly() {
         norm_music.api_base.as_deref(),
         Some("https://api.listenbrainz.org")
     );
+    let dbg = format!("{norm_music:?}");
+    assert!(!dbg.contains("secret-token-value"));
+    assert!(dbg.contains("<redacted>"));
+    assert!(validate_music_rpc_snapshot(&MusicRpcSnapshot {
+        api_key: Some("k".repeat(257)),
+        ..norm_music.clone()
+    })
+    .is_err());
+    assert!(validate_music_rpc_snapshot(&MusicRpcSnapshot {
+        api_key: Some("bad\u{0085}key".to_owned()),
+        ..norm_music.clone()
+    })
+    .is_err());
+    assert!(validate_music_rpc_snapshot(&MusicRpcSnapshot {
+        api_key: Some("bad\nkey".to_owned()),
+        ..norm_music
+    })
+    .is_err());
 
     assert_eq!(sanitize_upload_filename("CON.txt"), None);
+    assert_eq!(sanitize_upload_filename("CON .txt"), None);
     assert_eq!(sanitize_upload_filename("lpt1"), None);
     assert_eq!(sanitize_upload_filename("a*?\"<>|b\u{0085}\u{200F}.png\u{00A0}"), Some("ab.png".to_owned()));
     assert!(validate_upload_filename_policy(&UploadFilenamePolicy {
@@ -253,6 +289,25 @@ fn rpc_upload_filename_ui_queries_and_policies_validate_strictly() {
         panic!("expected super reaction policy");
     };
     assert_eq!(cfg.super_reaction_playing_limit, 64);
+    assert!(validate_client_ui_policy_patch(ClientUiPolicyPatch::SearchQueryPolicy(Some(
+        SearchQueryPolicy {
+            strip_default_filters: true,
+            preserve_user_filters: false,
+            include_nsfw: Some(true),
+            default_sort: Some(1),
+        }
+    )))
+    .is_ok());
+    assert!(validate_client_ui_policy_patch(ClientUiPolicyPatch::SearchQueryPolicy(Some(
+        SearchQueryPolicy {
+            strip_default_filters: false,
+            preserve_user_filters: false,
+            include_nsfw: None,
+            default_sort: Some(2),
+        }
+    )))
+    .is_err());
+
     let _ = ShowAllButtonsConfig {
         no_delete_safety: true,
         hide_reactions: true,
@@ -356,4 +411,106 @@ fn rate_limiters_input_policy_dedup_grant_mask_and_budgets_hold() {
     });
     let _ = host_composer::Host::set_upload_filename_callback(&mut state, false);
     let _ = host_presence::Host::request_presence_publish(&mut state);
+}
+
+#[test]
+fn wit_v2_parity_media_command_idle_auto_dnd_gateway_and_ui_text_guard_hold() {
+    use phencord_sdk::types_v2_system::MediaCommand;
+
+    // New role & reaction gateway events pass manifest validation.
+    let mut base = sample_manifest("parityGw");
+    base.abi_version = ABI_VERSION_V2;
+    if !base.needs.contains(&Grant::Gateway) {
+        base.needs.push(Grant::Gateway);
+    }
+    let gw_manifest = PluginManifestV2 {
+        base,
+        needs_v2: vec![],
+        gateway_events: vec![
+            "GUILD_ROLE_CREATE".to_owned(),
+            "GUILD_ROLE_UPDATE".to_owned(),
+            "GUILD_ROLE_DELETE".to_owned(),
+            "MESSAGE_REACTION_REMOVE_ALL".to_owned(),
+            "MESSAGE_REACTION_REMOVE_EMOJI".to_owned(),
+        ],
+        hooks: ImplementedHooks::GATEWAY_EVENT,
+    };
+    assert!(validate_manifest_v2(&gw_manifest).is_ok());
+
+    // send-media-command requires GrantV2::MediaControl.
+    let (mut ungranted, _) = make_state(&[], &[]);
+    assert_eq!(
+        host_system::Host::send_media_command(&mut ungranted, host_system::MediaCommand::PlayPause),
+        Err(wt::HostError::PermissionDenied)
+    );
+
+    // send-media-command rate-limits at burst 8 and records commands; auto-dnd & custom-idle round-trip.
+    let (mut state, backend) = make_state(&[], &[GrantV2::MediaControl, GrantV2::PresenceControl]);
+    for _ in 0..8 {
+        host_system::Host::send_media_command(&mut state, host_system::MediaCommand::Next).unwrap();
+    }
+    assert_eq!(
+        host_system::Host::send_media_command(&mut state, host_system::MediaCommand::Previous),
+        Err(wt::HostError::LimitExceeded)
+    );
+    backend.advance_ms(250);
+    host_system::Host::send_media_command(&mut state, host_system::MediaCommand::PlayPause).unwrap();
+
+    host_presence::Host::set_auto_dnd_policy(
+        &mut state,
+        Some(host_presence::AutoDndPolicy {
+            enabled: true,
+            exclude_invisible: true,
+            target_status: host_presence::UserStatus::Idle,
+        }),
+    )
+    .unwrap();
+    host_presence::Host::set_custom_idle_policy(
+        &mut state,
+        Some(host_presence::CustomIdlePolicy {
+            disable_auto_idle: true,
+            timeout_ms: 0,
+        }),
+    )
+    .unwrap();
+    let snap = backend.snapshot();
+    assert_eq!(snap.v2.media_commands.len(), 9);
+    assert_eq!(snap.v2.media_commands[8].1, MediaCommand::PlayPause);
+    assert_eq!(
+        snap.v2.auto_dnd_policies["hardeningPlugin"].target_status,
+        UserStatus::Idle
+    );
+    let idle = snap.v2.custom_idle_policies["hardeningPlugin"];
+    assert!(idle.disable_auto_idle);
+    assert_eq!(idle.timeout_ms, 0);
+
+    // disable_auto_idle = false still clamps below 60_000 ms.
+    host_presence::Host::set_custom_idle_policy(
+        &mut state,
+        Some(host_presence::CustomIdlePolicy {
+            disable_auto_idle: false,
+            timeout_ms: 10,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        backend.snapshot().v2.custom_idle_policies["hardeningPlugin"].timeout_ms,
+        60_000
+    );
+
+    // Oversized UI text snapshot is defensively dropped without calling guest.
+    let mut host = crate::WasmPluginHost::new(Arc::clone(&backend) as Arc<_>);
+    let ops = host.dispatch_ui_text(
+        "nonexistent",
+        &phencord_sdk::types_v2_ui::UiTextSnapshot {
+            matched_scope_idx: 0,
+            text: "a".repeat(crate::security_v2_ops::MAX_UI_TEXT_BYTES + 1),
+            context: phencord_sdk::types_v2_ui::TextContext::MessageAuthor,
+            has_plain_color: false,
+            id_path: Vec::new(),
+            ancestor_divs: 0,
+            runs: Vec::new(),
+        },
+    );
+    assert!(ops.is_empty());
 }

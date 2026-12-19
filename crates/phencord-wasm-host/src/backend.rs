@@ -10,9 +10,9 @@ use phencord_sdk::types::{
 use phencord_sdk::types_v2::{ToastKind, UrlConfirmPolicy};
 use phencord_sdk::types_v2_rest::{RestInterceptClass, RestRoute, StoreQuery, UploadFilenamePolicy};
 use phencord_sdk::types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, NavigateStatus,
-    PresenceFilterPolicy, UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
+    NavigateStatus, PresenceFilterPolicy, UserStatus,
 };
 use phencord_sdk::types_v2_ui::{MenuKind, UiTarget};
 
@@ -286,7 +286,7 @@ pub trait HostBackend: Send + Sync {
     fn set_custom_idle_policy(
         &self,
         _plugin_id: &str,
-        _idle_timeout_ms: Option<u64>,
+        _policy: Option<&CustomIdlePolicy>,
     ) -> Result<(), HostError> {
         Err(HostError::Unavailable)
     }
@@ -388,6 +388,13 @@ pub trait HostBackend: Send + Sync {
         Err(HostError::Unavailable)
     }
     fn request_media_refresh(&self, _plugin_id: &str) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn send_media_command(
+        &self,
+        _plugin_id: &str,
+        _cmd: MediaCommand,
+    ) -> Result<(), HostError> {
         Err(HostError::Unavailable)
     }
     fn update_custom_rpc(

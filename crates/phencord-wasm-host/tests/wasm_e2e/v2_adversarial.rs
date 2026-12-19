@@ -243,11 +243,28 @@ fn v2_timers_stale_async_and_attachment_limit_hold() {
     host.dispatch_timer("faultyPluginV2", first_id, 3_000);
     assert!(!backend.snapshot().css.contains_key("faultyPluginV2"));
 
-    // Oversized attachment payload is never forwarded as Ok; stale req_id is ignored.
+    // Oversized attachment payload sent to a live req_id is downgraded to Err(LimitExceeded).
+    host.dispatch_gateway_event(&ev("attachment_probe"));
+    let req_css = backend.snapshot().css.get("faultyPluginV2").cloned().unwrap();
+    let live_req_id: u64 = req_css
+        .trim_start_matches("/* attach_req:")
+        .trim_end_matches(" */")
+        .parse()
+        .unwrap();
+    assert!(live_req_id > 0);
+    backend.with_state_mut(|s| s.css.remove("faultyPluginV2"));
     let huge_attach = AttachmentPayload {
         content_type: Some("application/octet-stream".to_owned()),
         bytes: vec![0u8; 512 * 1024 + 1],
     };
+    host.dispatch_attachment_response("faultyPluginV2", live_req_id, Ok(&huge_attach));
+    assert_eq!(
+        backend.snapshot().css.get("faultyPluginV2").map(String::as_str),
+        Some(format!("/* attach:{live_req_id}:err:LimitExceeded */").as_str())
+    );
+
+    // Stale/unknown req_id is silently ignored.
+    backend.with_state_mut(|s| s.css.remove("faultyPluginV2"));
     host.dispatch_attachment_response("faultyPluginV2", 777_777, Ok(&huge_attach));
     assert!(!backend.snapshot().css.contains_key("faultyPluginV2"));
 

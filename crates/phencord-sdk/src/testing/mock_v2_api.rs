@@ -8,9 +8,9 @@ use crate::types::HostError;
 use crate::types_v2::{GrantV2, ToastKind, UrlConfirmPolicy};
 use crate::types_v2_rest::{RestInterceptClass, RestRoute, StoreQuery, UploadFilenamePolicy};
 use crate::types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, NavigateStatus,
-    PresenceFilterPolicy, UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
+    NavigateStatus, PresenceFilterPolicy, UserStatus,
 };
 use crate::types_v2_ui::{MenuKind, UiTarget};
 use crate::types::Grant;
@@ -139,9 +139,12 @@ impl HostApiV2 for MockHostV2 {
         self.message_alert_policy = p.cloned();
         Ok(())
     }
-    fn set_custom_idle_policy(&mut self, ms: Option<u64>) -> Result<(), HostError> {
+    fn set_custom_idle_policy(
+        &mut self,
+        policy: Option<CustomIdlePolicy>,
+    ) -> Result<(), HostError> {
         self.require_v2(GrantV2::PresenceControl, "set_custom_idle_policy")?;
-        self.custom_idle_policy = ms;
+        self.custom_idle_policy = policy;
         Ok(())
     }
     fn set_presence_filter(&mut self, p: Option<&PresenceFilterPolicy>) -> Result<(), HostError> {
@@ -243,6 +246,11 @@ impl HostApiV2 for MockHostV2 {
     fn request_media_refresh(&mut self) -> Result<(), HostError> {
         self.require_v2(GrantV2::MediaControl, "request_media_refresh")?;
         self.media_refreshes += 1;
+        Ok(())
+    }
+    fn send_media_command(&mut self, cmd: MediaCommand) -> Result<(), HostError> {
+        self.require_v2(GrantV2::MediaControl, "send_media_command")?;
+        self.media_commands.push(cmd);
         Ok(())
     }
     fn update_custom_rpc(&mut self, s: Option<&CustomRpcSnapshot>) -> Result<(), HostError> {

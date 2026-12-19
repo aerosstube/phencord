@@ -78,10 +78,10 @@ pub use types_v2_rest::{
     StoreQuery, StoreSnapshotEntry, UploadFilenamePolicy,
 };
 pub use types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    LocalOverlayTransport, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
-    NavigateStatus, PresenceFilterPolicy, RpcButton, SearchQueryPolicy, ShowAllButtonsConfig,
-    SuperReactionConfig, UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    LocalOverlayTransport, MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot,
+    NavRoute, NavigateStatus, PresenceFilterPolicy, RpcButton, SearchQueryPolicy,
+    ShowAllButtonsConfig, SuperReactionConfig, UserStatus,
 };
 pub use types_v2_ui::{
     DispatchPhase, DynamicMenuItem, MenuKind, MenuTarget, MouseButton, ParentTarget, TextContext,

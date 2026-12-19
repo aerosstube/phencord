@@ -15,9 +15,9 @@ use crate::types_v2_rest::{
     RestResponse, RestRoute, StoreQuery, StoreSnapshotEntry, UploadFilenamePolicy,
 };
 use crate::types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, NavigateStatus,
-    PresenceFilterPolicy, UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
+    NavigateStatus, PresenceFilterPolicy, UserStatus,
 };
 use crate::types_v2_ui::{
     DynamicMenuItem, MenuKind, MenuTarget, UiMouseEvent, UiMouseVerdict, UiNodeSnapshot, UiOp,
@@ -128,7 +128,10 @@ pub trait HostApiV2: HostApi {
     ) -> Result<(), HostError> {
         Err(HostError::Unavailable)
     }
-    fn set_custom_idle_policy(&mut self, _idle_timeout_ms: Option<u64>) -> Result<(), HostError> {
+    fn set_custom_idle_policy(
+        &mut self,
+        _policy: Option<CustomIdlePolicy>,
+    ) -> Result<(), HostError> {
         Err(HostError::Unavailable)
     }
     fn set_presence_filter(
@@ -195,6 +198,9 @@ pub trait HostApiV2: HostApi {
         Err(HostError::Unavailable)
     }
     fn request_media_refresh(&mut self) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn send_media_command(&mut self, _cmd: MediaCommand) -> Result<(), HostError> {
         Err(HostError::Unavailable)
     }
     fn update_custom_rpc(

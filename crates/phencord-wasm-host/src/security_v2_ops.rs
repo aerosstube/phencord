@@ -15,7 +15,7 @@ pub const MAX_UI_OPS_PER_NODE: usize = 16;
 pub const MAX_UI_OPS_PER_FRAME: usize = 128;
 pub const MAX_UI_BOX_CHILDREN: usize = 16;
 pub const MAX_UI_TEXT_OPS: usize = 64;
-pub const MAX_UI_TEXT_BYTES: usize = 8 * 1024;
+pub const MAX_UI_TEXT_BYTES: usize = 4 * 1024;
 pub const MAX_UI_ELEMENT_TEXT_BYTES: usize = 512;
 pub const MAX_MENU_KINDS: usize = 4;
 pub const MAX_DYNAMIC_MENU_ITEMS: usize = 16;
@@ -233,7 +233,7 @@ pub fn sanitize_upload_filename(raw: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return None;
     }
-    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    let stem = trimmed.split('.').next().unwrap_or(trimmed).trim_end();
     let upper = stem.to_ascii_uppercase();
     if WINDOWS_RESERVED_DEVICES.contains(&upper.as_str()) {
         return None;

@@ -46,6 +46,14 @@ pub(crate) fn auto_dnd_policy_from_wit(p: wh_pres::AutoDndPolicy) -> st::AutoDnd
     st::AutoDndPolicy {
         enabled: p.enabled,
         exclude_invisible: p.exclude_invisible,
+        target_status: user_status_from_wit(p.target_status),
+    }
+}
+
+pub(crate) fn custom_idle_policy_from_wit(p: wh_pres::CustomIdlePolicy) -> st::CustomIdlePolicy {
+    st::CustomIdlePolicy {
+        disable_auto_idle: p.disable_auto_idle,
+        timeout_ms: p.timeout_ms,
     }
 }
 
@@ -68,6 +76,8 @@ pub(crate) fn client_ui_policy_patch_from_wit(
             st::ClientUiPolicyPatch::SearchQueryPolicy(cfg.map(|c| st::SearchQueryPolicy {
                 strip_default_filters: c.strip_default_filters,
                 preserve_user_filters: c.preserve_user_filters,
+                include_nsfw: c.include_nsfw,
+                default_sort: c.default_sort,
             }))
         }
         wh_sys::ClientUiPolicyPatch::NoUnblockToJump(v) => {
@@ -110,6 +120,14 @@ pub(crate) fn navigate_status_to_wit(s: st::NavigateStatus) -> wh_sys::NavigateS
         st::NavigateStatus::Navigated => wh_sys::NavigateStatus::Navigated,
         st::NavigateStatus::AlreadyThere => wh_sys::NavigateStatus::AlreadyThere,
         st::NavigateStatus::Unavailable => wh_sys::NavigateStatus::Unavailable,
+    }
+}
+
+pub(crate) fn media_command_from_wit(c: wh_sys::MediaCommand) -> st::MediaCommand {
+    match c {
+        wh_sys::MediaCommand::Previous => st::MediaCommand::Previous,
+        wh_sys::MediaCommand::PlayPause => st::MediaCommand::PlayPause,
+        wh_sys::MediaCommand::Next => st::MediaCommand::Next,
     }
 }
 
@@ -158,6 +176,14 @@ pub(crate) fn music_rpc_snapshot_from_wit(r: wh_sys::MusicRpcSnapshot) -> st::Mu
         provider: r.provider,
         username: r.username,
         api_base: r.api_base,
+        api_key: r.api_key,
+        share_username: r.share_username,
+        clickable_links: r.clickable_links,
+        status_display_type: r.status_display_type,
+        name_format: r.name_format,
+        missing_art: r.missing_art,
+        show_logo: r.show_logo,
+        show_album_cover: r.show_album_cover,
         app_name: r.app_name,
         activity_type: r.activity_type,
         hide_when_paused: r.hide_when_paused,

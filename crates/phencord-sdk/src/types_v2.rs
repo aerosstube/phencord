@@ -12,7 +12,7 @@ use crate::types::PluginManifest;
 pub const ABI_VERSION_V2: u32 = 2;
 
 /// Maximum explicit Gateway dispatch subscriptions allowed in `PluginManifestV2`.
-pub const MAX_GATEWAY_EVENTS: usize = 32;
+pub const MAX_GATEWAY_EVENTS: usize = 64;
 
 /// Allowlisted Gateway dispatch event names accepted in `PluginManifestV2::gateway_events`.
 pub const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
@@ -23,6 +23,9 @@ pub const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
     "GUILD_DELETE",
     "GUILD_MEMBER_UPDATE",
     "GUILD_MEMBER_LIST_UPDATE",
+    "GUILD_ROLE_CREATE",
+    "GUILD_ROLE_UPDATE",
+    "GUILD_ROLE_DELETE",
     "CHANNEL_CREATE",
     "CHANNEL_UPDATE",
     "CHANNEL_DELETE",
@@ -39,6 +42,8 @@ pub const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
     "MESSAGE_DELETE",
     "MESSAGE_REACTION_ADD",
     "MESSAGE_REACTION_REMOVE",
+    "MESSAGE_REACTION_REMOVE_ALL",
+    "MESSAGE_REACTION_REMOVE_EMOJI",
     "RELATIONSHIP_ADD",
     "RELATIONSHIP_REMOVE",
     "RELATIONSHIP_UPDATE",

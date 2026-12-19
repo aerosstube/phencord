@@ -14,9 +14,9 @@ use crate::types::{
 use crate::types_v2::{GrantV2, ToastKind, UrlConfirmPolicy};
 use crate::types_v2_rest::{RestInterceptClass, RestRoute, StoreQuery, UploadFilenamePolicy};
 use crate::types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, PresenceFilterPolicy,
-    UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
+    PresenceFilterPolicy, UserStatus,
 };
 use crate::types_v2_ui::{MenuKind, UiTarget};
 
@@ -50,7 +50,7 @@ pub struct MockHostV2 {
     pub store_reads: Vec<(u64, Vec<StoreQuery>)>,
     pub typing_policy: Option<(bool, Vec<String>)>,
     pub message_alert_policy: Option<MessageAlertPolicy>,
-    pub custom_idle_policy: Option<u64>,
+    pub custom_idle_policy: Option<CustomIdlePolicy>,
     pub presence_filter: Option<PresenceFilterPolicy>,
     pub auto_dnd_policy: Option<AutoDndPolicy>,
     pub status_updates: Vec<(UserStatus, Option<u64>)>,
@@ -66,6 +66,7 @@ pub struct MockHostV2 {
     pub active_timers: BTreeMap<u64, (u64, bool)>,
     pub cancelled_timers: Vec<u64>,
     pub media_refreshes: usize,
+    pub media_commands: Vec<MediaCommand>,
     pub custom_rpc: Option<CustomRpcSnapshot>,
     pub music_rpc: Option<MusicRpcSnapshot>,
     pub overlay_notifications: Vec<LocalOverlayRequest>,
@@ -249,6 +250,18 @@ impl HostApi for MockHostV2 {
         self.v1.clear_semantic_tokens()
     }
     fn request_refresh(&mut self) -> Result<(), HostError> {
-        self.v1.request_refresh()
+        let allowed = self.v1.grants.contains(&Grant::UiSurface)
+            || self.v1.grants.contains(&Grant::DynamicTheme)
+            || self.grants_v2.contains(&GrantV2::UiTapLayout)
+            || self.grants_v2.contains(&GrantV2::UiTapText)
+            || self.grants_v2.contains(&GrantV2::SettingsPanelSnapshot);
+        if allowed {
+            self.v1.refresh_requests += 1;
+            Ok(())
+        } else {
+            self.permission_denials_v2
+                .push("host-ui::request-refresh".to_owned());
+            Err(HostError::PermissionDenied)
+        }
     }
 }

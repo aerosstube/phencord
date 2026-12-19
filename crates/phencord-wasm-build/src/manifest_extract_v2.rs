@@ -159,7 +159,10 @@ impl host_presence::Host for StubHost {
     ) -> Result<(), wt::HostError> {
         Err(wt::HostError::PermissionDenied)
     }
-    fn set_custom_idle_policy(&mut self, _idle_timeout_ms: Option<u64>) -> Result<(), wt::HostError> {
+    fn set_custom_idle_policy(
+        &mut self,
+        _policy: Option<host_presence::CustomIdlePolicy>,
+    ) -> Result<(), wt::HostError> {
         Err(wt::HostError::PermissionDenied)
     }
     fn set_presence_filter(
@@ -243,6 +246,12 @@ impl host_system::Host for StubHost {
         Err(wt::HostError::PermissionDenied)
     }
     fn request_media_refresh(&mut self) -> Result<(), wt::HostError> {
+        Err(wt::HostError::PermissionDenied)
+    }
+    fn send_media_command(
+        &mut self,
+        _cmd: host_system::MediaCommand,
+    ) -> Result<(), wt::HostError> {
         Err(wt::HostError::PermissionDenied)
     }
     fn update_custom_rpc(

@@ -11,9 +11,9 @@ use phencord_sdk::types::{
 use phencord_sdk::types_v2::{ToastKind, UrlConfirmPolicy};
 use phencord_sdk::types_v2_rest::{RestInterceptClass, RestRoute, StoreQuery, UploadFilenamePolicy};
 use phencord_sdk::types_v2_system::{
-    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
-    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, NavigateStatus,
-    PresenceFilterPolicy, UserStatus,
+    AutoDndPolicy, ClientUiPolicyPatch, CustomIdlePolicy, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaCommand, MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute,
+    NavigateStatus, PresenceFilterPolicy, UserStatus,
 };
 use phencord_sdk::types_v2_ui::{MenuKind, UiTarget};
 
@@ -348,8 +348,8 @@ impl HostBackend for MockHostBackend {
         self.with_state_mut(|s| opt_insert(&mut s.v2.message_alert_policies, p, pol));
         Ok(())
     }
-    fn set_custom_idle_policy(&self, p: &str, ms: Option<u64>) -> Result<(), HostError> {
-        self.with_state_mut(|s| opt_insert(&mut s.v2.custom_idle_policies, p, ms.as_ref()));
+    fn set_custom_idle_policy(&self, p: &str, pol: Option<&CustomIdlePolicy>) -> Result<(), HostError> {
+        self.with_state_mut(|s| opt_insert(&mut s.v2.custom_idle_policies, p, pol));
         Ok(())
     }
     fn set_presence_filter(&self, p: &str, pol: Option<&PresenceFilterPolicy>) -> Result<(), HostError> {
@@ -436,6 +436,10 @@ impl HostBackend for MockHostBackend {
     }
     fn request_media_refresh(&self, p: &str) -> Result<(), HostError> {
         self.with_state_mut(|s| s.v2.media_refreshes.push(p.to_owned()));
+        Ok(())
+    }
+    fn send_media_command(&self, p: &str, cmd: MediaCommand) -> Result<(), HostError> {
+        self.with_state_mut(|s| s.v2.media_commands.push((p.to_owned(), cmd)));
         Ok(())
     }
     fn update_custom_rpc(&self, p: &str, snap: Option<&CustomRpcSnapshot>) -> Result<(), HostError> {

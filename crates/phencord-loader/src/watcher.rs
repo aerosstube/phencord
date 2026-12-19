@@ -37,11 +37,55 @@ use phencord_common::{
    },
 };
 
-/// Quiet interval after the last relevant filesystem event before triggering a
-/// hot-reload.
+/// Quiet interval after the last relevant config/asset event before
+/// triggering a hot-reload.
 pub(crate) const DEBOUNCE_QUIET: Duration = Duration::from_millis(150);
-/// Upper bound on how long continuous bursts may defer a reload.
+/// Upper bound on how long continuous config/asset bursts may defer a reload.
 pub(crate) const DEBOUNCE_MAX_DELAY: Duration = Duration::from_millis(600);
+/// Longer quiet interval for `plugins/*.wasm` so multi-megabyte copies finish
+/// before `wasmparser` inspects them.
+pub(crate) const PLUGIN_DEBOUNCE_QUIET: Duration = Duration::from_millis(300);
+/// Upper bound on how long continuous plugin-dir bursts may defer a rescan.
+pub(crate) const PLUGIN_DEBOUNCE_MAX_DELAY: Duration = Duration::from_millis(1000);
+
+/// Bitmask describing which subsystems need reloading after filesystem events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReloadScope(u8);
+
+impl ReloadScope {
+   pub(crate) const NONE: Self = Self(0);
+   pub(crate) const CONFIG: Self = Self(1 << 0);
+   pub(crate) const ASSETS: Self = Self(1 << 1);
+   pub(crate) const PLUGINS: Self = Self(1 << 2);
+   pub(crate) const ALL: Self = Self(Self::CONFIG.0 | Self::ASSETS.0 | Self::PLUGINS.0);
+
+   pub(crate) const fn is_empty(self) -> bool {
+      self.0 == 0
+   }
+
+   pub(crate) const fn contains(self, other: Self) -> bool {
+      (self.0 & other.0) == other.0
+   }
+
+   #[allow(dead_code)]
+   pub(crate) const fn union(self, other: Self) -> Self {
+      Self(self.0 | other.0)
+   }
+}
+
+impl std::ops::BitOr for ReloadScope {
+   type Output = Self;
+
+   fn bitor(self, rhs: Self) -> Self {
+      Self(self.0 | rhs.0)
+   }
+}
+
+impl std::ops::BitOrAssign for ReloadScope {
+   fn bitor_assign(&mut self, rhs: Self) {
+      self.0 |= rhs.0;
+   }
+}
 
 /// Tracks the SHA-256 digest of the bytes Phencord last wrote to `config.json`
 /// so the watcher suppresses duplicate reloads of our own saves without
@@ -133,6 +177,31 @@ fn is_config_atomic_tmp(p: &Path, root: &Path) -> bool {
    })
 }
 
+fn is_ignored_plugin_entry(p: &Path, plugins_dir: &Path) -> bool {
+   let Ok(rel) = p.strip_prefix(plugins_dir) else {
+      return false;
+   };
+   if rel.as_os_str().is_empty() {
+      return false;
+   }
+   if rel.components().count() > 1 {
+      return true;
+   }
+   let Some(name) = rel.to_str() else {
+      return true;
+   };
+   name.starts_with(".plugins-builtin-")
+      || name.starts_with('~')
+      || name.starts_with('.')
+      || name.eq_ignore_ascii_case("desktop.ini")
+      || name.ends_with(".tmp")
+      || name.ends_with(".part")
+      || name.ends_with(".crdownload")
+      || name.ends_with(".swp")
+      || name.ends_with(".swx")
+      || !name.ends_with(".wasm")
+}
+
 struct RootPaths {
    paths:           PhencordPaths,
    plugin_data_dir: PathBuf,
@@ -156,6 +225,10 @@ impl RootPaths {
 
    fn is_config_or_root(&self, p: &Path) -> bool {
       p == self.paths.config_file || p == self.paths.root
+   }
+
+   fn is_plugins_path(&self, p: &Path) -> bool {
+      p == self.paths.plugins_dir || p.parent() == Some(&self.paths.plugins_dir)
    }
 }
 
@@ -186,6 +259,7 @@ fn is_ignored_under_root(
       || p.starts_with(plugin_data_dir)
       || p == config_tmp
       || is_config_atomic_tmp(p, &paths.root)
+      || is_ignored_plugin_entry(p, &paths.plugins_dir)
 }
 
 #[cfg(test)]
@@ -201,13 +275,6 @@ pub(crate) fn is_ignored_watcher_path(
    canonical_root_paths(paths).iter().any(|r| r.ignores(p))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EventAction {
-   Ignore,
-   ConfigOnly,
-   NonConfig,
-}
-
 fn classify_event(
    event: &Event,
    paths: &PhencordPaths,
@@ -215,52 +282,82 @@ fn classify_event(
    config_tmp: &Path,
    alt_roots: &[RootPaths],
    own_writes: &OwnWriteTracker,
-) -> EventAction {
+) -> ReloadScope {
    if event.need_rescan() {
-      return EventAction::NonConfig;
+      return ReloadScope::ALL;
    }
 
-   let mut any_relevant = false;
-   let mut config_only = true;
+   let mut scope = ReloadScope::NONE;
    for p in &event.paths {
       if is_ignored_under_root(p, paths, plugin_data_dir, config_tmp)
          || alt_roots.iter().any(|r| r.ignores(p))
       {
          continue;
       }
-      any_relevant = true;
+      let is_plugins = p == &paths.plugins_dir
+         || p.parent() == Some(&paths.plugins_dir)
+         || alt_roots.iter().any(|r| r.is_plugins_path(p));
+      if is_plugins {
+         scope |= ReloadScope::PLUGINS;
+         continue;
+      }
       let is_cfg_or_root = p == &paths.config_file
          || p == &paths.root
          || alt_roots.iter().any(|r| r.is_config_or_root(p));
-      if !is_cfg_or_root {
-         config_only = false;
+      if is_cfg_or_root {
+         scope |= ReloadScope::CONFIG;
+      } else {
+         scope |= ReloadScope::ASSETS;
       }
    }
 
-   if !any_relevant {
-      return EventAction::Ignore;
+   if scope == ReloadScope::CONFIG && own_writes.matches_file(&paths.config_file) {
+      return ReloadScope::NONE;
    }
+   scope
+}
 
-   if config_only {
-      if own_writes.matches_file(&paths.config_file) {
-         return EventAction::Ignore;
-      }
-      EventAction::ConfigOnly
-   } else {
-      EventAction::NonConfig
-   }
+#[cfg(test)]
+pub(crate) fn classify_event_for_tests(
+   event: &Event,
+   paths: &PhencordPaths,
+   own_writes: &OwnWriteTracker,
+) -> ReloadScope {
+   let plugin_data_dir = paths.root.join("plugin-data");
+   let config_tmp = paths.config_file.with_extension("json.tmp");
+   let alt_roots = canonical_root_paths(paths);
+   classify_event(
+      event,
+      paths,
+      &plugin_data_dir,
+      &config_tmp,
+      &alt_roots,
+      own_writes,
+   )
 }
 
 #[derive(Clone, Copy)]
 struct PendingReload {
    first_event: Instant,
    last_event:  Instant,
-   config_only: bool,
+   scope:       ReloadScope,
 }
 
 impl PendingReload {
+   fn effective_window(self, quiet: Duration, max_delay: Duration) -> (Duration, Duration) {
+      if self.scope.contains(ReloadScope::PLUGINS) {
+         (
+            PLUGIN_DEBOUNCE_QUIET.max(quiet),
+            PLUGIN_DEBOUNCE_MAX_DELAY.max(max_delay),
+         )
+      } else {
+         (quiet, max_delay)
+      }
+   }
+
    fn deadline(self, quiet: Duration, max_delay: Duration) -> Instant {
-      (self.last_event + quiet).min(self.first_event + max_delay)
+      let (eff_quiet, eff_max) = self.effective_window(quiet, max_delay);
+      (self.last_event + eff_quiet).min(self.first_event + eff_max)
    }
 }
 
@@ -292,31 +389,32 @@ impl EventStream for ChannelEventStream<'_> {
    }
 }
 
-fn flush_pending<F: FnMut()>(
+fn flush_pending<F: FnMut(ReloadScope)>(
    paths: &PhencordPaths,
    own_writes: &OwnWriteTracker,
-   config_only: bool,
+   scope: ReloadScope,
    on_reload: &mut F,
 ) {
+   let mut effective = scope;
    if let Some(expected) = own_writes.current() {
       let disk = file_sha256_bytes(&paths.config_file).ok();
-      if config_only && disk == Some(expected) {
-         return;
-      }
-      if disk != Some(expected) {
+      if disk == Some(expected) {
+         if effective == ReloadScope::CONFIG {
+            return;
+         }
+         effective = ReloadScope(effective.0 & !ReloadScope::CONFIG.0);
+      } else {
          own_writes.clear_if_matches(expected);
       }
    }
-   on_reload();
+   if !effective.is_empty() {
+      on_reload(effective);
+   }
 }
 
-/// Trailing-debounce event loop with a bounded maximum wait (`max_delay`).
-///
-/// Waits until relevant events stop for `quiet` before invoking `on_reload`, so
-/// rapid edits, multi-step writes, and temp-file renames always load the final
-/// on-disk state. Under continuous bursts the reload still runs at least once
-/// every `max_delay` and once more after events stop.
-pub(crate) fn run_watcher_loop_with_stream<S, F>(
+/// Trailing-debounce event loop with scoped reload bitmasks and bounded
+/// maximum waits.
+pub(crate) fn run_watcher_loop_with_stream_scoped<S, F>(
    stream: &mut S,
    paths: &PhencordPaths,
    own_writes: &OwnWriteTracker,
@@ -325,7 +423,7 @@ pub(crate) fn run_watcher_loop_with_stream<S, F>(
    mut on_reload: F,
 ) where
    S: EventStream,
-   F: FnMut(),
+   F: FnMut(ReloadScope),
 {
    let plugin_data_dir = paths.root.join("plugin-data");
    let config_tmp = paths.config_file.with_extension("json.tmp");
@@ -349,7 +447,7 @@ pub(crate) fn run_watcher_loop_with_stream<S, F>(
 
       match received {
          Ok(Ok(event)) => {
-            let action = classify_event(
+            let scope = classify_event(
                &event,
                paths,
                &plugin_data_dir,
@@ -357,27 +455,28 @@ pub(crate) fn run_watcher_loop_with_stream<S, F>(
                &alt_roots,
                own_writes,
             );
-            if action == EventAction::Ignore {
+            if scope.is_empty() {
                continue;
             }
             let now = stream.now();
             let next = match pending {
                Some(mut prev) => {
                   prev.last_event = now;
-                  prev.config_only &= action == EventAction::ConfigOnly;
+                  prev.scope |= scope;
                   prev
                },
                None => {
                   PendingReload {
                      first_event: now,
-                     last_event:  now,
-                     config_only: action == EventAction::ConfigOnly,
+                     last_event: now,
+                     scope,
                   }
                },
             };
-            if now >= next.first_event + max_delay {
+            let (_, eff_max) = next.effective_window(quiet, max_delay);
+            if now >= next.first_event + eff_max {
                pending = None;
-               flush_pending(paths, own_writes, next.config_only, &mut on_reload);
+               flush_pending(paths, own_writes, next.scope, &mut on_reload);
             } else {
                pending = Some(next);
             }
@@ -387,7 +486,7 @@ pub(crate) fn run_watcher_loop_with_stream<S, F>(
          },
          Err(RecvTimeoutError::Timeout) => {
             if let Some(p) = pending.take() {
-               flush_pending(paths, own_writes, p.config_only, &mut on_reload);
+               flush_pending(paths, own_writes, p.scope, &mut on_reload);
             }
          },
          Err(RecvTimeoutError::Disconnected) => break,
@@ -395,7 +494,26 @@ pub(crate) fn run_watcher_loop_with_stream<S, F>(
    }
 }
 
-pub(crate) fn run_watcher_loop<F>(
+/// Unscoped compatibility wrapper around
+/// [`run_watcher_loop_with_stream_scoped`].
+#[cfg(test)]
+pub(crate) fn run_watcher_loop_with_stream<S, F>(
+   stream: &mut S,
+   paths: &PhencordPaths,
+   own_writes: &OwnWriteTracker,
+   quiet: Duration,
+   max_delay: Duration,
+   mut on_reload: F,
+) where
+   S: EventStream,
+   F: FnMut(),
+{
+   run_watcher_loop_with_stream_scoped(stream, paths, own_writes, quiet, max_delay, |_| {
+      on_reload();
+   });
+}
+
+pub(crate) fn run_watcher_loop_scoped<F>(
    rx: &Receiver<notify::Result<Event>>,
    paths: &PhencordPaths,
    own_writes: &OwnWriteTracker,
@@ -403,10 +521,42 @@ pub(crate) fn run_watcher_loop<F>(
    max_delay: Duration,
    on_reload: F,
 ) where
-   F: FnMut(),
+   F: FnMut(ReloadScope),
 {
    let mut stream = ChannelEventStream { rx };
-   run_watcher_loop_with_stream(&mut stream, paths, own_writes, quiet, max_delay, on_reload);
+   run_watcher_loop_with_stream_scoped(&mut stream, paths, own_writes, quiet, max_delay, on_reload);
+}
+
+#[cfg(test)]
+pub(crate) fn run_watcher_loop<F>(
+   rx: &Receiver<notify::Result<Event>>,
+   paths: &PhencordPaths,
+   own_writes: &OwnWriteTracker,
+   quiet: Duration,
+   max_delay: Duration,
+   mut on_reload: F,
+) where
+   F: FnMut(),
+{
+   run_watcher_loop_scoped(rx, paths, own_writes, quiet, max_delay, |_| on_reload());
+}
+
+pub(crate) fn handle_plugins_only_reload(paths: &PhencordPaths) {
+   let load_gen = crate::wasm_bridge::next_config_gen();
+   match PhencordConfig::load_or_default(&paths.config_file) {
+      Ok(cfg) => {
+         crate::wasm_bridge::enqueue_rescan(
+            paths.clone(),
+            Some((load_gen, std::sync::Arc::new(cfg))),
+         );
+      },
+      Err(err) => {
+         log::warn!(
+            "watcher: config read failed during plugin rescan, keeping last known good config: {err}"
+         );
+         crate::wasm_bridge::enqueue_rescan(paths.clone(), None);
+      },
+   }
 }
 
 pub(crate) fn spawn_file_watcher(paths: PhencordPaths) {
@@ -427,17 +577,21 @@ pub(crate) fn spawn_file_watcher(paths: PhencordPaths) {
          let _ = watcher.watch(&paths.root, RecursiveMode::Recursive);
          log::info!("watcher: watching {} for hot-reload", paths.root.display());
 
-         run_watcher_loop(
+         run_watcher_loop_scoped(
             &rx,
             &paths,
             &OWN_CONFIG_WRITE,
             DEBOUNCE_QUIET,
             DEBOUNCE_MAX_DELAY,
-            || {
-               log::info!("watcher: config/asset change detected, hot-reloading");
-               crate::apply_all_user_config(&paths);
-               crate::ui_tap::request_theme_repaint();
-               crate::native_input::schedule_ui_refresh();
+            |scope| {
+               log::info!("watcher: change detected ({scope:?}), hot-reloading");
+               if scope.contains(ReloadScope::CONFIG) || scope.contains(ReloadScope::ASSETS) {
+                  crate::apply_all_user_config_scoped(&paths, scope);
+                  crate::ui_tap::request_theme_repaint();
+                  crate::native_input::schedule_ui_refresh();
+               } else if scope.contains(ReloadScope::PLUGINS) {
+                  handle_plugins_only_reload(&paths);
+               }
             },
          );
       });
@@ -467,8 +621,16 @@ mod tests {
 
    impl SymlinkTempHome {
       fn new() -> Self {
-         let base =
-            std::env::temp_dir().join(format!("phencord-watcher-symlink-{}", std::process::id()));
+         use std::sync::atomic::{
+            AtomicU64,
+            Ordering,
+         };
+         static SEQ: AtomicU64 = AtomicU64::new(1);
+         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+         let base = std::env::temp_dir().join(format!(
+            "phencord-watcher-symlink-{}-{seq}",
+            std::process::id()
+         ));
          let _ = fs::remove_dir_all(&base);
          let real_root = base.join("real");
          let link_root = base.join("link");
@@ -564,5 +726,263 @@ mod tests {
          || reloads += 1,
       );
       assert_eq!(reloads, 1);
+   }
+
+   #[test]
+   fn symlinked_home_classifies_canonical_plugins_and_ignores_temp_files() {
+      let tmp = SymlinkTempHome::new();
+      let own = OwnWriteTracker::new();
+
+      let wasm_ev = path_event(
+         EventKind::Modify(ModifyKind::Any),
+         tmp.canon.plugins_dir.join("demo.wasm"),
+      );
+      assert_eq!(
+         classify_event_for_tests(&wasm_ev, &tmp.paths, &own),
+         ReloadScope::PLUGINS
+      );
+
+      for ignored in [
+         tmp.canon.plugins_dir.join("demo.wasm.tmp"),
+         tmp.canon.plugins_dir.join(".plugins-builtin-abc"),
+         tmp.canon
+            .plugins_dir
+            .join(".plugins-builtin-abc")
+            .join("x.wasm"),
+         tmp.canon.plugins_dir.join("sub").join("nested.wasm"),
+         tmp.canon.root.join("plugin-data").join("demo.json"),
+      ] {
+         let ev = path_event(EventKind::Modify(ModifyKind::Any), ignored.clone());
+         assert_eq!(
+            classify_event_for_tests(&ev, &tmp.paths, &own),
+            ReloadScope::NONE,
+            "expected canonical {} to be ignored",
+            ignored.display()
+         );
+      }
+   }
+}
+
+#[cfg(test)]
+mod scope_tests {
+   use notify::{
+      EventKind,
+      event::{
+         CreateKind,
+         ModifyKind,
+         RenameMode,
+      },
+   };
+
+   use super::*;
+   use crate::watcher_tests::{
+      FakeEventStream,
+      TempPaths,
+      path_event,
+   };
+
+   #[test]
+   fn reload_scope_isolates_assets_config_and_plugins() {
+      let tmp = TempPaths::new("scope_isolate");
+      let own = OwnWriteTracker::new();
+
+      let theme_ev = path_event(
+         EventKind::Modify(ModifyKind::Any),
+         tmp.paths.themes_dir.join("foo.theme.css"),
+      );
+      assert_eq!(
+         classify_event_for_tests(&theme_ev, &tmp.paths, &own),
+         ReloadScope::ASSETS
+      );
+
+      let qcss_ev = path_event(
+         EventKind::Modify(ModifyKind::Any),
+         tmp.paths.root.join("quickcss.css"),
+      );
+      assert_eq!(
+         classify_event_for_tests(&qcss_ev, &tmp.paths, &own),
+         ReloadScope::ASSETS
+      );
+
+      let cfg_ev = path_event(
+         EventKind::Modify(ModifyKind::Any),
+         tmp.paths.config_file.clone(),
+      );
+      assert_eq!(
+         classify_event_for_tests(&cfg_ev, &tmp.paths, &own),
+         ReloadScope::CONFIG
+      );
+
+      let wasm_ev = path_event(
+         EventKind::Create(CreateKind::Any),
+         tmp.paths.plugins_dir.join("demo.wasm"),
+      );
+      assert_eq!(
+         classify_event_for_tests(&wasm_ev, &tmp.paths, &own),
+         ReloadScope::PLUGINS
+      );
+
+      let dir_ev = path_event(
+         EventKind::Modify(ModifyKind::Any),
+         tmp.paths.plugins_dir.clone(),
+      );
+      assert_eq!(
+         classify_event_for_tests(&dir_ev, &tmp.paths, &own),
+         ReloadScope::PLUGINS
+      );
+
+      for ignored in [
+         tmp.paths.plugins_dir.join("demo.wasm.tmp"),
+         tmp.paths.plugins_dir.join("demo.wasm.part"),
+         tmp.paths.plugins_dir.join("demo.wasm.crdownload"),
+         tmp.paths.plugins_dir.join("demo.wasm.swp"),
+         tmp.paths.plugins_dir.join("demo.wasm.swx"),
+         tmp.paths.plugins_dir.join("~demo.wasm"),
+         tmp.paths.plugins_dir.join(".DS_Store"),
+         tmp.paths.plugins_dir.join("desktop.ini"),
+         tmp.paths.plugins_dir.join(".plugins-builtin-123"),
+         tmp.paths
+            .plugins_dir
+            .join(".plugins-builtin-123")
+            .join("a.wasm"),
+         tmp.paths.plugins_dir.join("README.md"),
+         tmp.paths.plugins_dir.join("sub").join("nested.wasm"),
+         tmp.paths.root.join("plugin-data").join("demo.json"),
+      ] {
+         let ev = path_event(EventKind::Modify(ModifyKind::Any), ignored.clone());
+         assert_eq!(
+            classify_event_for_tests(&ev, &tmp.paths, &own),
+            ReloadScope::NONE,
+            "expected {} to be ignored",
+            ignored.display()
+         );
+      }
+   }
+
+   #[test]
+   fn atomic_plugin_rename_uses_plugin_debounce_window() {
+      let tmp = TempPaths::new("plugin_rename");
+      let own = OwnWriteTracker::new();
+      let mut stream = FakeEventStream::new(2000);
+      let clock = stream.clock();
+
+      stream.push(
+         10,
+         path_event(
+            EventKind::Create(CreateKind::Any),
+            tmp.paths.plugins_dir.join("demo.wasm.tmp"),
+         ),
+      );
+      stream.push(
+         50,
+         path_event(
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+            tmp.paths.plugins_dir.join("demo.wasm"),
+         ),
+      );
+      stream.push(
+         120,
+         path_event(
+            EventKind::Modify(ModifyKind::Any),
+            tmp.paths.plugins_dir.join("demo.wasm"),
+         ),
+      );
+
+      let mut flushes = Vec::new();
+      run_watcher_loop_with_stream_scoped(
+         &mut stream,
+         &tmp.paths,
+         &own,
+         DEBOUNCE_QUIET,
+         DEBOUNCE_MAX_DELAY,
+         |scope| flushes.push((clock.get(), scope)),
+      );
+
+      assert_eq!(flushes, vec![(420, ReloadScope::PLUGINS)]);
+   }
+
+   #[test]
+   fn plugin_burst_flushes_at_plugin_max_delay() {
+      let tmp = TempPaths::new("plugin_burst");
+      let own = OwnWriteTracker::new();
+      let mut stream = FakeEventStream::new(2500);
+      let clock = stream.clock();
+
+      // Continuous writes every 100 ms from t=0..1200ms should flush at 1000ms.
+      for i in 0..=12u64 {
+         stream.push(
+            i * 100,
+            path_event(
+               EventKind::Modify(ModifyKind::Any),
+               tmp.paths.plugins_dir.join("big.wasm"),
+            ),
+         );
+      }
+
+      let mut flushes = Vec::new();
+      run_watcher_loop_with_stream_scoped(
+         &mut stream,
+         &tmp.paths,
+         &own,
+         DEBOUNCE_QUIET,
+         DEBOUNCE_MAX_DELAY,
+         |scope| flushes.push((clock.get(), scope)),
+      );
+
+      assert_eq!(flushes, vec![
+         (1000, ReloadScope::PLUGINS),
+         (1500, ReloadScope::PLUGINS)
+      ]);
+   }
+
+   #[test]
+   fn plugins_only_reload_preserves_enabled_config_on_corrupt_config_json() {
+      let _lock = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner);
+      crate::plugins::reset_for_tests();
+      crate::wasm_bridge::reset_for_tests();
+
+      let tmp = TempPaths::new("corrupt_cfg_rescan");
+      let mut cfg = PhencordConfig::default();
+      cfg.plugins.insert("disableCallIdle".to_owned(), true);
+      cfg.save(&tmp.paths.config_file).unwrap();
+      fs::write(
+         tmp.paths.plugins_dir.join("disableCallIdle.wasm"),
+         b"\x00asm\x0d\x00\x01\x00",
+      )
+      .unwrap();
+
+      // Seed bridge with valid config containing an enabled plugin.
+      crate::wasm_bridge::enqueue_rescan(
+         tmp.paths.clone(),
+         Some((
+            crate::wasm_bridge::next_config_gen(),
+            std::sync::Arc::new(cfg),
+         )),
+      );
+      crate::wasm_bridge::drain_worker_for_tests();
+      assert_eq!(
+         crate::wasm_bridge::current_config_for_tests()
+            .plugins
+            .get("disableCallIdle"),
+         Some(&true)
+      );
+
+      // Corrupt config.json and trigger a PLUGINS-only watcher flush.
+      fs::write(&tmp.paths.config_file, b"{corrupt json").unwrap();
+      handle_plugins_only_reload(&tmp.paths);
+      crate::wasm_bridge::drain_worker_for_tests();
+
+      assert_eq!(
+         crate::wasm_bridge::current_config_for_tests()
+            .plugins
+            .get("disableCallIdle"),
+         Some(&true),
+         "corrupt config.json must not wipe last known good plugin config"
+      );
+
+      crate::plugins::reset_for_tests();
+      crate::wasm_bridge::reset_for_tests();
    }
 }

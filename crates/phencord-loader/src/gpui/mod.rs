@@ -14,6 +14,8 @@ mod callbacks;
 #[forbid(unsafe_code)] mod modal;
 #[forbid(unsafe_code)] mod modal_fakenitro;
 #[forbid(unsafe_code)] mod modal_plugin;
+#[forbid(unsafe_code)] mod modal_plugin_settings;
+#[forbid(unsafe_code)] mod modal_plugin_wasm;
 #[forbid(unsafe_code)] mod modal_theme;
 #[forbid(unsafe_code)] mod net_backup;
 #[cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
@@ -28,6 +30,7 @@ mod raw_div;
 mod style;
 mod symbols;
 #[cfg(test)] mod tests;
+#[cfg(test)] mod tests_wasm;
 mod ui_kit;
 
 use builder::Builder;

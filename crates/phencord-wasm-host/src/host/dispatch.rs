@@ -350,6 +350,7 @@ impl WasmPluginHost {
             let outcome = slot
                .breaker
                .record_trap(self.backend.now_ms(), reason.clone());
+            self.bump_revision();
             match outcome {
                BreakerOutcome::NeedsRestart => {
                   log::warn!("wasm plugin `{id}` trapped (will restart): {reason}");

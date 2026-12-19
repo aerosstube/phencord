@@ -69,6 +69,21 @@ pub struct ScanReport {
    pub rejected:   Vec<(PathBuf, HostInitError)>,
 }
 
+/// Pure-data snapshot of a discovered WASM plugin for UI browsing and
+/// diagnostics.
+///
+/// Populated by `wasmparser` metadata without initializing Wasmtime.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiscoveredPlugin {
+   pub manifest:           PluginManifest,
+   pub file_name:          Option<String>,
+   pub source_path:        Option<PathBuf>,
+   pub grants:             GrantSet,
+   pub health:             PluginHealth,
+   pub is_active:          bool,
+   pub permission_denials: u64,
+}
+
 struct PluginSlot {
    manifest:           PluginManifest,
    grants:             GrantSet,
@@ -89,9 +104,10 @@ struct PluginSlot {
 /// Scanning or registering plugins never creates a Wasmtime `Engine` or spawns
 /// the epoch watchdog.
 pub struct WasmPluginHost {
-   backend: Arc<dyn HostBackend>,
-   runtime: Option<Arc<EngineRuntime>>,
-   slots:   BTreeMap<String, PluginSlot>,
+   backend:        Arc<dyn HostBackend>,
+   runtime:        Option<Arc<EngineRuntime>>,
+   slots:          BTreeMap<String, PluginSlot>,
+   state_revision: Arc<AtomicU64>,
 }
 
 impl WasmPluginHost {
@@ -102,7 +118,12 @@ impl WasmPluginHost {
          backend,
          runtime: None,
          slots: BTreeMap::new(),
+         state_revision: Arc::new(AtomicU64::new(0)),
       }
+   }
+
+   pub(super) fn bump_revision(&self) {
+      self.state_revision.fetch_add(1, Ordering::Release);
    }
 
    /// Scans `dir` for `*.wasm` files in deterministic order using `wasmparser`
@@ -232,6 +253,7 @@ impl WasmPluginHost {
 
       let runtime = self.ensure_runtime()?;
       let backend = Arc::clone(&self.backend);
+      let state_revision = Arc::clone(&self.state_revision);
       let now_ms = backend.now_ms();
       let slot = self
          .slots
@@ -250,6 +272,7 @@ impl WasmPluginHost {
                         "missing in-memory bytes and source path for plugin".to_owned(),
                      );
                      slot.breaker.record_enable_trap(err.to_string());
+                     self.bump_revision();
                      return Err(err);
                   };
                   match read_verified_wasm_from_disk(path, &slot.sha256) {
@@ -259,6 +282,7 @@ impl WasmPluginHost {
                      },
                      Err(err) => {
                         slot.breaker.record_enable_trap(err.to_string());
+                        self.bump_revision();
                         return Err(err);
                      },
                   }
@@ -272,6 +296,7 @@ impl WasmPluginHost {
                },
                Err(err) => {
                   slot.breaker.record_enable_trap(err.to_string());
+                  self.bump_revision();
                   return Err(err);
                },
             }
@@ -285,10 +310,12 @@ impl WasmPluginHost {
          slot.grants,
          backend,
          Arc::clone(&slot.permission_denials),
+         state_revision,
       ) {
          Ok(instance) => {
             slot.active = Some(instance);
             slot.breaker.mark_active();
+            self.bump_revision();
             Ok(())
          },
          Err((err, trip)) => {
@@ -299,6 +326,7 @@ impl WasmPluginHost {
             } else {
                slot.breaker.mark_enable_failed();
             }
+            self.bump_revision();
             Err(err)
          },
       }
@@ -308,7 +336,9 @@ impl WasmPluginHost {
    /// host resources.
    pub fn disable_plugin(&mut self, id: &str) {
       let runtime = self.runtime.clone();
+      let mut changed = false;
       if let Some(slot) = self.slots.get_mut(id) {
+         changed = slot.active.is_some() || !matches!(slot.breaker.health(), PluginHealth::Disabled);
          if let Some(instance) = slot.active.take() {
             if let Some(rt) = &runtime {
                instance.shutdown(&rt.watchdog);
@@ -320,6 +350,9 @@ impl WasmPluginHost {
          }
          slot.breaker.mark_disabled();
       }
+      if changed {
+         self.bump_revision();
+      }
    }
 
    /// Disables `id` if active, revokes host resources, and clears any tripped
@@ -328,6 +361,7 @@ impl WasmPluginHost {
       self.disable_plugin(id);
       if let Some(slot) = self.slots.get_mut(id) {
          slot.breaker.reset();
+         self.bump_revision();
       }
    }
 
@@ -360,6 +394,32 @@ impl WasmPluginHost {
    /// Returns all discovered plugin manifests sorted by plugin ID.
    pub fn discovered_manifests(&self) -> Vec<&PluginManifest> {
       self.slots.values().map(|s| &s.manifest).collect()
+   }
+
+   /// Returns pure-data snapshots of all discovered plugins sorted by plugin ID
+   /// without initializing Wasmtime.
+   pub fn discovered_plugins(&self) -> Vec<DiscoveredPlugin> {
+      self
+         .slots
+         .values()
+         .map(|s| {
+            let file_name = s
+               .source_path
+               .as_deref()
+               .and_then(|p| p.file_name())
+               .and_then(|n| n.to_str())
+               .map(str::to_owned);
+            DiscoveredPlugin {
+               manifest: s.manifest.clone(),
+               file_name,
+               source_path: s.source_path.clone(),
+               grants: s.grants,
+               health: s.breaker.health().clone(),
+               is_active: s.active.is_some(),
+               permission_denials: s.permission_denials.load(Ordering::Relaxed),
+            }
+         })
+         .collect()
    }
 
    /// Returns the union of capability grants held by active and auto-restarting
@@ -407,6 +467,12 @@ impl WasmPluginHost {
          .map_or(0, |s| s.permission_denials.load(Ordering::Relaxed))
    }
 
+   /// Returns the monotonic revision incremented on slot changes, active/health
+   /// transitions, and permission denials.
+   pub fn state_revision(&self) -> u64 {
+      self.state_revision.load(Ordering::Acquire)
+   }
+
    /// Returns `true` only after at least one plugin activation initialized the
    /// Pulley64 engine.
    pub fn has_engine(&self) -> bool {
@@ -422,6 +488,7 @@ impl WasmPluginHost {
    pub(crate) fn record_trap_for_test(&mut self, id: &str, now_ms: u64) {
       if let Some(slot) = self.slots.get_mut(id) {
          slot.breaker.record_trap(now_ms, "test trap");
+         self.bump_revision();
       }
    }
 
@@ -461,6 +528,7 @@ impl WasmPluginHost {
          breaker: CircuitBreaker::new(),
          permission_denials: Arc::new(AtomicU64::new(0)),
       });
+      self.bump_revision();
    }
 
    fn remove_stale_dir_slots(&mut self, dir: &Path, kept_ids: &BTreeSet<String>) {
@@ -477,9 +545,13 @@ impl WasmPluginHost {
          })
          .map(|(id, _)| id.clone())
          .collect();
+      let removed = !stale.is_empty();
       for id in stale {
          self.disable_plugin(&id);
          self.slots.remove(&id);
+      }
+      if removed {
+         self.bump_revision();
       }
    }
 }

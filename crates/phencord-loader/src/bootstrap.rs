@@ -217,10 +217,23 @@ fn load_or_scan_sigs(
 }
 
 pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
+   apply_all_user_config_scoped(paths, watcher::ReloadScope::ALL);
+}
+
+/// Applies user configuration changes limited to `scope`.
+///
+/// Theme and QuickCSS edits (`ASSETS` only) skip native plugin reconciliation
+/// and never rescan `.wasm` files; `PLUGINS` and `CONFIG` route WASM work
+/// asynchronously through `phencord-wasm-worker`.
+pub(crate) fn apply_all_user_config_scoped(paths: &PhencordPaths, scope: watcher::ReloadScope) {
+   if scope.is_empty() {
+      return;
+   }
    let _apply_cfg_guard = APPLY_USER_CONFIG_LOCK
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
    gpui::invalidate_ui_caches();
+   let load_gen = crate::wasm_bridge::next_config_gen();
    let cfg = match PhencordConfig::load_or_default(&paths.config_file) {
       Ok(c) => c,
       Err(e) => {
@@ -229,20 +242,30 @@ pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
       },
    };
 
-   fakenitro::apply_config(&cfg.fake_nitro);
-   // Scan WASM plugins first so any newly shadowed native plugins deactivate
-   // before WASM enables.
-   if !crate::wasm_bridge::reload_from_disk(paths, &cfg) {
-      plugins::apply_config(&cfg);
+   if scope.contains(watcher::ReloadScope::CONFIG) {
+      fakenitro::apply_config(&cfg.fake_nitro);
+      plugins::apply_native_config(&cfg);
    }
 
-   if let Err(e) = ThemeEngine::global().reload_from_config(paths, &cfg) {
-      log::error!("themes: reload failed: {e}");
+   let cfg_arc = std::sync::Arc::new(cfg);
+   if scope.contains(watcher::ReloadScope::PLUGINS) {
+      crate::wasm_bridge::enqueue_rescan(
+         paths.clone(),
+         Some((load_gen, std::sync::Arc::clone(&cfg_arc))),
+      );
+   } else if scope.contains(watcher::ReloadScope::CONFIG) {
+      crate::wasm_bridge::enqueue_sync_config(load_gen, std::sync::Arc::clone(&cfg_arc));
    }
-   crate::ui_tap::sync_theme();
-   let _fonts_changed = crate::theme_fonts::sync(paths);
-   apply_backdrop_for_active_mode(paths, &cfg.backdrop, false, true);
-   crate::ui_tap::request_theme_repaint();
+
+   if scope.contains(watcher::ReloadScope::CONFIG) || scope.contains(watcher::ReloadScope::ASSETS) {
+      if let Err(e) = ThemeEngine::global().reload_from_config(paths, &cfg_arc) {
+         log::error!("themes: reload failed: {e}");
+      }
+      crate::ui_tap::sync_theme();
+      let _fonts_changed = crate::theme_fonts::sync(paths);
+      apply_backdrop_for_active_mode(paths, &cfg_arc.backdrop, false, true);
+      crate::ui_tap::request_theme_repaint();
+   }
 }
 
 /// Re-evaluates `--phencord-bg-*` overrides for the active Dark/Light mode

@@ -72,6 +72,7 @@ pub(super) enum Action {
    SetFakeNitroStickerSize(u32),
    ResetFakeNitroDefaults,
    ResetPluginSettings(String),
+   ResetWasmPlugin(String),
    ResetThemeParams(String),
    // Native Wallpaper controls
    ChooseWallpaperImage,
@@ -84,6 +85,7 @@ pub(super) enum Action {
    EditQuickCss,
    OpenSettingsDir,
    OpenThemesDir,
+   OpenPluginsDir,
    OpenBackgroundsDir,
    OpenLogFile,
    RelaunchDiscord,
@@ -152,4 +154,16 @@ pub(super) fn lookup_action(id: u64) -> Option<Action> {
       .by_id
       .get(&id)
       .cloned()
+}
+
+#[cfg(test)]
+pub(super) fn register_action_id_for_tests(action: Action) -> u64 {
+   let _ = ensure_action_entry(action.clone());
+   ACTIONS
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .by_action
+      .get(&action)
+      .expect("registered action")
+      .0
 }

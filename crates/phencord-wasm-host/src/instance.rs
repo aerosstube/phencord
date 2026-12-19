@@ -94,8 +94,11 @@ pub(crate) fn new_verification_store(
    plugin_id: String,
    backend: Arc<dyn HostBackend>,
    permission_denials: Arc<AtomicU64>,
+   state_revision: Arc<AtomicU64>,
 ) -> Store<PluginStoreState> {
-   let state = PluginStoreState::new(plugin_id, GrantSet::EMPTY, backend, permission_denials);
+   let mut state =
+      PluginStoreState::new(plugin_id, GrantSet::EMPTY, backend, permission_denials);
+   state.state_revision = state_revision;
    let mut store = Store::new(engine, state);
    store.limiter(|s| &mut s.limits);
    store.epoch_deadline_trap();
@@ -127,12 +130,14 @@ pub(crate) fn instantiate_and_verify(
    grants: GrantSet,
    backend: Arc<dyn HostBackend>,
    permission_denials: Arc<AtomicU64>,
+   state_revision: Arc<AtomicU64>,
 ) -> Result<ActiveInstance, (HostInitError, bool)> {
    let mut store = new_verification_store(
       &runtime.engine,
       section_manifest.id.clone(),
       backend,
       permission_denials,
+      state_revision,
    );
 
    let mut linker: Linker<PluginStoreState> = Linker::new(&runtime.engine);

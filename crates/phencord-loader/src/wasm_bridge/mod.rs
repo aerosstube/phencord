@@ -10,12 +10,15 @@ mod host_impl;
 mod host_ui;
 mod registry;
 mod settings_diff;
+mod snapshot;
 mod store;
 pub(crate) mod voice_hooks;
+mod worker;
 
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_fixes;
 #[cfg(test)] mod tests_store;
+#[cfg(test)] mod tests_ui;
 
 use std::{
    collections::{
@@ -82,25 +85,63 @@ pub(crate) use registry::{
    is_shadowed,
    shadowed_count,
 };
+#[cfg(test)]
+pub(crate) use snapshot::{
+   MAX_REASON_BYTES,
+   set_ui_snapshot_for_tests,
+};
+pub(crate) use snapshot::{
+   RejectedWasmFile,
+   SettingValueMeta,
+   WasmUiSnapshot,
+   find_setting_meta,
+   find_wasm_plugin,
+   is_wasm_enabled,
+   truncate_reason,
+   truncate_reason_to,
+   ui_snapshot,
+};
+use snapshot::{
+   build_ui_snapshot,
+   clear_ui_snapshot,
+   format_scan_rejections,
+   host_dynamic_theme_fingerprint,
+   publish_ui_snapshot,
+};
+#[cfg(test)] pub(crate) use worker::drain_worker_for_tests;
+pub(crate) use worker::{
+   enqueue_rescan,
+   enqueue_sync_config,
+   next_config_gen,
+   request_reset,
+};
 
 static BRIDGE: OnceLock<Mutex<WasmBridgeState>> = OnceLock::new();
 
 pub(super) struct WasmBridgeState {
-   pub(super) host: Option<WasmPluginHost>,
-   backend:         Option<Arc<LoaderHostBackend>>,
-   config:          Arc<RwLock<Arc<PhencordConfig>>>,
-   last_rejected:   usize,
-   last_forbidden:  usize,
+   pub(super) host:       Option<WasmPluginHost>,
+   backend:               Option<Arc<LoaderHostBackend>>,
+   config:                Arc<RwLock<Arc<PhencordConfig>>>,
+   last_config_gen:       u64,
+   last_rejected:         usize,
+   last_forbidden:        usize,
+   last_scan_rejected:    Vec<RejectedWasmFile>,
+   last_state_revision:   Option<u64>,
+   last_dynamic_theme_fp: u64,
 }
 
 impl WasmBridgeState {
    fn new() -> Self {
       Self {
-         host:           None,
-         backend:        None,
-         config:         Arc::new(RwLock::new(Arc::new(PhencordConfig::default()))),
-         last_rejected:  0,
-         last_forbidden: 0,
+         host:                  None,
+         backend:               None,
+         config:                Arc::new(RwLock::new(Arc::new(PhencordConfig::default()))),
+         last_config_gen:       0,
+         last_rejected:         0,
+         last_forbidden:        0,
+         last_scan_rejected:    Vec::new(),
+         last_state_revision:   None,
+         last_dynamic_theme_fp: 0,
       }
    }
 
@@ -148,6 +189,51 @@ impl WasmBridgeState {
          combined
       });
       publish_active_snapshot(active_set, grants);
+   }
+
+   /// Rebuilds `WasmUiSnapshot` from current host state and returns
+   /// `(snapshot_changed, dynamic_theme_changed)`.
+   fn refresh_ui_snapshot(&mut self, shadowed: &HashSet<String>) -> (bool, bool) {
+      let Some(host) = self.host.as_ref() else {
+         let dt_changed = self.last_dynamic_theme_fp != 0;
+         self.last_state_revision = None;
+         self.last_dynamic_theme_fp = 0;
+         let had_any = !ui_snapshot().plugins.is_empty()
+            || !ui_snapshot().rejected.is_empty()
+            || !ui_snapshot().shadowed.is_empty();
+         if self.last_scan_rejected.is_empty() {
+            clear_ui_snapshot();
+            return (had_any, dt_changed);
+         }
+         let snap = snapshot::WasmUiSnapshot {
+            plugins:       Vec::new(),
+            rejected:      self.last_scan_rejected.clone(),
+            shadowed:      HashSet::new(),
+            engine_active: false,
+         };
+         return (publish_ui_snapshot(snap), dt_changed);
+      };
+      let rev = host.state_revision();
+      let theme_fp = host_dynamic_theme_fingerprint(host);
+      let dt_changed = theme_fp != self.last_dynamic_theme_fp;
+      self.last_state_revision = Some(rev);
+      self.last_dynamic_theme_fp = theme_fp;
+      let snap = build_ui_snapshot(host, &self.last_scan_rejected, shadowed);
+      (publish_ui_snapshot(snap), dt_changed)
+   }
+
+   /// Zero-allocation check after hook dispatches: rebuilds `WasmUiSnapshot`
+   /// and reports subsystem health only when `WasmPluginHost::state_revision`
+   /// changed (slot change, active/breaker flip, or permission denial).
+   pub(super) fn refresh_snapshot_on_health_change(&mut self) -> Option<(HookState, String, bool)> {
+      let cur_rev = self.host.as_ref().map(WasmPluginHost::state_revision);
+      if cur_rev == self.last_state_revision {
+         return None;
+      }
+      let shadowed = shadowed_ids_snapshot();
+      let (_, dt_changed) = self.refresh_ui_snapshot(&shadowed);
+      let (_, _, _, _, _, state, detail) = self.summary_and_health();
+      Some((state, detail, dt_changed))
    }
 
    fn summary_and_health(&self) -> (usize, usize, usize, usize, bool, HookState, String) {
@@ -208,7 +294,7 @@ fn bridge_lock() -> &'static Mutex<WasmBridgeState> {
    BRIDGE.get_or_init(|| Mutex::new(WasmBridgeState::new()))
 }
 
-fn dir_has_wasm_file(dir: &std::path::Path) -> bool {
+pub(super) fn dir_has_wasm_file(dir: &std::path::Path) -> bool {
    let Ok(entries) = fs::read_dir(dir) else {
       return false;
    };
@@ -227,7 +313,7 @@ fn enabled_ids_for_host(host: &WasmPluginHost, cfg: &PhencordConfig) -> BTreeSet
       .discovered_manifests()
       .into_iter()
       .filter(|manifest| !is_shadow_forbidden(&manifest.id))
-      .filter(|manifest| cfg.plugins.get(&manifest.id).copied().unwrap_or(false))
+      .filter(|manifest| is_wasm_enabled(cfg, &manifest.id))
       .map(|manifest| manifest.id.clone())
       .collect()
 }
@@ -253,6 +339,7 @@ fn collect_shadowed_and_count_forbidden(host: &WasmPluginHost) -> (HashSet<Strin
 /// or enabling plugins.
 pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
    if !dir_has_wasm_file(&paths.plugins_dir) {
+      clear_ui_snapshot();
       health::set_subsystem(
          "wasm_plugins",
          HookState::Skipped,
@@ -271,7 +358,9 @@ pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
          let engine_up = host.has_engine();
          st.last_rejected = rejected;
          st.last_forbidden = forbidden;
-         set_shadowed_snapshot(shadowed);
+         st.last_scan_rejected = format_scan_rejections(&report.rejected);
+         set_shadowed_snapshot(shadowed.clone());
+         st.refresh_ui_snapshot(&shadowed);
          let shadowed_count = WASM_SHADOWED_COUNT.load(Ordering::Acquire);
          log::info!(
             "wasm_plugins: pre-scan complete (discovered={discovered}, shadowed={shadowed_count}, active=0, rejected={}, engine_initialized={engine_up})",
@@ -280,19 +369,19 @@ pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
       },
       Err(err) => {
          log::warn!("wasm_plugins: pre-scan failed: {err}");
+         drop(st);
          health::set_subsystem("wasm_plugins", HookState::Failed, err.to_string());
       },
    }
 }
 
-/// Scans `paths.plugins_dir`, updates shadow snapshots first, tears down
-/// shadowed native plugins before enabling WASM counterparts, and refreshes
-/// `plugin_bus` capabilities on any change.
-///
-/// Returns `true` when `crate::plugins::apply_config(cfg)` was already invoked.
-pub(crate) fn reload_from_disk(paths: &PhencordPaths, cfg: &PhencordConfig) -> bool {
+/// Performs a disk rescan and updates `shadowed` and `UI_SNAPSHOT` without
+/// calling `plugins::apply_config`. Returns `(shadowed_changed, dt_changed,
+/// ok)`.
+pub(super) fn rescan_disk_no_apply(paths: &PhencordPaths) -> (bool, bool, bool) {
    let has_files = dir_has_wasm_file(&paths.plugins_dir);
    if !has_files && BRIDGE.get().is_none() {
+      clear_ui_snapshot();
       health::set_subsystem(
          "wasm_plugins",
          HookState::Skipped,
@@ -301,46 +390,71 @@ pub(crate) fn reload_from_disk(paths: &PhencordPaths, cfg: &PhencordConfig) -> b
       log::info!(
          "wasm_plugins: reload complete (discovered=0, shadowed=0, active=0, rejected=0, engine_initialized=false)"
       );
-      return false;
+      return (false, false, false);
    }
 
-   {
+   let (shadowed_changed, dt_changed, scan_err) = {
       let mut st = bridge_lock().lock().unwrap_or_else(PoisonError::into_inner);
       if !has_files {
          st.host = None;
          st.last_rejected = 0;
          st.last_forbidden = 0;
+         st.last_scan_rejected.clear();
          if let Some(backend) = st.backend.as_ref() {
             backend.set_paths(paths);
          }
-         set_shadowed_snapshot(HashSet::new());
+         let changed = set_shadowed_snapshot(HashSet::new());
          st.publish_atomics();
+         let (_, dt_changed) = st.refresh_ui_snapshot(&HashSet::new());
+         (changed, dt_changed, None)
       } else {
          let (host, backend) = st.ensure_host();
          backend.set_paths(paths);
-         let report = match host.scan_dir(&paths.plugins_dir) {
-            Ok(r) => r,
+         match host.scan_dir(&paths.plugins_dir) {
+            Ok(report) => {
+               let (next_shadowed, forbidden) = collect_shadowed_and_count_forbidden(host);
+               let rejected = report.rejected.len();
+               let discovered = next_shadowed.len();
+               st.last_rejected = rejected;
+               st.last_forbidden = forbidden;
+               st.last_scan_rejected = format_scan_rejections(&report.rejected);
+               if discovered == 0 && rejected == 0 && forbidden == 0 {
+                  st.host = None;
+               }
+               let changed = set_shadowed_snapshot(next_shadowed.clone());
+               st.publish_atomics();
+               let (_, dt_changed) = st.refresh_ui_snapshot(&next_shadowed);
+               (changed, dt_changed, None)
+            },
             Err(err) => {
                log::warn!("wasm_plugins: scan failed: {err}");
                st.publish_atomics();
-               drop(st);
-               health::set_subsystem("wasm_plugins", HookState::Failed, err.to_string());
-               return false;
+               let shadowed = shadowed_ids_snapshot();
+               let (_, dt_changed) = st.refresh_ui_snapshot(&shadowed);
+               (false, dt_changed, Some(err.to_string()))
             },
-         };
-         let (next_shadowed, forbidden) = collect_shadowed_and_count_forbidden(host);
-         let rejected = report.rejected.len();
-         let discovered = next_shadowed.len();
-         if discovered == 0 && rejected == 0 {
-            st.host = None;
          }
-         st.last_rejected = rejected;
-         st.last_forbidden = forbidden;
-         set_shadowed_snapshot(next_shadowed);
-         st.publish_atomics();
       }
-   }
+   };
 
+   if let Some(err) = scan_err {
+      health::set_subsystem("wasm_plugins", HookState::Failed, err);
+      return (false, dt_changed, false);
+   }
+   (shadowed_changed, dt_changed, true)
+}
+
+/// Scans `paths.plugins_dir`, updates shadow snapshots first, tears down
+/// shadowed native plugins before enabling WASM counterparts, and refreshes
+/// `plugin_bus` capabilities on any change.
+///
+/// Returns `true` when `crate::plugins::apply_config(cfg)` was already invoked.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn reload_from_disk(paths: &PhencordPaths, cfg: &PhencordConfig) -> bool {
+   let (_, _, ok) = rescan_disk_no_apply(paths);
+   if !ok {
+      return false;
+   }
    // Reconciles shadowed native plugins, runs `sync_config(cfg)` once, and
    // refreshes `plugin_bus` caps (including FakeNitro's message caps) without a
    // redundant second sync.
@@ -349,14 +463,70 @@ pub(crate) fn reload_from_disk(paths: &PhencordPaths, cfg: &PhencordConfig) -> b
 }
 
 /// Synchronizes enabled state, preloads KV stores off hot hooks, dispatches
-/// `on_setting_changed`, updates atomics/health, and emits a summary log line
-/// without rescanning disk.
+/// `on_setting_changed`, and refreshes `UI_SNAPSHOT` and health.
 pub(crate) fn sync_config(cfg: &PhencordConfig) {
+   let (snap_changed, dt_changed) = sync_config_inner(cfg, next_config_gen(), true);
+   let _ = (snap_changed, dt_changed);
+}
+
+/// Resolves an incoming worker config against `last_config_gen`, returning
+/// `(effective_cfg, should_sync)`. Stale snapshots are rejected in favor of
+/// the currently applied config.
+pub(super) fn resolve_batch_config(
+   incoming: Option<(u64, Arc<PhencordConfig>)>,
+) -> (Option<(u64, Arc<PhencordConfig>)>, bool) {
    let Some(lock) = BRIDGE.get() else {
-      return;
+      let has_incoming = incoming.is_some();
+      return (incoming, has_incoming);
    };
-   let (discovered, shadowed, active, rejected, engine_up, health_state, health_detail) = {
+   let st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+   let current = {
+      let cfg = st
+         .config
+         .read()
+         .unwrap_or_else(PoisonError::into_inner)
+         .clone();
+      (st.last_config_gen, cfg)
+   };
+   match incoming {
+      Some((gen, _)) if st.last_config_gen > 0 && gen < st.last_config_gen => {
+         log::debug!(
+            "wasm_plugins: ignoring stale config snapshot (gen={gen} < {})",
+            st.last_config_gen
+         );
+         (Some(current), false)
+      },
+      Some(stamped) => (Some(stamped), true),
+      None => (Some(current), false),
+   }
+}
+
+pub(super) fn sync_config_inner(
+   cfg: &PhencordConfig,
+   cfg_gen: u64,
+   allow_ui_refresh: bool,
+) -> (bool, bool) {
+   let Some(lock) = BRIDGE.get() else {
+      return (false, false);
+   };
+   let (
+      discovered,
+      shadowed,
+      active,
+      rejected,
+      engine_up,
+      health_state,
+      health_detail,
+      snap_changed,
+      dt_changed,
+   ) = {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      if cfg_gen > 0 && st.last_config_gen > 0 && cfg_gen < st.last_config_gen {
+         return (false, false);
+      }
+      if cfg_gen > st.last_config_gen {
+         st.last_config_gen = cfg_gen;
+      }
       let prev_cfg = st.swap_config(cfg);
       let backend = st.backend.clone();
 
@@ -395,31 +565,80 @@ pub(crate) fn sync_config(cfg: &PhencordConfig) {
             }
          }
       }
+      let shadowed_set = shadowed_ids_snapshot();
       st.publish_atomics();
-      st.summary_and_health()
+      let (snap_changed, dt_changed) = st.refresh_ui_snapshot(&shadowed_set);
+      let (d, sh, a, r, e, hs, hd) = st.summary_and_health();
+      (d, sh, a, r, e, hs, hd, snap_changed, dt_changed)
    };
 
    health::set_subsystem("wasm_plugins", health_state, health_detail);
    log::info!(
       "wasm_plugins: sync complete (discovered={discovered}, shadowed={shadowed}, active={active}, rejected={rejected}, engine_initialized={engine_up})"
    );
+   if allow_ui_refresh {
+      if dt_changed {
+         crate::ui_tap::request_theme_repaint();
+      }
+      if snap_changed {
+         crate::native_input::schedule_ui_refresh();
+      }
+   }
+   (snap_changed, dt_changed)
 }
 
-/// Clears all WASM host state, shadow markers, atomics, and voice hooks between
-/// unit tests.
+/// Clears circuit breakers for `ids` without swapping config or re-enabling
+/// plugins; the batch's single trailing `sync_config_inner` decides desired
+/// active state.
+pub(super) fn reset_breakers_only(ids: &[String]) {
+   let Some(lock) = BRIDGE.get() else {
+      return;
+   };
+   let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+   if let Some(host) = st.host.as_mut() {
+      for id in ids {
+         host.reset_plugin(id);
+      }
+   }
+}
+
+/// Clears all WASM host state, shadow markers, UI snapshot, atomics, and voice
+/// hooks between unit tests.
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
+   drain_worker_for_tests();
    if let Some(lock) = BRIDGE.get() {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
       st.host = None;
       st.backend = None;
+      st.last_config_gen = 0;
       st.last_rejected = 0;
       st.last_forbidden = 0;
+      st.last_scan_rejected.clear();
+      st.last_state_revision = None;
+      st.last_dynamic_theme_fp = 0;
       st.swap_config(&PhencordConfig::default());
    }
+   clear_ui_snapshot();
    registry::reset_snapshots_for_tests();
    host_impl::reset_theme_notify_count_for_tests();
    voice_hooks::reset_for_tests();
+}
+
+#[cfg(test)]
+pub(super) fn current_config_for_tests() -> Arc<PhencordConfig> {
+   BRIDGE
+      .get()
+      .map(|lock| {
+         lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .config
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+      })
+      .unwrap_or_else(|| Arc::new(PhencordConfig::default()))
 }
 
 #[cfg(test)]

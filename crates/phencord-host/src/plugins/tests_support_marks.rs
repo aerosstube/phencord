@@ -5,10 +5,7 @@ use phencord_common::PhencordConfig;
 use serde_json::json;
 
 use super::{
-   api::{
-      HookCaps,
-      NativePlugin,
-   },
+   api::HookCaps,
    support::{
       BUILT_INTO_DISCORD_IDS,
       NOT_YET_WORKING_IDS,
@@ -180,8 +177,12 @@ fn built_into_discord_specs_for_pin_dms_and_copy_user_urls_have_no_hooks_or_sett
       copy_urls.description
    );
 
-   // PinDMs must not emit CSS or write store data even if invoked directly.
-   let plugin = super::ui_rendering_b::PinDmsPlugin;
+   // PinDMs is a declarative catalog marker and must not emit CSS or write
+   // store data even if invoked directly.
+   let plugin = super::catalog::plugins()
+      .into_iter()
+      .find(|p| p.spec().id == "pinDms")
+      .expect("pinDms catalog marker");
    let cfg = PhencordConfig::default();
    let ctx = super::api::PluginContext::new(pin_dms, &cfg);
    assert!(plugin.dynamic_css(&ctx).is_none());
@@ -202,18 +203,17 @@ fn streamer_mode_on_stream_is_native_when_its_hooks_are_present() {
       !NOT_YET_WORKING_IDS.contains(&"streamerModeOnStream"),
       "streamerModeOnStream works since wave 1 and must not be in NOT_YET_WORKING_IDS"
    );
+   let spec = &super::tests_probes::availability_probe("streamerModeOnStream");
    let report = super::tests_availability::sample_scan_report_full();
-   super::availability::set_platform_for_tests(Some(
-      super::availability::TargetPlatform::WINDOWS_X64,
-   ));
-   set_runtime_scan(&report);
+   let avail = super::availability::ScanAvailability::from_report(&report);
+   let plat = super::availability::TargetPlatform::WINDOWS_X64;
    assert_eq!(
-      plugin_support("streamerModeOnStream"),
+      super::availability::support_entry(spec, plat, Some(&avail)).support,
       PluginSupport::Native
    );
 
    // Dropping any one of streamer_set, streamer_get, or voice_tick makes it
-   // unavailable via production cache.
+   // unavailable via availability evaluation.
    for drop_one in [
       (|r: &mut phencord_sigscan::ScanReport| {
          r.plugin_hooks.as_mut().unwrap().client.streamer_set_rva = None
@@ -223,12 +223,15 @@ fn streamer_mode_on_stream_is_native_when_its_hooks_are_present() {
    ] {
       let mut partial = report.clone();
       drop_one(&mut partial);
-      set_runtime_scan(&partial);
-      assert!(plugin_support("streamerModeOnStream").is_unavailable_on_platform());
+      let partial_avail = super::availability::ScanAvailability::from_report(&partial);
+      assert!(
+         super::availability::support_entry(spec, plat, Some(&partial_avail))
+            .support
+            .is_unavailable_on_platform()
+      );
    }
-   set_runtime_scan(&report);
    assert_eq!(
-      plugin_support("streamerModeOnStream"),
+      super::availability::support_entry(spec, plat, Some(&avail)).support,
       PluginSupport::Native
    );
 }

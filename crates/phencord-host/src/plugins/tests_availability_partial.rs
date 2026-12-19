@@ -46,7 +46,7 @@ fn os_and_arch_rules_use_precise_platform_names_and_keep_notification_volume_nat
       (TargetPlatform::LINUX_ARM64, full, false),
    ] {
       for id in desktop_plugins {
-         let spec = find_spec(id).unwrap();
+         let spec = &super::tests_probes::availability_probe(id);
          let entry = support_entry(spec, plat, Some(&scan_for_plat));
          if expect_native {
             assert_eq!(
@@ -81,7 +81,7 @@ fn os_and_arch_rules_use_precise_platform_names_and_keep_notification_volume_nat
       (TargetPlatform::MACOS_ARM64, mac_scan),
    ] {
       for id in ["onePingPerDM", "notificationVolume"] {
-         let spec = find_spec(id).unwrap();
+         let spec = &super::tests_probes::availability_probe(id);
          let entry = support_entry(spec, plat, Some(&scan_for_plat));
          assert_eq!(entry.support, PluginSupport::Native, "{id} on {plat:?}");
          assert!(entry.partial.is_none(), "{id} on {plat:?}");
@@ -109,14 +109,14 @@ fn os_and_arch_rules_use_precise_platform_names_and_keep_notification_volume_nat
          "Linux",
       ),
    ] {
-      let one_ping = find_spec("onePingPerDM").unwrap();
+      let one_ping = &super::tests_probes::availability_probe("onePingPerDM");
       let entry = support_entry(one_ping, target, Some(&full));
       assert_eq!(entry.support.card_badge(), Some(expected_badge));
       let (title, body) = entry.modal_notice.unwrap();
       assert_eq!(&*title, expected_badge);
       assert!(body.contains(expected_label) && !body.contains("current Discord build"));
 
-      let notif_vol = find_spec("notificationVolume").unwrap();
+      let notif_vol = &super::tests_probes::availability_probe("notificationVolume");
       for scan_opt in [Some(&full), None] {
          let nv_entry = support_entry(notif_vol, target, scan_opt);
          assert_eq!(
@@ -132,7 +132,7 @@ fn os_and_arch_rules_use_precise_platform_names_and_keep_notification_volume_nat
          assert!(note.body.contains("Message sounds") && note.body.contains("ringtones"));
       }
 
-      let ringtone = find_spec("secretRingTone").unwrap();
+      let ringtone = &super::tests_probes::availability_probe("secretRingTone");
       let rt_entry = support_entry(ringtone, target, Some(&full));
       assert_eq!(rt_entry.support, PluginSupport::Native);
       assert!(rt_entry.partial.is_none());
@@ -228,7 +228,7 @@ fn partial_availability_keeps_plugins_native_and_describes_missing_parts() {
    // 2. The 4 OUTGOING|EDIT plugins: missing ONLY edit OR ONLY outgoing is
    //    partial.
    for id in ["clearURLs", "customCommands", "sendTimestamps", "unindent"] {
-      let spec = find_spec(id).unwrap();
+      let spec = &super::tests_probes::availability_probe(id);
       let e = support_entry(spec, TargetPlatform::WINDOWS_X64, Some(&no_edit));
       assert_eq!(e.support, PluginSupport::Native);
       let note = e.partial.unwrap();
@@ -320,7 +320,7 @@ fn partial_availability_keeps_plugins_native_and_describes_missing_parts() {
 
    // 4. `noSystemBadge.discordDesktop` on Windows: missing only tray OR only
    //    taskbar is partial.
-   let badge = find_spec("noSystemBadge.discordDesktop").unwrap();
+   let badge = &super::tests_probes::availability_probe("noSystemBadge.discordDesktop");
    let mut no_tray = full;
    no_tray.tray_unread_patch = false;
    let e = support_entry(badge, TargetPlatform::WINDOWS_X64, Some(&no_tray));
@@ -335,7 +335,7 @@ fn partial_availability_keeps_plugins_native_and_describes_missing_parts() {
 
    // 5. `disableCallIdle`: missing call_idle_poll (with AFK present), afk_move,
    //    or afk_disconnect is partial.
-   let dci = find_spec("disableCallIdle").unwrap();
+   let dci = &super::tests_probes::availability_probe("disableCallIdle");
    for (mutate, needle) in [
       (
          (|s: &mut ScanAvailability| s.call_idle_poll = false) as fn(&mut ScanAvailability),
@@ -371,7 +371,7 @@ fn partial_availability_keeps_plugins_native_and_describes_missing_parts() {
       ("ircColors", "DM-only"),
       ("noReplyMention", "allowlists"),
    ] {
-      let spec = find_spec(id).unwrap();
+      let spec = &super::tests_probes::availability_probe(id);
       let e = support_entry(spec, TargetPlatform::WINDOWS_X64, Some(&partial));
       assert_eq!(e.support, PluginSupport::Native);
       let note = e.partial.unwrap();
@@ -379,7 +379,7 @@ fn partial_availability_keeps_plugins_native_and_describes_missing_parts() {
    }
    let mut no_force_publish = full;
    no_force_publish.presence_force_publish = false;
-   let ad_spec = find_spec("autoDndWhilePlaying.discordDesktop").unwrap();
+   let ad_spec = &super::tests_probes::availability_probe("autoDndWhilePlaying.discordDesktop");
    let ad_entry = support_entry(
       ad_spec,
       TargetPlatform::WINDOWS_X64,
@@ -395,14 +395,14 @@ fn partial_availability_keeps_plugins_native_and_describes_missing_parts() {
    );
    let mut no_pres = full;
    no_pres.presence_update = false;
-   let mrp = find_spec("musicRichPresence").unwrap();
+   let mrp = &super::tests_probes::availability_probe("musicRichPresence");
    let e = support_entry(mrp, TargetPlatform::WINDOWS_X64, Some(&no_pres));
    assert_eq!(e.support, PluginSupport::Native);
    assert!(e.partial.unwrap().body.contains("RPC publishing"));
 
    // 7. `superReactionTweaks`: missing only burst counter or only
    //    default-toggle stays Native with a partial note.
-   let srt = find_spec("superReactionTweaks").unwrap();
+   let srt = &super::tests_probes::availability_probe("superReactionTweaks");
    let mut no_burst_cnt = full;
    no_burst_cnt.burst_playing_count = false;
    let e = support_entry(srt, TargetPlatform::WINDOWS_X64, Some(&no_burst_cnt));
@@ -470,7 +470,7 @@ fn discord_actions_pilots_gate_by_os_arch_and_scan() {
       "whoReacted",
       "copyFileContents",
    ] {
-      let spec = find_spec(id).unwrap();
+      let spec = &super::tests_probes::availability_probe(id);
 
       // Windows x64 with full scan -> Native.
       let win_x64 = support_entry(spec, TargetPlatform::WINDOWS_X64, Some(&full));

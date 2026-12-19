@@ -131,6 +131,12 @@ pub use self::core_support::{
    support_debug_report,
    support_diagnostics_snapshot,
 };
+#[cfg(test)]
+use self::api_notices_badges::{
+   BadgeApiPlugin,
+   ContextMenuApiPlugin,
+   NoticesApiPlugin,
+};
 use self::{
    api_chat_commands::{
       ChatInputButtonApiPlugin,
@@ -151,26 +157,45 @@ use self::{
       MessagePopoverApiPlugin,
       MessageUpdaterApiPlugin,
    },
-   api_notices_badges::{
-      BadgeApiPlugin,
-      ContextMenuApiPlugin,
-      NoticesApiPlugin,
-   },
-   core_privacy_css::{
-      FixDiscordCssPlugin,
-      NoTrackPlugin,
-   },
+   core_privacy_css::NoTrackPlugin,
    core_settings::{
       AccessGatePlugin,
       SettingsPlugin,
    },
-   core_support::{
-      ConcatenatedComponentExtractorPlugin,
-      SupportHelperPlugin,
-   },
+   core_support::SupportHelperPlugin,
+};
+#[cfg(test)]
+use self::{
+   core_privacy_css::FixDiscordCssPlugin,
+   core_support::ConcatenatedComponentExtractorPlugin,
 };
 use crate::plugins::api::NativePlugin;
 
+/// Returns the 15 host-resident `Native` core & `_api/*` plugins compiled into
+/// `phencord-host` (the 5 `NotYetWorking` stubs live in `plugins/catalog/`).
+pub fn native_plugins() -> Vec<Box<dyn NativePlugin>> {
+   vec![
+      // Required host-resident `Native` core plugins (4 total)
+      Box::new(AccessGatePlugin),
+      Box::new(NoTrackPlugin),
+      Box::new(SettingsPlugin),
+      Box::new(SupportHelperPlugin),
+      // Non-required `_api/*` modules (11 total — hidden & strictly lazy)
+      Box::new(ChatInputButtonApiPlugin),
+      Box::new(CommandsApiPlugin),
+      Box::new(DynamicImageModalApiPlugin),
+      Box::new(MemberListDecoratorsApiPlugin),
+      Box::new(MessageAccessoriesApiPlugin),
+      Box::new(MessageDecorationsApiPlugin),
+      Box::new(MessageEventsApiPlugin),
+      Box::new(MessagePopoverApiPlugin),
+      Box::new(MessageUpdaterApiPlugin),
+      Box::new(ServerListApiPlugin),
+      Box::new(UserSettingsApiPlugin),
+   ]
+}
+
+#[cfg(test)]
 pub fn plugins() -> Vec<Box<dyn NativePlugin>> {
    vec![
       // Required core & API plugins (9 total — visible in `Required Plugins`)

@@ -24,6 +24,7 @@ use super::locks::{
    read_lock,
    write_lock,
 };
+#[cfg(test)]
 use crate::plugins::api::{
    HookCaps,
    NativePlugin,
@@ -66,6 +67,7 @@ static NOTICES_STATE: LazyLock<RwLock<NoticesState>> =
    LazyLock::new(|| RwLock::new(NoticesState::default()));
 static NOTICE_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(test)]
 const NOTICES_API_SPEC: PluginSpec = PluginSpec {
    id:               "_api/notices",
    name:             "NoticesAPI",
@@ -81,8 +83,10 @@ const NOTICES_API_SPEC: PluginSpec = PluginSpec {
    settings:         &[],
 };
 
+#[cfg(test)]
 pub(super) struct NoticesApiPlugin;
 
+#[cfg(test)]
 impl NativePlugin for NoticesApiPlugin {
    fn spec(&self) -> &'static PluginSpec {
       &NOTICES_API_SPEC
@@ -187,6 +191,7 @@ struct BadgeState {
 static BADGE_STATE: LazyLock<RwLock<BadgeState>> =
    LazyLock::new(|| RwLock::new(BadgeState::default()));
 
+#[cfg(test)]
 const BADGE_API_SPEC: PluginSpec = PluginSpec {
    id:               "_api/badges",
    name:             "BadgeAPI",
@@ -202,8 +207,10 @@ const BADGE_API_SPEC: PluginSpec = PluginSpec {
    settings:         &[],
 };
 
+#[cfg(test)]
 pub(super) struct BadgeApiPlugin;
 
+#[cfg(test)]
 impl NativePlugin for BadgeApiPlugin {
    fn spec(&self) -> &'static PluginSpec {
       &BADGE_API_SPEC
@@ -279,6 +286,7 @@ pub(super) struct ContextMenuState {
 pub(super) static CONTEXT_MENU_STATE: LazyLock<RwLock<ContextMenuState>> =
    LazyLock::new(|| RwLock::new(ContextMenuState::default()));
 
+#[cfg(test)]
 const CONTEXT_MENU_API_SPEC: PluginSpec = PluginSpec {
    id:               "_api/contextMenu",
    name:             "ContextMenuAPI",
@@ -294,8 +302,10 @@ const CONTEXT_MENU_API_SPEC: PluginSpec = PluginSpec {
    settings:         &[],
 };
 
+#[cfg(test)]
 pub(super) struct ContextMenuApiPlugin;
 
+#[cfg(test)]
 impl NativePlugin for ContextMenuApiPlugin {
    fn spec(&self) -> &'static PluginSpec {
       &CONTEXT_MENU_API_SPEC

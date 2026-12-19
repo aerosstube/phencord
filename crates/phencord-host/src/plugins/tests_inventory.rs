@@ -12,17 +12,17 @@ use crate::plugins::api::{
 };
 
 #[test]
-fn inventory_has_180_unique_plugins_and_valid_schema() {
+fn inventory_has_106_host_entries_and_valid_schema() {
    let native = all_native_specs();
    let all = all_specs_including_fakenitro();
 
    assert_eq!(
       all.len(),
-      180,
-      "expected 180 total plugins (179 bundled Vencord + _core/accessGate), got {}",
+      106,
+      "expected 106 host entries (17 host-resident Native + 88 catalog + 1 hidden noMiddleClickPaste), got {}",
       all.len()
    );
-   assert_eq!(native.len(), 179);
+   assert_eq!(native.len(), 105);
 
    let mut seen_ids = HashSet::with_capacity(all.len());
    let mut duplicate_ids = Vec::new();
@@ -238,12 +238,10 @@ fn legacy_aliases_resolve_cleanly_in_canonical_id_find_spec_and_is_enabled() {
 
    let fn_spec = find_spec("fakenitro").expect("fakenitro alias");
    assert_eq!(fn_spec.id, "fakeNitro");
-   let ml_spec = find_spec("message-logger").expect("message-logger alias");
-   assert_eq!(ml_spec.id, "messageLogger");
    let nt_spec = find_spec("no-telemetry").expect("no-telemetry alias");
    assert_eq!(nt_spec.id, "_core/noTrack");
-   let st_spec = find_spec("silent-typing").expect("silent-typing alias");
-   assert_eq!(st_spec.id, "silentTyping");
+   assert!(find_spec("message-logger").is_none());
+   assert!(find_spec("silent-typing").is_none());
 
    let mut cfg = PhencordConfig::default();
    cfg.plugins.clear();
@@ -257,22 +255,6 @@ fn legacy_aliases_resolve_cleanly_in_canonical_id_find_spec_and_is_enabled() {
    // Required `_core/noTrack` stays enabled even if legacy key is false.
    cfg.plugins.insert("no-telemetry".to_owned(), false);
    assert!(is_enabled(&cfg, nt_spec));
-
-   // Legacy slugs enable/disable their canonical plugins when canonical key is
-   // absent.
-   assert!(!is_enabled(&cfg, ml_spec));
-   cfg.plugins.insert("message-logger".to_owned(), true);
-   assert!(is_enabled(&cfg, ml_spec));
-
-   assert!(!is_enabled(&cfg, st_spec));
-   cfg.plugins.insert("silent-typing".to_owned(), true);
-   assert!(is_enabled(&cfg, st_spec));
-
-   // Canonical key overrides legacy alias when both are present.
-   cfg.plugins.insert("messageLogger".to_owned(), false);
-   assert!(!is_enabled(&cfg, ml_spec));
-   cfg.plugins.insert("silentTyping".to_owned(), false);
-   assert!(!is_enabled(&cfg, st_spec));
 }
 
 #[test]

@@ -300,6 +300,7 @@ static FIX_DISCORD_CSS_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Non-destructive CSS polish & performance fixes (avoids overriding semantic
 /// color tokens so native Light/Dark/Ash/Onyx/Nitro themes remain untouched).
+#[cfg(test)]
 const FIX_DISCORD_CSS_RULES: &str = r#"/* Phencord FixDiscordCss — mitigates Discord's expensive :has(.gameOption_) layout lag & scroll jank */
 :root {
     --phencord-fix-discord-css: 1;
@@ -318,6 +319,7 @@ const FIX_DISCORD_CSS_RULES: &str = r#"/* Phencord FixDiscordCss — mitigates D
 }
 "#;
 
+#[cfg(test)]
 const FIX_DISCORD_CSS_SPEC: PluginSpec = PluginSpec {
    id:               "_core/fixDiscordCss",
    name:             "FixDiscordCss",
@@ -333,8 +335,10 @@ const FIX_DISCORD_CSS_SPEC: PluginSpec = PluginSpec {
    settings:         &[],
 };
 
+#[cfg(test)]
 pub(super) struct FixDiscordCssPlugin;
 
+#[cfg(test)]
 impl NativePlugin for FixDiscordCssPlugin {
    fn spec(&self) -> &'static PluginSpec {
       &FIX_DISCORD_CSS_SPEC

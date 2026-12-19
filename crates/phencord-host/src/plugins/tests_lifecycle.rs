@@ -8,10 +8,7 @@ use std::sync::{
 };
 
 use phencord_common::PhencordConfig;
-use phencord_themes::{
-   Color,
-   ThemeEngine,
-};
+use phencord_themes::ThemeEngine;
 use serde_json::json;
 
 use super::{
@@ -202,109 +199,24 @@ fn hot_reload_enable_disable_updates_runtime_and_cleans_up_without_restart() {
    fakenitro::apply_config(&cfg.fake_nitro);
    init_at_boot(&cfg);
    assert!(!needs_restart(&cfg));
-   let boot_override_count = ThemeEngine::global().plugin_override_count();
 
-   let hot_plugins = [
-      "clearURLs",
-      "clientTheme",
-      "unindent",
-      "textReplace",
-      "sendTimestamps",
-   ];
-   for id in hot_plugins {
-      assert!(
-         !find_spec(id).expect("spec must exist").requires_restart,
-         "'{id}' must be hot-reloadable (requires_restart == false)"
-      );
-      assert!(!is_active(id));
-      cfg.plugins.insert(id.to_owned(), true);
-   }
-   cfg.set_plugin_setting("clientTheme", "color", json!("2244aa"));
-   cfg.set_plugin_setting("textReplace", "stringRules", json!("brb=>be right back"));
+   assert!(!find_spec("startupTimings").expect("spec must exist").requires_restart);
+   assert!(!is_active("startupTimings"));
 
+   cfg.plugins.insert("startupTimings".to_owned(), true);
    apply_config(&cfg);
-
-   for id in hot_plugins {
-      assert!(
-         is_active(id),
-         "hot-reload plugin '{id}' should activate immediately"
-      );
-   }
-   assert!(
-      !needs_restart(&cfg),
-      "enabling hot-reload plugins must not trigger restart banner"
-   );
-   assert!(
-      ThemeEngine::global().plugin_override_count() >= boot_override_count + 3,
-      "clientTheme + textReplace + sendTimestamps must register live CSS/tokens"
-   );
-
-   // `clientTheme` immediately registers live SemanticColors palette tokens.
-   let pal1 = ThemeEngine::global().effective_palette(None);
-   assert_eq!(
-      pal1.get("background-base-low").copied(),
-      Some(Color::rgba(0x22, 0x44, 0xAA, 255))
-   );
-   assert!(pal1.contains_key("background-brand"));
-
-   // Live setting change updates `clientTheme` tokens via
-   // `on_settings_changed`.
-   cfg.set_plugin_setting("clientTheme", "color", json!("aa2244"));
-   apply_config(&cfg);
-   let pal2 = ThemeEngine::global().effective_palette(None);
-   assert_eq!(
-      pal2.get("background-base-low").copied(),
-      Some(Color::rgba(0xAA, 0x22, 0x44, 255))
-   );
+   assert!(is_active("startupTimings"));
    assert!(!needs_restart(&cfg));
 
-   // Outgoing & incoming message transformations work immediately while
-   // enabled.
-   let mut out_msg = json!({
-       "channel_id": "42",
-       "content": "brb https://example.com/x?a=1&utm_source=ref at /ts 2026-01-15 12:30Z:f\n```rs\n    let x = 1;\n```",
-       "flags": 0
-   });
-   assert!(dispatch_outgoing_message(&mut out_msg));
-   let out_content = out_msg["content"].as_str().unwrap();
-   assert!(out_content.contains("be right back"));
-   assert!(out_content.contains("https://example.com/x?a=1"));
-   assert!(!out_content.contains("utm_source"));
-   assert!(out_content.contains("<t:1768480200:f>"));
-   assert!(out_content.contains("```rs\nlet x = 1;\n```"));
-
-   // What others sent is shown as sent: clearURLs only cleans your own links.
-   let mut in_msg = json!({
-       "id": "9",
-       "content": "look https://example.com/y?k=2&fbclid=trackme",
-       "embeds": [{"url": "https://example.com/y?k=2&utm_medium=email"}]
-   });
-   assert!(!dispatch_incoming_message(&mut in_msg));
-
-   // Disable all 5 hot-reload plugins and verify immediate cleanup.
-   for id in hot_plugins {
-      cfg.plugins.insert(id.to_owned(), false);
-   }
+   cfg.plugins.insert("startupTimings".to_owned(), false);
    apply_config(&cfg);
-
-   for id in hot_plugins {
-      assert!(
-         !is_active(id),
-         "disabling '{id}' must deactivate immediately"
-      );
-   }
+   assert!(!is_active("startupTimings"));
    assert!(!needs_restart(&cfg));
-   assert!(
-      ThemeEngine::global().effective_palette(None).is_empty(),
-      "disabling clientTheme must remove all SemanticColors overrides"
-   );
-   assert_eq!(
-      ThemeEngine::global().plugin_override_count(),
-      boot_override_count,
-      "disabling hot-reload CSS plugins must remove all their live CSS overrides"
-   );
 
-   // Messages are no longer mutated once disabled.
+   // Messages stay untouched when only host-resident plugins are registered
+   // and FakeNitro is disabled.
+   cfg.fake_nitro.enabled = false;
+   fakenitro::apply_config(&cfg.fake_nitro);
    let mut untouched_out = json!({
        "channel_id": "42",
        "content": "brb https://example.com/x?a=1&utm_source=ref at 2026-01-15 12:30Z:f",
@@ -326,69 +238,25 @@ fn requires_restart_plugins_set_banner_and_defer_activation_until_relaunch() {
    init_at_boot(&cfg);
    assert!(!needs_restart(&cfg));
 
-   for restart_id in [
-      "blurNsfw",
-      "betterFolders",
-      "imageZoom",
-      "showHiddenChannels",
-   ] {
+   for restart_id in ["betterFolders", "imageZoom", "showHiddenChannels"] {
       let spec = find_spec(restart_id).expect("spec must exist");
       assert!(
          spec.requires_restart,
          "'{restart_id}' must declare requires_restart == true"
       );
-
-      // Enable mid-session: plugin stays inactive until restart, banner only if
-      // it can work then.
       cfg.plugins.insert(restart_id.to_owned(), true);
       apply_config(&cfg);
-      assert_eq!(
-         needs_restart(&cfg),
-         plugin_support(restart_id).is_working(),
-         "enabling '{restart_id}' mid-session"
-      );
-      assert!(
-         !is_active(restart_id),
-         "'{restart_id}' must NOT activate mid-session before restart"
-      );
-
-      // Revert toggle: banner clears immediately.
+      assert!(!needs_restart(&cfg), "non-Native '{restart_id}' must not ask for restart");
+      assert!(!is_active(restart_id));
       cfg.plugins.insert(restart_id.to_owned(), false);
       apply_config(&cfg);
-      assert!(
-         !needs_restart(&cfg),
-         "reverting '{restart_id}' to boot state must clear needs_restart"
-      );
-      assert!(!is_active(restart_id));
+      assert!(!needs_restart(&cfg));
    }
 
-   // FakeNitro toggle away from boot state also triggers restart banner.
+   // FakeNitro toggle away from boot state triggers restart banner.
    cfg.fake_nitro.enabled = !fakenitro::was_hooked_at_boot();
    assert!(needs_restart(&cfg));
    cfg.fake_nitro.enabled = fakenitro::was_hooked_at_boot();
-   assert!(!needs_restart(&cfg));
-
-   // Booting with a working `requires_restart` plugin already enabled activates
-   // it, and disabling mid-session keeps it active until relaunch. Non-Native
-   // plugins stay inactive even at boot.
-   reset_for_tests();
-   cfg.plugins.insert("blurNsfw".to_owned(), true);
-   cfg.plugins.insert("betterFolders".to_owned(), true);
-   init_at_boot(&cfg);
-   assert!(is_active("blurNsfw"));
-   assert!(!is_active("betterFolders"));
-   assert!(!needs_restart(&cfg));
-
-   cfg.plugins.insert("blurNsfw".to_owned(), false);
-   apply_config(&cfg);
-   assert!(needs_restart(&cfg));
-   assert!(
-      is_active("blurNsfw"),
-      "requires_restart plugin enabled at boot must remain active until relaunch"
-   );
-
-   cfg.plugins.insert("blurNsfw".to_owned(), true);
-   apply_config(&cfg);
    assert!(!needs_restart(&cfg));
 }
 
@@ -489,27 +357,23 @@ fn api_dependencies_follow_effective_active_set_for_requires_restart_plugins() {
          target.id
       );
    } else {
-      // All working `_api/*` consumers are hot-reloadable: verify lazy
-      // dependency lifecycle directly.
-      let mut cfg = base_config_matching_boot_fakenitro();
-      init_at_boot(&cfg);
-      assert!(!is_active("messageLogger"));
-      assert!(!is_active("_api/messageUpdater"));
-
-      cfg.plugins.insert("messageLogger".to_owned(), true);
-      apply_config(&cfg);
-      assert!(is_active("messageLogger"));
-      assert!(is_active("_api/messageUpdater"));
-
-      cfg.plugins.insert("messageLogger".to_owned(), false);
-      apply_config(&cfg);
-      assert!(!is_active("messageLogger"));
-      assert!(!is_active("_api/messageUpdater"));
+      // With retired native plugins removed, verify transitive expansion
+      // directly via `expand_dependencies_with` using real host-resident APIs.
+      let seeds: std::collections::HashSet<&'static str> =
+         ["_core/settings"].into_iter().collect();
+      let expanded = super::registry::expand_dependencies_with(seeds, |id| {
+         match id {
+            "_core/settings" => &["_api/userSettings", "_api/messageUpdater"],
+            _ => &[],
+         }
+      });
+      assert!(expanded.contains("_api/userSettings"));
+      assert!(expanded.contains("_api/messageUpdater"));
    }
 }
 
 #[test]
-fn a_ui_plugin_setting_reaches_the_ui_tap_without_a_restart() {
+fn retired_ui_plugin_is_not_registered_in_ui_tap() {
    let _env = TestEnvGuard::acquire();
    super::availability::set_platform_for_tests(Some(
       super::availability::TargetPlatform::MACOS_ARM64,
@@ -517,17 +381,5 @@ fn a_ui_plugin_setting_reaches_the_ui_tap_without_a_restart() {
    let mut cfg = base_config_matching_boot_fakenitro();
    cfg.plugins.insert("ircColors".to_owned(), true);
    init_at_boot(&cfg);
-   let ids = |plugins: Vec<UiPlugin>| plugins.into_iter().map(|p| p.id).collect::<Vec<_>>();
-   let before = ids(ui_plugins().0);
-   assert!(before.contains(&"ircColors"));
-
-   cfg.set_plugin_setting("ircColors", "memberListColors", json!(false));
-   apply_config(&cfg);
-   let (after, config) = ui_plugins();
-   assert_eq!(ids(after), before, "IrcColors stays on");
-   assert_eq!(
-      config.plugin_settings["ircColors"]["memberListColors"],
-      json!(false),
-      "the UI tap gets the new setting"
-   );
+   assert!(ui_plugins().0.is_empty());
 }

@@ -86,7 +86,7 @@ fn new_menu_search_and_motion_plugins_respect_os_and_arch_matrix() {
       "betterSearch",
       "betterSettings",
    ] {
-      let spec = find_spec(id).expect("spec exists");
+      let spec = &super::tests_probes::availability_probe(id);
       // Fully Native with zero partial notice on Windows x64 and macOS arm64.
       for plat in [TargetPlatform::WINDOWS_X64, TargetPlatform::MACOS_ARM64] {
          let entry = support_entry(spec, plat, Some(&full));
@@ -132,7 +132,7 @@ fn missing_scan_targets_produce_truthful_unavailability_and_partial_notices() {
    //    actions_view_raw, and stay Native with a partial notice when
    //    actions_store is missing.
    for id in ["betterRoleContext", "fullSearchContext"] {
-      let spec = find_spec(id).unwrap();
+      let spec = &super::tests_probes::availability_probe(id);
 
       let mut no_p1 = ScanAvailability::all_present();
       no_p1.menus_pipeline1 = false;
@@ -163,7 +163,7 @@ fn missing_scan_targets_produce_truthful_unavailability_and_partial_notices() {
    // 2. betterSearch degrades gracefully when either search_serializer or
    //    ui_tap_div is missing, and becomes unavailable only when BOTH paths are
    //    absent.
-   let bs = find_spec("betterSearch").unwrap();
+   let bs = &super::tests_probes::availability_probe("betterSearch");
    let mut no_ser = ScanAvailability::all_present();
    no_ser.search_serializer = false;
    let e_no_ser = support_entry(bs, plat, Some(&no_ser));
@@ -186,7 +186,7 @@ fn missing_scan_targets_produce_truthful_unavailability_and_partial_notices() {
    );
 
    // 3. betterSettings requires motion_fade.
-   let bset = find_spec("betterSettings").unwrap();
+   let bset = &super::tests_probes::availability_probe("betterSettings");
    let mut no_motion = ScanAvailability::all_present();
    no_motion.motion_fade = false;
    assert!(
@@ -197,7 +197,7 @@ fn missing_scan_targets_produce_truthful_unavailability_and_partial_notices() {
 
    // 4. viewRaw & serverInfo stay Native with partial notices when menu hooks
    //    are missing.
-   let vr = find_spec("viewRaw").unwrap();
+   let vr = &super::tests_probes::availability_probe("viewRaw");
    let mut no_p1 = ScanAvailability::all_present();
    no_p1.menus_pipeline1 = false;
    let vr_no_p1 = support_entry(vr, plat, Some(&no_p1));
@@ -220,7 +220,7 @@ fn missing_scan_targets_produce_truthful_unavailability_and_partial_notices() {
          .is_some_and(|p| p.body.contains("User context-menu"))
    );
 
-   let si = find_spec("serverInfo").unwrap();
+   let si = &super::tests_probes::availability_probe("serverInfo");
    let si_no_p1 = support_entry(si, plat, Some(&no_p1));
    assert_eq!(si_no_p1.support, PluginSupport::Native);
    assert!(

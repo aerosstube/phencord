@@ -1,5 +1,6 @@
 use std::{
    env,
+   fmt::Write as _,
    fs,
    path::{
       Path,
@@ -8,13 +9,25 @@ use std::{
    process::Command,
 };
 
+use sha2::{
+   Digest,
+   Sha256,
+};
+
+const MAX_EMBED_WASM_BUNDLE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_EMBED_WASM_MANIFEST_BYTES: usize = 1024 * 1024;
+
 fn main() {
    println!("cargo::rustc-check-cfg=cfg(phencord_embedded_payload)");
+   println!("cargo::rustc-check-cfg=cfg(phencord_embedded_wasm_plugins)");
    println!("cargo:rerun-if-env-changed=PHENCORD_EMBED_LOADER_PATH");
    println!("cargo:rerun-if-env-changed=PHENCORD_EMBED_LAUNCHER_PATH");
+   println!("cargo:rerun-if-env-changed=PHENCORD_EMBED_WASM_BUNDLE_PATH");
+   println!("cargo:rerun-if-env-changed=PHENCORD_EMBED_WASM_MANIFEST_PATH");
    println!("cargo:rerun-if-changed=../../assets/phencord.ico");
 
    configure_embedded_payload();
+   configure_embedded_wasm_plugins();
    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
       embed_windows_resources("Phencord Installer", "PhencordInstaller.exe");
    }
@@ -51,6 +64,85 @@ fn configure_embedded_payload() {
       _ => {
          panic!(
             "Both PHENCORD_EMBED_LOADER_PATH and PHENCORD_EMBED_LAUNCHER_PATH must be set together"
+         )
+      },
+   }
+}
+
+fn configure_embedded_wasm_plugins() {
+   let bundle = env::var("PHENCORD_EMBED_WASM_BUNDLE_PATH")
+      .ok()
+      .filter(|s| !s.trim().is_empty());
+   let manifest = env::var("PHENCORD_EMBED_WASM_MANIFEST_PATH")
+      .ok()
+      .filter(|s| !s.trim().is_empty());
+
+   match (bundle, manifest) {
+      (Some(bundle_raw), Some(manifest_raw)) => {
+         let bundle_abs = fs::canonicalize(&bundle_raw).unwrap_or_else(|e| {
+            panic!("PHENCORD_EMBED_WASM_BUNDLE_PATH '{bundle_raw}' not found: {e}")
+         });
+         let manifest_abs = fs::canonicalize(&manifest_raw).unwrap_or_else(|e| {
+            panic!("PHENCORD_EMBED_WASM_MANIFEST_PATH '{manifest_raw}' not found: {e}")
+         });
+         let bundle_bytes = fs::read(&bundle_abs).unwrap_or_else(|e| {
+            panic!(
+               "failed reading PHENCORD_EMBED_WASM_BUNDLE_PATH '{}': {e}",
+               bundle_abs.display()
+            )
+         });
+         assert!(
+            bundle_bytes.len() <= MAX_EMBED_WASM_BUNDLE_BYTES,
+            "PHENCORD_EMBED_WASM_BUNDLE_PATH exceeds {} byte limit ({} bytes)",
+            MAX_EMBED_WASM_BUNDLE_BYTES,
+            bundle_bytes.len()
+         );
+         assert!(
+            bundle_bytes.len() >= 2 && bundle_bytes[0..2] == [0x1F, 0x8B],
+            "PHENCORD_EMBED_WASM_BUNDLE_PATH '{}' is not a gzip archive",
+            bundle_abs.display()
+         );
+         let manifest_bytes = fs::read(&manifest_abs).unwrap_or_else(|e| {
+            panic!(
+               "failed reading PHENCORD_EMBED_WASM_MANIFEST_PATH '{}': {e}",
+               manifest_abs.display()
+            )
+         });
+         assert!(
+            manifest_bytes.len() <= MAX_EMBED_WASM_MANIFEST_BYTES,
+            "PHENCORD_EMBED_WASM_MANIFEST_PATH exceeds {} byte limit ({} bytes)",
+            MAX_EMBED_WASM_MANIFEST_BYTES,
+            manifest_bytes.len()
+         );
+         assert!(
+            std::str::from_utf8(&manifest_bytes).is_ok(),
+            "PHENCORD_EMBED_WASM_MANIFEST_PATH '{}' is not valid UTF-8",
+            manifest_abs.display()
+         );
+
+         let digest = Sha256::digest(&bundle_bytes);
+         let mut sha_hex = String::with_capacity(64);
+         for b in digest {
+            let _ = write!(sha_hex, "{b:02x}");
+         }
+
+         println!("cargo:rerun-if-changed={}", bundle_abs.display());
+         println!("cargo:rerun-if-changed={}", manifest_abs.display());
+         println!("cargo:rustc-cfg=phencord_embedded_wasm_plugins");
+         println!(
+            "cargo:rustc-env=PHENCORD_EMBED_WASM_BUNDLE_ABS={}",
+            bundle_abs.display()
+         );
+         println!(
+            "cargo:rustc-env=PHENCORD_EMBED_WASM_MANIFEST_ABS={}",
+            manifest_abs.display()
+         );
+         println!("cargo:rustc-env=PHENCORD_EMBED_WASM_BUNDLE_SHA256={sha_hex}");
+      },
+      (None, None) => {},
+      _ => {
+         panic!(
+            "Both PHENCORD_EMBED_WASM_BUNDLE_PATH and PHENCORD_EMBED_WASM_MANIFEST_PATH must be set together"
          )
       },
    }

@@ -247,6 +247,18 @@ fn canonical_root_paths(paths: &PhencordPaths) -> Vec<RootPaths> {
    out
 }
 
+fn is_builtin_plugin_temp(p: &Path, plugins_dir: &Path) -> bool {
+   let Ok(rel) = p.strip_prefix(plugins_dir) else {
+      return false;
+   };
+   let Some(std::path::Component::Normal(first)) = rel.components().next() else {
+      return false;
+   };
+   first.to_str().is_some_and(|name| {
+      name.starts_with(".plugins-builtin-new.") || name.starts_with(".plugins-builtin-old.")
+   })
+}
+
 fn is_ignored_under_root(
    p: &Path,
    paths: &PhencordPaths,
@@ -257,6 +269,7 @@ fn is_ignored_under_root(
       || p.starts_with(&paths.cache_dir)
       || p.starts_with(&paths.shadow_dir)
       || p.starts_with(plugin_data_dir)
+      || is_builtin_plugin_temp(p, &paths.plugins_dir)
       || p == config_tmp
       || is_config_atomic_tmp(p, &paths.root)
       || is_ignored_plugin_entry(p, &paths.plugins_dir)
@@ -668,6 +681,15 @@ mod tests {
          tmp.canon.config_file.with_extension("json.tmp"),
          tmp.canon.root.join("config.42.1.tmp"),
          tmp.canon.root.join("config.42.1.bak"),
+         tmp.canon.plugins_dir.join(".plugins-builtin-new.1.2.abcd"),
+         tmp.canon
+            .plugins_dir
+            .join(".plugins-builtin-new.1.2.abcd")
+            .join("vcNarrator.wasm"),
+         tmp.canon
+            .plugins_dir
+            .join(".plugins-builtin-old.1.3.ef01")
+            .join("plugins-manifest.json"),
       ] {
          assert!(
             is_ignored_watcher_path(&ignored, &tmp.paths, &plugin_data, &config_tmp),
@@ -680,6 +702,8 @@ mod tests {
       for watched in [
          tmp.canon.config_file.clone(),
          tmp.canon.themes_dir.join("custom.theme.css"),
+         tmp.canon.plugins_dir.join("builtin").join("demo.wasm"),
+         tmp.canon.plugins_dir.join("user.wasm"),
       ] {
          assert!(
             !is_ignored_watcher_path(&watched, &tmp.paths, &plugin_data, &config_tmp),

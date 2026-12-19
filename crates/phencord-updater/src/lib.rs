@@ -7,6 +7,7 @@ pub mod archive;
 pub mod compat;
 pub mod github;
 pub mod phoenix;
+pub mod wasm_bundle;
 
 use std::sync::{
    OnceLock,
@@ -64,6 +65,28 @@ pub use phoenix::{
 use serde::{
    Deserialize,
    Serialize,
+};
+pub use wasm_bundle::{
+   BUNDLE_SHA256_STAMP_FILE,
+   BuiltinPluginEntry,
+   BuiltinPluginManifest,
+   MAX_WASM_BUNDLE_BYTES,
+   MAX_WASM_COMPONENT_BYTES,
+   MAX_WASM_ENTRIES,
+   MAX_WASM_MANIFEST_BYTES,
+   MAX_WASM_STREAM_BYTES,
+   StagedBuiltinBundle,
+   SyncStatus,
+   WASM_BUNDLE_ASSET_NAME,
+   WASM_COMPONENT_MAGIC,
+   WASM_MANIFEST_ASSET_NAME,
+   WASM_MANIFEST_SCHEMA_VERSION,
+   cleanup_stale_builtin_plugin_temps,
+   parse_and_validate_manifest,
+   remove_builtin_plugins,
+   stage_builtin_plugins_from_bundle,
+   sync_builtin_plugins_from_bundle,
+   validate_wasm_component_magic,
 };
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");

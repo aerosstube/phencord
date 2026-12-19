@@ -317,6 +317,7 @@ pub fn build_all_pilots(
       results.push((out_path, manifest));
    }
 
+   crate::manifest_json::write_bundle_manifest(out_dir, &results, Some(env!("CARGO_PKG_VERSION")))?;
    Ok(results)
 }
 

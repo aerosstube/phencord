@@ -2242,10 +2242,12 @@ name = "phencord-launcher"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "phencord-common",
  "phencord-sigscan",
  "phencord-updater",
  "serde_json",
+ "tar",
 ]
 
 [[package]]
@@ -2403,6 +2405,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "log",
+ "phencord-common",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2416,7 +2419,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "phencord-sdk",
+ "phencord-updater",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "wasm-encoder 0.263.0",
  "wasmtime",
  "wit-component 0.263.0",

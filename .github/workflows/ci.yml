@@ -39,6 +39,20 @@ jobs:
         run: cargo test -p phencord-sigscan --features all-targets
       - name: Run strict clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Verify embedded installer cfg clippy
+        run: |
+          set -euo pipefail
+          EMBED_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/phencord-embed-check.XXXXXX")"
+          trap 'rm -rf "$EMBED_DIR"' EXIT
+          printf 'loader' > "$EMBED_DIR/libphencord.so"
+          printf 'launcher' > "$EMBED_DIR/phencord"
+          printf '{}' | gzip -n > "$EMBED_DIR/phencord-plugins-wasm.tar.gz"
+          printf '{"schema_version":1,"plugins":[]}\n' > "$EMBED_DIR/plugins-manifest.json"
+          PHENCORD_EMBED_LOADER_PATH="$EMBED_DIR/libphencord.so" \
+          PHENCORD_EMBED_LAUNCHER_PATH="$EMBED_DIR/phencord" \
+          PHENCORD_EMBED_WASM_BUNDLE_PATH="$EMBED_DIR/phencord-plugins-wasm.tar.gz" \
+          PHENCORD_EMBED_WASM_MANIFEST_PATH="$EMBED_DIR/plugins-manifest.json" \
+            cargo clippy -p phencord-installer --all-targets -- -D warnings
 
   test-macos:
     if: github.event_name != 'push'
@@ -56,6 +70,20 @@ jobs:
         run: cargo test --workspace
       - name: Run strict clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Verify embedded installer cfg clippy
+        run: |
+          set -euo pipefail
+          EMBED_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/phencord-embed-check.XXXXXX")"
+          trap 'rm -rf "$EMBED_DIR"' EXIT
+          printf 'loader' > "$EMBED_DIR/libphencord.so"
+          printf 'launcher' > "$EMBED_DIR/phencord"
+          printf '{}' | gzip -n > "$EMBED_DIR/phencord-plugins-wasm.tar.gz"
+          printf '{"schema_version":1,"plugins":[]}\n' > "$EMBED_DIR/plugins-manifest.json"
+          PHENCORD_EMBED_LOADER_PATH="$EMBED_DIR/libphencord.so" \
+          PHENCORD_EMBED_LAUNCHER_PATH="$EMBED_DIR/phencord" \
+          PHENCORD_EMBED_WASM_BUNDLE_PATH="$EMBED_DIR/phencord-plugins-wasm.tar.gz" \
+          PHENCORD_EMBED_WASM_MANIFEST_PATH="$EMBED_DIR/plugins-manifest.json" \
+            cargo clippy -p phencord-installer --all-targets -- -D warnings
       - name: Cross-check Intel macOS x86_64
         run: cargo check --target x86_64-apple-darwin --workspace
 
@@ -74,6 +102,34 @@ jobs:
         run: cargo test --workspace
       - name: Run strict clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Verify embedded installer cfg clippy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $EmbedDir = Join-Path ([System.IO.Path]::GetTempPath()) ("phencord-embed-check-" + [System.Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Force -Path $EmbedDir | Out-Null
+          try {
+            $LoaderPath = Join-Path $EmbedDir "phencord.dll"
+            $LauncherPath = Join-Path $EmbedDir "phencord.exe"
+            $BundlePath = Join-Path $EmbedDir "phencord-plugins-wasm.tar.gz"
+            $ManifestPath = Join-Path $EmbedDir "plugins-manifest.json"
+            [System.IO.File]::WriteAllBytes($LoaderPath, [System.Text.Encoding]::ASCII.GetBytes("loader"))
+            [System.IO.File]::WriteAllBytes($LauncherPath, [System.Text.Encoding]::ASCII.GetBytes("launcher"))
+            [System.IO.File]::WriteAllBytes($BundlePath, [byte[]](0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00))
+            [System.IO.File]::WriteAllText($ManifestPath, '{"schema_version":1,"plugins":[]}' + "`n", [System.Text.UTF8Encoding]::new($false))
+            $env:PHENCORD_EMBED_LOADER_PATH = $LoaderPath
+            $env:PHENCORD_EMBED_LAUNCHER_PATH = $LauncherPath
+            $env:PHENCORD_EMBED_WASM_BUNDLE_PATH = $BundlePath
+            $env:PHENCORD_EMBED_WASM_MANIFEST_PATH = $ManifestPath
+            cargo clippy -p phencord-installer --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item Env:PHENCORD_EMBED_LOADER_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:PHENCORD_EMBED_LAUNCHER_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:PHENCORD_EMBED_WASM_BUNDLE_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:PHENCORD_EMBED_WASM_MANIFEST_PATH -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $EmbedDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
   phoenix-sigscan-check:
     name: phoenix-sigscan-check
@@ -341,10 +397,60 @@ jobs:
           set -euo pipefail
           rm -rf target/wasm-plugins
           cargo run --release -p phencord-wasm-build -- --out target/wasm-plugins --target-dir target
-          test -n "$(find target/wasm-plugins -maxdepth 1 -name '*.wasm' -print -quit)"
-          if [ -f target/wasm-plugins/plugins-manifest.json ]; then
-            python3 -B -c "import json, pathlib; json.loads(pathlib.Path('target/wasm-plugins/plugins-manifest.json').read_text(encoding='utf-8'))"
-          fi
+          test -n "$(find target/wasm-plugins -maxdepth 1 -type f -name '*.wasm' -print -quit)"
+          test -f target/wasm-plugins/plugins-manifest.json
+          python3 -B - <<'PY'
+          import hashlib, json, pathlib, re, sys
+          root = pathlib.Path("target/wasm-plugins")
+          manifest = json.loads((root / "plugins-manifest.json").read_text(encoding="utf-8"))
+          if manifest.get("schema_version") != 1:
+              sys.exit(f"unexpected schema_version: {manifest.get('schema_version')!r}")
+          plugins = manifest.get("plugins")
+          if not isinstance(plugins, list) or not plugins:
+              sys.exit("plugins-manifest.json contains no plugins")
+          if len(plugins) > 512:
+              sys.exit(f"too many plugins: {len(plugins)}")
+          id_re = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$")
+          file_re = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,249}\.wasm$")
+          reserved = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+          hex64 = re.compile(r"^[0-9a-f]{64}$")
+          seen_ids = set()
+          seen_files_ci = set()
+          disk = sorted(p.name for p in root.iterdir() if p.is_file() and p.suffix == ".wasm")
+          listed = sorted(str(entry.get("file", "")) for entry in plugins)
+          if disk != listed:
+              sys.exit(f"manifest/disk mismatch: disk={len(disk)} listed={len(listed)}")
+          magic = b"\x00asm\x0d\x00\x01\x00"
+          for entry in plugins:
+              pid = entry.get("id")
+              fname = entry.get("file")
+              size = entry.get("size")
+              sha = entry.get("sha256")
+              if not isinstance(pid, str) or not id_re.match(pid):
+                  sys.exit(f"invalid plugin id: {pid!r}")
+              if pid in seen_ids:
+                  sys.exit(f"duplicate plugin id: {pid!r}")
+              seen_ids.add(pid)
+              if not isinstance(fname, str) or ".." in fname or not file_re.match(fname):
+                  sys.exit(f"unsafe plugin filename: {fname!r}")
+              if fname.split(".", 1)[0].upper() in reserved:
+                  sys.exit(f"Windows reserved plugin filename: {fname!r}")
+              if fname.lower() in seen_files_ci:
+                  sys.exit(f"case-insensitive duplicate plugin filename: {fname!r}")
+              seen_files_ci.add(fname.lower())
+              if not isinstance(size, int) or isinstance(size, bool) or size < 0 or size > 4 * 1024 * 1024:
+                  sys.exit(f"invalid plugin size for {fname!r}: {size!r}")
+              if not isinstance(sha, str) or not hex64.match(sha.lower()):
+                  sys.exit(f"invalid sha256 for {fname!r}: {sha!r}")
+              data = (root / fname).read_bytes()
+              if not data.startswith(magic):
+                  sys.exit(f"{fname} missing WebAssembly Component magic")
+              if len(data) != size:
+                  sys.exit(f"{fname} size mismatch: {len(data)} != {size}")
+              if hashlib.sha256(data).hexdigest() != sha.lower():
+                  sys.exit(f"{fname} sha256 mismatch")
+          print(f"Verified {len(plugins)} WASM component plugin(s).")
+          PY
           ls -lh target/wasm-plugins
       - name: Run phencord-wasm-host end-to-end tests
         if: hashFiles('wit/phencord-plugin.wit') != '' && hashFiles('crates/phencord-wasm-host/tests/wasm_e2e.rs') != ''

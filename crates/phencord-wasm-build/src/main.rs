@@ -23,6 +23,7 @@ use phencord_wasm_build::{
    read_package_name,
    validate_artifact_name,
    write_atomic,
+   write_bundle_manifest,
 };
 
 const USAGE: &str = "\
@@ -126,6 +127,11 @@ fn main() -> Result<()> {
          build_crate_to_component(manifest_path, &package_name, &args.target_dir)?;
       let out_path = args.out_dir.join(format!("{stem}.wasm"));
       write_atomic(&out_path, &bytes)?;
+      write_bundle_manifest(
+         &args.out_dir,
+         &[(out_path.clone(), manifest.clone())],
+         Some(env!("CARGO_PKG_VERSION")),
+      )?;
       report_built(&out_path, bytes.len(), &manifest);
       return Ok(());
    }

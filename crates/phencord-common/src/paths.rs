@@ -100,6 +100,13 @@ impl PhencordPaths {
       }
    }
 
+   /// Returns the managed directory holding bundled built-in `.wasm` plugins
+   /// (`<root>/plugins/builtin`), separate from user-installed
+   /// `<root>/plugins/*.wasm`.
+   pub fn builtin_plugins_dir(&self) -> PathBuf {
+      self.plugins_dir.join("builtin")
+   }
+
    /// Creates the standard directory hierarchy on disk.
    pub fn ensure_dirs(&self) -> Result<()> {
       for dir in [
@@ -291,6 +298,7 @@ mod tests {
       p.ensure_dirs().unwrap();
       let canon_root = fs::canonicalize(&root).unwrap();
 
+      assert_eq!(p.builtin_plugins_dir(), p.plugins_dir.join("builtin"));
       assert_eq!(
          p.resolve_contained("backgrounds/wall.png"),
          Some(canon_root.join("backgrounds/wall.png"))

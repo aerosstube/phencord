@@ -84,7 +84,8 @@ fn apply_update_help_exits_zero() {
 #[test]
 fn apply_update_waits_for_pid_swaps_binary_cleans_backup_and_relaunches() {
    let root = temp_dir("swap-ok");
-   let stage = root.join("staged-update");
+   let home = root.join("home");
+   let stage = home.join("cache").join("staged-update");
    fs::create_dir_all(&stage).unwrap();
 
    let src = stage.join("libphencord.new");
@@ -112,6 +113,7 @@ fn apply_update_waits_for_pid_swaps_binary_cleans_backup_and_relaunches() {
 
    let t0 = Instant::now();
    let mut apply_child = Command::new(phencord_bin())
+      .env("PHENCORD_HOME", &home)
       .args([
          "apply-update",
          "--pid",

@@ -12,6 +12,8 @@ use std::collections::{
    HashSet,
 };
 
+pub(crate) use x64::scan_x64_cmp_imm64;
+
 use crate::image::{
    Arch,
    BinaryFormat,

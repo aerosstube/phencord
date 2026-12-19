@@ -79,7 +79,7 @@ pub(super) fn locate_route_helpers(
       .filter(|&c| !is_chkstk_helper(img, c))
       .collect();
 
-   if core_shared.len() < 4 {
+   if core_shared.len() < 3 {
       return empty;
    }
    let alloc_va = alloc_rva.map(|r| img.base_va.wrapping_add(r));
@@ -87,24 +87,39 @@ pub(super) fn locate_route_helpers(
    let fn_size = |va: u64| img.find_function(va).map_or(0, |r| size((r.start, r.end)));
 
    // `2.0.101686+`: `RequestOptions::default` and `HttpClient::request` are
-   // inlined into routes, so `core_shared[0]` is `box_request_future` (directly
-   // calls `alloc` with `0x1000..=0x4000` bytes), `core_shared[1]` is
-   // `boxed_future_drop`, `core_shared[2]` is `response_drop`, and
-   // the large `>= 0x180` function is `options_drop`.
-   let first_is_box_future =
-      alloc_va.is_some_and(|av| is_box_request_future(img, core_shared[0], av));
-   if first_is_box_future {
-      let box_fut = core_shared[0];
-      let boxed_drop = core_shared[1..]
-         .iter()
-         .copied()
+   // inlined into routes, so one unique callee in `core_shared` is
+   // `box_request_future` (directly calls `alloc` with `0x1000..=0x4000`
+   // bytes), another is `boxed_future_drop`, and the large `>= 0x180` function
+   // is `options_drop`. On ELF only 3 internal `.text` callees are guaranteed.
+   let box_hits: Vec<(usize, u64)> = alloc_va
+      .map(|av| {
+         core_shared
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, c)| is_box_request_future(img, c, av))
+            .collect()
+      })
+      .unwrap_or_default();
+   if box_hits.len() > 1 {
+      return empty;
+   }
+   if let Some(&(box_idx, box_fut)) = box_hits.first() {
+      let others = || {
+         core_shared
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(i, _)| i != box_idx)
+            .map(|(_, c)| c)
+      };
+      let Some(boxed_drop) = others()
          .find(|&c| is_boxed_future_drop(img, c, dealloc_va))
-         .unwrap_or(core_shared[1]);
-      let Some(opts_drop) = core_shared[2..]
-         .iter()
-         .copied()
-         .find(|&c| fn_size(c) >= 0x180)
+         .or_else(|| others().find(|&c| fn_size(c) < 0x180))
       else {
+         return empty;
+      };
+      let Some(opts_drop) = others().find(|&c| c != boxed_drop && fn_size(c) >= 0x180) else {
          return empty;
       };
       let pos_boxed = u_calls.iter().position(|&c| c == boxed_drop);
@@ -133,6 +148,9 @@ pub(super) fn locate_route_helpers(
 
    // `2.0.101081`: `[0]=options_default, [1]=request, [2]=boxed_future_drop,
    // [3..]=options_drop`.
+   if core_shared.len() < 4 {
+      return empty;
+   }
    let (opts_default, request, boxed_drop) = (core_shared[0], core_shared[1], core_shared[2]);
    let Some(opts_drop) = core_shared[3..]
       .iter()
@@ -194,14 +212,14 @@ fn is_chkstk_helper(img: &BinaryImage<'_>, va: u64) -> bool {
       && resolved_calls(img, (r.start, r.end)).is_empty()
 }
 
-/// True for `Box::new(RequestFuture)` (`0x30..=0xa0` bytes, calls `alloc_va`
+/// True for `Box::new(RequestFuture)` (`0x28..=0xc0` bytes, calls `alloc_va`
 /// with `0x1000..=0x4000`).
-fn is_box_request_future(img: &BinaryImage<'_>, va: u64, alloc_va: u64) -> bool {
+pub(super) fn is_box_request_future(img: &BinaryImage<'_>, va: u64, alloc_va: u64) -> bool {
    let Some(r) = img.find_function(va) else {
       return false;
    };
    let len = size((r.start, r.end));
-   if !(0x30..=0xA0).contains(&len) || !has_normal_return(img, (r.start, r.end)) {
+   if !(0x28..=0xC0).contains(&len) || !has_normal_return(img, (r.start, r.end)) {
       return false;
    }
    let steps = func_decode::decode_func(img, r.start, r.end);

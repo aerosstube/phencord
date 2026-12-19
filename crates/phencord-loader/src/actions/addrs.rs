@@ -445,11 +445,15 @@ pub(super) fn store_from_sigs(base_live: usize, sigs: &ActionSigs) {
       let inlined_opts = sigs.rest.options_default_rva.is_none()
          && sigs.rest.request_rva.is_some()
          && sigs.rest.options_drop_rva.is_some();
+      let optional_inner =
+         sigs.rest.inner_attempt_poll_rva.is_none() && sigs.rest.has_rest_intercept();
       let missing: Vec<&'static str> = sigs
          .all_fields()
          .into_iter()
          .filter_map(|(name, val)| {
-            (val.is_none() && !(inlined_opts && name == "rest.options_default_rva")).then_some(name)
+            let skipped = (inlined_opts && name == "rest.options_default_rva")
+               || (optional_inner && name == "rest.inner_attempt_poll_rva");
+            (val.is_none() && !skipped).then_some(name)
          })
          .collect();
       if !missing.is_empty() {

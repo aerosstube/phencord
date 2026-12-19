@@ -146,8 +146,8 @@ impl ActionSigs {
    /// [`Self::all_fields`]).
    pub const CORE_AND_LAYOUT_FIELDS: usize = 41;
    /// Total number of fields tracked in [`Self::all_fields`] (`41` core/layout
-   /// + `12` REST + `12` store + `10` ops/files).
-   pub const TOTAL_FIELDS: usize = 75;
+   /// + `20` REST + `12` store + `10` ops/files).
+   pub const TOTAL_FIELDS: usize = 83;
 
    /// Returns `(field_name, value)` for every action RVA, layout offset, and
    /// future size.
@@ -214,6 +214,17 @@ impl ActionSigs {
          ("rest.join_handle_drop_rva", r.join_handle_drop_rva),
          ("rest.client_http_off", u(r.client_http_off)),
          ("rest.client_store_off", u(r.client_store_off)),
+         ("rest.box_request_future_rva", r.box_request_future_rva),
+         (
+            "rest.request_future_vtable_rva",
+            r.request_future_vtable_rva,
+         ),
+         ("rest.request_future_drop_rva", r.request_future_drop_rva),
+         ("rest.request_future_poll_rva", r.request_future_poll_rva),
+         ("rest.inner_attempt_poll_rva", r.inner_attempt_poll_rva),
+         ("rest.request_future_size", r.request_future_size),
+         ("rest.request_future_align", r.request_future_align),
+         ("rest.request_future_state_off", r.request_future_state_off),
          ("store.read_lock_rva", st.read_lock_rva),
          ("store.read_unlock_rva", st.read_unlock_rva),
          ("store.user_get_rva", st.user_get_rva),

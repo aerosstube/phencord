@@ -511,7 +511,7 @@ fn build_store_rest_ops_arm64_fixture(line_shift: u32) -> FullStoreFixture {
 
 #[test]
 fn schema_version_bumped_for_store_rest_ops() {
-   const { assert!(SCAN_SCHEMA_VERSION >= 29) };
+   const { assert!(SCAN_SCHEMA_VERSION >= 41) };
 }
 
 #[test]
@@ -519,7 +519,7 @@ fn resolved_counts_and_default_fail_closed() {
    assert_eq!(RestActionSigs::default().resolved_count(), 0);
    assert_eq!(StoreActionSigs::default().resolved_count(), 0);
    assert_eq!(OpsActionSigs::default().resolved_count(), 0);
-   assert_eq!(ActionSigs::TOTAL_FIELDS, 75);
+   assert_eq!(ActionSigs::TOTAL_FIELDS, 83);
    assert_eq!(
       ActionSigs::default().all_fields().len(),
       ActionSigs::TOTAL_FIELDS

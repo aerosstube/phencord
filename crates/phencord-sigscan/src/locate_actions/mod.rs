@@ -23,6 +23,7 @@ mod notice_clip;
 mod ops;
 mod ops_vtable;
 mod rest;
+mod rest_intercept;
 mod rest_route;
 mod shapes;
 mod shapes_abi;
@@ -31,6 +32,7 @@ mod store;
 #[cfg(test)] mod test_fixture;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_decoys;
+#[cfg(test)] mod tests_rest_intercept;
 #[cfg(test)] mod tests_store;
 #[cfg(test)] mod tests_store_decoys;
 
@@ -115,10 +117,13 @@ pub(crate) fn find_location_slots_by_file(img: &BinaryImage<'_>, path_slash: &st
 
 impl ActionAnchors {
    pub(crate) fn collect(img: &BinaryImage<'_>) -> Self {
-      // Actions are unsupported on Linux ELF; skip collecting anchors so Linux
-      // scans do no wasted rodata or `.text` reference work.
+      // On Linux ELF, only REST action anchors are supported; skip GPUI core,
+      // store, and ops anchors so Linux scans do no wasted work.
       if img.format == BinaryFormat::Elf {
-         return Self::default();
+         return Self {
+            rest: rest::RestAnchors::collect(img),
+            ..Self::default()
+         };
       }
       let text = |needle: &str| -> HashSet<u64> {
          img.find_bytes_in_rodata(needle.as_bytes())
@@ -206,7 +211,21 @@ impl ActionAnchors {
       trigger_typing_rva: Option<u64>,
    ) -> Result<ActionSigs, String> {
       if img.format == BinaryFormat::Elf {
-         return Ok(ActionSigs::default());
+         let rest = self.rest.locate(
+            img,
+            refs,
+            parse_json_value_rva,
+            trigger_typing_rva,
+            alloc_rva,
+            dealloc_rva,
+            None,
+         );
+         return Ok(ActionSigs {
+            alloc_rva,
+            dealloc_rva,
+            rest,
+            ..ActionSigs::default()
+         });
       }
       let funcs = |anchors: &HashSet<u64>| -> Funcs {
          refs

@@ -225,8 +225,9 @@ pub(super) fn store_from_sigs(base_live: usize, sigs: &ActionSigs) {
    if !super::addrs::ACTIONS_ENABLED_ON_MACOS {
       *STORE_ADDRS.write().unwrap_or_else(PoisonError::into_inner) = None;
       log::info!(
-         "actions: store/REST/ops disabled on macOS arm64 (rest={}/12, store={}/12, ops={}/10 scanned)",
+         "actions: store/REST/ops disabled on macOS arm64 (rest={}/{}, store={}/12, ops={}/10 scanned)",
          sigs.rest.resolved_count(),
+         phencord_sigscan::RestActionSigs::TOTAL_FIELDS,
          sigs.store.resolved_count(),
          sigs.ops.resolved_count(),
       );
@@ -248,8 +249,9 @@ pub(super) fn store_from_sigs(base_live: usize, sigs: &ActionSigs) {
       let resolved = ResolvedStoreActions::from_sigs(base_live, sigs);
       *STORE_ADDRS.write().unwrap_or_else(PoisonError::into_inner) = Some(resolved);
       log::info!(
-         "actions: store/REST/ops initialized (rest={}/12, store={}/12, ops={}/10)",
+         "actions: store/REST/ops initialized (rest={}/{}, store={}/12, ops={}/10)",
          sigs.rest.resolved_count(),
+         phencord_sigscan::RestActionSigs::TOTAL_FIELDS,
          sigs.store.resolved_count(),
          sigs.ops.resolved_count(),
       );

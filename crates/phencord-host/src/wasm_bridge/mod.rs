@@ -12,6 +12,10 @@ mod registry;
 mod settings_diff;
 mod snapshot;
 mod store;
+mod v2_backend_policy;
+mod v2_overlay;
+mod v2_policy_state;
+mod v2_timers;
 pub(crate) mod voice_hooks;
 mod worker;
 
@@ -19,6 +23,7 @@ mod worker;
 #[cfg(test)] mod tests_fixes;
 #[cfg(test)] mod tests_store;
 #[cfg(test)] mod tests_ui;
+#[cfg(test)] mod v2_policy_tests;
 
 use std::{
    collections::{
@@ -42,11 +47,15 @@ use dispatch::{
    MAX_MODIFIED_PAYLOAD_BYTES,
    apply_modified_json,
 };
+#[allow(unused_imports)]
 pub(crate) use dispatch::{
    dispatch_edit_message,
    dispatch_gateway_event,
    dispatch_incoming_message,
    dispatch_outgoing_message,
+   dispatch_timer,
+   dispatch_visible_channel,
+   evaluate_open_url,
 };
 use host_impl::LoaderHostBackend;
 use phencord_common::{
@@ -72,12 +81,44 @@ use registry::{
    publish_active_snapshot,
    set_shadowed_snapshot,
 };
+#[allow(unused_imports)]
 pub(crate) use registry::{
    active_hook_caps,
    has_active_grant,
+   has_active_grant_v2,
    is_plugin_active,
    is_shadow_forbidden,
    shadowed_ids_snapshot,
+};
+#[allow(unused_imports)]
+pub(crate) use v2_policy_state::{
+   active_custom_idle_timeout_ms,
+   active_loading_quote_static,
+   all_panel_snapshots,
+   auto_dnd_on_presence_game,
+   auto_dnd_status_override,
+   get_panel_snapshot,
+   is_always_expand_roles_active,
+   is_experiments_enabled,
+   is_gateway_event_observed,
+   is_message_alert_active,
+   is_motion_fade_disabled,
+   is_no_f1_active,
+   is_no_masked_url_paste_active,
+   is_no_middle_click_paste_active,
+   is_no_mosaic_active,
+   is_no_unblock_to_jump_active,
+   is_typing_animation_disabled,
+   message_alert_policy_for,
+   quick_reaction_count,
+   search_query_policy,
+   should_filter_outbound_activity,
+   should_mute_message_alert,
+   should_skip_url_confirm,
+   should_suppress_system_badge,
+   should_suppress_typing,
+   show_all_message_buttons_policy,
+   super_reaction_policy,
 };
 #[cfg(test)]
 pub(crate) use registry::{
@@ -169,6 +210,7 @@ impl WasmBridgeState {
 
    pub(super) fn publish_atomics(&self) {
       let mut active_set = HashSet::new();
+      let mut gw_events = BTreeSet::new();
       let grants = self.host.as_ref().map_or(GrantSet::EMPTY, |host| {
          let mut combined = host.active_grants();
          for m in host.discovered_manifests() {
@@ -184,10 +226,19 @@ impl WasmBridgeState {
             // after a transient trap.
             if is_active || needs_restart {
                combined |= GrantSet::from_grants(&m.needs);
+               if let Some(m2) = host.manifest_v2(&m.id) {
+                  combined |= GrantSet::from_grants_v2(&m2.needs_v2);
+                  if m.needs.contains(&Grant::Gateway) {
+                     gw_events.extend(m2.gateway_events.iter().cloned());
+                  }
+               }
             }
          }
          combined
       });
+      v2_policy_state::set_active_gateway_events_mask(v2_policy_state::compute_gateway_events_mask(
+         &gw_events,
+      ));
       publish_active_snapshot(active_set, grants);
    }
 
@@ -306,6 +357,10 @@ pub(super) fn dir_has_wasm_file(dir: &std::path::Path) -> bool {
    })
 }
 
+pub(super) fn paths_have_wasm_file(paths: &PhencordPaths) -> bool {
+   dir_has_wasm_file(&paths.builtin_plugins_dir()) || dir_has_wasm_file(&paths.plugins_dir)
+}
+
 /// Computes explicitly enabled non-forbidden plugin IDs. Never trusts
 /// `manifest.default_enabled`.
 fn enabled_ids_for_host(host: &WasmPluginHost, cfg: &PhencordConfig) -> BTreeSet<String> {
@@ -335,10 +390,10 @@ fn collect_shadowed_and_count_forbidden(host: &WasmPluginHost) -> (HashSet<Strin
    (shadowed, forbidden)
 }
 
-/// Scans `paths.plugins_dir` before native boot without initializing Wasmtime
-/// or enabling plugins.
+/// Scans `<root>/plugins/builtin/` and `<root>/plugins/` before native boot
+/// without initializing Wasmtime or enabling plugins.
 pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
-   if !dir_has_wasm_file(&paths.plugins_dir) {
+   if !paths_have_wasm_file(paths) {
       clear_ui_snapshot();
       health::set_subsystem(
          "wasm_plugins",
@@ -347,10 +402,11 @@ pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
       );
       return;
    }
+   let builtin_dir = paths.builtin_plugins_dir();
    let mut st = bridge_lock().lock().unwrap_or_else(PoisonError::into_inner);
    let (host, backend) = st.ensure_host();
    backend.set_paths(paths);
-   match host.scan_dir(&paths.plugins_dir) {
+   match host.scan_dirs(&[&builtin_dir, &paths.plugins_dir]) {
       Ok(report) => {
          let (shadowed, forbidden) = collect_shadowed_and_count_forbidden(host);
          let discovered = shadowed.len();
@@ -379,7 +435,7 @@ pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
 /// calling `plugins::apply_config`. Returns `(shadowed_changed, dt_changed,
 /// ok)`.
 pub(super) fn rescan_disk_no_apply(paths: &PhencordPaths) -> (bool, bool, bool) {
-   let has_files = dir_has_wasm_file(&paths.plugins_dir);
+   let has_files = paths_have_wasm_file(paths);
    if !has_files && BRIDGE.get().is_none() {
       clear_ui_snapshot();
       health::set_subsystem(
@@ -408,9 +464,10 @@ pub(super) fn rescan_disk_no_apply(paths: &PhencordPaths) -> (bool, bool, bool) 
          let (_, dt_changed) = st.refresh_ui_snapshot(&HashSet::new());
          (changed, dt_changed, None)
       } else {
+         let builtin_dir = paths.builtin_plugins_dir();
          let (host, backend) = st.ensure_host();
          backend.set_paths(paths);
-         match host.scan_dir(&paths.plugins_dir) {
+         match host.scan_dirs(&[&builtin_dir, &paths.plugins_dir]) {
             Ok(report) => {
                let (next_shadowed, forbidden) = collect_shadowed_and_count_forbidden(host);
                let rejected = report.rejected.len();
@@ -623,6 +680,8 @@ pub(crate) fn reset_for_tests() {
    registry::reset_snapshots_for_tests();
    host_impl::reset_theme_notify_count_for_tests();
    voice_hooks::reset_for_tests();
+   v2_timers::reset_for_tests();
+   v2_policy_state::reset_for_tests();
 }
 
 #[cfg(test)]

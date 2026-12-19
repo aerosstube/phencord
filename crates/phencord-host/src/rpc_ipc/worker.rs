@@ -20,6 +20,7 @@ use serde_json::Value;
 use super::{
    CustomRpcSnapshot,
    MusicRpcSnapshot,
+   MusicTypedConfig,
    protocol::{
       IpcConn,
       send_set_activity,
@@ -124,6 +125,7 @@ impl ReconnectBackoff {
 struct RpcState {
    custom_rpc:     CustomRpcSnapshot,
    music_rpc:      MusicRpcSnapshot,
+   music_typed:    Option<MusicTypedConfig>,
    generation:     u64,
    worker_running: bool,
    spawning:       bool,
@@ -137,6 +139,7 @@ impl RpcState {
       Self {
          custom_rpc:                 CustomRpcSnapshot::default(),
          music_rpc:                  MusicRpcSnapshot::default(),
+         music_typed:                None,
          generation:                 0,
          worker_running:             false,
          spawning:                   false,
@@ -196,8 +199,15 @@ impl RpcController {
       self.apply_update(|st| st.custom_rpc = snapshot);
    }
 
-   pub(super) fn update_music_rpc(self: &Arc<Self>, snapshot: MusicRpcSnapshot) {
-      self.apply_update(|st| st.music_rpc = snapshot);
+   pub(super) fn update_music_rpc(
+      self: &Arc<Self>,
+      snapshot: MusicRpcSnapshot,
+      typed: Option<MusicTypedConfig>,
+   ) {
+      self.apply_update(|st| {
+         st.music_rpc = snapshot;
+         st.music_typed = typed;
+      });
    }
 
    pub(super) fn own_rpc_app_ids(&self) -> (Option<u64>, Option<u64>) {
@@ -312,12 +322,13 @@ impl RpcController {
       let mut cached_music_activity: Option<Value> = None;
 
       loop {
-         let (cur_gen, custom, music, op_cancel) = {
+         let (cur_gen, custom, music, music_typed, op_cancel) = {
             let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             (
                st.generation,
                st.custom_rpc.clone(),
                st.music_rpc.clone(),
+               st.music_typed.clone(),
                Arc::clone(&st.cancel),
             )
          };
@@ -340,10 +351,11 @@ impl RpcController {
                last_music_poll = Instant::now();
                #[cfg(not(test))]
                {
-                  cached_music_activity = poll_music_now_playing(&music);
+                  cached_music_activity = poll_music_now_playing(&music, music_typed.as_ref());
                }
                #[cfg(test)]
                {
+                  let _ = &music_typed;
                   cached_music_activity = None;
                }
             }

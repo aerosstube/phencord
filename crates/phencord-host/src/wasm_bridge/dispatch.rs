@@ -6,18 +6,29 @@
 use std::sync::PoisonError;
 
 use phencord_common::health;
-use phencord_sdk::types::{
-   GatewayEvent,
-   Grant,
-   Verdict,
-   VoiceDecision,
-   VoiceEvent,
+use phencord_sdk::{
+   types::{
+      GatewayEvent,
+      Grant,
+      Verdict,
+      VoiceDecision,
+      VoiceEvent,
+   },
+   types_v2::{
+      OpenUrlRequest,
+      UrlVerdict,
+   },
+};
+use phencord_wasm_host::security_v2::{
+   MAX_URL_BYTES,
+   parse_safe_url,
 };
 
 use super::{
    WasmBridgeState,
    bridge_get,
    has_active_grant,
+   v2_policy_state,
 };
 
 /// Publishes updated hook atomics and returns deferred UI/health notifications
@@ -228,4 +239,65 @@ pub(super) fn dispatch_voice_event(event: &VoiceEvent) -> VoiceDecision {
    };
    flush_dispatch_transition(transition);
    decision
+}
+
+/// Evaluates an `OPEN_URL` request across active WASM `open-url` plugins.
+/// Returns `UrlVerdict::Pass` in ~1 ns when no plugin enabled URL interception.
+pub(crate) fn evaluate_open_url(raw_url: &str) -> UrlVerdict {
+   if !v2_policy_state::is_url_intercept_active() {
+      return UrlVerdict::Pass;
+   }
+   let Ok(parsed) = parse_safe_url(raw_url, MAX_URL_BYTES) else {
+      return UrlVerdict::Pass;
+   };
+   let Some(lock) = bridge_get() else {
+      return UrlVerdict::Pass;
+   };
+   let req = OpenUrlRequest {
+      url:    raw_url.to_owned(),
+      scheme: parsed.scheme,
+      host:   parsed.host.map(|h| h.to_ascii_lowercase()),
+   };
+   let (verdict, transition) = {
+      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      let verdict = st
+         .host
+         .as_mut()
+         .map_or(UrlVerdict::Pass, |h| h.dispatch_open_url(&req));
+      let transition = publish_after_dispatch(&mut st);
+      (verdict, transition)
+   };
+   flush_dispatch_transition(transition);
+   verdict
+}
+
+/// Dispatches a due host-owned timer event into an active WASM plugin.
+pub(crate) fn dispatch_timer(plugin_id: &str, timer_id: u64, now_ms: u64) {
+   let Some(lock) = bridge_get() else {
+      return;
+   };
+   let transition = {
+      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some(host) = st.host.as_mut() {
+         host.dispatch_timer(plugin_id, timer_id, now_ms);
+      }
+      publish_after_dispatch(&mut st)
+   };
+   flush_dispatch_transition(transition);
+}
+
+/// Delivers a `request_visible_channel` completion to an active WASM plugin.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn dispatch_visible_channel(plugin_id: &str, req_id: u64, channel_id: Option<&str>) {
+   let Some(lock) = bridge_get() else {
+      return;
+   };
+   let transition = {
+      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some(host) = st.host.as_mut() {
+         host.dispatch_visible_channel(plugin_id, req_id, channel_id);
+      }
+      publish_after_dispatch(&mut st)
+   };
+   flush_dispatch_transition(transition);
 }

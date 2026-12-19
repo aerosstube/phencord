@@ -99,8 +99,11 @@ fn adjust_idle_threshold(state: *mut u64) {
    // value before any write).
    let current = unsafe { state.read() };
    let layout_ok = IDLE_LAYOUT_OK.load(Ordering::Acquire);
-   let desired = crate::plugins::permissions_rpc_dev::active_custom_idle_policy()
-      .map(|p| effective_idle_threshold(p.timeout_ms, stock, super::os_idle_duration_ms()));
+   let desired = crate::wasm_bridge::active_custom_idle_timeout_ms()
+      .or_else(|| {
+         crate::plugins::permissions_rpc_dev::active_custom_idle_policy().map(|p| p.timeout_ms)
+      })
+      .map(|t| effective_idle_threshold(t, stock, super::os_idle_duration_ms()));
    if !layout_ok {
       if stock != 0 && current == stock {
          IDLE_LAYOUT_OK.store(true, Ordering::Release);

@@ -5,7 +5,10 @@
 
 use serde_json::Value;
 
-use super::MusicRpcSnapshot;
+use super::{
+   MusicRpcSnapshot,
+   MusicTypedConfig,
+};
 use crate::plugins::permissions_rpc_dev::MusicTrackInfo;
 
 #[cfg(not(test))]
@@ -120,8 +123,134 @@ pub fn music_activity_for(
    crate::plugins::permissions_rpc_dev::music_activity(track, spotify, other, settings)
 }
 
+/// Builds a Discord Rich Presence activity from explicit typed settings
+/// without reading or cloning `PhencordConfig`.
+pub fn music_activity_from_typed(
+   typed: &MusicTypedConfig,
+   track: &MusicTrackInfo,
+   now_playing: bool,
+) -> Option<Value> {
+   if typed.hide_when_paused && !now_playing {
+      return None;
+   }
+   let title = track.title.trim();
+   let artist = track.artist.trim();
+   if title.is_empty() {
+      return None;
+   }
+   let album = track.album.trim();
+   let fallback_name = if typed.app_name.trim().is_empty() {
+      "some music"
+   } else {
+      typed.app_name.trim()
+   };
+   let activity_name = match typed.name_format {
+      1 => {
+         track
+            .service_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback_name)
+            .to_owned()
+      },
+      2 if !artist.is_empty() => format!("{artist} - {title}"),
+      3 if !artist.is_empty() => format!("{title} - {artist}"),
+      4 if !artist.is_empty() => artist.to_owned(),
+      5 => title.to_owned(),
+      6 if !album.is_empty() => album.to_owned(),
+      _ => fallback_name.to_owned(),
+   };
+   let activity_type = if typed.use_listening_status {
+      2
+   } else {
+      typed.activity_type
+   };
+   let lastfm = typed.provider == "lastfm";
+   let missing_art = if lastfm && typed.missing_art != 1 {
+      "lastfm-large"
+   } else {
+      "placeholder"
+   };
+   let large_image = if typed.show_album_cover {
+      track
+         .album_art_url
+         .as_deref()
+         .filter(|u| is_safe_music_api_url(u) && u.chars().count() <= 300)
+         .unwrap_or(missing_art)
+   } else {
+      "placeholder"
+   };
+   let mut assets = serde_json::Map::new();
+   assets.insert("large_image".to_owned(), Value::String(large_image.to_owned()));
+   if album.chars().count() >= 2 {
+      assets.insert("large_text".to_owned(), Value::String(album.to_owned()));
+   }
+   if typed.show_logo && lastfm {
+      assets.insert("small_image".to_owned(), Value::String("lastfm-small".to_owned()));
+      assets.insert("small_text".to_owned(), Value::String("Last.fm".to_owned()));
+   }
+   let mut buttons = Vec::new();
+   let mut button_urls = Vec::new();
+   if typed.share_username && !typed.username.trim().is_empty() {
+      let base = match typed.provider.as_str() {
+         "listenbrainz" => "https://listenbrainz.org",
+         "listenbrainz-compatible" => {
+            typed
+               .api_base
+               .as_deref()
+               .filter(|u| is_safe_music_api_url(u))
+               .unwrap_or("https://listenbrainz.org")
+         },
+         _ => "https://www.last.fm",
+      };
+      let label = if lastfm { "Last.fm" } else { "ListenBrainz" };
+      buttons.push(Value::String(format!("View {label} Profile")));
+      button_urls.push(Value::String(format!(
+         "{}/user/{}",
+         base.trim_end_matches('/'),
+         typed.username.trim()
+      )));
+   }
+   if typed.clickable_links {
+      if let Some(t_url) = track.track_url.as_deref().filter(|u| is_safe_music_api_url(u)) {
+         buttons.push(Value::String("View Track".to_owned()));
+         button_urls.push(Value::String(t_url.to_owned()));
+      }
+   }
+   let mut activity = serde_json::Map::new();
+   activity.insert(
+      "application_id".to_owned(),
+      Value::String("1108588077900898414".to_owned()),
+   );
+   activity.insert("name".to_owned(), Value::String(activity_name));
+   activity.insert("type".to_owned(), Value::from(activity_type));
+   activity.insert(
+      "status_display_type".to_owned(),
+      Value::from(typed.status_display_type),
+   );
+   if title.chars().count() >= 2 {
+      activity.insert("details".to_owned(), Value::String(title.to_owned()));
+   }
+   if artist.chars().count() >= 2 {
+      activity.insert("state".to_owned(), Value::String(artist.to_owned()));
+   }
+   activity.insert("assets".to_owned(), Value::Object(assets));
+   if !buttons.is_empty() {
+      activity.insert("buttons".to_owned(), Value::Array(buttons));
+      activity.insert(
+         "metadata".to_owned(),
+         serde_json::json!({ "button_urls": button_urls }),
+      );
+   }
+   Some(Value::Object(activity))
+}
+
 #[cfg(not(test))]
-pub(super) fn poll_music_now_playing(cfg: &MusicRpcSnapshot) -> Option<Value> {
+pub(super) fn poll_music_now_playing(
+   cfg: &MusicRpcSnapshot,
+   typed: Option<&MusicTypedConfig>,
+) -> Option<Value> {
    let agent = crate::gpui::hardened_http_agent_with_timeout(Duration::from_secs(6));
 
    let (track, now_playing) = match cfg.backend.as_str() {
@@ -148,7 +277,10 @@ pub(super) fn poll_music_now_playing(cfg: &MusicRpcSnapshot) -> Option<Value> {
          )
       },
    };
-   music_activity_for(cfg, &track, now_playing)
+   match typed {
+      Some(t) => music_activity_from_typed(t, &track, now_playing),
+      None => music_activity_for(cfg, &track, now_playing),
+   }
 }
 
 #[cfg(not(test))]

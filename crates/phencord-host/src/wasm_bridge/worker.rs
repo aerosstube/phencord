@@ -30,7 +30,7 @@ use phencord_common::{
 
 use super::{
    bridge_get,
-   dir_has_wasm_file,
+   paths_have_wasm_file,
    rescan_disk_no_apply,
    reset_breakers_only,
    resolve_batch_config,
@@ -233,7 +233,7 @@ fn enqueue(mut cmd: WasmCmd) {
 /// Pass `cfg = None` to keep the last known good in-memory config (e.g. when
 /// `config.json` fails to parse during a `PLUGINS`-only watcher flush).
 pub(crate) fn enqueue_rescan(paths: PhencordPaths, cfg: Option<(u64, Arc<PhencordConfig>)>) {
-   if WORKER_TX.get().is_none() && bridge_get().is_none() && !dir_has_wasm_file(&paths.plugins_dir)
+   if WORKER_TX.get().is_none() && bridge_get().is_none() && !paths_have_wasm_file(&paths)
    {
       clear_ui_snapshot();
       health::set_subsystem(

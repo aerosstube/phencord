@@ -32,6 +32,7 @@ pub use music::{
    is_safe_music_api_url,
    listenbrainz_api_base,
    music_activity_for,
+   music_activity_from_typed,
    parse_lastfm_track,
    parse_listenbrainz_track,
 };
@@ -65,6 +66,27 @@ pub struct MusicRpcSnapshot {
    pub settings:         Option<Arc<phencord_common::PhencordConfig>>,
 }
 
+/// Typed `MusicRichPresence` configuration sent by ABI v2 WASM plugins
+/// without cloning `PhencordConfig`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MusicTypedConfig {
+   pub provider:             String,
+   pub username:             String,
+   pub api_base:             Option<String>,
+   pub share_username:       bool,
+   pub clickable_links:      bool,
+   pub status_display_type:  u8,
+   pub name_format:          u8,
+   pub missing_art:          u8,
+   pub show_logo:            bool,
+   pub show_album_cover:     bool,
+   pub app_name:             String,
+   pub activity_type:        u8,
+   pub hide_when_paused:     bool,
+   pub show_timestamps:      bool,
+   pub use_listening_status: bool,
+}
+
 static CONTROLLER: LazyLock<Arc<RpcController>> = LazyLock::new(RpcController::new_production);
 
 /// Publishes updated `CustomRPC` configuration to the lazy local IPC worker.
@@ -75,7 +97,14 @@ pub fn update_custom_rpc(snapshot: CustomRpcSnapshot) {
 /// Publishes updated `MusicRichPresence` configuration to the lazy local IPC
 /// worker.
 pub fn update_music_rpc(snapshot: MusicRpcSnapshot) {
-   CONTROLLER.update_music_rpc(snapshot);
+   CONTROLLER.update_music_rpc(snapshot, None);
+}
+
+/// Publishes updated `MusicRichPresence` configuration with explicit typed
+/// settings (zero `PhencordConfig` cloning).
+#[cfg_attr(test, allow(dead_code))]
+pub fn update_music_rpc_typed(snapshot: MusicRpcSnapshot, typed: MusicTypedConfig) {
+   CONTROLLER.update_music_rpc(snapshot, Some(typed));
 }
 
 /// Application ids of the activities Phencord itself publishes over RPC:

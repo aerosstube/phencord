@@ -120,7 +120,9 @@ mod macos {
       // SAFETY: `ORIG_SET_BADGE_LABEL` was stored with Release ordering before
       // swizzling.
       let orig: SetBadgeLabelFn = unsafe { std::mem::transmute(orig_raw) };
-      let effective = if crate::plugins::notifications_state::should_suppress_system_badge() {
+      let effective = if crate::wasm_bridge::should_suppress_system_badge()
+         || crate::plugins::notifications_state::should_suppress_system_badge()
+      {
          ptr::null_mut()
       } else {
          label

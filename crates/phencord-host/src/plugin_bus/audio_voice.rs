@@ -85,7 +85,10 @@ pub fn process_sound_play(
 
    if let Some((channel_id, message_id)) = message {
       if is_message_sound(name)
-         && crate::plugins::notifications_state::should_mute_message_ping(channel_id, message_id)
+         && (crate::wasm_bridge::should_mute_message_alert(channel_id)
+            || crate::plugins::notifications_state::should_mute_message_ping(
+               channel_id, message_id,
+            ))
       {
          return (next_name, 0.0);
       }

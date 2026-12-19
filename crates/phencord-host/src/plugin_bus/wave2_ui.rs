@@ -90,7 +90,8 @@ pub(super) unsafe extern "C" fn detour_translate_i18n(
          let raw = unsafe { std::slice::from_raw_parts(key_ptr, key_len) };
          let key = std::str::from_utf8(raw).ok()?;
          if crate::plugins::ui_rendering_a::is_loading_quote_i18n_key(key) {
-            crate::plugins::ui_rendering_a::active_loading_quote()
+            crate::wasm_bridge::active_loading_quote_static()
+               .or_else(crate::plugins::ui_rendering_a::active_loading_quote)
          } else {
             None
          }

@@ -67,7 +67,8 @@ pub(super) unsafe extern "C" fn detour_jump_gate(
       return 0;
    }
    if ACTIVE_CLIENT_GATES.load(Ordering::Relaxed)
-      && crate::plugins::message_pipeline::is_no_unblock_to_jump_active()
+      && (crate::wasm_bridge::is_no_unblock_to_jump_active()
+         || crate::plugins::message_pipeline::is_no_unblock_to_jump_active())
    {
       let defer_addr = JUMP_CONFIRM_DEFER_FN.load(Ordering::Acquire);
       if defer_addr != 0
@@ -394,7 +395,8 @@ pub(super) unsafe fn sync_message_gate_hooks(
    let mg = &ph.message_gates;
 
    if want_jump_gate
-      && crate::plugins::message_pipeline::is_no_unblock_to_jump_active()
+      && (crate::wasm_bridge::is_no_unblock_to_jump_active()
+         || crate::plugins::message_pipeline::is_no_unblock_to_jump_active())
       && ORIG_JUMP_GATE.load(Ordering::Acquire) == 0
       && mg.has_jump_gate()
    {

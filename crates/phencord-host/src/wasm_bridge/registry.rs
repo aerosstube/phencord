@@ -11,19 +11,24 @@ use std::{
       RwLock,
       atomic::{
          AtomicU32,
+         AtomicU64,
          AtomicUsize,
          Ordering,
       },
    },
 };
 
-use phencord_sdk::types::Grant;
+use phencord_sdk::{
+   types::Grant,
+   types_v2::GrantV2,
+};
 use phencord_wasm_host::GrantSet;
 
 use crate::plugins::api::HookCaps;
 
 pub(super) static WASM_ACTIVE_CAPS: AtomicU32 = AtomicU32::new(0);
 pub(super) static WASM_ACTIVE_GRANTS: AtomicU32 = AtomicU32::new(0);
+pub(super) static WASM_ACTIVE_GRANTS_U64: AtomicU64 = AtomicU64::new(0);
 pub(super) static WASM_SHADOWED_COUNT: AtomicUsize = AtomicUsize::new(0);
 pub(super) static WASM_ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -49,6 +54,7 @@ pub(super) fn publish_active_snapshot(active_set: HashSet<String>, grants: Grant
    *ACTIVE_IDS.write().unwrap_or_else(PoisonError::into_inner) = active_set;
    WASM_ACTIVE_COUNT.store(active_len, Ordering::Release);
    WASM_ACTIVE_GRANTS.store(grants.bits(), Ordering::Release);
+   WASM_ACTIVE_GRANTS_U64.store(grants.bits_u64(), Ordering::Release);
    WASM_ACTIVE_CAPS.store(caps.0, Ordering::Release);
 }
 
@@ -108,6 +114,27 @@ pub(crate) fn grants_to_hook_caps(grants: GrantSet) -> HookCaps {
    if grants.contains(Grant::StreamerMode) {
       caps = caps.union(HookCaps::STREAMER_MODE);
    }
+   if grants.contains_v2(GrantV2::OpenUrl) {
+      caps = caps.union(HookCaps::OPEN_URL);
+   }
+   if grants.contains_v2(GrantV2::TypingPolicy) {
+      caps = caps.union(HookCaps::TYPING);
+   }
+   if grants.contains_v2(GrantV2::MessageAlertPolicy) {
+      caps = caps.union(HookCaps::MESSAGE_ALERT);
+   }
+   if grants.contains_v2(GrantV2::PresenceControl) {
+      caps = caps.union(HookCaps::PRESENCE);
+   }
+   if grants.contains_v2(GrantV2::SystemBadge) {
+      caps = caps.union(HookCaps::SYSTEM_BADGE);
+   }
+   if grants.contains_v2(GrantV2::ClientExperiments) {
+      caps = caps.union(HookCaps::EXPERIMENTS);
+   }
+   if grants.contains_v2(GrantV2::RpcIpc) {
+      caps = caps.union(HookCaps::RPC_IPC);
+   }
    caps
 }
 
@@ -158,10 +185,11 @@ pub(crate) fn shadowed_count() -> usize {
 }
 
 /// Returns the union of [`HookCaps`] required by all currently active (or
-/// restarting) WASM plugins.
+/// restarting) WASM plugins and active ABI v2 policies.
 #[inline]
 pub(crate) fn active_hook_caps() -> HookCaps {
    HookCaps(WASM_ACTIVE_CAPS.load(Ordering::Acquire))
+      .union(super::v2_policy_state::active_policy_hook_caps())
 }
 
 /// Fast lock-free check whether any currently active (or restarting) WASM
@@ -169,6 +197,14 @@ pub(crate) fn active_hook_caps() -> HookCaps {
 #[inline]
 pub(crate) fn has_active_grant(grant: Grant) -> bool {
    (WASM_ACTIVE_GRANTS.load(Ordering::Acquire) & GrantSet::bit(grant)) != 0
+}
+
+/// Fast lock-free check whether any currently active (or restarting) WASM
+/// plugin holds ABI v2 `grant`.
+#[allow(dead_code)]
+#[inline]
+pub(crate) fn has_active_grant_v2(grant: GrantV2) -> bool {
+   (WASM_ACTIVE_GRANTS_U64.load(Ordering::Acquire) & GrantSet::bit_v2(grant)) != 0
 }
 
 #[cfg(test)]
@@ -183,6 +219,7 @@ pub(super) fn reset_snapshots_for_tests() {
       .clear();
    WASM_ACTIVE_CAPS.store(0, Ordering::Release);
    WASM_ACTIVE_GRANTS.store(0, Ordering::Release);
+   WASM_ACTIVE_GRANTS_U64.store(0, Ordering::Release);
    WASM_SHADOWED_COUNT.store(0, Ordering::Release);
    WASM_ACTIVE_COUNT.store(0, Ordering::Release);
 }

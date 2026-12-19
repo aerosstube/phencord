@@ -100,7 +100,13 @@ pub(crate) fn wasm_plugin_matches_search(plugin: &DiscoveredPlugin, query_lower:
       return true;
    }
    let m = &plugin.manifest;
+   let source_label = match plugin.source {
+      phencord_wasm_host::PluginSource::Builtin => "built-in",
+      phencord_wasm_host::PluginSource::User => "user",
+      phencord_wasm_host::PluginSource::UserOverride => "override",
+   };
    if contains_ascii_icase("wasm", query_lower)
+      || contains_ascii_icase(source_label, query_lower)
       || contains_ascii_icase(&m.name, query_lower)
       || contains_ascii_icase(&m.id, query_lower)
       || contains_ascii_icase(&m.description, query_lower)
@@ -417,6 +423,7 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
          !m.settings.is_empty(),
          Action::OpenPluginInfo(m.id.clone()),
          &plugin.health,
+         plugin.source,
          card_error.as_deref(),
       );
       entries.push(CardEntry {

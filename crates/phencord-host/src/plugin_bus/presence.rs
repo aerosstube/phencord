@@ -81,6 +81,26 @@ pub fn os_idle_duration_ms() -> Option<u64> {
 /// synchronously inside the presence hook. `CustomIdle` does not rewrite
 /// packets: it changes Discord's own idle threshold instead.
 pub fn transform_outbound_presence_status(status: u8, has_playing_game: bool) -> u8 {
+   if let Some(next) = crate::wasm_bridge::auto_dnd_on_presence_game(has_playing_game, status) {
+      let mapped = match next {
+         phencord_sdk::types_v2_system::UserStatus::Online => {
+            crate::plugins::api::actions::Status::Online
+         },
+         phencord_sdk::types_v2_system::UserStatus::Idle => {
+            crate::plugins::api::actions::Status::Idle
+         },
+         phencord_sdk::types_v2_system::UserStatus::Dnd => {
+            crate::plugins::api::actions::Status::Dnd
+         },
+         phencord_sdk::types_v2_system::UserStatus::Invisible => {
+            crate::plugins::api::actions::Status::Invisible
+         },
+      };
+      let _ = crate::actions::set_status(mapped, None);
+   }
+   if let Some(overridden) = crate::wasm_bridge::auto_dnd_status_override(has_playing_game, status) {
+      return overridden;
+   }
    crate::plugins::permissions_rpc_dev::auto_dnd_on_presence_game(has_playing_game, status);
    crate::plugins::permissions_rpc_dev::auto_dnd_status_override(has_playing_game, status)
       .unwrap_or(status)
@@ -246,9 +266,11 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
                has_playing_game = true;
             }
             shown |= activity_flags(kind, name, app_id, own_rpc);
-            if crate::plugins::permissions_rpc_dev::should_filter_outbound_activity(
-               kind, name, app_id,
-            ) {
+            if crate::wasm_bridge::should_filter_outbound_activity(kind, name, app_id)
+               || crate::plugins::permissions_rpc_dev::should_filter_outbound_activity(
+                  kind, name, app_id,
+               )
+            {
                filtered_any = true;
             } else {
                kept_indices.push(idx);
@@ -310,6 +332,9 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
 /// Fast pre-filter so unrelated Gateway events incur zero JSON parsing
 /// overhead.
 pub fn is_observed_gateway_event(event: &str) -> bool {
+   if crate::wasm_bridge::is_gateway_event_observed(event) {
+      return true;
+   }
    match event {
       // High-volume or single-plugin events stay gated on the specific plugin
       // that reads them.

@@ -30,6 +30,7 @@ use phencord_wasm_host::{
    GrantSet,
    MANIFEST_SECTION_NAME,
    PluginHealth,
+   PluginSource,
 };
 use serde_json::json;
 
@@ -167,6 +168,7 @@ fn sample_plugin(id: &str, health: PluginHealth, settings: Vec<SettingDef>) -> D
       },
       file_name: Some(format!("{id}.wasm")),
       source_path: Some(PathBuf::from(format!("/tmp/{id}.wasm"))),
+      source: PluginSource::User,
       grants: GrantSet::from_grants(&[Grant::Sound, Grant::LocalStore]),
       health,
       is_active: false,

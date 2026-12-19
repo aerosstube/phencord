@@ -104,9 +104,8 @@ fn locates_all_41_fields_even_when_every_line_number_is_shifted() {
 }
 
 #[test]
-fn elf_collect_skips_action_anchors_and_returns_empty_sigs() {
-   let rodata =
-      b"OKCANCEL\0COPIED_TEXT\0DISCORD_DESKTOP_STRICT_SCOPES\0deep link: nothing in the app\0";
+fn elf_collect_skips_non_rest_anchors_and_only_populates_alloc_and_rest() {
+   let rodata = b"OKCANCEL\0COPIED_TEXT\0DISCORD_DESKTOP_STRICT_SCOPES\0deep link: nothing in the app\0/users/@me/meaningfully-online\0";
    let img = BinaryImage {
       format:          BinaryFormat::Elf,
       arch:            Arch::X64,
@@ -132,14 +131,25 @@ fn elf_collect_skips_action_anchors_and_returns_empty_sigs() {
    let anchors = ActionAnchors::collect(&img);
    let mut targets = HashSet::new();
    anchors.extend_targets(&mut targets);
-   assert!(
-      targets.is_empty(),
-      "ELF must collect zero action anchor targets"
-   );
+   for skipped in [
+      b"OKCANCEL".as_slice(),
+      b"COPIED_TEXT".as_slice(),
+      b"DISCORD_DESKTOP_STRICT_SCOPES".as_slice(),
+      b"deep link: nothing in the app".as_slice(),
+   ] {
+      let va = img.find_bytes_in_rodata(skipped)[0];
+      assert!(!targets.contains(&va), "ELF must skip non-REST anchor");
+   }
+   let rest_va = img.find_bytes_in_rodata(b"/users/@me/meaningfully-online")[0];
+   assert!(targets.contains(&rest_va), "ELF must collect REST anchors");
    let sigs = anchors
       .locate(&img, &[], Some(0x100), None, Some(0x200), Some(0x300))
-      .expect("ELF returns empty Ok");
-   assert_eq!(sigs, ActionSigs::default());
+      .expect("ELF returns Ok");
+   assert_eq!(sigs, ActionSigs {
+      alloc_rva: Some(0x200),
+      dealloc_rva: Some(0x300),
+      ..ActionSigs::default()
+   });
 }
 
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]

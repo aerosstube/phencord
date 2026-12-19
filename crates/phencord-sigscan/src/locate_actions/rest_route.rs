@@ -194,14 +194,14 @@ fn is_chkstk_helper(img: &BinaryImage<'_>, va: u64) -> bool {
       && resolved_calls(img, (r.start, r.end)).is_empty()
 }
 
-/// True for `Box::new(RequestFuture)` (`0x30..=0xa0` bytes, calls `alloc_va`
+/// True for `Box::new(RequestFuture)` (`0x28..=0xc0` bytes, calls `alloc_va`
 /// with `0x1000..=0x4000`).
-fn is_box_request_future(img: &BinaryImage<'_>, va: u64, alloc_va: u64) -> bool {
+pub(super) fn is_box_request_future(img: &BinaryImage<'_>, va: u64, alloc_va: u64) -> bool {
    let Some(r) = img.find_function(va) else {
       return false;
    };
    let len = size((r.start, r.end));
-   if !(0x30..=0xA0).contains(&len) || !has_normal_return(img, (r.start, r.end)) {
+   if !(0x28..=0xC0).contains(&len) || !has_normal_return(img, (r.start, r.end)) {
       return false;
    }
    let steps = func_decode::decode_func(img, r.start, r.end);

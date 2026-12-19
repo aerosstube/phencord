@@ -16,6 +16,7 @@ use super::{
    Func,
    Funcs,
    find_location_slots_by_file,
+   rest_intercept::locate_rest_intercept,
    rest_route::{
       locate_request_via_typing_poll,
       locate_route_helpers,
@@ -44,23 +45,49 @@ use crate::{
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RestActionSigs {
-   pub request_rva:           Option<u64>,
-   pub options_default_rva:   Option<u64>,
-   pub options_drop_rva:      Option<u64>,
-   pub boxed_future_drop_rva: Option<u64>,
-   pub response_drop_rva:     Option<u64>,
-   pub json_parse_rva:        Option<u64>,
-   pub json_value_drop_rva:   Option<u64>,
-   pub http_error_drop_rva:   Option<u64>,
-   pub client_spawn_rva:      Option<u64>,
-   pub join_handle_drop_rva:  Option<u64>,
-   pub client_http_off:       Option<usize>,
-   pub client_store_off:      Option<usize>,
+   pub request_rva:               Option<u64>,
+   pub options_default_rva:       Option<u64>,
+   pub options_drop_rva:          Option<u64>,
+   pub boxed_future_drop_rva:     Option<u64>,
+   pub response_drop_rva:         Option<u64>,
+   pub json_parse_rva:            Option<u64>,
+   pub json_value_drop_rva:       Option<u64>,
+   pub http_error_drop_rva:       Option<u64>,
+   pub client_spawn_rva:          Option<u64>,
+   pub join_handle_drop_rva:      Option<u64>,
+   pub client_http_off:           Option<usize>,
+   pub client_store_off:          Option<usize>,
+   pub box_request_future_rva:    Option<u64>,
+   pub request_future_vtable_rva: Option<u64>,
+   pub request_future_drop_rva:   Option<u64>,
+   pub request_future_poll_rva:   Option<u64>,
+   pub inner_attempt_poll_rva:    Option<u64>,
+   pub request_future_size:       Option<u64>,
+   pub request_future_align:      Option<u64>,
+   pub request_future_state_off:  Option<u64>,
 }
 
 impl RestActionSigs {
+   /// True when all required Step 5 REST transport interception fields resolved
+   /// with coherent `RequestFuture` layout invariants.
+   pub fn has_rest_intercept(&self) -> bool {
+      self.box_request_future_rva.is_some()
+         && self.request_future_vtable_rva.is_some()
+         && self.request_future_drop_rva.is_some()
+         && self.request_future_poll_rva.is_some()
+         && self
+            .request_future_size
+            .is_some_and(|sz| (0x1000..=0x4000).contains(&sz))
+         && self.request_future_align == Some(8)
+         && self.request_future_state_off.is_some_and(|off| {
+            self
+               .request_future_size
+               .is_some_and(|sz| off == sz.saturating_sub(8) && off < sz)
+         })
+   }
+
    /// Number of non-`None` REST/client fields resolved in this scan (out of
-   /// 12).
+   /// 20).
    pub fn resolved_count(&self) -> usize {
       [
          self.request_rva.is_some(),
@@ -75,6 +102,14 @@ impl RestActionSigs {
          self.join_handle_drop_rva.is_some(),
          self.client_http_off.is_some(),
          self.client_store_off.is_some(),
+         self.box_request_future_rva.is_some(),
+         self.request_future_vtable_rva.is_some(),
+         self.request_future_drop_rva.is_some(),
+         self.request_future_poll_rva.is_some(),
+         self.inner_attempt_poll_rva.is_some(),
+         self.request_future_size.is_some(),
+         self.request_future_align.is_some(),
+         self.request_future_state_off.is_some(),
       ]
       .into_iter()
       .filter(|&b| b)
@@ -87,6 +122,7 @@ pub(crate) struct RestAnchors {
    meaningfully_online: HashSet<u64>,
    debug_notifs:        HashSet<u64>,
    checkout_sku:        HashSet<u64>,
+   http_method_table:   HashSet<u64>,
 }
 
 impl RestAnchors {
@@ -96,6 +132,7 @@ impl RestAnchors {
          meaningfully_online: text("/users/@me/meaningfully-online"),
          debug_notifs:        text("/auth/sessions/debug/notifications"),
          checkout_sku:        find_location_slots_by_file(img, "checkout_sku_record.rs"),
+         http_method_table:   text("OPTIONSPUTDELETETRACECONNECTPATCHQUERY"),
       }
    }
 
@@ -103,6 +140,7 @@ impl RestAnchors {
       targets.extend(&self.meaningfully_online);
       targets.extend(&self.debug_notifs);
       targets.extend(&self.checkout_sku);
+      targets.extend(&self.http_method_table);
    }
 
    #[allow(clippy::too_many_arguments)]
@@ -147,6 +185,13 @@ impl RestAnchors {
       });
       let (client_store_off, client_http_off, http_error_drop_rva) =
          locate_from_typing_poll(img, typing_poll_va, store_read_lock_rva);
+      let intercept = locate_rest_intercept(
+         img,
+         route.box_request_future_va,
+         request_rva,
+         alloc_rva,
+         &funcs(&self.http_method_table),
+      );
 
       RestActionSigs {
          request_rva,
@@ -161,6 +206,14 @@ impl RestAnchors {
          join_handle_drop_rva,
          client_http_off,
          client_store_off,
+         box_request_future_rva: intercept.box_request_future_rva,
+         request_future_vtable_rva: intercept.request_future_vtable_rva,
+         request_future_drop_rva: intercept.request_future_drop_rva,
+         request_future_poll_rva: intercept.request_future_poll_rva,
+         inner_attempt_poll_rva: intercept.inner_attempt_poll_rva,
+         request_future_size: intercept.request_future_size,
+         request_future_align: intercept.request_future_align,
+         request_future_state_off: intercept.request_future_state_off,
       }
    }
 }

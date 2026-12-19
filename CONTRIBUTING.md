@@ -53,7 +53,7 @@ Allowed types:
 - `chore` - routine maintenance
 - `revert` - reverting a previous commit
 
-Suggested scopes: `sigscan`, `loader`, `hook`, `installer`, `launcher`, `updater`, `themes`, `backdrop`, `runtime`, `common`, `plugins`, `ci`, `docs`.
+Suggested scopes: `sigscan`, `loader`, `hook`, `installer`, `launcher`, `updater`, `themes`, `backdrop`, `host`, `wasm-host`, `sdk`, `common`, `plugins`, `ci`, `docs`.
 
 Examples:
 - `feat(sigscan): add reversible PE32+ import table patcher for Windows`

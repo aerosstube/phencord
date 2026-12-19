@@ -6,7 +6,12 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{bracketed, Data, DeriveInput, Ident, LitBool, LitStr, Token};
+use syn::{bracketed, Data, DeriveInput, Ident, LitBool, LitInt, LitStr, Token};
+
+use crate::plugin_v2_attr::{
+    emit_v2_impl, parse_grant_v2_variant, parse_hook_flag, parse_named_enum_array,
+    validate_gateway_events,
+};
 
 const MAX_PLUGIN_ID_LEN: usize = 64;
 const MAX_NAME_LEN: usize = 128;
@@ -52,6 +57,10 @@ pub(crate) struct PluginArgs {
     pub requires_restart: bool,
     pub deps: Vec<LitStr>,
     pub needs: Vec<String>,
+    pub abi: Option<u32>,
+    pub needs_v2: Vec<String>,
+    pub gateway_events: Vec<LitStr>,
+    pub hooks: Vec<String>,
 }
 
 impl Parse for PluginArgs {
@@ -66,6 +75,10 @@ impl Parse for PluginArgs {
         let mut requires_restart = false;
         let mut deps: Vec<LitStr> = Vec::new();
         let mut needs: Vec<String> = Vec::new();
+        let mut abi: Option<u32> = None;
+        let mut needs_v2: Vec<String> = Vec::new();
+        let mut gateway_events: Vec<LitStr> = Vec::new();
+        let mut hooks: Vec<String> = Vec::new();
         let mut seen_keys = BTreeSet::new();
 
         while !input.is_empty() {
@@ -89,12 +102,31 @@ impl Parse for PluginArgs {
                 "requires_restart" => requires_restart = input.parse::<LitBool>()?.value(),
                 "deps" => deps = parse_str_array(input)?,
                 "needs" => needs = parse_grant_array(input)?,
+                "abi" => {
+                    let lit: LitInt = input.parse()?;
+                    let value = lit.base10_parse::<u32>()?;
+                    if value != 1 && value != 2 {
+                        return Err(syn::Error::new(
+                            lit.span(),
+                            format!("unsupported plugin `abi = {value}` (expected 1 or 2)"),
+                        ));
+                    }
+                    abi = Some(value);
+                }
+                "needs_v2" => {
+                    needs_v2 = parse_named_enum_array(input, "grant_v2", parse_grant_v2_variant)?;
+                }
+                "gateway_events" => gateway_events = parse_str_array(input)?,
+                "hooks" => {
+                    hooks = parse_named_enum_array(input, "implemented_hook", parse_hook_flag)?;
+                }
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
                         format!(
                             "unknown plugin attribute `{other}` (expected id, name, description, \
-                             version, authors, tags, default_enabled, requires_restart, deps, needs)"
+                             version, authors, tags, default_enabled, requires_restart, deps, needs, \
+                             abi, needs_v2, gateway_events, hooks)"
                         ),
                     ));
                 }
@@ -120,6 +152,10 @@ impl Parse for PluginArgs {
             requires_restart,
             deps,
             needs,
+            abi,
+            needs_v2,
+            gateway_events,
+            hooks,
         };
         validate_args(&args)?;
         Ok(args)
@@ -295,11 +331,38 @@ fn validate_args(args: &PluginArgs) -> syn::Result<()> {
             ));
         }
     }
+    let has_v2_attrs =
+        !args.needs_v2.is_empty() || !args.gateway_events.is_empty() || !args.hooks.is_empty();
+    if args.abi == Some(1) && has_v2_attrs {
+        return Err(syn::Error::new(
+            Span::call_site(),
+            "`abi = 1` cannot be combined with `needs_v2`, `gateway_events`, or `hooks`",
+        ));
+    }
+    validate_gateway_events(&args.gateway_events)?;
     Ok(())
 }
 
 pub(crate) fn expand_plugin(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    expand_plugin_with_default_abi(attr, item, false)
+}
+
+pub(crate) fn expand_plugin_v2(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    expand_plugin_with_default_abi(attr, item, true)
+}
+
+fn expand_plugin_with_default_abi(
+    attr: TokenStream,
+    item: TokenStream,
+    force_v2: bool,
+) -> syn::Result<TokenStream> {
     let args: PluginArgs = syn::parse2(attr)?;
+    if force_v2 && args.abi == Some(1) {
+        return Err(syn::Error::new(
+            Span::call_site(),
+            "`#[phencord_sdk::plugin_v2]` cannot be used with `abi = 1`",
+        ));
+    }
     let item_struct: DeriveInput = syn::parse2(item)?;
     if !matches!(item_struct.data, Data::Struct(_)) {
         return Err(syn::Error::new_spanned(
@@ -333,6 +396,35 @@ pub(crate) fn expand_plugin(attr: TokenStream, item: TokenStream) -> syn::Result
         .map(|variant| format_ident!("{variant}"))
         .collect();
 
+    let base_fields = quote! {
+        id: #id.to_owned(),
+        name: #name.to_owned(),
+        version: #version_expr,
+        description: #description.to_owned(),
+        authors: ::std::vec![#(#authors.to_owned()),*],
+        tags: ::std::vec![#(#tags.to_owned()),*],
+        default_enabled: #default_enabled,
+        requires_restart: #requires_restart,
+        dependencies: ::std::vec![#(#deps.to_owned()),*],
+        needs: ::std::vec![#(::phencord_sdk::Grant::#needs_idents),*],
+        settings: <<Self as ::phencord_sdk::Plugin>::Settings as ::phencord_sdk::Settings>::schema(),
+    };
+
+    let use_v2 = force_v2
+        || args.abi == Some(2)
+        || !args.needs_v2.is_empty()
+        || !args.gateway_events.is_empty()
+        || !args.hooks.is_empty();
+    if use_v2 {
+        return Ok(emit_v2_impl(
+            &item_struct,
+            base_fields,
+            &args.needs_v2,
+            &args.gateway_events,
+            &args.hooks,
+        ));
+    }
+
     Ok(quote! {
         #item_struct
 
@@ -341,17 +433,7 @@ pub(crate) fn expand_plugin(attr: TokenStream, item: TokenStream) -> syn::Result
             pub fn manifest() -> ::phencord_sdk::PluginManifest {
                 ::phencord_sdk::PluginManifest {
                     abi_version: ::phencord_sdk::ABI_VERSION,
-                    id: #id.to_owned(),
-                    name: #name.to_owned(),
-                    version: #version_expr,
-                    description: #description.to_owned(),
-                    authors: ::std::vec![#(#authors.to_owned()),*],
-                    tags: ::std::vec![#(#tags.to_owned()),*],
-                    default_enabled: #default_enabled,
-                    requires_restart: #requires_restart,
-                    dependencies: ::std::vec![#(#deps.to_owned()),*],
-                    needs: ::std::vec![#(::phencord_sdk::Grant::#needs_idents),*],
-                    settings: <<Self as ::phencord_sdk::Plugin>::Settings as ::phencord_sdk::Settings>::schema(),
+                    #base_fields
                 }
             }
         }

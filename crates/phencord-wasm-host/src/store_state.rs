@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use phencord_sdk::types::{Grant, HostError};
+use phencord_sdk::types_v2::GrantV2;
 use wasmtime::StoreLimits;
+
+use crate::store_state_v2::OwnedResourcesV2;
 
 use crate::backend::HostBackend;
 use crate::limits::{
@@ -66,7 +69,14 @@ pub(crate) struct PluginStoreState {
     pub streamer_mode_limiter: TokenBucket,
     pub refresh_limiter: TokenBucket,
     pub store_mutation_limiter: TokenBucket,
+    pub panel_limiter: TokenBucket,
+    pub composer_read_limiter: TokenBucket,
+    pub composer_write_limiter: TokenBucket,
+    pub presence_publish_limiter: TokenBucket,
+    pub media_refresh_limiter: TokenBucket,
+    pub overlay_limiter: TokenBucket,
     pub owned: OwnedResources,
+    pub owned_v2: OwnedResourcesV2,
     pub revoke_on_drop: bool,
     revoked: bool,
     store_cache: Option<BTreeMap<String, String>>,
@@ -103,7 +113,14 @@ impl PluginStoreState {
                 MAX_STORE_MUTATIONS_PER_WINDOW,
                 STORE_MUTATION_WINDOW_MS,
             ),
+            panel_limiter: TokenBucket::new(8, 2_000),
+            composer_read_limiter: TokenBucket::new(20, 2_000),
+            composer_write_limiter: TokenBucket::new(10, 2_000),
+            presence_publish_limiter: TokenBucket::new(5, 10_000),
+            media_refresh_limiter: TokenBucket::new(5, 10_000),
+            overlay_limiter: TokenBucket::new(16, 10_000),
             owned: OwnedResources::default(),
+            owned_v2: OwnedResourcesV2::default(),
             revoke_on_drop: false,
             revoked: false,
             store_cache: None,
@@ -120,9 +137,32 @@ impl PluginStoreState {
         Err(HostError::PermissionDenied)
     }
 
+    /// Checks that v0.2 `grant` is present, otherwise increments denials and logs rate-limited warning.
+    pub fn require_grant_v2(&mut self, grant: GrantV2, op: &str) -> Result<(), HostError> {
+        if self.grants.contains_v2(grant) {
+            return Ok(());
+        }
+        self.record_denial(op);
+        Err(HostError::PermissionDenied)
+    }
+
     /// Checks that at least one grant in `grants` is present.
     pub fn require_any_grant(&mut self, grants: &[Grant], op: &str) -> Result<(), HostError> {
         if self.grants.has_any(grants) {
+            return Ok(());
+        }
+        self.record_denial(op);
+        Err(HostError::PermissionDenied)
+    }
+
+    /// Checks that at least one v0.1 or v0.2 grant matches.
+    pub fn require_any_v1_or_v2(
+        &mut self,
+        v1: &[Grant],
+        v2: &[GrantV2],
+        op: &str,
+    ) -> Result<(), HostError> {
+        if self.grants.has_any(v1) || self.grants.has_any_v2(v2) {
             return Ok(());
         }
         self.record_denial(op);
@@ -306,16 +346,19 @@ impl PluginStoreState {
             let _ = self.backend.narrator_stop(&self.plugin_id);
         }
 
+        self.owned_v2.cleanup(&self.plugin_id, self.backend.as_ref());
+
         if !self.revoked {
             self.revoked = true;
             self.backend.revoke_plugin_resources(&self.plugin_id);
+            self.backend.revoke_plugin_v2_resources(&self.plugin_id);
         }
     }
 }
 
 impl Drop for PluginStoreState {
     fn drop(&mut self) {
-        if self.revoke_on_drop || self.owned.has_any() {
+        if self.revoke_on_drop || self.owned.has_any() || self.owned_v2.has_any() {
             self.cleanup_resources();
         }
     }

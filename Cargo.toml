@@ -15,16 +15,7 @@ members = [
     "crates/phencord-sdk-macros",
     "crates/phencord-wasm-host",
     "crates/phencord-wasm-build",
-    "plugins/wasm/disable-call-idle",
-    "plugins/wasm/vc-double-click",
-    "plugins/wasm/notification-volume",
-    "plugins/wasm/secret-ring-tone",
-    "plugins/wasm/volume-booster",
-    "plugins/wasm/streamer-mode-on-stream",
-    "plugins/wasm/vc-narrator",
-    "plugins/wasm/user-voice-show",
-    "plugins/wasm/call-timer",
-    "plugins/wasm/bigger-stream-preview",
+    "plugins/wasm/*",
 ]
 exclude = ["crates/phencord-wasm-host/test-fixtures/faulty-plugin"]
 

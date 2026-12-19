@@ -3,7 +3,10 @@
 use std::collections::HashSet;
 
 use anyhow::{bail, Result};
-use phencord_sdk::{PluginManifest, SettingKind, ABI_VERSION, ALL_PLUGIN_TAGS};
+use phencord_sdk::{
+    GrantV2, PluginManifest, PluginManifestV2, SettingKind, ABI_VERSION, ABI_VERSION_V2,
+    ALLOWED_GATEWAY_EVENTS, ALL_PLUGIN_TAGS, MAX_GATEWAY_EVENTS,
+};
 
 /// Maximum accepted `.wasm` component size (8 MiB), matching `phencord-wasm-host`.
 pub const MAX_WASM_BYTES: usize = 8 * 1024 * 1024;
@@ -62,9 +65,50 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
 
 /// Validates manifest ABI, identifier rules, bounds, duplicate entries, and setting definitions.
 pub fn validate_manifest(manifest: &PluginManifest) -> Result<()> {
-    if manifest.abi_version != ABI_VERSION {
+    validate_manifest_with_abi(manifest, ABI_VERSION)
+}
+
+/// Validates an ABI v2 manifest (base with `abi_version = 2`, `needs_v2`, `gateway_events`, `hooks`).
+pub fn validate_manifest_v2(manifest: &PluginManifestV2) -> Result<()> {
+    validate_manifest_with_abi(&manifest.base, ABI_VERSION_V2)?;
+    if manifest.needs_v2.len() > GrantV2::ALL.len() {
         bail!(
-            "unsupported abi_version {} (expected {ABI_VERSION})",
+            "plugin declares {} v2 grants, exceeding limit of {}",
+            manifest.needs_v2.len(),
+            GrantV2::ALL.len()
+        );
+    }
+    let mut seen_v2 = HashSet::with_capacity(manifest.needs_v2.len());
+    for grant in &manifest.needs_v2 {
+        if !seen_v2.insert(*grant) {
+            bail!("duplicate grant `{}` in manifest.needs_v2", grant.as_str());
+        }
+    }
+    if manifest.gateway_events.len() > MAX_GATEWAY_EVENTS {
+        bail!(
+            "plugin declares {} gateway_events, exceeding limit of {MAX_GATEWAY_EVENTS}",
+            manifest.gateway_events.len()
+        );
+    }
+    let mut seen_events = HashSet::with_capacity(manifest.gateway_events.len());
+    for ev in &manifest.gateway_events {
+        if !ALLOWED_GATEWAY_EVENTS.contains(&ev.as_str()) {
+            bail!("unknown or disallowed gateway event `{ev}`");
+        }
+        if !seen_events.insert(ev.as_str()) {
+            bail!("duplicate gateway event `{ev}`");
+        }
+    }
+    if manifest.hooks.has_unknown_bits() {
+        bail!("manifest.hooks contains unknown flag bits");
+    }
+    Ok(())
+}
+
+fn validate_manifest_with_abi(manifest: &PluginManifest, expected_abi: u32) -> Result<()> {
+    if manifest.abi_version != expected_abi {
+        bail!(
+            "unsupported abi_version {} (expected {expected_abi})",
             manifest.abi_version
         );
     }

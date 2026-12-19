@@ -34,9 +34,16 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
 
 /// Validates all manifest fields, bounds, uniqueness constraints, tag allowlist, and settings.
 pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), HostInitError> {
-    if manifest.abi_version != ABI_VERSION {
+    validate_manifest_with_abi(manifest, ABI_VERSION)
+}
+
+pub(crate) fn validate_manifest_with_abi(
+    manifest: &PluginManifest,
+    expected_abi: u32,
+) -> Result<(), HostInitError> {
+    if manifest.abi_version != expected_abi {
         return Err(HostInitError::InvalidManifest(format!(
-            "unsupported abi_version {} (expected {ABI_VERSION})",
+            "unsupported abi_version {} (expected {expected_abi})",
             manifest.abi_version
         )));
     }
@@ -288,9 +295,17 @@ pub fn cross_check_manifests(
     section: &PluginManifest,
     runtime: &PluginManifest,
 ) -> Result<(), HostInitError> {
-    validate_manifest(section)
+    cross_check_manifests_with_abi(section, runtime, ABI_VERSION)
+}
+
+pub(crate) fn cross_check_manifests_with_abi(
+    section: &PluginManifest,
+    runtime: &PluginManifest,
+    expected_abi: u32,
+) -> Result<(), HostInitError> {
+    validate_manifest_with_abi(section, expected_abi)
         .map_err(|e| HostInitError::ManifestMismatch(format!("invalid section manifest: {e}")))?;
-    validate_manifest(runtime)
+    validate_manifest_with_abi(runtime, expected_abi)
         .map_err(|e| HostInitError::ManifestMismatch(format!("invalid runtime manifest: {e}")))?;
 
     if section.abi_version != runtime.abi_version {

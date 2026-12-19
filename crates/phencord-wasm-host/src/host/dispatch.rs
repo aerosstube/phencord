@@ -230,7 +230,7 @@ impl WasmPluginHost {
         }
     }
 
-    fn eligible_ids_for(&self, grant: Grant) -> Vec<String> {
+    pub(super) fn eligible_ids_for(&self, grant: Grant) -> Vec<String> {
         self.slots
             .iter()
             .filter(|(_, s)| {
@@ -240,7 +240,7 @@ impl WasmPluginHost {
             .collect()
     }
 
-    fn prepare_dispatch(&mut self, id: &str) -> bool {
+    pub(super) fn prepare_dispatch(&mut self, id: &str) -> bool {
         let needs_restart = self
             .slots
             .get(id)
@@ -296,7 +296,7 @@ impl WasmPluginHost {
         (verdict, saw_block)
     }
 
-    fn invoke_on_slot<R>(
+    pub(super) fn invoke_on_slot<R>(
         &mut self,
         id: &str,
         f: impl FnOnce(&mut ActiveInstance, &EpochWatchdog) -> Result<R, String>,

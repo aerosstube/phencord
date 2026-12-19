@@ -11,18 +11,20 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Context, Result};
-use phencord_sdk::PluginManifest;
+use phencord_sdk::{PluginManifest, PluginManifestV2};
 use wasm_encoder::{CustomSection, Section};
 use wit_component::ComponentEncoder;
 
-use crate::manifest_extract::extract_manifest;
+use crate::manifest_extract_v2::{extract_any_manifest, ExtractedManifest};
 use crate::validate::{
     count_top_level_custom_sections, validate_artifact_name, validate_manifest,
-    MAX_MANIFEST_SECTION_BYTES, MAX_WASM_BYTES,
+    validate_manifest_v2, MAX_MANIFEST_SECTION_BYTES, MAX_WASM_BYTES,
 };
 
-/// Custom section name embedded at the top level of every packaged `.wasm` Component.
+/// Custom section name embedded at the top level of every packaged ABI v1 `.wasm` Component.
 pub const MANIFEST_SECTION_NAME: &str = "phencord-manifest-v1";
+/// Custom section name embedded at the top level of every packaged ABI v2 `.wasm` Component.
+pub const MANIFEST_V2_SECTION_NAME: &str = "phencord-manifest-v2";
 
 const WASM_TARGET_TRIPLE: &str = "wasm32-unknown-unknown";
 const MAX_TMP_ATTEMPTS: usize = 16;
@@ -44,21 +46,39 @@ pub fn embed_manifest_section(
     component_wasm: &[u8],
     manifest: &PluginManifest,
 ) -> Result<Vec<u8>> {
+    validate_manifest(manifest)?;
+    let json = serde_json::to_vec(manifest).context("failed to serialize plugin manifest JSON")?;
+    append_manifest_section(component_wasm, MANIFEST_SECTION_NAME, &json)
+}
+
+/// Appends the `"phencord-manifest-v2"` JSON custom section to an ABI v2 Component binary.
+pub fn embed_manifest_v2_section(
+    component_wasm: &[u8],
+    manifest: &PluginManifestV2,
+) -> Result<Vec<u8>> {
+    validate_manifest_v2(manifest)?;
+    let json =
+        serde_json::to_vec(manifest).context("failed to serialize plugin v2 manifest JSON")?;
+    append_manifest_section(component_wasm, MANIFEST_V2_SECTION_NAME, &json)
+}
+
+fn append_manifest_section(
+    component_wasm: &[u8],
+    section_name: &str,
+    json: &[u8],
+) -> Result<Vec<u8>> {
     if component_wasm.len() > MAX_WASM_BYTES {
         bail!(
             "wasm component is {} bytes, exceeding limit of {MAX_WASM_BYTES} bytes",
             component_wasm.len()
         );
     }
-    let existing = count_top_level_custom_sections(component_wasm, MANIFEST_SECTION_NAME)?;
+    let existing = count_top_level_custom_sections(component_wasm, section_name)?;
     if existing > 0 {
         bail!(
-            "component already contains {existing} top-level `{MANIFEST_SECTION_NAME}` custom section(s)"
+            "component already contains {existing} top-level `{section_name}` custom section(s)"
         );
     }
-    validate_manifest(manifest)?;
-
-    let json = serde_json::to_vec(manifest).context("failed to serialize plugin manifest JSON")?;
     if json.len() > MAX_MANIFEST_SECTION_BYTES {
         bail!(
             "serialized manifest JSON is {} bytes, exceeding limit of {MAX_MANIFEST_SECTION_BYTES} bytes",
@@ -68,8 +88,8 @@ pub fn embed_manifest_section(
 
     let mut section_bytes = Vec::with_capacity(json.len() + 64);
     let section = CustomSection {
-        name: Cow::Borrowed(MANIFEST_SECTION_NAME),
-        data: Cow::Borrowed(&json),
+        name: Cow::Borrowed(section_name),
+        data: Cow::Borrowed(json),
     };
     section.append_to(&mut section_bytes);
 
@@ -89,12 +109,21 @@ pub fn embed_manifest_section(
     Ok(out)
 }
 
-/// Encodes a core `.wasm` module into a component, extracts `manifest()`, and embeds it.
-pub fn package_core_wasm(core_wasm: &[u8]) -> Result<(Vec<u8>, PluginManifest)> {
+/// Encodes a core `.wasm` module into a component, auto-detects v1/v2, and embeds its manifest.
+pub fn package_core_wasm_any(core_wasm: &[u8]) -> Result<(Vec<u8>, ExtractedManifest)> {
     let component = encode_component(core_wasm)?;
-    let manifest = extract_manifest(&component)?;
-    let packaged = embed_manifest_section(&component, &manifest)?;
+    let manifest = extract_any_manifest(&component)?;
+    let packaged = match &manifest {
+        ExtractedManifest::V1(m) => embed_manifest_section(&component, m)?,
+        ExtractedManifest::V2(m) => embed_manifest_v2_section(&component, m)?,
+    };
     Ok((packaged, manifest))
+}
+
+/// Encodes a core `.wasm` module into a component, extracts `manifest()` / `manifest-v2()`, and embeds it.
+pub fn package_core_wasm(core_wasm: &[u8]) -> Result<(Vec<u8>, PluginManifest)> {
+    let (packaged, manifest) = package_core_wasm_any(core_wasm)?;
+    Ok((packaged, manifest.into_base()))
 }
 
 /// Compiles a plugin crate to `wasm32-unknown-unknown` release and packages it as a component.

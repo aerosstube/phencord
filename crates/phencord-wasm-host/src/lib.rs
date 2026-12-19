@@ -4,18 +4,34 @@
 
 mod backend;
 mod bindings;
+mod bindings_v2;
 mod breaker;
 mod convert;
+mod convert_v2;
+mod convert_v2_rest;
+mod convert_v2_system;
+mod convert_v2_ui;
 mod engine;
 mod host;
 mod imports_core;
 mod imports_discord;
+mod imports_v2_composer_rest;
+mod imports_v2_presence_system;
+mod imports_v2_urls_ui;
 mod instance;
+mod instance_v2;
+mod instance_v2_calls;
 mod limits;
 mod manifest;
+mod manifest_v2;
 mod manifest_validate;
 mod mock_backend;
+mod mock_backend_impl;
+mod mock_backend_v2;
+pub mod security_v2;
+pub mod security_v2_ops;
 mod store_state;
+mod store_state_v2;
 
 #[cfg(test)]
 mod tests;
@@ -40,8 +56,11 @@ pub use limits::{
     STREAMER_MODE_WINDOW_MS, TOAST_WINDOW_MS,
 };
 pub use manifest::{
-    cross_check_manifests, extract_manifest_from_wasm, is_allowed_import, is_valid_plugin_id,
-    validate_manifest, GrantSet, HostInitError, MANIFEST_SECTION_NAME, MAX_MANIFEST_BYTES,
-    MAX_PLUGIN_ID_LEN, MAX_SETTING_KEY_LEN, MAX_WASM_BYTES,
+    cross_check_manifests, cross_check_manifests_v2, extract_discovered_manifest_from_wasm,
+    extract_manifest_from_wasm, is_allowed_import, is_allowed_import_v2, is_valid_plugin_id,
+    validate_manifest, validate_manifest_v2, AtomicGrantSet, DiscoveredManifest, GrantSet,
+    HostInitError, ALLOWED_IMPORTS_V2, MANIFEST_SECTION_NAME, MANIFEST_V2_SECTION_NAME,
+    MAX_MANIFEST_BYTES, MAX_PLUGIN_ID_LEN, MAX_SETTING_KEY_LEN, MAX_WASM_BYTES,
 };
 pub use mock_backend::{MockHostBackend, MockHostState};
+pub use mock_backend_v2::MockHostStateV2;

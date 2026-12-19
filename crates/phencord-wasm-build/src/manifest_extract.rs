@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use phencord_sdk::{
     Grant, NumberRange, PluginManifest, SelectChoice, SelectSpec, SettingDef, SettingKind,
     StringSpec,
@@ -17,13 +17,12 @@ use crate::bindings::phencord::plugin::{
     host_voice, types as wt,
 };
 use crate::bindings::Plugin;
-use crate::package::MANIFEST_SECTION_NAME;
-use crate::validate::{count_top_level_custom_sections, validate_manifest, MAX_WASM_BYTES};
+use crate::validate::validate_manifest;
 
-const FUEL_MANIFEST: u64 = 1_000_000;
-const HOSTCALL_FUEL_MANIFEST: usize = 256 * 1024;
-const MAX_COMPONENT_HANDLES: usize = 256;
-const MANIFEST_EPOCH_TIMEOUT: Duration = Duration::from_millis(500);
+pub(crate) const FUEL_MANIFEST: u64 = 1_000_000;
+pub(crate) const HOSTCALL_FUEL_MANIFEST: usize = 256 * 1024;
+pub(crate) const MAX_COMPONENT_HANDLES: usize = 256;
+pub(crate) const MANIFEST_EPOCH_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MEMORIES: usize = 2;
 const MAX_TABLES: usize = 16;
@@ -32,12 +31,12 @@ const MAX_INSTANCES: usize = 8;
 const MAX_WASM_STACK_BYTES: usize = 256 * 1024;
 const MEMORY_GROWTH_RESERVATION_BYTES: u64 = 1024 * 1024;
 
-struct StubHost {
-    limits: StoreLimits,
+pub(crate) struct StubHost {
+    pub(crate) limits: StoreLimits,
 }
 
 impl StubHost {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let limits = StoreLimitsBuilder::new()
             .memory_size(MAX_MEMORY_BYTES)
             .memories(MAX_MEMORIES)
@@ -210,17 +209,17 @@ impl host_ui::Host for StubHost {
     }
 }
 
-fn wt_ctx(msg: &'static str, err: wasmtime::Error) -> anyhow::Error {
+pub(crate) fn wt_ctx(msg: &'static str, err: wasmtime::Error) -> anyhow::Error {
     anyhow::anyhow!("{msg}: {err:#}")
 }
 
-struct EpochTimer {
+pub(crate) struct EpochTimer {
     shared: Arc<(Mutex<bool>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl EpochTimer {
-    fn start(engine: Engine, timeout: Duration) -> Result<Self> {
+    pub(crate) fn start(engine: Engine, timeout: Duration) -> Result<Self> {
         let shared = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_shared = Arc::clone(&shared);
         let handle = thread::Builder::new()
@@ -286,30 +285,22 @@ pub(crate) fn build_manifest_engine() -> Result<Engine> {
         .map_err(|e| wt_ctx("failed to initialize Pulley64 engine for manifest extraction", e))
 }
 
-/// Instantiates `component_wasm` inside a zero-grant Pulley64 sandbox and calls `manifest()`.
+/// Instantiates `component_wasm` inside a zero-grant Pulley64 sandbox and returns its base manifest.
+///
+/// Auto-detects both `@0.1.0` (`manifest`) and `@0.2.0` (`manifest-v2`) components.
 pub fn extract_manifest(component_wasm: &[u8]) -> Result<PluginManifest> {
-    if component_wasm.len() > MAX_WASM_BYTES {
-        bail!(
-            "wasm component is {} bytes, exceeding limit of {MAX_WASM_BYTES} bytes",
-            component_wasm.len()
-        );
-    }
-    let manifest_sections = count_top_level_custom_sections(component_wasm, MANIFEST_SECTION_NAME)?;
-    if manifest_sections > 1 {
-        bail!(
-            "component contains {manifest_sections} top-level `{MANIFEST_SECTION_NAME}` custom sections"
-        );
-    }
+    crate::manifest_extract_v2::extract_any_manifest(component_wasm).map(|m| m.into_base())
+}
 
-    let engine = build_manifest_engine()?;
-    let component = Component::from_binary(&engine, component_wasm)
-        .map_err(|e| wt_ctx("failed to compile wasm component for manifest extraction", e))?;
-
-    let mut linker = Linker::new(&engine);
+pub(crate) fn extract_v1_from_component(
+    engine: &Engine,
+    component: &Component,
+) -> Result<PluginManifest> {
+    let mut linker = Linker::new(engine);
     Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
         .map_err(|e| wt_ctx("failed to link zero-grant stub host imports", e))?;
 
-    let mut store = Store::new(&engine, StubHost::new());
+    let mut store = Store::new(engine, StubHost::new());
     store.limiter(|state| &mut state.limits);
     store.set_hostcall_fuel(HOSTCALL_FUEL_MANIFEST);
     store.set_max_component_handles(MAX_COMPONENT_HANDLES);
@@ -320,7 +311,7 @@ pub fn extract_manifest(component_wasm: &[u8]) -> Result<PluginManifest> {
         .map_err(|e| wt_ctx("failed to set manifest extraction fuel budget", e))?;
 
     let _timer = EpochTimer::start(engine.clone(), MANIFEST_EPOCH_TIMEOUT)?;
-    let instance = Plugin::instantiate(&mut store, &component, &linker)
+    let instance = Plugin::instantiate(&mut store, component, &linker)
         .map_err(|e| wt_ctx("failed to instantiate wasm component for manifest extraction", e))?;
     let raw = instance
         .call_manifest(&mut store)
@@ -386,7 +377,7 @@ fn convert_setting_def(def: wt::SettingDef) -> SettingDef {
     }
 }
 
-fn convert_manifest(raw: wt::PluginManifest) -> PluginManifest {
+pub(crate) fn convert_manifest(raw: wt::PluginManifest) -> PluginManifest {
     PluginManifest {
         abi_version: raw.abi_version,
         id: raw.id,

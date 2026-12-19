@@ -4,6 +4,7 @@
 
 mod discovery;
 mod dispatch;
+mod dispatch_v2;
 
 #[cfg(test)]
 pub(crate) use self::dispatch::{
@@ -18,6 +19,7 @@ use std::sync::Arc;
 
 use phencord_common::PhencordPaths;
 use phencord_sdk::types::PluginManifest;
+use phencord_sdk::types_v2::PluginManifestV2;
 use wasmtime::component::Component;
 
 use self::discovery::{
@@ -26,9 +28,11 @@ use self::discovery::{
 use crate::backend::HostBackend;
 use crate::breaker::{CircuitBreaker, PluginHealth};
 use crate::engine::EngineRuntime;
-use crate::instance::{compile_and_audit, instantiate_and_verify, ActiveInstance};
+use crate::instance::{compile_and_audit_for_abi, instantiate_and_verify_discovered, ActiveInstance};
 use crate::limits::MAX_DISCOVERED_PLUGINS;
-use crate::manifest::{extract_manifest_from_wasm, GrantSet, HostInitError};
+use crate::manifest::{
+    extract_discovered_manifest_from_wasm, DiscoveredManifest, GrantSet, HostInitError,
+};
 
 /// Summary returned by [`WasmPluginHost::scan_dir`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,7 +42,7 @@ pub struct ScanReport {
 }
 
 struct PluginSlot {
-    manifest: PluginManifest,
+    manifest: DiscoveredManifest,
     grants: GrantSet,
     sha256: [u8; 32],
     /// Retained only for uncompiled in-memory plugins; disk-backed plugins reload lazily on enable.
@@ -114,7 +118,7 @@ impl WasmPluginHost {
                     continue;
                 }
             };
-            let manifest = match extract_manifest_from_wasm(&bytes) {
+            let manifest = match extract_discovered_manifest_from_wasm(&bytes) {
                 Ok(m) => m,
                 Err(err) => {
                     log::warn!("rejecting wasm plugin `{}`: {err}", resolved.display());
@@ -122,23 +126,23 @@ impl WasmPluginHost {
                     continue;
                 }
             };
-            if seen_ids.contains(&manifest.id) {
+            let id = manifest.id().to_owned();
+            if seen_ids.contains(&id) {
                 report
                     .rejected
-                    .push((resolved, HostInitError::DuplicatePluginId(manifest.id)));
+                    .push((resolved, HostInitError::DuplicatePluginId(id)));
                 continue;
             }
-            if let Some(existing) = self.slots.get(&manifest.id) {
+            if let Some(existing) = self.slots.get(&id) {
                 if existing.source_path.as_ref() != Some(&resolved) {
                     report
                         .rejected
-                        .push((resolved, HostInitError::DuplicatePluginId(manifest.id)));
+                        .push((resolved, HostInitError::DuplicatePluginId(id)));
                     continue;
                 }
             }
 
             let digest = sha256_bytes(&bytes);
-            let id = manifest.id.clone();
             seen_ids.insert(id.clone());
             self.upsert_slot(manifest, digest, None, Some(resolved));
             report.discovered.push(id);
@@ -153,15 +157,16 @@ impl WasmPluginHost {
     ///
     /// Rejects duplicate plugin IDs owned by another source or with different binary contents.
     pub fn register_wasm_bytes(&mut self, bytes: Vec<u8>) -> Result<PluginManifest, HostInitError> {
-        let manifest = extract_manifest_from_wasm(&bytes)?;
+        let manifest = extract_discovered_manifest_from_wasm(&bytes)?;
         let digest = sha256_bytes(&bytes);
-        if let Some(existing) = self.slots.get(&manifest.id) {
+        let id = manifest.id().to_owned();
+        if let Some(existing) = self.slots.get(&id) {
             if existing.source_path.is_none() && existing.sha256 == digest {
-                return Ok(existing.manifest.clone());
+                return Ok(existing.manifest.base().clone());
             }
-            return Err(HostInitError::DuplicatePluginId(manifest.id));
+            return Err(HostInitError::DuplicatePluginId(id));
         }
-        let out = manifest.clone();
+        let out = manifest.base().clone();
         self.upsert_slot(manifest, digest, Some(bytes), None);
         Ok(out)
     }
@@ -223,7 +228,11 @@ impl WasmPluginHost {
                         }
                     }
                 };
-                match compile_and_audit(&runtime.engine, wasm_slice) {
+                match compile_and_audit_for_abi(
+                    &runtime.engine,
+                    wasm_slice,
+                    slot.manifest.abi_version(),
+                ) {
                     Ok(compiled) => {
                         slot.compiled = Some(Arc::clone(&compiled));
                         slot.wasm_bytes = None;
@@ -237,7 +246,7 @@ impl WasmPluginHost {
             }
         };
 
-        match instantiate_and_verify(
+        match instantiate_and_verify_discovered(
             &runtime,
             &component,
             &slot.manifest,
@@ -316,7 +325,7 @@ impl WasmPluginHost {
 
     /// Returns all discovered plugin manifests sorted by plugin ID.
     pub fn discovered_manifests(&self) -> Vec<&PluginManifest> {
-        self.slots.values().map(|s| &s.manifest).collect()
+        self.slots.values().map(|s| s.manifest.base()).collect()
     }
 
     /// Returns the union of capability grants held by active and auto-restarting plugins.
@@ -330,6 +339,24 @@ impl WasmPluginHost {
         combined
     }
 
+    /// Returns the full 64-bit active grant mask (v0.1 bits `0..=14` + v0.2 bits `16..=44`).
+    pub fn active_grants_u64(&self) -> u64 {
+        self.active_grants().bits_u64()
+    }
+
+    /// Returns the union of extra Gateway dispatch event names declared by active v0.2 plugins.
+    pub fn active_gateway_events(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for slot in self.slots.values() {
+            if slot.active.is_some() || slot.breaker.needs_restart() {
+                if let Some(m2) = slot.manifest.v2() {
+                    out.extend(m2.gateway_events.iter().cloned());
+                }
+            }
+        }
+        out
+    }
+
     /// Returns `true` if `id` currently holds a live instantiated WASM store.
     pub fn is_active(&self, id: &str) -> bool {
         self.slots.get(id).is_some_and(|s| s.active.is_some())
@@ -340,9 +367,14 @@ impl WasmPluginHost {
         self.slots.contains_key(id)
     }
 
-    /// Returns the manifest for `id` if discovered.
+    /// Returns the base manifest for `id` if discovered.
     pub fn manifest(&self, id: &str) -> Option<&PluginManifest> {
-        self.slots.get(id).map(|s| &s.manifest)
+        self.slots.get(id).map(|s| s.manifest.base())
+    }
+
+    /// Returns the ABI v2 manifest for `id` if discovered as a v0.2 plugin.
+    pub fn manifest_v2(&self, id: &str) -> Option<&PluginManifestV2> {
+        self.slots.get(id).and_then(|s| s.manifest.v2())
     }
 
     /// Returns the health status for `id`, or [`PluginHealth::Disabled`] when unknown.
@@ -391,19 +423,19 @@ impl WasmPluginHost {
 
     fn upsert_slot(
         &mut self,
-        manifest: PluginManifest,
+        manifest: DiscoveredManifest,
         sha256: [u8; 32],
         wasm_bytes: Option<Vec<u8>>,
         path: Option<PathBuf>,
     ) {
-        let id = manifest.id.clone();
+        let id = manifest.id().to_owned();
         if let Some(existing) = self.slots.get(&id) {
             if existing.sha256 == sha256 && existing.source_path == path {
                 return;
             }
         }
         self.disable_plugin(&id);
-        let grants = GrantSet::from_grants(&manifest.needs);
+        let grants = manifest.grants();
         self.slots.insert(
             id,
             PluginSlot {

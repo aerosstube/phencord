@@ -73,7 +73,11 @@ pub struct LogHandle<'a> {
     host: &'a mut dyn HostApi,
 }
 
-impl LogHandle<'_> {
+impl<'a> LogHandle<'a> {
+    pub(crate) fn from_host(host: &'a mut dyn HostApi) -> Self {
+        Self { host }
+    }
+
     pub fn log(&mut self, level: LogLevel, message: &str) {
         self.host.log(level, message);
     }
@@ -103,7 +107,11 @@ pub struct TimeHandle<'a> {
     host: &'a mut dyn HostApi,
 }
 
-impl TimeHandle<'_> {
+impl<'a> TimeHandle<'a> {
+    pub(crate) fn from_host(host: &'a mut dyn HostApi) -> Self {
+        Self { host }
+    }
+
     pub fn now_ms(&mut self) -> Result<u64, HostError> {
         self.host.now_ms()
     }
@@ -117,7 +125,11 @@ pub struct StoreHandle<'a> {
     host: &'a mut dyn HostApi,
 }
 
-impl StoreHandle<'_> {
+impl<'a> StoreHandle<'a> {
+    pub(crate) fn from_host(host: &'a mut dyn HostApi) -> Self {
+        Self { host }
+    }
+
     pub fn get(&mut self, key: &str) -> Result<Option<String>, HostError> {
         self.host.store_get(key)
     }
@@ -139,7 +151,11 @@ pub struct GatewayHandle<'a> {
     host: &'a mut dyn HostApi,
 }
 
-impl GatewayHandle<'_> {
+impl<'a> GatewayHandle<'a> {
+    pub(crate) fn from_host(host: &'a mut dyn HostApi) -> Self {
+        Self { host }
+    }
+
     pub fn current_user_id(&mut self) -> Result<Option<String>, HostError> {
         self.host.current_user_id()
     }
@@ -157,7 +173,11 @@ pub struct MessagesHandle<'a> {
     host: &'a mut dyn HostApi,
 }
 
-impl MessagesHandle<'_> {
+impl<'a> MessagesHandle<'a> {
+    pub(crate) fn from_host(host: &'a mut dyn HostApi) -> Self {
+        Self { host }
+    }
+
     pub fn active_channel_id(&mut self) -> Result<Option<String>, HostError> {
         self.host.active_channel_id()
     }
@@ -175,7 +195,11 @@ pub struct VoiceHandle<'a> {
     host: &'a mut dyn HostApi,
 }
 
-impl VoiceHandle<'_> {
+impl<'a> VoiceHandle<'a> {
+    pub(crate) fn from_host(host: &'a mut dyn HostApi) -> Self {
+        Self { host }
+    }
+
     pub fn set_call_idle_policy(
         &mut self,
         suppress_dm_disconnect: bool,
@@ -214,7 +238,11 @@ pub struct UiHandle<'a> {
     host: &'a mut dyn HostApi,
 }
 
-impl UiHandle<'_> {
+impl<'a> UiHandle<'a> {
+    pub(crate) fn from_host(host: &'a mut dyn HostApi) -> Self {
+        Self { host }
+    }
+
     pub fn show_toast(&mut self, title: &str, body: &str) -> Result<(), HostError> {
         self.host.show_toast(title, body)
     }

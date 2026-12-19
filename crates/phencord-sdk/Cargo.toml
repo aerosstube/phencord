@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Gates only the wasm32 `wit_abi_v2` bindings so `@0.1.0` components never inherit
+# `plugin-v2` component-type custom sections from `phencord-sdk.rlib`.
+# All pure-Rust ABI v2 types, `HostApiV2`, `PluginV2`, and `CxV2` are always enabled.
+abi-v2 = []
+
 [dependencies]
 phencord-sdk-macros.workspace = true
 serde.workspace = true

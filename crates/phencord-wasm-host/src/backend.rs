@@ -7,6 +7,14 @@ use std::collections::BTreeMap;
 use phencord_sdk::types::{
     HostError, LogLevel, NarratorUtterance, ThemeToken, UiBadge, UiMenuItem, UiPanelItem,
 };
+use phencord_sdk::types_v2::{ToastKind, UrlConfirmPolicy};
+use phencord_sdk::types_v2_rest::{RestInterceptClass, RestRoute, StoreQuery, UploadFilenamePolicy};
+use phencord_sdk::types_v2_system::{
+    AutoDndPolicy, ClientUiPolicyPatch, CustomRpcSnapshot, LocalOverlayRequest,
+    MediaTrackSnapshot, MessageAlertPolicy, MusicRpcSnapshot, NavRoute, NavigateStatus,
+    PresenceFilterPolicy, UserStatus,
+};
+use phencord_sdk::types_v2_ui::{MenuKind, UiTarget};
 
 /// Trusted host implementation backing every granted WASM import.
 ///
@@ -154,4 +162,257 @@ pub trait HostBackend: Send + Sync {
     /// Implementations must also release/restore any active streamer-mode hold owned by
     /// `plugin_id` (matching `request_streamer_mode(plugin_id, false)`).
     fn revoke_plugin_resources(&self, plugin_id: &str);
+
+    // ---- Additive ABI v2 host methods (defaulted for backwards compatibility) ----
+
+    fn set_url_intercept_enabled(&self, _plugin_id: &str, _enabled: bool) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_url_confirm_policy(
+        &self,
+        _plugin_id: &str,
+        _policy: Option<&UrlConfirmPolicy>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_ui_targets(&self, _plugin_id: &str, _targets: &[UiTarget]) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_ui_text_scopes(&self, _plugin_id: &str, _scopes: &[UiTarget]) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn notify_view(&self, _plugin_id: &str, _view_id: u64) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn register_menu_contributor(
+        &self,
+        _plugin_id: &str,
+        _kinds: &[MenuKind],
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn unregister_menu_contributors(&self, _plugin_id: &str) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn publish_panel_snapshot(
+        &self,
+        _plugin_id: &str,
+        _panel_id: &str,
+        _snapshot_json: &str,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn clear_panel_snapshot(&self, _plugin_id: &str, _panel_id: &str) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn request_composer_text(&self, _plugin_id: &str) -> Result<u64, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn composer_insert(
+        &self,
+        _plugin_id: &str,
+        _text: &str,
+        _focus: bool,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn composer_mention(
+        &self,
+        _plugin_id: &str,
+        _channel_id: &str,
+        _user_id: &str,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_picker_send_policy(
+        &self,
+        _plugin_id: &str,
+        _intercept_gif: bool,
+        _intercept_sticker: bool,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_upload_filename_policy(
+        &self,
+        _plugin_id: &str,
+        _policy: Option<&UploadFilenamePolicy>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_upload_filename_callback(
+        &self,
+        _plugin_id: &str,
+        _enabled: bool,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn rest_send(&self, _plugin_id: &str, _route: &RestRoute) -> Result<u64, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn cancel_request(&self, _plugin_id: &str, _req_id: u64) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn subscribe_rest_responses(
+        &self,
+        _plugin_id: &str,
+        _classes: &[RestInterceptClass],
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn is_valid_attachment_url(&self, _url: &str) -> bool {
+        false
+    }
+    fn fetch_attachment(&self, _plugin_id: &str, _url: &str) -> Result<u64, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn store_read(&self, _plugin_id: &str, _queries: &[StoreQuery]) -> Result<u64, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_typing_suppression(
+        &self,
+        _plugin_id: &str,
+        _enabled: bool,
+        _excluded_channel_ids: &[String],
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_message_alert_mute(
+        &self,
+        _plugin_id: &str,
+        _policy: Option<&MessageAlertPolicy>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_custom_idle_policy(
+        &self,
+        _plugin_id: &str,
+        _idle_timeout_ms: Option<u64>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_presence_filter(
+        &self,
+        _plugin_id: &str,
+        _policy: Option<&PresenceFilterPolicy>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_auto_dnd_policy(
+        &self,
+        _plugin_id: &str,
+        _policy: Option<&AutoDndPolicy>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_status(
+        &self,
+        _plugin_id: &str,
+        _status: UserStatus,
+        _duration_ms: Option<u64>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn restore_status_on_disable(
+        &self,
+        _plugin_id: &str,
+        _status: Option<UserStatus>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn request_presence_publish(&self, _plugin_id: &str) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn own_rpc_app_ids(&self, _plugin_id: &str) -> Result<Vec<String>, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_client_ui_policy(
+        &self,
+        _plugin_id: &str,
+        _patch: &ClientUiPolicyPatch,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_experiments_enabled(&self, _plugin_id: &str, _enabled: bool) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_input_policy(
+        &self,
+        _plugin_id: &str,
+        _no_f1: Option<bool>,
+        _no_middle_click_paste: Option<bool>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_system_badge_suppressed(
+        &self,
+        _plugin_id: &str,
+        _suppressed: bool,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn show_typed_toast(
+        &self,
+        _plugin_id: &str,
+        _body: &str,
+        _kind: ToastKind,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn copy_text(&self, _plugin_id: &str, _text: &str) -> Result<bool, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn navigate(&self, _plugin_id: &str, _route: &NavRoute) -> Result<NavigateStatus, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn request_visible_channel(&self, _plugin_id: &str) -> Result<u64, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn local_utc_offset_at(&self, _unix_secs: i64) -> Result<Option<i32>, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn set_timer(
+        &self,
+        _plugin_id: &str,
+        _interval_ms: u64,
+        _repeating: bool,
+    ) -> Result<u64, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn cancel_timer(&self, _plugin_id: &str, _timer_id: u64) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn get_media_snapshot(
+        &self,
+        _plugin_id: &str,
+    ) -> Result<Option<MediaTrackSnapshot>, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn request_media_refresh(&self, _plugin_id: &str) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn update_custom_rpc(
+        &self,
+        _plugin_id: &str,
+        _snapshot: Option<&CustomRpcSnapshot>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn update_music_rpc(
+        &self,
+        _plugin_id: &str,
+        _snapshot: Option<&MusicRpcSnapshot>,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn validate_listenbrainz_base(&self, _url: &str) -> Result<Option<String>, HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn send_local_overlay_notification(
+        &self,
+        _plugin_id: &str,
+        _req: &LocalOverlayRequest,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable)
+    }
+    fn revoke_plugin_v2_resources(&self, _plugin_id: &str) {}
 }

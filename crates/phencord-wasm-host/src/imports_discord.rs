@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use phencord_sdk::types::Grant;
+use phencord_sdk::types_v2::GrantV2;
 
 use crate::bindings::phencord::plugin::{
     host_gateway, host_messages, host_ui, host_voice, types as wt,
@@ -25,6 +26,11 @@ const MESSAGE_GRANTS: &[Grant] = &[
 ];
 
 const REFRESH_GRANTS: &[Grant] = &[Grant::UiSurface, Grant::DynamicTheme];
+const REFRESH_GRANTS_V2: &[GrantV2] = &[
+    GrantV2::UiTapLayout,
+    GrantV2::UiTapText,
+    GrantV2::SettingsPanelSnapshot,
+];
 
 fn validate_id(id: &str) -> Result<(), wt::HostError> {
     if id.is_empty() || id.len() > MAX_ID_BYTES || id.bytes().any(|b| b == 0) {
@@ -420,7 +426,7 @@ impl host_ui::Host for PluginStoreState {
     }
 
     fn request_refresh(&mut self) -> Result<(), wt::HostError> {
-        self.require_any_grant(REFRESH_GRANTS, "host-ui::request-refresh")
+        self.require_any_v1_or_v2(REFRESH_GRANTS, REFRESH_GRANTS_V2, "host-ui::request-refresh")
             .map_err(host_error_to_wit)?;
         let now_ms = self.backend.now_ms();
         if !self.refresh_limiter.try_acquire(now_ms) {

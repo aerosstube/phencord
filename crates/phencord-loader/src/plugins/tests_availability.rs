@@ -92,6 +92,7 @@ fn sample_action_sigs_full() -> ActionSigs {
          join_handle_drop_rva:  Some(0x924),
          client_http_off:       Some(0x790),
          client_store_off:      Some(0x798),
+         ..RestActionSigs::default()
       },
       store:                            StoreActionSigs {
          read_lock_rva:                Some(0x930),

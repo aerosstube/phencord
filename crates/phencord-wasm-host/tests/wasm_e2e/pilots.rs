@@ -1,8 +1,10 @@
-//! End-to-end tests running all 10 compiled pilot `.wasm` plugins inside
-//! Wasmtime Pulley64.
+//! End-to-end tests running all 76 compiled `.wasm` plugins inside Wasmtime
+//! Pulley64 (27 `@0.1.0` + 49 `@0.2.0`).
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
+use std::fs;
 use std::sync::Arc;
 
 use phencord_sdk::types::{
@@ -26,9 +28,11 @@ use serde_json::{
    Value,
    json,
 };
+use wasmparser::{Parser, Payload};
 
 use crate::helpers::{
    EXPECTED_PILOT_IDS,
+   EXPECTED_V1_PLUGIN_IDS,
    fixtures,
    host_with_pilot,
 };
@@ -41,28 +45,81 @@ fn gw(name: &str, payload: Value, user_id: Option<&str>) -> GatewayEvent {
    }
 }
 
+fn component_has_v2_imports(bytes: &[u8]) -> bool {
+   for payload in Parser::new(0).parse_all(bytes) {
+      let Ok(payload) = payload else {
+         return true;
+      };
+      if let Payload::ComponentImportSection(reader) = payload {
+         for imp in reader {
+            let Ok(imp) = imp else {
+               return true;
+            };
+            if imp.name.full_name().contains("@0.2.0")
+               || imp
+                  .name
+                  .full_implements()
+                  .is_some_and(|s| s.contains("@0.2.0"))
+            {
+               return true;
+            }
+         }
+      }
+   }
+   false
+}
+
 #[test]
-fn zero_wasmtime_discovery_loads_all_ten_pilots_and_schemas() {
+fn zero_wasmtime_discovery_loads_all_76_plugins_and_schemas() {
    let fx = fixtures();
    let backend = Arc::new(MockHostBackend::new());
    let mut host = WasmPluginHost::new(backend);
    assert!(!host.has_engine());
 
-   let report = host.scan_dir(&fx.pilots_dir).expect("scan pilots dir");
+   let report = host.scan_dir(&fx.pilots_dir).expect("scan plugins dir");
    assert!(
       report.rejected.is_empty(),
       "rejected: {:?}",
       report.rejected
    );
-   assert_eq!(
-      report.discovered,
-      EXPECTED_PILOT_IDS
-         .iter()
-         .map(|s| (*s).to_owned())
-         .collect::<Vec<_>>()
-   );
+   assert_eq!(report.discovered.len(), 76);
+   let unique: BTreeSet<&str> = report.discovered.iter().map(String::as_str).collect();
+   assert_eq!(unique.len(), 76, "duplicate plugin IDs found");
+   let expected: BTreeSet<&str> = EXPECTED_PILOT_IDS.iter().copied().collect();
+   assert_eq!(unique, expected);
    assert!(!host.has_engine(), "scan_dir must never allocate Wasmtime");
    assert!(host.active_grants().is_empty());
+
+   let v1_set: BTreeSet<&str> = EXPECTED_V1_PLUGIN_IDS.iter().copied().collect();
+   assert_eq!(v1_set.len(), 27);
+   let mut v1_count = 0usize;
+   let mut v2_count = 0usize;
+   for id in EXPECTED_PILOT_IDS {
+      let manifest = host.manifest(id).unwrap_or_else(|| panic!("missing manifest for {id}"));
+      let bytes = fx.pilot_bytes(id);
+      if v1_set.contains(id) {
+         assert_eq!(manifest.abi_version, 1, "expected ABI v1 for {id}");
+         assert!(
+            !component_has_v2_imports(&bytes),
+            "v0.1 plugin `{id}` must not import any @0.2.0 interface"
+         );
+         v1_count += 1;
+      } else {
+         assert_eq!(manifest.abi_version, 2, "expected ABI v2 for {id}");
+         v2_count += 1;
+      }
+   }
+   assert_eq!((v1_count, v2_count), (27, 49));
+
+   let bundle_manifest_path = fx.pilots_dir.join("plugins-manifest.json");
+   let bundle_json: Value = serde_json::from_str(
+      &fs::read_to_string(&bundle_manifest_path).expect("read plugins-manifest.json"),
+   )
+   .expect("valid plugins-manifest.json");
+   let bundle_plugins = bundle_json["plugins"]
+      .as_array()
+      .expect("plugins array in plugins-manifest.json");
+   assert_eq!(bundle_plugins.len(), 76);
 
    let keys = |id: &str| -> Vec<&str> {
       host
@@ -135,6 +192,25 @@ fn zero_wasmtime_discovery_loads_all_ten_pilots_and_schemas() {
       !host.has_engine(),
       "reading manifests must stay zero-Wasmtime"
    );
+}
+
+#[test]
+fn all_76_plugins_enable_disable_smoke() {
+   let fx = fixtures();
+   let backend = Arc::new(MockHostBackend::new());
+   let mut host = WasmPluginHost::new(backend);
+   let report = host.scan_dir(&fx.pilots_dir).expect("scan plugins dir");
+   assert!(report.rejected.is_empty());
+   assert_eq!(report.discovered.len(), 76);
+
+   for id in EXPECTED_PILOT_IDS {
+      host
+         .enable_plugin(id)
+         .unwrap_or_else(|e| panic!("enable_plugin({id}) failed: {e}"));
+      assert!(host.is_active(id), "expected `{id}` active after enable");
+      host.disable_plugin(id);
+      assert!(!host.is_active(id), "expected `{id}` inactive after disable");
+   }
 }
 
 #[test]

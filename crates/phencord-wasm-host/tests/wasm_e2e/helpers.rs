@@ -14,17 +14,113 @@ use phencord_wasm_build::{
 };
 use phencord_wasm_host::{MockHostBackend, WasmPluginHost};
 
-pub const EXPECTED_PILOT_IDS: &[&str] = &[
+pub const EXPECTED_V1_PLUGIN_IDS: &[&str] = &[
+    "betterGifAltText",
     "biggerStreamPreview",
+    "blurNsfw",
     "callTimer",
+    "clearURLs",
+    "clientTheme",
+    "customCommands",
     "disableCallIdle",
+    "fixImagesQuality",
+    "iLoveSpam",
+    "messageLatency",
+    "messageLinkEmbeds",
+    "messageLogger",
+    "noReplyMention",
     "notificationVolume",
+    "onePingPerDM",
+    "platformIndicators",
+    "relationshipNotifier",
     "secretRingTone",
+    "showMeYourName",
     "streamerModeOnStream",
+    "textReplace",
+    "unindent",
     "userVoiceShow",
     "vcDoubleClick",
     "vcNarrator",
     "volumeBooster",
+];
+
+pub const EXPECTED_PILOT_IDS: &[&str] = &[
+    "alwaysExpandRoles",
+    "anonymiseFileNames",
+    "autoDndWhilePlaying.discordDesktop",
+    "betterGifAltText",
+    "betterRoleContext",
+    "betterRoleDot",
+    "betterSearch",
+    "betterSessions",
+    "betterSettings",
+    "biggerStreamPreview",
+    "blurNsfw",
+    "callTimer",
+    "characterCounter",
+    "clearURLs",
+    "clientTheme",
+    "copyFileContents",
+    "customCommands",
+    "customIdle",
+    "customRPC",
+    "disableCallIdle",
+    "experiments",
+    "fixImagesQuality",
+    "fullSearchContext",
+    "gameActivityToggle",
+    "gifPaste",
+    "hideAttachments",
+    "iLoveSpam",
+    "ignoreActivities",
+    "ircColors",
+    "keepCurrentChannel",
+    "loadingQuotes",
+    "memberCount",
+    "messageLatency",
+    "messageLinkEmbeds",
+    "messageLogger",
+    "moreQuickReactions",
+    "musicRichPresence",
+    "newGuildSettings",
+    "noF1",
+    "noMaskedUrlPaste",
+    "noMosaic",
+    "noReplyMention",
+    "noSystemBadge.discordDesktop",
+    "noTypingAnimation",
+    "noUnblockToJump",
+    "notificationVolume",
+    "onePingPerDM",
+    "openInApp",
+    "plainFolderIcon",
+    "platformIndicators",
+    "quickMention",
+    "relationshipNotifier",
+    "replaceGoogleSearch",
+    "secretRingTone",
+    "sendTimestamps",
+    "serverInfo",
+    "showAllMessageButtons",
+    "showMeYourName",
+    "silentTyping",
+    "spotifyControls",
+    "spotifyShareCommands",
+    "stickerPaste",
+    "streamerModeOnStream",
+    "superReactionTweaks",
+    "textReplace",
+    "typingIndicator",
+    "typingTweaks",
+    "unindent",
+    "unsuppressEmbeds",
+    "userVoiceShow",
+    "vcDoubleClick",
+    "vcNarrator",
+    "viewRaw",
+    "volumeBooster",
+    "whoReacted",
+    "xsOverlay",
 ];
 
 pub struct BuiltFixtures {
@@ -85,7 +181,7 @@ fn compile_all_fixtures() -> BuiltFixtures {
         .join("slim-plugin-v2")
         .join("Cargo.toml");
 
-    // Remove stale top-level .wasm files so scan_dir tests see only the 10 built pilots.
+    // Remove stale top-level .wasm files so scan_dir tests see only the 76 built plugins.
     if let Ok(entries) = fs::read_dir(&out_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -96,11 +192,11 @@ fn compile_all_fixtures() -> BuiltFixtures {
     }
 
     let built_pilots = build_all_pilots(&root, &out_dir, &pilot_target_dir, None)
-        .expect("build all 10 pilot wasm components");
+        .expect("build all 76 wasm components");
     assert_eq!(
         built_pilots.len(),
         EXPECTED_PILOT_IDS.len(),
-        "expected exactly 10 compiled pilot plugins"
+        "expected exactly 76 compiled plugins"
     );
 
     println!("=== Compiled WASM Component Sizes ===");

@@ -177,19 +177,7 @@ fn is_config_atomic_tmp(p: &Path, root: &Path) -> bool {
    })
 }
 
-fn is_ignored_plugin_entry(p: &Path, plugins_dir: &Path) -> bool {
-   let Ok(rel) = p.strip_prefix(plugins_dir) else {
-      return false;
-   };
-   if rel.as_os_str().is_empty() {
-      return false;
-   }
-   if rel.components().count() > 1 {
-      return true;
-   }
-   let Some(name) = rel.to_str() else {
-      return true;
-   };
+fn is_ignored_plugin_filename(name: &str) -> bool {
    name.starts_with(".plugins-builtin-")
       || name.starts_with('~')
       || name.starts_with('.')
@@ -200,6 +188,31 @@ fn is_ignored_plugin_entry(p: &Path, plugins_dir: &Path) -> bool {
       || name.ends_with(".swp")
       || name.ends_with(".swx")
       || !name.ends_with(".wasm")
+}
+
+fn is_ignored_plugin_entry(p: &Path, plugins_dir: &Path) -> bool {
+   let Ok(rel) = p.strip_prefix(plugins_dir) else {
+      return false;
+   };
+   if rel.as_os_str().is_empty() {
+      return false;
+   }
+   let mut comps = rel.components();
+   let Some(first) = comps.next().and_then(|c| c.as_os_str().to_str()) else {
+      return true;
+   };
+   match comps.next() {
+      None => first != "builtin" && is_ignored_plugin_filename(first),
+      Some(second) => {
+         if comps.next().is_some() || first != "builtin" {
+            return true;
+         }
+         second
+            .as_os_str()
+            .to_str()
+            .is_none_or(is_ignored_plugin_filename)
+      },
+   }
 }
 
 struct RootPaths {
@@ -228,7 +241,11 @@ impl RootPaths {
    }
 
    fn is_plugins_path(&self, p: &Path) -> bool {
-      p == self.paths.plugins_dir || p.parent() == Some(&self.paths.plugins_dir)
+      let builtin = self.paths.builtin_plugins_dir();
+      p == self.paths.plugins_dir
+         || p.parent() == Some(&self.paths.plugins_dir)
+         || p == builtin
+         || p.parent() == Some(builtin.as_path())
    }
 }
 

@@ -3,6 +3,77 @@
 use super::Step;
 
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+fn imm_signed(insn: &iced_x86::Instruction, op: u32) -> Option<i64> {
+   use iced_x86::OpKind;
+   match insn.op_kind(op) {
+      OpKind::Immediate8 => Some(insn.immediate8() as i8 as i64),
+      OpKind::Immediate8to16 => Some(insn.immediate8to16() as i64),
+      OpKind::Immediate8to32 => Some(insn.immediate8to32() as i64),
+      OpKind::Immediate8to64 => Some(insn.immediate8to64()),
+      OpKind::Immediate16 => Some(insn.immediate16() as i16 as i64),
+      OpKind::Immediate32 => Some(insn.immediate32() as i32 as i64),
+      OpKind::Immediate32to64 => Some(insn.immediate32to64()),
+      OpKind::Immediate64 => Some(insn.immediate64() as i64),
+      _ => None,
+   }
+}
+
+/// Decodes x86-64 instructions in `[start, start + bytes.len())` and invokes
+/// `on_cmp` with the signed immediate for every 64-bit register or memory
+/// `cmp`.
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+pub(crate) fn scan_x64_cmp_imm64(start: u64, bytes: &[u8], mut on_cmp: impl FnMut(i64)) {
+   use iced_x86::{
+      Decoder,
+      DecoderOptions,
+      Mnemonic,
+      OpKind,
+   };
+   let mut dec = Decoder::with_ip(64, bytes, start, DecoderOptions::NONE);
+   while dec.can_decode() {
+      let insn = dec.decode();
+      if insn.mnemonic() != Mnemonic::Cmp {
+         continue;
+      }
+      let is_64bit_op0 = match insn.op0_kind() {
+         OpKind::Register => {
+            use iced_x86::Register;
+            matches!(
+               insn.op0_register(),
+               Register::RAX
+                  | Register::RCX
+                  | Register::RDX
+                  | Register::RBX
+                  | Register::RSP
+                  | Register::RBP
+                  | Register::RSI
+                  | Register::RDI
+                  | Register::R8
+                  | Register::R9
+                  | Register::R10
+                  | Register::R11
+                  | Register::R12
+                  | Register::R13
+                  | Register::R14
+                  | Register::R15
+            )
+         },
+         OpKind::Memory => insn.memory_size().size() == 8,
+         _ => false,
+      };
+      if !is_64bit_op0 {
+         continue;
+      }
+      if let Some(imm) = imm_signed(&insn, 1) {
+         on_cmp(imm);
+      }
+   }
+}
+
+#[cfg(not(any(target_arch = "x86_64", feature = "all-targets")))]
+pub(crate) fn scan_x64_cmp_imm64(_start: u64, _bytes: &[u8], _on_cmp: impl FnMut(i64)) {}
+
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
 pub(super) fn decode_x64<F>(start: u64, bytes: &[u8], resolve_got: F) -> Vec<Step>
 where
    F: Fn(u64) -> Option<u64>,
@@ -49,20 +120,6 @@ where
       }
    }
 
-   fn imm_signed(insn: &iced_x86::Instruction, op: u32) -> Option<i64> {
-      match insn.op_kind(op) {
-         OpKind::Immediate8 => Some(insn.immediate8() as i8 as i64),
-         OpKind::Immediate8to16 => Some(insn.immediate8to16() as i64),
-         OpKind::Immediate8to32 => Some(insn.immediate8to32() as i64),
-         OpKind::Immediate8to64 => Some(insn.immediate8to64()),
-         OpKind::Immediate16 => Some(insn.immediate16() as i16 as i64),
-         OpKind::Immediate32 => Some(insn.immediate32() as i32 as i64),
-         OpKind::Immediate32to64 => Some(insn.immediate32to64()),
-         OpKind::Immediate64 => Some(insn.immediate64() as i64),
-         _ => None,
-      }
-   }
-
    fn imm_unsigned(insn: &iced_x86::Instruction, op: u32) -> Option<u64> {
       match insn.op_kind(op) {
          OpKind::Immediate8
@@ -80,6 +137,7 @@ where
    let mut dec = Decoder::with_ip(64, bytes, start, DecoderOptions::NONE);
    let mut out = Vec::new();
    let mut pending_push_imm: Option<u64> = None;
+   let mut got_regs = [None::<u64>; 16];
    while dec.can_decode() {
       let insn = dec.decode();
       let va = insn.ip();
@@ -119,6 +177,13 @@ where
                None => StepOp::Other,
             }
          },
+         Mnemonic::Call if insn.op0_kind() == OpKind::Register => {
+            let r = reg_id(insn.op0_register()) as usize;
+            match (r < 16).then(|| got_regs[r]).flatten() {
+               Some(target) => StepOp::Call { target },
+               None => StepOp::Other,
+            }
+         },
          Mnemonic::Jmp if insn.op0_kind() == OpKind::NearBranch64 => {
             StepOp::Jump {
                target: insn.near_branch64(),
@@ -128,6 +193,13 @@ where
             if insn.op0_kind() == OpKind::Memory && insn.memory_base() == Register::RIP =>
          {
             match resolve_got(insn.memory_displacement64()) {
+               Some(target) => StepOp::Jump { target },
+               None => StepOp::Other,
+            }
+         },
+         Mnemonic::Jmp if insn.op0_kind() == OpKind::Register => {
+            let r = reg_id(insn.op0_register()) as usize;
+            match (r < 16).then(|| got_regs[r]).flatten() {
                Some(target) => StepOp::Jump { target },
                None => StepOp::Other,
             }
@@ -312,6 +384,40 @@ where
          },
          _ => StepOp::Other,
       };
+      // Track CSE-hoisted GOT loads (`mov reg, [rip + got]; call reg`).
+      if mn == Mnemonic::Call {
+         for r in [0usize, 1, 2, 6, 7, 8, 9, 10, 11] {
+            got_regs[r] = None;
+         }
+      } else if mn == Mnemonic::Ret {
+         got_regs = [None; 16];
+      } else if mn == Mnemonic::Mov
+         && insn.op0_kind() == OpKind::Register
+         && insn.op1_kind() == OpKind::Memory
+         && insn.memory_base() == Register::RIP
+      {
+         let r = reg_id(insn.op0_register()) as usize;
+         if r < 16 {
+            got_regs[r] = match op {
+               StepOp::Addr { target, .. } => Some(target),
+               _ => None,
+            };
+         }
+      } else if let StepOp::MovReg { rd, rm } = op {
+         let (d, m) = (rd as usize, rm as usize);
+         if d < 16 {
+            got_regs[d] = if m < 16 { got_regs[m] } else { None };
+         }
+      } else if !matches!(
+         mn,
+         Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Jmp | Mnemonic::Push
+      ) && insn.op0_kind() == OpKind::Register
+      {
+         let r = reg_id(insn.op0_register()) as usize;
+         if r < 16 {
+            got_regs[r] = None;
+         }
+      }
       out.push(Step { va, len, op });
    }
    out

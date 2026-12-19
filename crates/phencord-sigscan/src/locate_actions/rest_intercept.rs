@@ -6,16 +6,12 @@
 use std::collections::{
    BTreeSet,
    HashMap,
-   HashSet,
 };
 
 use super::{
    Func,
    Funcs,
-   rest::{
-      follow_stubs,
-      resolved_calls,
-   },
+   rest::resolved_calls,
    rest_route::is_box_request_future,
    shapes::{
       has_normal_return,
@@ -32,6 +28,7 @@ use crate::{
    },
    image::{
       Arch,
+      BinaryFormat,
       BinaryImage,
    },
 };
@@ -87,6 +84,9 @@ pub(super) fn locate_rest_intercept(
    else {
       return RestInterceptSigs::default();
    };
+   if drop_range.start != drop_va || poll_range.start != poll_va {
+      return RestInterceptSigs::default();
+   }
    let drop_fn = (drop_range.start, drop_range.end);
    let poll_fn = (poll_range.start, poll_range.end);
    if size(poll_fn) < MIN_POLL_FN_SIZE || !has_normal_return(img, poll_fn) {
@@ -189,17 +189,61 @@ fn resolve_vtable(
       let (Some(drop_raw), Some(poll_raw)) = (img.read_ptr(vt), img.read_ptr(poll_slot)) else {
          continue;
       };
-      let drop_va = follow_stubs(img, drop_raw);
-      let poll_va = follow_stubs(img, poll_raw);
-      if !img.text.contains_va(drop_va) || !img.text.contains_va(poll_va) || poll_va == drop_va {
+      let (Some(drop_va), Some(poll_va)) = (
+         resolve_vtable_entry(img, drop_raw),
+         resolve_vtable_entry(img, poll_raw),
+      ) else {
          continue;
-      }
-      if img.find_function(drop_va).is_none() || img.find_function(poll_va).is_none() {
+      };
+      if poll_va == drop_va {
          continue;
       }
       candidates.push((vt, drop_va, poll_va));
    }
    only(candidates)
+}
+
+/// Resolves a vtable function slot to a verified function entry VA, following
+/// only single-instruction entry thunks (`<= 32` bytes, first instruction is
+/// an external unconditional jump) and never intra-function jumps.
+fn resolve_vtable_entry(img: &BinaryImage<'_>, mut va: u64) -> Option<u64> {
+   for _ in 0..3 {
+      let r = img.find_function(va)?;
+      if r.start != va || !img.text.contains_va(va) {
+         return None;
+      }
+      let len = size((r.start, r.end));
+      if len == 0 {
+         return None;
+      }
+      if len > 32 {
+         return Some(va);
+      }
+      let steps = func_decode::decode_func(img, r.start, r.end);
+      match steps.first().map(|s| s.op) {
+         Some(StepOp::Jump { target }) => {
+            if target == va || (r.start..r.end).contains(&target) {
+               return None;
+            }
+            va = target;
+         },
+         _ => return Some(va),
+      }
+   }
+   let r = img.find_function(va)?;
+   (r.start == va && img.text.contains_va(va)).then_some(va)
+}
+
+/// Whether an x64 prologue establishes `rbp` (reg 5) as a frame pointer from
+/// `rsp` (reg 4).
+fn uses_rbp_fp(img: &BinaryImage<'_>, steps: &[Step]) -> bool {
+   img.arch == Arch::X64
+      && steps.iter().take(16).any(|s| {
+         matches!(
+            s.op,
+            StepOp::MovReg { rd: 5, rm: 4 } | StepOp::AddImm { rd: 5, rn: 4, .. }
+         )
+      })
 }
 
 fn reads_state_off(
@@ -208,42 +252,102 @@ fn reads_state_off(
    limit: usize,
    expected_state_off: u64,
 ) -> bool {
+   let has_fp = uses_rbp_fp(img, steps);
+   let is_local_stack = |reg: u8| {
+      match img.arch {
+         Arch::Arm64 => is_stack_reg(Arch::Arm64, reg),
+         Arch::X64 => reg == 4 || (has_fp && reg == 5),
+      }
+   };
    let window = &steps[..steps.len().min(limit)];
    let off_i64 = expected_state_off as i64;
    let page_part = (expected_state_off & !0xFFF) as i64;
-   let lo_part = (expected_state_off & 0xFFF) as i64;
-   let mut split_regs = HashSet::new();
+   let mut reg_off = [Some(0i64); 32];
+   for (r, slot) in reg_off.iter_mut().enumerate() {
+      if is_local_stack(r as u8) {
+         *slot = None;
+      }
+   }
 
    for s in window {
       match s.op {
          StepOp::Load {
+            reg,
             base,
             offset,
             size: 1,
-            ..
-         } if !is_stack_reg(img.arch, base) => {
-            if offset == off_i64 {
+         } => {
+            if !is_local_stack(base) {
+               let eff = if (base as usize) < 32 {
+                  reg_off[base as usize].map_or(Some(offset), |b| b.checked_add(offset))
+               } else {
+                  Some(offset)
+               };
+               if eff == Some(off_i64) {
+                  return true;
+               }
+            }
+            if (reg as usize) < 32 {
+               reg_off[reg as usize] = None;
+            }
+         },
+         StepOp::Load { reg, .. } | StepOp::Addr { reg, .. } => {
+            if (reg as usize) < 32 {
+               reg_off[reg as usize] = None;
+            }
+         },
+         StepOp::PreIdxLoad { base, .. } => {
+            if (base as usize) < 32 {
+               reg_off[base as usize] = None;
+            }
+         },
+         StepOp::MovImm { reg, value } => {
+            if img.arch == Arch::Arm64 && value == expected_state_off {
                return true;
             }
-            if img.arch == Arch::Arm64 && offset == lo_part && split_regs.contains(&base) {
-               return true;
+            if (reg as usize) < 32 {
+               reg_off[reg as usize] = None;
             }
          },
-         StepOp::MovImm { value, .. } if img.arch == Arch::Arm64 && value == expected_state_off => {
-            return true;
-         },
-         StepOp::AddImm { rd, rn, imm } if img.arch == Arch::Arm64 => {
-            if !is_stack_reg(Arch::Arm64, rn) && imm == page_part {
-               split_regs.insert(rd);
-            } else {
-               split_regs.remove(&rd);
+         StepOp::AddImm { rd, rn, imm } => {
+            if (rd as usize) < 32 {
+               reg_off[rd as usize] = if is_local_stack(rn) {
+                  None
+               } else if let Some(b) = (rn as usize)
+                  .lt(&32)
+                  .then(|| reg_off[rn as usize])
+                  .flatten()
+               {
+                  b.checked_add(imm)
+               } else if (img.arch == Arch::Arm64 && imm == page_part) || imm == off_i64 {
+                  Some(imm)
+               } else {
+                  None
+               };
             }
          },
-         StepOp::MovReg { rd, .. }
-         | StepOp::Addr { reg: rd, .. }
-         | StepOp::MovImm { reg: rd, .. }
-         | StepOp::Load { reg: rd, .. } => {
-            split_regs.remove(&rd);
+         StepOp::MovReg { rd, rm } => {
+            if (rd as usize) < 32 {
+               reg_off[rd as usize] = if is_local_stack(rm) || (rm as usize) >= 32 {
+                  None
+               } else {
+                  reg_off[rm as usize]
+               };
+            }
+         },
+         StepOp::Call { .. } => {
+            let clobbered: &[usize] = match (img.arch, img.format) {
+               (Arch::Arm64, _) => {
+                  &[
+                     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+                  ]
+               },
+               (Arch::X64, BinaryFormat::Pe) => &[0, 1, 2, 8, 9, 10, 11],
+               (Arch::X64, _) => &[0, 1, 2, 6, 7, 8, 9, 10, 11],
+            };
+            for &r in clobbered {
+               reg_off[r] = None;
+            }
          },
          _ => {},
       }
@@ -290,19 +394,13 @@ fn has_poll_result_tags(img: &BinaryImage<'_>, poll_fn: Func, poll_steps: &[Step
          }
       },
       Arch::X64 => {
-         for w in bytes.windows(4) {
-            let is_cmp_imm8 = (w[0] == 0x48 || w[0] == 0x49)
-               && w[1] == 0x83
-               && ((0xF8..=0xFF).contains(&w[2])
-                  || ((0x38..=0x3F).contains(&w[2]) && w[2] != 0x3C));
-            if is_cmp_imm8 {
-               if w[3] == 0xFE {
-                  seen_pending = true;
-               } else if w[3] == 0xFF {
-                  seen_err = true;
-               }
+         func_decode::scan_x64_cmp_imm64(poll_fn.0, bytes, |imm| {
+            if imm == -2 {
+               seen_pending = true;
+            } else if imm == -1 {
+               seen_err = true;
             }
-         }
+         });
       },
    }
    seen_pending && seen_err
@@ -323,7 +421,7 @@ fn locate_inner_attempt_poll(
          n >= 3
             && img
                .find_function(c)
-               .is_some_and(|r| method_table_funcs.contains(&(r.start, r.end)))
+               .is_some_and(|r| r.start == c && method_table_funcs.contains(&(r.start, r.end)))
       })
       .map(|(&c, _)| c)
       .collect();
@@ -336,7 +434,8 @@ fn locate_inner_attempt_poll(
       .filter(|(&c, &n)| {
          n >= 3
             && img.find_function(c).is_some_and(|r| {
-               size((r.start, r.end)) >= MIN_INNER_ATTEMPT_SIZE
+               r.start == c
+                  && size((r.start, r.end)) >= MIN_INNER_ATTEMPT_SIZE
                   && refs_http_method_prefix(img, r.start, r.end)
             })
       })

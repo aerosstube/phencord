@@ -68,6 +68,9 @@ pub struct RestActionSigs {
 }
 
 impl RestActionSigs {
+   /// Total number of fields tracked in [`RestActionSigs`].
+   pub const TOTAL_FIELDS: usize = 20;
+
    /// True when all required Step 5 REST transport interception fields resolved
    /// with coherent `RequestFuture` layout invariants.
    pub fn has_rest_intercept(&self) -> bool {
@@ -75,9 +78,10 @@ impl RestActionSigs {
          && self.request_future_vtable_rva.is_some()
          && self.request_future_drop_rva.is_some()
          && self.request_future_poll_rva.is_some()
+         && self.request_future_drop_rva != self.request_future_poll_rva
          && self
             .request_future_size
-            .is_some_and(|sz| (0x1000..=0x4000).contains(&sz))
+            .is_some_and(|sz| (0x1000..=0x4000).contains(&sz) && sz.is_multiple_of(8))
          && self.request_future_align == Some(8)
          && self.request_future_state_off.is_some_and(|off| {
             self

@@ -51,45 +51,52 @@ fn arm64_cmn64(rn: u32, imm: u32) -> u32 {
    0xB100_001F | ((imm & 0xFFF) << 10) | (rn << 5)
 }
 
+fn arm64_b(pc: u64, target: u64) -> u32 {
+   let imm26 = ((target as i64 - pc as i64) >> 2) as u32 & 0x03FF_FFFF;
+   0x1400_0000 | imm26
+}
+
 #[derive(Clone, Copy)]
 struct Arm64InterceptOpts {
-   inlined_route:     bool,
-   split_state_off:   bool,
-   clobber_split_reg: bool,
-   drop_has_state:    bool,
-   poll_has_state:    bool,
-   poll_has_pending:  bool,
-   poll_has_err:      bool,
-   poll_size:         usize,
-   poll_eq_drop:      bool,
-   vt_size:           u64,
-   vt_align:          u64,
-   add_decoy_vt:      bool,
-   add_second_valid:  bool,
-   packed_method_tbl: bool,
-   split_options_str: bool,
-   ambiguous_inner:   bool,
+   inlined_route:       bool,
+   split_state_off:     bool,
+   clobber_split_reg:   bool,
+   drop_has_state:      bool,
+   drop_is_poll_shaped: bool,
+   poll_has_state:      bool,
+   poll_has_pending:    bool,
+   poll_has_err:        bool,
+   poll_size:           usize,
+   poll_eq_drop:        bool,
+   vt_size:             u64,
+   vt_align:            u64,
+   add_decoy_vt:        bool,
+   add_second_valid:    bool,
+   packed_method_tbl:   bool,
+   split_options_str:   bool,
+   ambiguous_inner:     bool,
 }
 
 impl Default for Arm64InterceptOpts {
    fn default() -> Self {
       Self {
-         inlined_route:     true,
-         split_state_off:   false,
-         clobber_split_reg: false,
-         drop_has_state:    true,
-         poll_has_state:    true,
-         poll_has_pending:  true,
-         poll_has_err:      true,
-         poll_size:         0x420,
-         poll_eq_drop:      false,
-         vt_size:           REQ_SIZE,
-         vt_align:          REQ_ALIGN,
-         add_decoy_vt:      false,
-         add_second_valid:  false,
-         packed_method_tbl: true,
-         split_options_str: false,
-         ambiguous_inner:   false,
+         inlined_route:       true,
+         split_state_off:     false,
+         clobber_split_reg:   false,
+         drop_has_state:      true,
+         drop_is_poll_shaped: false,
+         poll_has_state:      true,
+         poll_has_pending:    true,
+         poll_has_err:        true,
+         poll_size:           0x420,
+         poll_eq_drop:        false,
+         vt_size:             REQ_SIZE,
+         vt_align:            REQ_ALIGN,
+         add_decoy_vt:        false,
+         add_second_valid:    false,
+         packed_method_tbl:   true,
+         split_options_str:   false,
+         ambiguous_inner:     false,
       }
    }
 }
@@ -149,7 +156,12 @@ fn build_arm64_fixture(opts: Arm64InterceptOpts) -> Arm64InterceptFixture {
    if opts.drop_has_state {
       emit_state_read(&mut b, opts);
    }
-   finish_fn_sized(&mut b, drop_va, 0x60);
+   if opts.drop_is_poll_shaped {
+      push_words(&mut b.text, &[arm64_cmn64(8, 2), arm64_cmn64(8, 1)]);
+      finish_fn_sized(&mut b, drop_va, 0x420);
+   } else {
+      finish_fn_sized(&mut b, drop_va, 0x60);
+   }
 
    let poll_va = b.begin_fn();
    if opts.poll_has_state {
@@ -412,6 +424,7 @@ fn fails_closed_on_layout_vtable_and_poll_tag_mismatches() {
          ..Default::default()
       }),
       ("poll_eq_drop", Arm64InterceptOpts {
+         drop_is_poll_shaped: true,
          poll_eq_drop: true,
          ..Default::default()
       }),
@@ -442,6 +455,35 @@ fn has_rest_intercept_validates_invariants() {
    assert!(valid.has_rest_intercept());
    assert!(
       !RestActionSigs {
+         request_future_drop_rva: None,
+         ..valid.clone()
+      }
+      .has_rest_intercept()
+   );
+   assert!(
+      !RestActionSigs {
+         request_future_state_off: None,
+         ..valid.clone()
+      }
+      .has_rest_intercept()
+   );
+   assert!(
+      !RestActionSigs {
+         request_future_poll_rva: valid.request_future_drop_rva,
+         ..valid.clone()
+      }
+      .has_rest_intercept()
+   );
+   assert!(
+      !RestActionSigs {
+         request_future_size: Some(REQ_SIZE + 4),
+         request_future_state_off: Some(REQ_SIZE - 4),
+         ..valid.clone()
+      }
+      .has_rest_intercept()
+   );
+   assert!(
+      !RestActionSigs {
          request_future_align: Some(16),
          ..valid.clone()
       }
@@ -462,6 +504,138 @@ fn has_rest_intercept_validates_invariants() {
       }
       .has_rest_intercept()
    );
+}
+
+#[test]
+fn arm64_reads_state_off_handles_add_add_load_and_clobbers() {
+   let run_drop = |build_drop: fn(&mut SyntheticArm64, u64)| -> bool {
+      let mut b = SyntheticArm64::new();
+      let alloc_va = add_fn_sized(&mut b, &[], 0x20);
+      let helper_va = add_fn_sized(&mut b, &[], 0x20);
+      let drop_va = b.begin_fn();
+      build_drop(&mut b, helper_va);
+      finish_fn_sized(&mut b, drop_va, 0x60);
+      let poll_va = add_fn_sized(
+         &mut b,
+         &[
+            arm64_movz(8, REQ_STATE_OFF as u32),
+            arm64_cmn64(8, 2),
+            arm64_cmn64(8, 1),
+         ],
+         0x420,
+      );
+      let vt_va = b.add_data_u64s(&[drop_va, REQ_SIZE, REQ_ALIGN, poll_va]);
+      let box_va = b.begin_fn();
+      push_words(&mut b.text, &[arm64_movz(0, REQ_SIZE as u32)]);
+      let apc = b.text_va + b.text.len() as u64;
+      push_words(&mut b.text, &[arm64_bl(apc, alloc_va)]);
+      emit_adrp_add_ref(&mut b, 1, vt_va);
+      finish_fn_sized(&mut b, box_va, 0x60);
+      let img = b.image();
+      locate_rest_intercept(
+         &img,
+         Some(box_va),
+         None,
+         Some(img.va_to_rva(alloc_va)),
+         &HashSet::new().into_iter().collect(),
+      )
+      .request_future_drop_rva
+      .is_some()
+   };
+
+   // `add x20, x0, #0x1000; add x20, x20, #0xef0; ldrb w8, [x20]` succeeds.
+   assert!(run_drop(|b, _| {
+      push_words(&mut b.text, &[
+         arm64_add_lsl12(20, 0, 0x1000),
+         arm64_add64(20, 20, 0x0EF0),
+         arm64_ldrb(8, 20, 0),
+      ]);
+   }));
+   // Non-matching 1-byte load into `x9` clears tracked split offset.
+   assert!(!run_drop(|b, _| {
+      push_words(&mut b.text, &[
+         arm64_add_lsl12(9, 0, 0x1000),
+         arm64_ldrb(9, 1, 0x10),
+         arm64_ldrb(8, 9, 0x0EF0),
+      ]);
+   }));
+   // Call clears caller-saved `x9` while callee-saved `x20` survives.
+   assert!(!run_drop(|b, helper_va| {
+      push_words(&mut b.text, &[arm64_add_lsl12(9, 0, 0x1000)]);
+      let pc = b.text_va + b.text.len() as u64;
+      push_words(&mut b.text, &[arm64_bl(pc, helper_va)]);
+      push_words(&mut b.text, &[arm64_ldrb(8, 9, 0x0EF0)]);
+   }));
+   assert!(run_drop(|b, helper_va| {
+      push_words(&mut b.text, &[arm64_add_lsl12(20, 0, 0x1000)]);
+      let pc = b.text_va + b.text.len() as u64;
+      push_words(&mut b.text, &[arm64_bl(pc, helper_va)]);
+      push_words(&mut b.text, &[arm64_ldrb(8, 20, 0x0EF0)]);
+   }));
+}
+
+#[test]
+fn arm64_vtable_entry_rejects_mid_function_and_preserves_intra_jump() {
+   let build = |mid_fn: bool, early_jump: bool, use_thunk: bool| {
+      let mut b = SyntheticArm64::new();
+      let alloc_va = add_fn_sized(&mut b, &[], 0x20);
+      let drop_va = b.begin_fn();
+      if early_jump {
+         let pc = b.text_va + b.text.len() as u64;
+         push_words(&mut b.text, &[0xD503_201F, arm64_b(pc + 4, drop_va + 0x18)]);
+         while (b.text_va + b.text.len() as u64) < drop_va + 0x18 {
+            push_words(&mut b.text, &[0xD503_201F]);
+         }
+      }
+      push_words(&mut b.text, &[arm64_movz(8, REQ_STATE_OFF as u32)]);
+      finish_fn_sized(&mut b, drop_va, 0x60);
+
+      let vt_drop = if mid_fn {
+         drop_va + 4
+      } else if use_thunk {
+         let thunk = b.begin_fn();
+         push_words(&mut b.text, &[arm64_b(thunk, drop_va)]);
+         finish_fn_sized(&mut b, thunk, 0x10);
+         thunk
+      } else {
+         drop_va
+      };
+
+      let poll_va = add_fn_sized(
+         &mut b,
+         &[
+            arm64_movz(8, REQ_STATE_OFF as u32),
+            arm64_cmn64(8, 2),
+            arm64_cmn64(8, 1),
+         ],
+         0x420,
+      );
+      let vt_va = b.add_data_u64s(&[vt_drop, REQ_SIZE, REQ_ALIGN, poll_va]);
+      let box_va = b.begin_fn();
+      push_words(&mut b.text, &[arm64_movz(0, REQ_SIZE as u32)]);
+      let apc = b.text_va + b.text.len() as u64;
+      push_words(&mut b.text, &[arm64_bl(apc, alloc_va)]);
+      emit_adrp_add_ref(&mut b, 1, vt_va);
+      finish_fn_sized(&mut b, box_va, 0x60);
+      let img = b.image();
+      let got = locate_rest_intercept(
+         &img,
+         Some(box_va),
+         None,
+         Some(img.va_to_rva(alloc_va)),
+         &HashSet::new().into_iter().collect(),
+      );
+      (got.request_future_drop_rva, img.va_to_rva(drop_va))
+   };
+
+   let (mid_got, _) = build(true, false, false);
+   assert_eq!(mid_got, None);
+
+   let (intra_got, drop_rva) = build(false, true, false);
+   assert_eq!(intra_got, Some(drop_rva));
+
+   let (thunk_got, drop_rva) = build(false, false, true);
+   assert_eq!(thunk_got, Some(drop_rva));
 }
 
 #[test]
@@ -781,5 +955,317 @@ fn pe_x64_and_elf_x64_data_rel_ro_resolve_all_8_rest_intercept_fields() {
       assert_eq!(r.request_future_size, Some(REQ_SIZE));
       assert_eq!(r.request_future_align, Some(REQ_ALIGN));
       assert_eq!(r.request_future_state_off, Some(REQ_STATE_OFF));
+   }
+}
+
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+fn run_custom_x64_intercept(drop_code: &[u8], poll_code: &[u8]) -> Option<u64> {
+   let (base_va, text_va, data_va) = (0x0u64, 0x1000u64, 0x20_0000u64);
+   let mut text = Vec::new();
+   let mut starts = Vec::new();
+   let begin = |buf: &Vec<u8>, st: &mut Vec<u64>| -> u64 {
+      let va = text_va + buf.len() as u64;
+      st.push(va);
+      va
+   };
+   let finish = |buf: &mut Vec<u8>, va: u64, total: usize| {
+      let want = (va - text_va) as usize + total.saturating_sub(1);
+      while buf.len() < want {
+         buf.push(0x90);
+      }
+      buf.push(0xC3);
+   };
+   let alloc_va = begin(&text, &mut starts);
+   finish(&mut text, alloc_va, 0x20);
+   let drop_va = begin(&text, &mut starts);
+   text.extend_from_slice(drop_code);
+   finish(&mut text, drop_va, 0x60);
+   let poll_va = begin(&text, &mut starts);
+   text.extend_from_slice(poll_code);
+   finish(&mut text, poll_va, 0x420);
+   let mut data = Vec::new();
+   for w in [drop_va, REQ_SIZE, REQ_ALIGN, poll_va] {
+      data.extend_from_slice(&w.to_le_bytes());
+   }
+   let box_va = begin(&text, &mut starts);
+   text.extend_from_slice(&[0xB9, 0xF8, 0x1E, 0x00, 0x00]); // mov ecx, 0x1ef8
+   let call_next = text_va + text.len() as u64 + 5;
+   text.push(0xE8);
+   text.extend_from_slice(&((alloc_va as i64 - call_next as i64) as i32).to_le_bytes());
+   let lea_next = text_va + text.len() as u64 + 7;
+   text.extend_from_slice(&[0x48, 0x8D, 0x15]);
+   text.extend_from_slice(&((data_va as i64 - lea_next as i64) as i32).to_le_bytes());
+   finish(&mut text, box_va, 0x60);
+
+   let img = BinaryImage {
+      format: BinaryFormat::Elf,
+      arch: Arch::X64,
+      base_va,
+      slide: 0,
+      text: Section {
+         name:       ".text".to_owned(),
+         va:         text_va,
+         bytes:      &text,
+         executable: true,
+      },
+      rodata: vec![],
+      data: vec![Section {
+         name:       ".data.rel.ro".to_owned(),
+         va:         data_va,
+         bytes:      &data,
+         executable: false,
+      }],
+      function_starts: starts,
+      pointer_mode: PointerMode::Direct,
+      relocs: vec![],
+   };
+   locate_rest_intercept(
+      &img,
+      Some(box_va),
+      None,
+      Some(img.va_to_rva(alloc_va)),
+      &HashSet::new().into_iter().collect(),
+   )
+   .request_future_poll_rva
+}
+
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+#[test]
+fn x64_rbp_omit_fp_lea_load_and_iced_poll_tag_checks() {
+   // `movzx eax, byte ptr [rbp + 0x1ef0]` with no frame pointer setup.
+   let rbp_fut_drop = [0x0F, 0xB6, 0x85, 0xF0, 0x1E, 0x00, 0x00];
+   // `lea r14, [rbp + 0x1ef0]; movzx eax, byte ptr [r14]`
+   let lea_load_drop = [
+      0x4C, 0x8D, 0xB5, 0xF0, 0x1E, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0x06,
+   ];
+   // `mov rbp, rsp; movzx eax, byte ptr [rbp + 0x1ef0]` (real frame pointer).
+   let fp_local_drop = [0x48, 0x89, 0xE5, 0x0F, 0xB6, 0x85, 0xF0, 0x1E, 0x00, 0x00];
+   // `cmp byte ptr [rbp + 0x1ef0], 3; cmp qword ptr [rsp+0x10], -2; cmp qword
+   // ptr [rsp+0x18], -1`
+   let poll_rsp_disp = [
+      0x80, 0xBD, 0xF0, 0x1E, 0x00, 0x00, 0x03, 0x48, 0x83, 0x7C, 0x24, 0x10, 0xFE, 0x48, 0x83,
+      0x7C, 0x24, 0x18, 0xFF,
+   ];
+   // `cmp qword ptr [rsp], -2; cmp qword ptr [rbp - 8], -1`
+   let poll_rsp_rbp = [
+      0x80, 0xB9, 0xF0, 0x1E, 0x00, 0x00, 0x03, 0x48, 0x83, 0x3C, 0x24, 0xFE, 0x48, 0x83, 0x7D,
+      0xF8, 0xFF,
+   ];
+   // `cmp qword ptr [rip + 0xfe], 0; cmp qword ptr [rip + 0xff], 0` (must NOT
+   // match -2/-1).
+   let poll_rip_false_pos = [
+      0x80, 0xB9, 0xF0, 0x1E, 0x00, 0x00, 0x03, 0x48, 0x83, 0x3D, 0xFE, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0x3D, 0xFF, 0x00, 0x00, 0x00, 0x00,
+   ];
+
+   assert!(run_custom_x64_intercept(&rbp_fut_drop, &poll_rsp_disp).is_some());
+   assert!(run_custom_x64_intercept(&lea_load_drop, &poll_rsp_disp).is_some());
+   assert!(run_custom_x64_intercept(&fp_local_drop, &poll_rsp_disp).is_none());
+   assert!(run_custom_x64_intercept(&rbp_fut_drop, &poll_rsp_rbp).is_some());
+   assert!(run_custom_x64_intercept(&rbp_fut_drop, &poll_rip_false_pos).is_none());
+}
+
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+#[test]
+fn elf_x64_got_indirect_three_shared_and_cse_call_reg() {
+   for (extra_before_box, cse_poll) in [(false, false), (true, true)] {
+      let (base_va, text_va, rodata_va, data_va) = (0x0u64, 0x1000u64, 0x10_0000u64, 0x20_0000u64);
+      let mut rodata = Vec::new();
+      let mut add_ro = |bytes: &[u8]| -> u64 {
+         while !rodata.len().is_multiple_of(8) {
+            rodata.push(0);
+         }
+         let va = rodata_va + rodata.len() as u64;
+         rodata.extend_from_slice(bytes);
+         va
+      };
+      let s_users = add_ro(b"/users/@me/meaningfully-online");
+      let s_debug = add_ro(b"/auth/sessions/debug/notifications");
+      let s_methods = add_ro(METHOD_TABLE);
+
+      let mut data = Vec::new();
+      let mut relocs = Vec::new();
+      let add_got = |data: &mut Vec<u8>, relocs: &mut Vec<RelativeReloc>, target_va: u64| -> u64 {
+         let va = data_va + data.len() as u64;
+         data.extend_from_slice(&0u64.to_le_bytes());
+         relocs.push(RelativeReloc { va, target_va });
+         va
+      };
+
+      let mut text = Vec::new();
+      let mut starts = Vec::new();
+      let push_lea_rip = |buf: &mut Vec<u8>, modrm: u8, target: u64| {
+         let next = text_va + buf.len() as u64 + 7;
+         buf.extend_from_slice(&[0x48, 0x8D, modrm]);
+         buf.extend_from_slice(&((target as i64 - next as i64) as i32).to_le_bytes());
+      };
+      let push_mov_got = |buf: &mut Vec<u8>, rex: u8, modrm: u8, slot: u64| {
+         let next = text_va + buf.len() as u64 + 7;
+         buf.extend_from_slice(&[rex, 0x8B, modrm]);
+         buf.extend_from_slice(&((slot as i64 - next as i64) as i32).to_le_bytes());
+      };
+      let push_call_got = |buf: &mut Vec<u8>, slot: u64| {
+         let next = text_va + buf.len() as u64 + 6;
+         buf.extend_from_slice(&[0xFF, 0x15]);
+         buf.extend_from_slice(&((slot as i64 - next as i64) as i32).to_le_bytes());
+      };
+      let begin = |buf: &Vec<u8>, st: &mut Vec<u64>| -> u64 {
+         let va = text_va + buf.len() as u64;
+         st.push(va);
+         va
+      };
+      let finish = |buf: &mut Vec<u8>, va: u64, total: usize| {
+         let want = (va - text_va) as usize + total.saturating_sub(1);
+         while buf.len() < want {
+            buf.push(0x90);
+         }
+         buf.push(0xC3);
+      };
+
+      let alloc_va = begin(&text, &mut starts);
+      finish(&mut text, alloc_va, 0x20);
+      let dealloc_va = begin(&text, &mut starts);
+      finish(&mut text, dealloc_va, 0x20);
+      let got_alloc = add_got(&mut data, &mut relocs, alloc_va);
+
+      let inner_va = begin(&text, &mut starts);
+      push_lea_rip(&mut text, 0x05, s_methods);
+      finish(&mut text, inner_va, 0x820);
+      let got_inner = add_got(&mut data, &mut relocs, inner_va);
+
+      let drop_va = begin(&text, &mut starts);
+      text.extend_from_slice(&[0x0F, 0xB6, 0x87, 0xF0, 0x1E, 0x00, 0x00]);
+      finish(&mut text, drop_va, 0x60);
+
+      let poll_va = begin(&text, &mut starts);
+      text.extend_from_slice(&[0x80, 0xBF, 0xF0, 0x1E, 0x00, 0x00, 0x03]);
+      text.extend_from_slice(&[0x48, 0x83, 0x38, 0xFE]);
+      text.extend_from_slice(&[0x48, 0x83, 0x38, 0xFF]);
+      if cse_poll {
+         // `mov r14, [rip + got_inner]; call r14` x3
+         push_mov_got(&mut text, 0x4C, 0x35, got_inner);
+         for _ in 0..3 {
+            text.extend_from_slice(&[0x41, 0xFF, 0xD6]);
+         }
+      } else {
+         for _ in 0..3 {
+            push_call_got(&mut text, got_inner);
+         }
+      }
+      finish(&mut text, poll_va, 0x420);
+
+      let vt_va = data_va + data.len() as u64;
+      data.extend_from_slice(&0u64.to_le_bytes());
+      data.extend_from_slice(&REQ_SIZE.to_le_bytes());
+      data.extend_from_slice(&REQ_ALIGN.to_le_bytes());
+      data.extend_from_slice(&0u64.to_le_bytes());
+      relocs.push(RelativeReloc {
+         va:        vt_va,
+         target_va: drop_va,
+      });
+      relocs.push(RelativeReloc {
+         va:        vt_va + 0x18,
+         target_va: poll_va,
+      });
+      let got_vt = add_got(&mut data, &mut relocs, vt_va);
+
+      let box_va = begin(&text, &mut starts);
+      text.extend_from_slice(&[0xB9, 0xF8, 0x1E, 0x00, 0x00]); // mov ecx, 0x1ef8
+      push_call_got(&mut text, got_alloc);
+      push_mov_got(&mut text, 0x48, 0x15, got_vt); // mov rdx, [rip + got_vt]
+      finish(&mut text, box_va, 0x60);
+      let got_box = add_got(&mut data, &mut relocs, box_va);
+
+      let boxed_drop_va = begin(&text, &mut starts);
+      let d_next = text_va + text.len() as u64 + 5;
+      text.push(0xE8);
+      text.extend_from_slice(&((dealloc_va as i64 - d_next as i64) as i32).to_le_bytes());
+      finish(&mut text, boxed_drop_va, 0x50);
+      let resp_drop_va = begin(&text, &mut starts);
+      finish(&mut text, resp_drop_va, 0x40);
+      let opts_drop_va = begin(&text, &mut starts);
+      finish(&mut text, opts_drop_va, 0x1A0);
+      let extra_before_va = begin(&text, &mut starts);
+      finish(&mut text, extra_before_va, 0x40);
+      let debug_only_va = begin(&text, &mut starts);
+      finish(&mut text, debug_only_va, 0x40);
+      let got_boxed_drop = add_got(&mut data, &mut relocs, boxed_drop_va);
+      let got_resp_drop = add_got(&mut data, &mut relocs, resp_drop_va);
+      let got_opts_drop = add_got(&mut data, &mut relocs, opts_drop_va);
+      let got_extra_before = add_got(&mut data, &mut relocs, extra_before_va);
+      let got_debug_only = add_got(&mut data, &mut relocs, debug_only_va);
+
+      let users_route = begin(&text, &mut starts);
+      push_lea_rip(&mut text, 0x05, s_users);
+      if extra_before_box {
+         push_call_got(&mut text, got_extra_before);
+      }
+      for slot in [got_box, got_boxed_drop, got_resp_drop, got_opts_drop] {
+         push_call_got(&mut text, slot);
+      }
+      finish(&mut text, users_route, 0x80);
+
+      let debug_route = begin(&text, &mut starts);
+      push_lea_rip(&mut text, 0x05, s_debug);
+      if extra_before_box {
+         push_call_got(&mut text, got_extra_before);
+      }
+      for slot in [got_box, got_boxed_drop, got_debug_only, got_opts_drop] {
+         push_call_got(&mut text, slot);
+      }
+      finish(&mut text, debug_route, 0x80);
+
+      relocs.sort_by_key(|r| r.va);
+      let img = BinaryImage {
+         format: BinaryFormat::Elf,
+         arch: Arch::X64,
+         base_va,
+         slide: 0,
+         text: Section {
+            name:       ".text".to_owned(),
+            va:         text_va,
+            bytes:      &text,
+            executable: true,
+         },
+         rodata: vec![Section {
+            name:       ".rodata".to_owned(),
+            va:         rodata_va,
+            bytes:      &rodata,
+            executable: false,
+         }],
+         data: vec![Section {
+            name:       ".data.rel.ro".to_owned(),
+            va:         data_va,
+            bytes:      &data,
+            executable: false,
+         }],
+         function_starts: starts,
+         pointer_mode: PointerMode::Direct,
+         relocs,
+      };
+      let anchors = ActionAnchors::collect(&img);
+      let mut targets = HashSet::new();
+      anchors.extend_targets(&mut targets);
+      let refs = crate::locate::find_code_refs(&img, &targets);
+      let sigs = anchors
+         .locate_all_actions(
+            &img,
+            &refs,
+            None,
+            None,
+            Some(img.va_to_rva(alloc_va)),
+            Some(img.va_to_rva(dealloc_va)),
+            None,
+            None,
+         )
+         .expect("elf got scan succeeds");
+      let r = &sigs.rest;
+      assert!(r.has_rest_intercept());
+      assert_eq!(r.box_request_future_rva, Some(img.va_to_rva(box_va)));
+      assert_eq!(r.request_future_vtable_rva, Some(img.va_to_rva(vt_va)));
+      assert_eq!(r.request_future_drop_rva, Some(img.va_to_rva(drop_va)));
+      assert_eq!(r.request_future_poll_rva, Some(img.va_to_rva(poll_va)));
+      assert_eq!(r.inner_attempt_poll_rva, Some(img.va_to_rva(inner_va)));
+      assert_eq!(r.response_drop_rva, Some(img.va_to_rva(resp_drop_va)));
    }
 }

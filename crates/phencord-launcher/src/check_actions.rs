@@ -4,26 +4,67 @@ use std::fmt::Write as _;
 
 use phencord_sigscan::{
    ActionSigs,
+   BinaryFormat,
    ComposerHookSigs,
    MenuSigs,
    MessageGateSigs,
+   RestActionSigs,
    ScanReport,
 };
 
 /// Formats the `actions` section of `phencord check`, showing core (`n/25`) and
-/// total (`m/75`) counts plus an explicit `[OK]` or `[FAIL]` line for every
-/// field.
-pub(crate) fn format_actions_report(actions: &Result<ActionSigs, String>) -> String {
+/// total (`m/83`) counts (or ELF REST-only status) plus per-field `[OK]`,
+/// `[SKIP]`, or `[FAIL]` lines.
+pub(crate) fn format_actions_report(
+   format: BinaryFormat,
+   actions: &Result<ActionSigs, String>,
+) -> String {
    let mut out = String::new();
    match actions {
       Ok(a) => {
-         let core_ok = a.core_resolved_count();
-         let total_ok = a.resolved_count();
-         let total = ActionSigs::TOTAL_FIELDS;
          let inlined_opts_ok = a.rest.options_default_rva.is_none()
             && a.rest.request_rva.is_some()
             && a.rest.options_drop_rva.is_some();
-         let effective_ok = total_ok + usize::from(inlined_opts_ok);
+         let optional_inner_ok =
+            a.rest.inner_attempt_poll_rva.is_none() && a.rest.has_rest_intercept();
+         if format == BinaryFormat::Elf {
+            let rest_ok = a.rest.resolved_count();
+            let rest_total = RestActionSigs::TOTAL_FIELDS;
+            let status = if a.rest.has_rest_intercept() {
+               "[OK]  "
+            } else {
+               "[FAIL]"
+            };
+            let _ = writeln!(
+               out,
+               "{status} actions      -> (ELF REST-only: {rest_ok}/{rest_total} rest)"
+            );
+            for (name, val) in a.all_fields() {
+               if !name.starts_with("rest.") {
+                  continue;
+               }
+               match val {
+                  Some(v) => {
+                     let _ = writeln!(out, "       [OK]   {name:<34} = {v:#x}");
+                  },
+                  None if name == "rest.options_default_rva" && inlined_opts_ok => {
+                     let _ = writeln!(out, "       [SKIP] {name:<34} = inlined (inline init)");
+                  },
+                  None if name == "rest.inner_attempt_poll_rva" && optional_inner_ok => {
+                     let _ = writeln!(out, "       [SKIP] {name:<34} = optional (not resolved)");
+                  },
+                  None => {
+                     let _ = writeln!(out, "       [FAIL] {name:<34} = NONE");
+                  },
+               }
+            }
+            return out;
+         }
+         let core_ok = a.core_resolved_count();
+         let total_ok = a.resolved_count();
+         let total = ActionSigs::TOTAL_FIELDS;
+         let effective_ok =
+            total_ok + usize::from(inlined_opts_ok) + usize::from(optional_inner_ok);
          let status = if core_ok == ActionSigs::CORE_FIELDS && effective_ok == total {
             "[OK]  "
          } else {
@@ -41,6 +82,9 @@ pub(crate) fn format_actions_report(actions: &Result<ActionSigs, String>) -> Str
                },
                None if name == "rest.options_default_rva" && inlined_opts_ok => {
                   let _ = writeln!(out, "       [SKIP] {name:<34} = inlined (inline init)");
+               },
+               None if name == "rest.inner_attempt_poll_rva" && optional_inner_ok => {
+                  let _ = writeln!(out, "       [SKIP] {name:<34} = optional (not resolved)");
                },
                None => {
                   let _ = writeln!(out, "       [FAIL] {name:<34} = NONE");
@@ -99,7 +143,7 @@ pub(crate) fn format_menus_report(menus: &Result<MenuSigs, String>) -> String {
 }
 
 pub(crate) fn print_extended_reports(report: &ScanReport) {
-   print!("{}", format_actions_report(&report.actions));
+   print!("{}", format_actions_report(report.format, &report.actions));
    print!("{}", format_menus_report(&report.menus));
 }
 
@@ -179,21 +223,153 @@ mod tests {
       sigs.rest.request_rva = Some(0x5678);
       sigs.store.read_lock_rva = Some(0x9ABC);
       sigs.ops.pick_status_rva = Some(0xDEF0);
-      let text = format_actions_report(&Ok(sigs));
-      assert!(text.starts_with("[FAIL] actions      -> (1/25 core, 5/75 total)\n"));
+      let text = format_actions_report(BinaryFormat::MachO, &Ok(sigs));
+      assert!(text.starts_with("[FAIL] actions      -> (1/25 core, 5/83 total)\n"));
       assert!(text.contains("[OK]   app_borrow_mut_rva                 = 0x1234\n"));
       assert!(text.contains("[OK]   entity_map_off                     = 0x28\n"));
       assert!(text.contains("[OK]   rest.request_rva                   = 0x5678\n"));
       assert!(text.contains("[OK]   store.read_lock_rva                = 0x9abc\n"));
       assert!(text.contains("[OK]   ops.pick_status_rva                = 0xdef0\n"));
       assert!(text.contains("[FAIL] toast_rva                          = NONE\n"));
-      // 1 summary line + 75 field lines.
+      // 1 summary line + 83 field lines.
       assert_eq!(text.lines().count(), 1 + ActionSigs::TOTAL_FIELDS);
    }
 
    #[test]
+   fn formats_elf_rest_only_and_treats_inner_attempt_poll_as_optional() {
+      let mut sigs = ActionSigs {
+         alloc_rva: Some(0x10),
+         dealloc_rva: Some(0x20),
+         ..ActionSigs::default()
+      };
+      sigs.rest.box_request_future_rva = Some(0x100);
+      sigs.rest.request_future_vtable_rva = Some(0x200);
+      sigs.rest.request_future_drop_rva = Some(0x300);
+      sigs.rest.request_future_poll_rva = Some(0x400);
+      sigs.rest.request_future_size = Some(0x1EF8);
+      sigs.rest.request_future_align = Some(8);
+      sigs.rest.request_future_state_off = Some(0x1EF0);
+      let ok_text = format_actions_report(BinaryFormat::Elf, &Ok(sigs.clone()));
+      assert!(ok_text.starts_with("[OK]   actions      -> (ELF REST-only: 7/20 rest)\n"));
+      assert!(
+         ok_text.contains("[SKIP] rest.inner_attempt_poll_rva        = optional (not resolved)\n")
+      );
+      assert!(!ok_text.contains("toast_rva"));
+      assert_eq!(ok_text.lines().count(), 1 + RestActionSigs::TOTAL_FIELDS);
+
+      sigs.rest.request_future_poll_rva = None;
+      let fail_text = format_actions_report(BinaryFormat::Elf, &Ok(sigs));
+      assert!(fail_text.starts_with("[FAIL] actions      -> (ELF REST-only: 6/20 rest)\n"));
+   }
+
+   #[test]
+   fn formats_non_elf_ok_when_only_optional_inner_attempt_poll_is_none() {
+      let sigs = ActionSigs {
+         app_borrow_mut_rva: Some(1),
+         app_finish_update_rva: Some(2),
+         app_guard_drop_rva: Some(3),
+         pending_updates_off: Some(4),
+         location_rva: Some(5),
+         entity_map_read_rva: Some(6),
+         app_notify_rva: Some(7),
+         try_global_accounts_rva: Some(8),
+         first_account_rva: Some(9),
+         shared_client_rva: Some(10),
+         account_key_rva: Some(11),
+         deep_link_rva: Some(12),
+         platform_state_rva: Some(13),
+         window_workspace_rva: Some(14),
+         entry_window_off: Some(15),
+         composer_mention_rva: Some(16),
+         workspace_panes_off: Some(17),
+         toast_rva: Some(18),
+         confirm_rva: Some(19),
+         clipboard_new_string_rva: Some(20),
+         write_to_clipboard_rva: Some(21),
+         task_detach_rva: Some(22),
+         open_url_rva: Some(23),
+         alloc_rva: Some(24),
+         dealloc_rva: Some(25),
+         entity_map_off: Some(26),
+         app_windows_ptr_off: Some(27),
+         app_windows_len_off: Some(28),
+         app_windows_slot_size: Some(29),
+         app_weak_self_off: Some(30),
+         app_platform_off: Some(31),
+         platform_active_window_slot: Some(32),
+         platform_state_ptr_off: Some(33),
+         platform_state_len_off: Some(34),
+         platform_state_entry_stride: Some(35),
+         panes_host_list_slot: Some(36),
+         chat_pane_channel_slot: Some(37),
+         chat_pane_in_window_slot: Some(38),
+         chat_pane_insert_slot: Some(39),
+         chat_pane_get_text_slot: Some(40),
+         chat_pane_replace_slot: Some(41),
+         rest: RestActionSigs {
+            request_rva:               Some(42),
+            options_default_rva:       Some(43),
+            options_drop_rva:          Some(44),
+            boxed_future_drop_rva:     Some(45),
+            response_drop_rva:         Some(46),
+            json_parse_rva:            Some(47),
+            json_value_drop_rva:       Some(48),
+            http_error_drop_rva:       Some(49),
+            client_spawn_rva:          Some(50),
+            join_handle_drop_rva:      Some(51),
+            client_http_off:           Some(52),
+            client_store_off:          Some(53),
+            box_request_future_rva:    Some(54),
+            request_future_vtable_rva: Some(55),
+            request_future_drop_rva:   Some(56),
+            request_future_poll_rva:   Some(57),
+            inner_attempt_poll_rva:    None,
+            request_future_size:       Some(0x1EF8),
+            request_future_align:      Some(8),
+            request_future_state_off:  Some(0x1EF0),
+         },
+         store: phencord_sigscan::StoreActionSigs {
+            read_lock_rva: Some(58),
+            read_unlock_rva: Some(59),
+            user_get_rva: Some(60),
+            channel_get_rva: Some(61),
+            guild_get_rva: Some(62),
+            current_user_off: Some(63),
+            users_off: Some(64),
+            channels_off: Some(65),
+            guilds_off: Some(66),
+            read_states_off: Some(67),
+            relationships_off: Some(68),
+            voice_guilds_off: Some(69),
+            ..Default::default()
+         },
+         ops: phencord_sigscan::OpsActionSigs {
+            save_to_downloads_rva:        Some(70),
+            fetch_attachment_rva:         Some(71),
+            mark_channel_read_spawn_rva:  Some(72),
+            mark_channel_read_detach_rva: Some(73),
+            mark_channel_read_fut_size:   Some(74),
+            mark_guilds_read_spawn_rva:   Some(75),
+            mark_guilds_read_detach_rva:  Some(76),
+            mark_guilds_read_fut_size:    Some(77),
+            pick_status_rva:              Some(78),
+            status_label_rva:             Some(79),
+         },
+         ..ActionSigs::default()
+      };
+      let text = format_actions_report(BinaryFormat::MachO, &Ok(sigs));
+      assert!(text.starts_with("[OK]   actions      -> (25/25 core, 82/83 total)\n"));
+      assert!(
+         text.contains("[SKIP] rest.inner_attempt_poll_rva        = optional (not resolved)\n")
+      );
+   }
+
+   #[test]
    fn formats_err_as_single_fail_line() {
-      let text = format_actions_report(&Err("no action anchors resolved".to_owned()));
+      let text = format_actions_report(
+         BinaryFormat::MachO,
+         &Err("no action anchors resolved".to_owned()),
+      );
       assert_eq!(text, "[FAIL] actions      -> no action anchors resolved\n");
    }
 

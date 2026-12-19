@@ -24,3 +24,4 @@ Read `@AGENTS.md` for full repository architecture, crate/module map, runtime fl
 - **Avoid `unsafe` by default:** Prefer safe Rust or vetted safe crates (`muda`, `winreg`), never relax `#![forbid(unsafe_code)]` / `#[forbid(unsafe_code)]` locks, and isolate unavoidable FFI/hook `unsafe` behind minimal safe wrappers with `// SAFETY:` comments.
 - Keep `#[cfg(...)]` code clean under `cargo clippy --workspace --all-targets -- -D warnings` on Linux, macOS, and Windows.
 - Before finishing changes, run `./scripts/check-file-lines.sh`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets -- -D warnings`.
+- Format PR descriptions per `.github/PULL_REQUEST_TEMPLATE.md` and publish in-house reviews directly to GitHub PRs via `gh` per `REVIEW.md` instead of external bots like CodeRabbit.

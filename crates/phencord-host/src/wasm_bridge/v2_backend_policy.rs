@@ -158,7 +158,13 @@ pub(crate) fn flush_deferred_policy_side_effects() {
    }
    if sync_bus {
       #[cfg(not(test))]
-      refresh_bus_caps_if_live();
+      {
+         refresh_bus_caps_if_live();
+         crate::menus::sync_wasm_extras(
+            super::search_query_policy().is_some(),
+            super::is_motion_fade_disabled(),
+         );
+      }
    }
 }
 

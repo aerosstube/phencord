@@ -173,11 +173,34 @@ pub(super) unsafe fn attach_motion(_addrs: &super::MenuAddrs) -> bool {
 /// transitions).
 #[inline]
 pub(super) fn effective_motion_kind(kind: u8) -> u8 {
-   if registry::is_motion_fade_disabled() {
+   if registry::is_motion_fade_disabled() || crate::wasm_bridge::is_motion_fade_disabled() {
       0
    } else {
       kind
    }
+}
+
+#[cfg(any(
+   test,
+   all(target_os = "windows", target_arch = "x86_64"),
+   all(target_os = "macos", target_arch = "aarch64")
+))]
+pub(super) fn effective_search_policy_combined() -> Option<SearchQueryPolicy> {
+   if registry::has_search_policy() {
+      return Some(registry::effective_search_policy());
+   }
+   let p = crate::wasm_bridge::search_query_policy()?;
+   let sort = match p.default_sort {
+      Some(0) => SearchSortMode::Newest,
+      Some(1) => SearchSortMode::Oldest,
+      Some(2) => SearchSortMode::Relevant,
+      _ => SearchSortMode::Default,
+   };
+   let include_nsfw = p.include_nsfw;
+   if sort == SearchSortMode::Default && include_nsfw.is_none() {
+      return None;
+   }
+   Some(SearchQueryPolicy { sort, include_nsfw })
 }
 
 fn decode_opt_bool(tag: u8) -> Option<bool> {
@@ -282,13 +305,14 @@ unsafe extern "C-unwind" fn search_query_serialize_detour(
    query: *mut u8,
    attempts: u32,
 ) -> *mut u8 {
-   let _restore = if !query.is_null() && registry::has_search_policy() {
-      let policy = registry::effective_search_policy();
-      // SAFETY: `query` is `&SearchQuery` valid and writable for the entire
-      // duration of `orig`.
-      Some(unsafe {
-         let saved = apply_search_query_policy(query, policy);
-         SearchQueryRestoreGuard::new(query, saved)
+   let _restore = if !query.is_null() {
+      effective_search_policy_combined().map(|policy| {
+         // SAFETY: `query` is `&SearchQuery` valid and writable for the entire
+         // duration of `orig`.
+         unsafe {
+            let saved = apply_search_query_policy(query, policy);
+            SearchQueryRestoreGuard::new(query, saved)
+         }
       })
    } else {
       None

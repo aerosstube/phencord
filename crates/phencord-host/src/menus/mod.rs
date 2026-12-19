@@ -193,6 +193,21 @@ pub(crate) fn ensure_wasm_hooks(needs_p1: bool, needs_p2: bool) {
    }
 }
 
+/// Lazily attaches search/motion hooks requested by WASM v0.2 UI policies.
+#[cfg(not(test))]
+pub(crate) fn sync_wasm_extras(want_search: bool, want_motion: bool) {
+   let mut want = 0u8;
+   if want_search {
+      want |= HOOK_BIT_SEARCH;
+   }
+   if want_motion {
+      want |= HOOK_BIT_MOTION;
+   }
+   if want != 0 {
+      ensure_hook_bits(want);
+   }
+}
+
 /// Removes all menu contributors, pending click slots, search policies, and
 /// motion overrides owned by `plugin_id`.
 pub(crate) fn unregister_plugin(plugin_id: &'static str) {

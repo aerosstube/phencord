@@ -1,5 +1,5 @@
-//! Universal native plugin settings modal, with a fallback card for an unknown
-//! plugin id.
+//! Universal plugin settings modal dispatcher for WASM, FakeNitro, native
+//! built-in, and unknown plugin IDs.
 
 use phencord_common::PhencordConfig;
 
@@ -7,6 +7,11 @@ use super::{
    actions::Action,
    builder::Builder,
    modal_fakenitro::build_fakenitro_popup_card,
+   modal_plugin_settings::{
+      SettingControl,
+      append_plugin_settings_section,
+   },
+   modal_plugin_wasm::build_wasm_plugin_popup_card,
    raw_div::RawDiv,
    style::{
       BtnSize,
@@ -17,6 +22,14 @@ use super::{
       gpui_px,
    },
 };
+use crate::plugins::canonical_plugin_id;
+
+fn is_favorite_id(cfg: &PhencordConfig, plugin_id: &str) -> bool {
+   let cid = canonical_plugin_id(plugin_id);
+   cfg.favorite_plugins
+      .iter()
+      .any(|id| canonical_plugin_id(id) == cid)
+}
 
 /// Universal 1-to-1 Vencord `PluginModal` for any registered native plugin.
 fn build_native_plugin_popup_card(
@@ -24,8 +37,6 @@ fn build_native_plugin_popup_card(
    cfg: &PhencordConfig,
    spec: &'static crate::plugins::api::PluginSpec,
 ) -> RawDiv {
-   use crate::plugins::api::SettingKind;
-
    let mut modal = b.flex_col(b.flex(b.raw_div()));
    modal = b.style_div(modal, |s| {
       s.position(POSITION_RELATIVE);
@@ -47,7 +58,7 @@ fn build_native_plugin_popup_card(
       s.border_widths(0.0, 0.0, 1.0, 0.0);
       s.border_color(b.pal.divider);
    });
-   let is_fav = cfg.favorite_plugins.iter().any(|id| id == spec.id);
+   let is_fav = is_favorite_id(cfg, spec.id);
    let mut hdr = b.h_row(12.0, true, false);
    hdr = b.push_div(
       hdr,
@@ -85,182 +96,8 @@ fn build_native_plugin_popup_card(
       );
    }
 
-   if spec.settings.is_empty() {
-      body = b.push_div(body, b.section_heading("Settings"));
-      body = b.push_div(body, b.muted_text("There are no settings for this plugin."));
-   } else {
-      body = b.push_div(body, b.section_heading("Settings"));
-      for s in spec.settings {
-         let ctl_id = format!("pc-ps-{}-{}", spec.id, s.key);
-         let desc_owned;
-         let desc_str = if s.requires_restart {
-            if s.description.is_empty() {
-               "Requires restarting Discord to apply."
-            } else {
-               desc_owned = format!("{} (Requires restart)", s.description);
-               desc_owned.as_str()
-            }
-         } else {
-            s.description
-         };
-         match s.kind {
-            SettingKind::Bool { default } => {
-               let cur = cfg.plugin_setting_bool(spec.id, s.key, default);
-               body = b.push_div(
-                  body,
-                  b.switch_row(
-                     &ctl_id,
-                     s.label,
-                     desc_str,
-                     cur,
-                     Action::TogglePluginSettingBool(spec.id.to_owned(), s.key.to_owned()),
-                  ),
-               );
-            },
-            SettingKind::Select { default, options } => {
-               let cur_owned: String =
-                  match cfg.plugin_settings.get(spec.id).and_then(|m| m.get(s.key)) {
-                     Some(serde_json::Value::String(v)) => v.clone(),
-                     Some(serde_json::Value::Number(n)) => n.to_string(),
-                     Some(serde_json::Value::Bool(v)) => v.to_string(),
-                     _ => default.to_owned(),
-                  };
-               let mut sec = b.v_stack(6.0);
-               sec = b.push_div(sec, b.card_title(s.label));
-               if !desc_str.is_empty() {
-                  sec = b.push_div(sec, b.muted_text(desc_str));
-               }
-               let native_opts: Vec<(String, String)> = options
-                  .iter()
-                  .map(|o| (o.value.to_owned(), o.label.to_owned()))
-                  .collect();
-               if let Some(sel) = b.native_select(
-                  &ctl_id,
-                  s.label,
-                  &cur_owned,
-                  &native_opts,
-                  Action::SelectPluginSetting(spec.id.to_owned(), s.key.to_owned()),
-               ) {
-                  sec = b.push_div(sec, sel);
-               }
-               body = b.push_div(body, sec);
-            },
-            SettingKind::String {
-               default,
-               placeholder,
-            } => {
-               let cur = cfg.plugin_setting_str(spec.id, s.key, default);
-               let mut sec = b.v_stack(6.0);
-               sec = b.push_div(sec, b.card_title(s.label));
-               if !desc_str.is_empty() {
-                  sec = b.push_div(sec, b.muted_text(desc_str));
-               }
-               let ph = if placeholder.is_empty() {
-                  s.label
-               } else {
-                  placeholder
-               };
-               sec = b.push_div(sec, b.text_input_plugin_setting(spec.id, s.key, cur, ph));
-               body = b.push_div(body, sec);
-            },
-            SettingKind::Number {
-               default,
-               min,
-               max,
-               step,
-               unit,
-            } => {
-               let cur = cfg
-                  .plugin_setting_f64(spec.id, s.key, default)
-                  .clamp(min, max);
-               let mut sec = b.v_stack(6.0);
-               sec = b.push_div(sec, b.card_title(s.label));
-               if !desc_str.is_empty() {
-                  sec = b.push_div(sec, b.muted_text(desc_str));
-               }
-               let step_count = if step.is_finite()
-                  && step > 0.0
-                  && max.is_finite()
-                  && min.is_finite()
-                  && max >= min
-               {
-                  let raw_steps = (max - min) / step;
-                  if raw_steps.is_finite() && (0.0..=1_000_000.0).contains(&raw_steps) {
-                     (raw_steps.round() as usize).saturating_add(1)
-                  } else {
-                     0
-                  }
-               } else {
-                  0
-               };
-               if step > 0.0 && (2..=21).contains(&step_count) {
-                  let fmt_num = |v: f64| -> String {
-                     if v.fract().abs() < 1.0e-6 {
-                        format!("{}", v.round() as i64)
-                     } else {
-                        format!("{v:.2}")
-                           .trim_end_matches('0')
-                           .trim_end_matches('.')
-                           .to_owned()
-                     }
-                  };
-                  let cur_val = fmt_num(cur);
-                  let opts: Vec<(String, String)> = (0..step_count)
-                     .map(|i| {
-                        let v = (min + step * i as f64).min(max);
-                        let raw = fmt_num(v);
-                        let lbl = if unit.is_empty() {
-                           raw.clone()
-                        } else {
-                           format!("{raw}{unit}")
-                        };
-                        (raw, lbl)
-                     })
-                     .collect();
-                  if let Some(sel) = b.native_select(
-                     &ctl_id,
-                     s.label,
-                     &cur_val,
-                     &opts,
-                     Action::SelectPluginSetting(spec.id.to_owned(), s.key.to_owned()),
-                  ) {
-                     sec = b.push_div(sec, sel);
-                  }
-               } else {
-                  let cur_str = if cur.fract().abs() < 1.0e-6 {
-                     format!("{}", cur.round() as i64)
-                  } else {
-                     format!("{cur}")
-                  };
-                  let ph = if unit.is_empty() {
-                     format!("{min}..{max}")
-                  } else {
-                     format!("{min}..{max} {unit}")
-                  };
-                  sec = b.push_div(
-                     sec,
-                     b.text_input_plugin_setting(spec.id, s.key, &cur_str, &ph),
-                  );
-               }
-               body = b.push_div(body, sec);
-            },
-         }
-      }
-
-      body = b.push_div(body, b.divider());
-      let mut reset_row = b.h_row(10.0, true, false);
-      reset_row = b.push_button(
-         reset_row,
-         b.button(
-            &format!("pc-np-reset-{}", spec.id),
-            "Reset to Defaults",
-            BtnVariant::CriticalPrimary,
-            BtnSize::Sm,
-            Action::ResetPluginSettings(spec.id.to_owned()),
-         ),
-      );
-      body = b.push_div(body, reset_row);
-   }
+   let controls: Vec<SettingControl<'_>> = spec.settings.iter().map(SettingControl::from).collect();
+   body = append_plugin_settings_section(b, body, cfg, spec.id, &controls);
 
    modal = b.push_stateful_div(modal, body);
    modal
@@ -271,6 +108,9 @@ pub(super) fn build_plugin_info_popup_card(
    cfg: &PhencordConfig,
    plugin_id: &str,
 ) -> RawDiv {
+   if let Some(wasm_plugin) = crate::wasm_bridge::find_wasm_plugin(plugin_id) {
+      return build_wasm_plugin_popup_card(b, cfg, &wasm_plugin);
+   }
    if let Some(spec) = crate::plugins::find_spec(plugin_id) {
       if spec.id == crate::plugins::FAKENITRO_SPEC.id {
          return build_fakenitro_popup_card(b, cfg);
@@ -302,7 +142,7 @@ pub(super) fn build_plugin_info_popup_card(
       s.border_widths(0.0, 0.0, 1.0, 0.0);
       s.border_color(b.pal.divider);
    });
-   let is_fav = cfg.favorite_plugins.iter().any(|id| id == plugin_id);
+   let is_fav = is_favorite_id(cfg, plugin_id);
    let mut hdr = b.h_row(12.0, true, false);
    hdr = b.push_div(
       hdr,

@@ -35,6 +35,7 @@ pub use engine::{
    build_pulley_engine,
 };
 pub use host::{
+   DiscoveredPlugin,
    ScanReport,
    WasmPluginHost,
 };

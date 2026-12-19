@@ -17,6 +17,7 @@ use super::{
       JUSTIFY_CENTER,
       NOTICE_BG,
       NOTICE_BORDER,
+      TAB_ACTIVE_LINE,
       gpui_frac,
       gpui_px,
    },
@@ -300,6 +301,21 @@ impl Builder {
       card
    }
 
+   pub(super) fn status_pill(&self, label: &str, bg: Hsla, border: Hsla, fg: Hsla) -> RawDiv {
+      let pill = self.style_div(self.raw_div(), |s| {
+         s.padding(2.0, 8.0, 2.0, 8.0);
+         s.border_widths(1.0, 1.0, 1.0, 1.0);
+         s.corner_radii(999.0, 999.0, 999.0, 999.0);
+         s.bg(bg);
+         s.border_color(border);
+         s.font_size(11.5);
+         s.line_height(16.0);
+         s.font_weight(600.0);
+         s.text_color(fg);
+      });
+      self.push_str(pill, label)
+   }
+
    pub(super) fn support_badge_pill(&self, support: &PluginSupport) -> Option<RawDiv> {
       let label = support.card_badge()?;
       let (bg, border, fg) = match support {
@@ -315,20 +331,43 @@ impl Builder {
             )
          },
       };
-      let pill = self.style_div(self.raw_div(), |s| {
-         s.padding(2.0, 8.0, 2.0, 8.0);
-         s.border_widths(1.0, 1.0, 1.0, 1.0);
-         s.corner_radii(999.0, 999.0, 999.0, 999.0);
-         s.bg(bg);
-         s.border_color(border);
-         s.font_size(11.5);
-         s.line_height(16.0);
-         s.font_weight(600.0);
-         s.text_color(fg);
-      });
-      let pill = self.push_str(pill, label);
-      let row = self.push_div(self.h_row_auto(0.0, false), pill);
-      Some(row)
+      let pill = self.status_pill(label, bg, border, fg);
+      Some(self.push_div(self.h_row_auto(0.0, false), pill))
+   }
+
+   pub(super) fn wasm_card_badges(&self, health: &phencord_wasm_host::PluginHealth) -> RawDiv {
+      let mut row = self.h_row_auto(6.0, true);
+      row = self.push_div(
+         row,
+         self.status_pill("WASM", NOTICE_BG, NOTICE_BORDER, TAB_ACTIVE_LINE),
+      );
+      match health {
+         phencord_wasm_host::PluginHealth::NeedsRestart => {
+            row = self.push_div(
+               row,
+               self.status_pill(
+                  "Needs restart",
+                  self.pal.warn_bg,
+                  self.pal.warn_border,
+                  AMBER_BTN_BG,
+               ),
+            );
+         },
+         phencord_wasm_host::PluginHealth::Tripped { .. } => {
+            row = self.push_div(
+               row,
+               self.status_pill(
+                  "Tripped",
+                  [0.992, 0.55, 0.48, 0.14],
+                  [0.992, 0.55, 0.52, 0.45],
+                  self.pal.text_error,
+               ),
+            );
+         },
+         phencord_wasm_host::PluginHealth::Disabled | phencord_wasm_host::PluginHealth::Active => {
+         },
+      }
+      row
    }
 
    pub(super) fn push_plugin_modal_notice(&self, body: RawDiv, plugin_id: &str) -> RawDiv {
@@ -353,6 +392,57 @@ impl Builder {
       has_settings: bool,
       open_action: Action,
       support: &PluginSupport,
+      error: Option<&str>,
+   ) -> RawDiv {
+      self.vencord_plugin_card_inner(
+         id,
+         title,
+         description,
+         switch,
+         has_settings,
+         open_action,
+         support,
+         None,
+         error,
+      )
+   }
+
+   #[allow(clippy::too_many_arguments)]
+   pub(super) fn vencord_wasm_plugin_card(
+      &self,
+      id: &str,
+      title: &str,
+      description: &str,
+      switch: Option<(bool, Action)>,
+      has_settings: bool,
+      open_action: Action,
+      health: &phencord_wasm_host::PluginHealth,
+      error: Option<&str>,
+   ) -> RawDiv {
+      self.vencord_plugin_card_inner(
+         id,
+         title,
+         description,
+         switch,
+         has_settings,
+         open_action,
+         &PluginSupport::Native,
+         Some(health),
+         error,
+      )
+   }
+
+   #[allow(clippy::too_many_arguments)]
+   fn vencord_plugin_card_inner(
+      &self,
+      id: &str,
+      title: &str,
+      description: &str,
+      switch: Option<(bool, Action)>,
+      has_settings: bool,
+      open_action: Action,
+      support: &PluginSupport,
+      wasm_health: Option<&phencord_wasm_host::PluginHealth>,
       error: Option<&str>,
    ) -> RawDiv {
       let mut card = self.card(8.0, 14.0, 12.0, self.pal.card_bg, self.pal.card_border);
@@ -410,7 +500,9 @@ impl Builder {
          s.min_height(gpui_px(36.0));
       });
       card = self.push_div(card, self.push_str(desc_div, description));
-      if let Some(badge) = self.support_badge_pill(support) {
+      if let Some(health) = wasm_health {
+         card = self.push_div(card, self.wasm_card_badges(health));
+      } else if let Some(badge) = self.support_badge_pill(support) {
          card = self.push_div(card, badge);
       }
       if let Some(err) = error {

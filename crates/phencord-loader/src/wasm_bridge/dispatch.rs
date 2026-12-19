@@ -5,6 +5,7 @@
 
 use std::sync::PoisonError;
 
+use phencord_common::health;
 use phencord_sdk::types::{
    GatewayEvent,
    Grant,
@@ -14,9 +15,28 @@ use phencord_sdk::types::{
 };
 
 use super::{
+   WasmBridgeState,
    bridge_get,
    has_active_grant,
 };
+
+/// Publishes updated hook atomics and returns deferred UI/health notifications
+/// only when a slot's health or active state actually flipped.
+fn publish_after_dispatch(st: &mut WasmBridgeState) -> Option<(health::HookState, String, bool)> {
+   st.publish_atomics();
+   st.refresh_snapshot_on_health_change()
+}
+
+fn flush_dispatch_transition(transition: Option<(health::HookState, String, bool)>) {
+   let Some((state, detail, dt_changed)) = transition else {
+      return;
+   };
+   health::set_subsystem("wasm_plugins", state, detail);
+   if dt_changed {
+      crate::ui_tap::request_theme_repaint();
+   }
+   crate::native_input::schedule_ui_refresh();
+}
 
 /// Maximum byte size accepted for a guest-returned `Verdict::Modified` payload
 /// (2 MiB).
@@ -56,14 +76,15 @@ pub(crate) fn dispatch_outgoing_message(msg: &mut serde_json::Value) -> bool {
    let Some(lock) = bridge_get() else {
       return false;
    };
-   let (verdict, saw_block) = {
+   let ((verdict, saw_block), transition) = {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
       let outcome = st.host.as_mut().map_or((Verdict::Pass, false), |h| {
          h.dispatch_outgoing_message_nonblocking(&payload)
       });
-      st.publish_atomics();
-      outcome
+      let transition = publish_after_dispatch(&mut st);
+      (outcome, transition)
    };
+   flush_dispatch_transition(transition);
    if saw_block {
       log::warn!(
          "wasm_plugins: outgoing Verdict::Block cannot abort send in bool dispatcher (preserving earlier edits)"
@@ -89,14 +110,15 @@ pub(crate) fn dispatch_edit_message(content: &mut String) -> bool {
    let Some(lock) = bridge_get() else {
       return false;
    };
-   let (verdict, saw_block) = {
+   let ((verdict, saw_block), transition) = {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
       let outcome = st.host.as_mut().map_or((Verdict::Pass, false), |h| {
          h.dispatch_edit_message_nonblocking(content)
       });
-      st.publish_atomics();
-      outcome
+      let transition = publish_after_dispatch(&mut st);
+      (outcome, transition)
    };
+   flush_dispatch_transition(transition);
    if saw_block {
       log::warn!(
          "wasm_plugins: edit Verdict::Block cannot abort edit in bool dispatcher (preserving earlier edits)"
@@ -134,15 +156,16 @@ pub(crate) fn dispatch_incoming_message(msg: &mut serde_json::Value) -> bool {
    let Some(lock) = bridge_get() else {
       return false;
    };
-   let verdict = {
+   let (verdict, transition) = {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
       let verdict = st
          .host
          .as_mut()
          .map_or(Verdict::Pass, |h| h.dispatch_incoming_message(&payload));
-      st.publish_atomics();
-      verdict
+      let transition = publish_after_dispatch(&mut st);
+      (verdict, transition)
    };
+   flush_dispatch_transition(transition);
    match verdict {
       Verdict::Modified(next) => apply_modified_json(msg, &next, "incoming"),
       Verdict::Block => {
@@ -170,11 +193,14 @@ pub(crate) fn dispatch_gateway_event(event: &str, data: &serde_json::Value) {
       payload_json,
       current_user_id: crate::plugins::api::current_user_id().map(|id| id.to_string()),
    };
-   let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
-   if let Some(host) = st.host.as_mut() {
-      host.dispatch_gateway_event(&ev);
-   }
-   st.publish_atomics();
+   let transition = {
+      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some(host) = st.host.as_mut() {
+         host.dispatch_gateway_event(&ev);
+      }
+      publish_after_dispatch(&mut st)
+   };
+   flush_dispatch_transition(transition);
 }
 
 /// Dispatches a voice event to active WASM plugins holding the event's required
@@ -191,11 +217,15 @@ pub(super) fn dispatch_voice_event(event: &VoiceEvent) -> VoiceDecision {
    let Some(lock) = bridge_get() else {
       return VoiceDecision::Pass;
    };
-   let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
-   let decision = st
-      .host
-      .as_mut()
-      .map_or(VoiceDecision::Pass, |h| h.dispatch_voice_event(event));
-   st.publish_atomics();
+   let (decision, transition) = {
+      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      let decision = st
+         .host
+         .as_mut()
+         .map_or(VoiceDecision::Pass, |h| h.dispatch_voice_event(event));
+      let transition = publish_after_dispatch(&mut st);
+      (decision, transition)
+   };
+   flush_dispatch_transition(transition);
    decision
 }

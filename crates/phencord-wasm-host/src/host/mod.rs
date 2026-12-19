@@ -69,6 +69,21 @@ pub struct ScanReport {
    pub rejected:   Vec<(PathBuf, HostInitError)>,
 }
 
+/// Pure-data snapshot of a discovered WASM plugin for UI browsing and
+/// diagnostics.
+///
+/// Populated by `wasmparser` metadata without initializing Wasmtime.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiscoveredPlugin {
+   pub manifest:           PluginManifest,
+   pub file_name:          Option<String>,
+   pub source_path:        Option<PathBuf>,
+   pub grants:             GrantSet,
+   pub health:             PluginHealth,
+   pub is_active:          bool,
+   pub permission_denials: u64,
+}
+
 struct PluginSlot {
    manifest:           PluginManifest,
    grants:             GrantSet,
@@ -360,6 +375,32 @@ impl WasmPluginHost {
    /// Returns all discovered plugin manifests sorted by plugin ID.
    pub fn discovered_manifests(&self) -> Vec<&PluginManifest> {
       self.slots.values().map(|s| &s.manifest).collect()
+   }
+
+   /// Returns pure-data snapshots of all discovered plugins sorted by plugin ID
+   /// without initializing Wasmtime.
+   pub fn discovered_plugins(&self) -> Vec<DiscoveredPlugin> {
+      self
+         .slots
+         .values()
+         .map(|s| {
+            let file_name = s
+               .source_path
+               .as_deref()
+               .and_then(|p| p.file_name())
+               .and_then(|n| n.to_str())
+               .map(str::to_owned);
+            DiscoveredPlugin {
+               manifest: s.manifest.clone(),
+               file_name,
+               source_path: s.source_path.clone(),
+               grants: s.grants,
+               health: s.breaker.health().clone(),
+               is_active: s.active.is_some(),
+               permission_denials: s.permission_denials.load(Ordering::Relaxed),
+            }
+         })
+         .collect()
    }
 
    /// Returns the union of capability grants held by active and auto-restarting

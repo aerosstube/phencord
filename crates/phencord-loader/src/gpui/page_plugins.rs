@@ -4,6 +4,11 @@
 use std::sync::PoisonError;
 
 use phencord_common::PhencordConfig;
+use phencord_wasm_host::{
+   DiscoveredPlugin,
+   PluginHealth,
+   truncate_utf8,
+};
 
 use super::{
    actions::Action,
@@ -30,9 +35,20 @@ use crate::{
    },
    plugins::{
       PluginSupport,
+      canonical_plugin_id,
       plugin_support,
    },
+   wasm_bridge::{
+      RejectedWasmFile,
+      WasmUiSnapshot,
+      is_shadow_forbidden,
+      is_wasm_enabled,
+      ui_snapshot,
+   },
 };
+
+const MAX_SHOWN_REJECTED_WASM: usize = 8;
+const MAX_CARD_ERROR_BYTES: usize = 120;
 
 fn plugins_restart_required(cfg: &PhencordConfig) -> bool {
    crate::plugins::needs_restart(cfg)
@@ -75,6 +91,77 @@ pub(crate) fn plugin_matches_search(
       || support
          .card_badge()
          .is_some_and(|badge| contains_ascii_icase(badge, query_lower))
+}
+
+/// Matches a pre-trimmed, lowercased search query against a discovered WASM
+/// plugin's visible metadata, `"wasm"` label, health badge, and trap reason.
+pub(crate) fn wasm_plugin_matches_search(plugin: &DiscoveredPlugin, query_lower: &str) -> bool {
+   if query_lower.is_empty() {
+      return true;
+   }
+   let m = &plugin.manifest;
+   if contains_ascii_icase("wasm", query_lower)
+      || contains_ascii_icase(&m.name, query_lower)
+      || contains_ascii_icase(&m.id, query_lower)
+      || contains_ascii_icase(&m.description, query_lower)
+      || m
+         .authors
+         .iter()
+         .any(|a| contains_ascii_icase(a, query_lower))
+      || m.tags.iter().any(|t| contains_ascii_icase(t, query_lower))
+   {
+      return true;
+   }
+   match &plugin.health {
+      PluginHealth::NeedsRestart => contains_ascii_icase("needs restart", query_lower),
+      PluginHealth::Tripped { reason } => {
+         contains_ascii_icase("tripped", query_lower)
+            || contains_ascii_icase(truncate_utf8(reason, MAX_CARD_ERROR_BYTES), query_lower)
+      },
+      PluginHealth::Disabled | PluginHealth::Active => false,
+   }
+}
+
+pub(super) fn wasm_plugin_matches_filter(
+   plugin: &DiscoveredPlugin,
+   enabled: bool,
+   filter: PluginFilter,
+) -> bool {
+   match filter {
+      PluginFilter::All => true,
+      PluginFilter::Working => !matches!(plugin.health, PluginHealth::Tripped { .. }),
+      PluginFilter::NotWorking => matches!(plugin.health, PluginHealth::Tripped { .. }),
+      PluginFilter::Enabled => enabled,
+      PluginFilter::Disabled => !enabled,
+   }
+}
+
+pub(super) fn is_favorite_plugin(cfg: &PhencordConfig, pid: &str) -> bool {
+   let cid = canonical_plugin_id(pid);
+   cfg.favorite_plugins
+      .iter()
+      .any(|f| canonical_plugin_id(f) == cid)
+}
+
+pub(super) fn is_shadowed_in_snapshot(snap: &WasmUiSnapshot, spec_id: &str) -> bool {
+   if snap.shadowed.is_empty() || is_shadow_forbidden(spec_id) {
+      return false;
+   }
+   snap.shadowed.contains(canonical_plugin_id(spec_id))
+}
+
+pub(super) fn format_rejected_wasm_body(rejected: &[RejectedWasmFile]) -> String {
+   let mut lines = Vec::with_capacity(rejected.len().min(MAX_SHOWN_REJECTED_WASM) + 1);
+   for entry in rejected.iter().take(MAX_SHOWN_REJECTED_WASM) {
+      lines.push(format!("{}: {}", entry.file_name, entry.reason));
+   }
+   if rejected.len() > MAX_SHOWN_REJECTED_WASM {
+      lines.push(format!(
+         "... and {} more (see phencord.log)",
+         rejected.len() - MAX_SHOWN_REJECTED_WASM
+      ));
+   }
+   lines.join("\n")
 }
 
 /// Selects and sorts visible Required Plugins cards matching `query_lower`.
@@ -150,6 +237,17 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
    info_actions = b.push_button(
       info_actions,
       b.button_with_icon(
+         "pc-pl-open-dir",
+         "Plugins Folder",
+         ic.map(|i| i.folder),
+         BtnVariant::Secondary,
+         BtnSize::Sm,
+         Action::OpenPluginsDir,
+      ),
+   );
+   info_actions = b.push_button(
+      info_actions,
+      b.button_with_icon(
          "pc-pl-reload",
          "Reload",
          ic.map(|i| i.retry),
@@ -161,6 +259,14 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
    info_top = b.push_div(info_top, info_actions);
    info = b.push_div(info, info_top);
    root = b.push_div(root, info);
+
+   // 1b. Read-only lock-free WASM snapshot (zero BRIDGE lock, zero disk I/O,
+   //     zero Wasmtime init).
+   let wasm_snap = ui_snapshot();
+   if !wasm_snap.rejected.is_empty() {
+      let body = format_rejected_wasm_body(&wasm_snap.rejected);
+      root = b.push_div(root, b.warning_card(Some("Rejected WASM Plugins"), &body));
+   }
 
    // 2. Filters section (1-to-1 Vencord layout: full-width Search input + 1fr
    //    1fr Show All | Filter by Tags)
@@ -232,14 +338,8 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
    filters_sec = b.push_div(filters_sec, filter_col);
    root = b.push_div(root, filters_sec);
 
-   // 3. Plugins 2-column grid (ALL registered native plugins)
-   let is_fav = |pid: &str| {
-      let cid = crate::plugins::canonical_plugin_id(pid);
-      cfg.favorite_plugins
-         .iter()
-         .any(|f| crate::plugins::canonical_plugin_id(f) == cid)
-   };
-
+   // 3. Plugins 2-column grid (native + discovered WASM plugins, deduplicated
+   //    by canonical ID)
    struct CardEntry {
       sort_key: String,
       fav:      bool,
@@ -250,7 +350,7 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
    let all_specs = crate::plugins::all_specs_including_fakenitro();
 
    for spec in &all_specs {
-      if spec.required || spec.hidden {
+      if spec.required || spec.hidden || is_shadowed_in_snapshot(&wasm_snap, spec.id) {
          continue;
       }
       let enabled = crate::plugins::is_enabled(cfg, spec);
@@ -289,7 +389,41 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
       );
       entries.push(CardEntry {
          sort_key: spec.name.to_ascii_lowercase(),
-         fav: is_fav(spec.id),
+         fav: is_favorite_plugin(cfg, spec.id),
+         card,
+      });
+   }
+
+   for plugin in &wasm_snap.plugins {
+      let m = &plugin.manifest;
+      let enabled = is_wasm_enabled(cfg, &m.id);
+      let tag_ok =
+         active_tag == "all" || m.tags.iter().any(|t| t.eq_ignore_ascii_case(&active_tag));
+      if !wasm_plugin_matches_filter(plugin, enabled, filter)
+         || !wasm_plugin_matches_search(plugin, &query)
+         || !tag_ok
+      {
+         continue;
+      }
+      let card_error = match &plugin.health {
+         PluginHealth::Tripped { reason } => {
+            Some(truncate_utf8(reason, MAX_CARD_ERROR_BYTES).replace(['\r', '\n'], " "))
+         },
+         _ => None,
+      };
+      let card = b.vencord_wasm_plugin_card(
+         &format!("wasm-{}", m.id),
+         &m.name,
+         &m.description,
+         Some((enabled, Action::TogglePlugin(m.id.clone()))),
+         !m.settings.is_empty(),
+         Action::OpenPluginInfo(m.id.clone()),
+         &plugin.health,
+         card_error.as_deref(),
+      );
+      entries.push(CardEntry {
+         sort_key: m.name.to_ascii_lowercase(),
+         fav: is_favorite_plugin(cfg, &m.id),
          card,
       });
    }

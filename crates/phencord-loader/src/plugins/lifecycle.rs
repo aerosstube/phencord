@@ -282,6 +282,17 @@ fn init_at_boot_locked(cfg: &PhencordConfig, fakenitro_installed: bool) -> BootS
 /// activate/deactivate immediately and attach hooks lazily on demand;
 /// restart-required plugins stay in their boot state until relaunch.
 pub fn apply_config(cfg: &PhencordConfig) {
+   apply_config_inner(cfg, true);
+}
+
+/// Reconciles native plugins only without synchronously calling
+/// `wasm_bridge::sync_config` (used when `phencord-wasm-worker` handles WASM
+/// synchronization off the UI thread).
+pub fn apply_native_config(cfg: &PhencordConfig) {
+   apply_config_inner(cfg, false);
+}
+
+fn apply_config_inner(cfg: &PhencordConfig, sync_wasm: bool) {
    let _apply_guard = APPLY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
    let shadowed = crate::wasm_bridge::shadowed_ids_snapshot();
 
@@ -381,9 +392,11 @@ pub fn apply_config(cfg: &PhencordConfig) {
       crate::menus::unregister_plugin(id);
       super::dispatch::note_disabled(id);
    }
-   // Reconcile WASM plugins AFTER shadowed native plugins have completely
-   // stopped so native and WASM counterparts never overlap in memory.
-   crate::wasm_bridge::sync_config(cfg);
+   if sync_wasm {
+      // Reconcile WASM plugins AFTER shadowed native plugins have completely
+      // stopped so native and WASM counterparts never overlap in memory.
+      crate::wasm_bridge::sync_config(cfg);
+   }
 
    // Mark newly enabled plugins active in `st.active` BEFORE calling
    // `on_enable` so UI-thread jobs enqueued from `on_enable` never race with

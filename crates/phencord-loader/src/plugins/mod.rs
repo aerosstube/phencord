@@ -142,6 +142,7 @@ pub use lifecycle::{
 pub use lifecycle::{
    active_caps,
    apply_config,
+   apply_native_config,
    fakenitro_should_install,
    has_active_cap,
    init_at_boot_with_fakenitro,

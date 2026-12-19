@@ -43,7 +43,10 @@ use std::panic::{
    AssertUnwindSafe,
 };
 
-pub(crate) use bootstrap::apply_all_user_config;
+pub(crate) use bootstrap::{
+   apply_all_user_config,
+   apply_all_user_config_scoped,
+};
 pub(crate) use plugins::fakenitro;
 pub(crate) use watcher::{
    mark_self_config_write,

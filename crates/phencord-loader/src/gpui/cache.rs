@@ -225,7 +225,8 @@ pub fn flush_pending_config_save() {
    };
    if apply_plugins {
       if let Some(cfg) = latest_cfg {
-         crate::plugins::apply_config(&cfg);
+         crate::plugins::apply_native_config(&cfg);
+         crate::wasm_bridge::enqueue_sync_config(Arc::clone(&cfg));
          crate::bootstrap::notify_effective_backdrop_to_theme_hook();
       }
    }
@@ -290,39 +291,64 @@ fn mutate_config_lightweight(
    Some(cfg)
 }
 
+pub(super) fn mutate_config_save_only(
+   mutate: impl FnOnce(&mut PhencordConfig),
+) -> Option<Arc<PhencordConfig>> {
+   let paths = PhencordPaths::resolve().ok()?;
+   let _guard = CONFIG_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+   let was_dirty = CONFIG_DIRTY.swap(false, Ordering::AcqRel);
+   PLUGIN_SETTINGS_DIRTY.store(false, Ordering::Release);
+   let mut cfg = if was_dirty {
+      CACHED_CONFIG
+         .read()
+         .unwrap_or_else(PoisonError::into_inner)
+         .as_ref()
+         .map(|c| (**c).clone())
+         .unwrap_or_else(|| PhencordConfig::load_or_default(&paths.config_file).unwrap_or_default())
+   } else {
+      PhencordConfig::load_or_default(&paths.config_file).unwrap_or_default()
+   };
+   mutate(&mut cfg);
+   let prev_write = crate::mark_self_config_write(&cfg);
+   if let Err(e) = cfg.save(&paths.config_file) {
+      crate::restore_self_config_write(prev_write);
+      log::error!("settings ui: failed to save config: {e}");
+      set_notice(format!("Failed to save config: {e}"));
+      return None;
+   }
+   let arc = Arc::new(cfg);
+   *CACHED_CONFIG
+      .write()
+      .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&arc));
+   Some(arc)
+}
+
+pub(super) fn coerce_plugin_setting_value(
+   plugin_id: &str,
+   key: &str,
+   raw: &str,
+) -> Option<serde_json::Value> {
+   match crate::wasm_bridge::find_setting_meta(plugin_id, key) {
+      Some(crate::wasm_bridge::SettingValueMeta::Number { min, max, .. }) => {
+         let num = raw.trim().parse::<f64>().ok()?;
+         if !num.is_finite() {
+            return None;
+         }
+         Some(serde_json::json!(num.clamp(min, max)))
+      },
+      _ => Some(serde_json::Value::String(raw.to_owned())),
+   }
+}
+
 pub(super) fn mutate_config_and_reload(mutate: impl FnOnce(&mut PhencordConfig)) {
    let Ok(paths) = PhencordPaths::resolve() else {
       return;
    };
-   let saved = {
-      let _guard = CONFIG_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-      let was_dirty = CONFIG_DIRTY.swap(false, Ordering::AcqRel);
-      PLUGIN_SETTINGS_DIRTY.store(false, Ordering::Release);
-      let mut cfg = if was_dirty {
-         CACHED_CONFIG
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(|c| (**c).clone())
-            .unwrap_or_else(|| {
-               PhencordConfig::load_or_default(&paths.config_file).unwrap_or_default()
-            })
-      } else {
-         PhencordConfig::load_or_default(&paths.config_file).unwrap_or_default()
-      };
-      mutate(&mut cfg);
-      let prev_write = crate::mark_self_config_write(&cfg);
-      if let Err(e) = cfg.save(&paths.config_file) {
-         crate::restore_self_config_write(prev_write);
-         log::error!("settings ui: failed to save config: {e}");
-         set_notice(format!("Failed to save config: {e}"));
-         return;
-      }
-      update_cached_config(&cfg);
-      true
-   };
-   if saved {
-      crate::apply_all_user_config(&paths);
+   if mutate_config_save_only(mutate).is_some() {
+      crate::apply_all_user_config_scoped(
+         &paths,
+         crate::watcher::ReloadScope::CONFIG | crate::watcher::ReloadScope::ASSETS,
+      );
    }
 }
 
@@ -393,35 +419,21 @@ pub fn on_native_input_changed(field: InputField, value: &str, submitted: bool) 
       },
       InputField::PluginSettingText => {
          if let Some((plugin_id, key)) = native_input::active_plugin_setting() {
-            let json_val = if let Some(spec) = crate::plugins::find_spec(&plugin_id) {
-               if let Some(def) = spec.settings.iter().find(|s| s.key == key) {
-                  match def.kind {
-                     crate::plugins::api::SettingKind::Number { min, max, .. } => {
-                        if let Ok(num) = value.trim().parse::<f64>() {
-                           if num.is_finite() {
-                              serde_json::json!(num.clamp(min, max))
-                           } else {
-                              return;
-                           }
-                        } else {
-                           return;
-                        }
-                     },
-                     _ => serde_json::Value::String(value.to_owned()),
-                  }
-               } else {
-                  serde_json::Value::String(value.to_owned())
-               }
-            } else {
-               serde_json::Value::String(value.to_owned())
+            let Some(json_val) = coerce_plugin_setting_value(&plugin_id, &key, value) else {
+               return;
             };
             if let Some(cfg) = mutate_config_lightweight(submitted, |cfg| {
                cfg.set_plugin_setting(&plugin_id, &key, json_val);
                PLUGIN_SETTINGS_DIRTY.store(!submitted, Ordering::Release);
             }) {
                if submitted {
-                  crate::plugins::apply_config(&cfg);
-                  crate::bootstrap::notify_effective_backdrop_to_theme_hook();
+                  if crate::wasm_bridge::find_wasm_plugin(&plugin_id).is_some() {
+                     crate::wasm_bridge::enqueue_sync_config(Arc::new(cfg));
+                  } else {
+                     crate::plugins::apply_native_config(&cfg);
+                     crate::wasm_bridge::enqueue_sync_config(Arc::new(cfg));
+                     crate::bootstrap::notify_effective_backdrop_to_theme_hook();
+                  }
                }
             }
          }

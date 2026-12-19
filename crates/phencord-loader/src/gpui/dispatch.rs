@@ -21,6 +21,7 @@ use super::{
       cached_config,
       cached_local_themes,
       mutate_config_and_reload,
+      mutate_config_save_only,
    },
    dispatch_async,
    os_dialogs::{
@@ -81,10 +82,12 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
          close_modal();
       },
       Action::ToggleFavoritePlugin(plugin_id) => {
+         let cid = crate::plugins::canonical_plugin_id(&plugin_id).to_owned();
          mutate_config_and_reload(|cfg| {
-            if let Some(pos) = cfg.favorite_plugins.iter().position(|id| id == &plugin_id) {
-               cfg.favorite_plugins.remove(pos);
-            } else {
+            let before = cfg.favorite_plugins.len();
+            cfg.favorite_plugins
+               .retain(|id| crate::plugins::canonical_plugin_id(id) != cid);
+            if cfg.favorite_plugins.len() == before {
                cfg.favorite_plugins.push(plugin_id.clone());
             }
          });
@@ -137,27 +140,20 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
       Action::FocusPluginSettingText(plugin_id, key) => {
          *OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
          let cfg = cached_config(&paths);
-         let initial = if let Some(spec) = crate::plugins::find_spec(&plugin_id) {
-            if let Some(def) = spec.settings.iter().find(|s| s.key == key) {
-               match def.kind {
-                  crate::plugins::api::SettingKind::Number { default, .. } => {
-                     let v = cfg.plugin_setting_f64(&plugin_id, &key, default);
-                     if (v.fract()).abs() < 1.0e-6 {
-                        format!("{}", v.round() as i64)
-                     } else {
-                        format!("{v}")
-                     }
-                  },
-                  crate::plugins::api::SettingKind::String { default, .. } => {
-                     cfg.plugin_setting_str(&plugin_id, &key, default).to_owned()
-                  },
-                  _ => cfg.plugin_setting_str(&plugin_id, &key, "").to_owned(),
+         let initial = match crate::wasm_bridge::find_setting_meta(&plugin_id, &key) {
+            Some(crate::wasm_bridge::SettingValueMeta::Number { default, .. }) => {
+               let v = cfg.plugin_setting_f64(&plugin_id, &key, default);
+               if v.fract().abs() < 1.0e-6 {
+                  format!("{}", v.round() as i64)
+               } else {
+                  format!("{v}")
                }
-            } else {
-               cfg.plugin_setting_str(&plugin_id, &key, "").to_owned()
-            }
-         } else {
-            cfg.plugin_setting_str(&plugin_id, &key, "").to_owned()
+            },
+            Some(crate::wasm_bridge::SettingValueMeta::String(default)) => {
+               cfg.plugin_setting_str(&plugin_id, &key, &default)
+                  .to_owned()
+            },
+            _ => cfg.plugin_setting_str(&plugin_id, &key, "").to_owned(),
          };
          native_input::focus_plugin_setting(&plugin_id, &key, &initial);
       },
@@ -175,8 +171,19 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
          native_input::focus_theme_param(&theme_file, &param_name, &initial);
       },
       Action::ResetPluginSettings(plugin_id) => {
-         mutate_config_and_reload(|cfg| cfg.reset_plugin_settings(&plugin_id));
+         if crate::wasm_bridge::find_wasm_plugin(&plugin_id).is_some() {
+            if let Some(cfg) = mutate_config_save_only(|cfg| cfg.reset_plugin_settings(&plugin_id))
+            {
+               crate::wasm_bridge::enqueue_sync_config(cfg);
+            }
+         } else {
+            mutate_config_and_reload(|cfg| cfg.reset_plugin_settings(&plugin_id));
+         }
          native_input::blur();
+      },
+      Action::ResetWasmPlugin(plugin_id) => {
+         crate::wasm_bridge::request_reset(plugin_id, cached_config(&paths));
+         set_notice("Resetting WASM plugin...");
       },
       Action::ResetThemeParams(theme_file) => {
          mutate_config_and_reload(|cfg| cfg.reset_theme_params(&theme_file));
@@ -283,6 +290,10 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
       },
       Action::OpenThemesDir => {
          open_path_or_url(&paths.themes_dir.to_string_lossy());
+      },
+      Action::OpenPluginsDir => {
+         let _ = fs::create_dir_all(&paths.plugins_dir);
+         open_path_or_url(&paths.plugins_dir.to_string_lossy());
       },
       Action::OpenBackgroundsDir => {
          open_path_or_url(&paths.backgrounds_dir.to_string_lossy());

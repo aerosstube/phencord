@@ -57,4 +57,37 @@ fn validate_and_embed_manifest_v2_section() {
         1
     );
     assert!(embed_manifest_v2_section(&embedded, &manifest).is_err());
+
+    // Cross-version duplicate section embedding must be rejected.
+    let mut v1 = manifest.base.clone();
+    v1.abi_version = 1;
+    assert!(crate::package::embed_manifest_section(&embedded, &v1).is_err());
+
+    // `gateway_events` without `Grant::Gateway` must be rejected.
+    let mut no_gw = manifest.clone();
+    no_gw.base.needs.clear();
+    assert!(validate_manifest_v2(&no_gw).is_err());
+
+    // Setting key whitespace and overlong label/description/unit parity with host validator.
+    let mut bad_setting = manifest.clone();
+    bad_setting.base.settings.push(phencord_sdk::SettingDef {
+        key: " padded ".to_owned(),
+        label: "L".to_owned(),
+        description: "D".to_owned(),
+        kind: phencord_sdk::SettingKind::Bool(false),
+        requires_restart: false,
+    });
+    assert!(validate_manifest_v2(&bad_setting).is_err());
+    bad_setting.base.settings[0].key = "ok".to_owned();
+    bad_setting.base.settings[0].label = "x".repeat(257);
+    assert!(validate_manifest_v2(&bad_setting).is_err());
+    bad_setting.base.settings[0].label = "L".to_owned();
+    bad_setting.base.settings[0].kind = phencord_sdk::SettingKind::Number(phencord_sdk::NumberRange {
+        default_val: 1.0,
+        min: 0.0,
+        max: 2.0,
+        step: 1.0,
+        unit: "u".repeat(33),
+    });
+    assert!(validate_manifest_v2(&bad_setting).is_err());
 }

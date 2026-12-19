@@ -38,6 +38,7 @@ pub(crate) fn presence_filter_policy_from_wit(
         ignore_competing: p.ignore_competing,
         ignored_app_ids: p.ignored_app_ids,
         ignored_names: p.ignored_names,
+        whitelist_mode: p.whitelist_mode,
     }
 }
 
@@ -56,6 +57,7 @@ pub(crate) fn client_ui_policy_patch_from_wit(
         wh_sys::ClientUiPolicyPatch::ShowAllMessageButtons(cfg) => {
             st::ClientUiPolicyPatch::ShowAllMessageButtons(cfg.map(|c| st::ShowAllButtonsConfig {
                 no_delete_safety: c.no_delete_safety,
+                hide_reactions: c.hide_reactions,
             }))
         }
         wh_sys::ClientUiPolicyPatch::LoadingQuote(q) => st::ClientUiPolicyPatch::LoadingQuote(q),

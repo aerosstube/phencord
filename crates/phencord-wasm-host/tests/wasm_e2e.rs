@@ -8,3 +8,5 @@ mod helpers;
 mod pilots;
 #[path = "wasm_e2e/sandbox.rs"]
 mod sandbox;
+#[path = "wasm_e2e/v2_adversarial.rs"]
+mod v2_adversarial;

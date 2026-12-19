@@ -26,38 +26,38 @@ macro_rules! export_plugin_v2 {
             }
             fn on_setting_changed(
                 key: ::std::string::String,
-                value: $crate::wit_abi::SettingValue,
+                value: $crate::wit_abi_v2::SettingValue,
             ) {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_setting_changed(s, key, value))
             }
-            fn on_gateway_event(event: $crate::wit_abi::GatewayEvent) {
+            fn on_gateway_event(event: $crate::wit_abi_v2::GatewayEvent) {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_gateway_event(s, event))
             }
             fn on_outgoing_message(
                 payload_json: ::std::string::String,
-            ) -> $crate::wit_abi::Verdict {
+            ) -> $crate::wit_abi_v2::Verdict {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_outgoing_message(s, payload_json))
             }
-            fn on_edit_message(content: ::std::string::String) -> $crate::wit_abi::Verdict {
+            fn on_edit_message(content: ::std::string::String) -> $crate::wit_abi_v2::Verdict {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_edit_message(s, content))
             }
             fn on_incoming_message(
                 payload_json: ::std::string::String,
-            ) -> $crate::wit_abi::Verdict {
+            ) -> $crate::wit_abi_v2::Verdict {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_incoming_message(s, payload_json))
             }
             fn on_voice_event(
-                event: $crate::wit_abi::VoiceEvent,
-            ) -> $crate::wit_abi::VoiceDecision {
+                event: $crate::wit_abi_v2::VoiceEvent,
+            ) -> $crate::wit_abi_v2::VoiceDecision {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_voice_event(s, event))
             }
-            fn on_ui_action(action: $crate::wit_abi::UiActionEvent) {
+            fn on_ui_action(action: $crate::wit_abi_v2::UiActionEvent) {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_ui_action(s, action))
             }
@@ -132,7 +132,7 @@ macro_rules! export_plugin_v2 {
                 req_id: u64,
                 res: ::core::result::Result<
                     $crate::wit_abi_v2::guest_async::RestResponse,
-                    $crate::wit_abi::bindings::phencord::plugin::types::HostError,
+                    $crate::wit_abi_v2::bindings_v2::phencord::plugin0_1_0::types::HostError,
                 >,
             ) {
                 __PHENCORD_PLUGIN_V2_STATE
@@ -140,7 +140,7 @@ macro_rules! export_plugin_v2 {
             }
             fn on_rest_intercept(
                 ev: $crate::wit_abi_v2::guest_async::RestInterceptEvent,
-            ) -> $crate::wit_abi::Verdict {
+            ) -> $crate::wit_abi_v2::Verdict {
                 __PHENCORD_PLUGIN_V2_STATE
                     .with(|s| $crate::wit_abi_v2::bridge_v2_on_rest_intercept(s, ev))
             }
@@ -148,7 +148,7 @@ macro_rules! export_plugin_v2 {
                 req_id: u64,
                 res: ::core::result::Result<
                     $crate::wit_abi_v2::guest_async::AttachmentPayload,
-                    $crate::wit_abi::bindings::phencord::plugin::types::HostError,
+                    $crate::wit_abi_v2::bindings_v2::phencord::plugin0_1_0::types::HostError,
                 >,
             ) {
                 __PHENCORD_PLUGIN_V2_STATE
@@ -158,7 +158,7 @@ macro_rules! export_plugin_v2 {
                 req_id: u64,
                 res: ::core::result::Result<
                     ::std::vec::Vec<$crate::wit_abi_v2::guest_async::StoreSnapshotEntry>,
-                    $crate::wit_abi::bindings::phencord::plugin::types::HostError,
+                    $crate::wit_abi_v2::bindings_v2::phencord::plugin0_1_0::types::HostError,
                 >,
             ) {
                 __PHENCORD_PLUGIN_V2_STATE

@@ -1,12 +1,65 @@
-//! ABI v2 owned-resource tracking and deterministic cleanup on disable or trap.
+//! ABI v2 owned-resource tracking, per-surface rate limiters, and deterministic cleanup.
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use phencord_sdk::types_v2_system::{ClientUiPolicyPatch, UserStatus};
 
 use crate::backend::HostBackend;
+use crate::limits::TokenBucket;
+
+pub const MAX_IN_FLIGHT_REST: usize = 4;
+pub const MAX_IN_FLIGHT_ATTACHMENT: usize = 2;
+pub const MAX_IN_FLIGHT_STORE_READ: usize = 4;
+pub const MAX_IN_FLIGHT_COMPOSER_TEXT: usize = 2;
+pub const MAX_IN_FLIGHT_VISIBLE_CHANNEL: usize = 2;
+
+/// Async request category used for per-surface in-flight caps and ownership verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RequestKind {
+    Rest,
+    Attachment,
+    StoreRead,
+    ComposerText,
+    VisibleChannel,
+}
+
+/// Dedicated ABI v2 per-plugin rate limiters matching Blueprint Section 3.3.
+#[derive(Debug)]
+pub(crate) struct V2RateLimiters {
+    /// `4 / 10 s`, burst `8`.
+    pub rest_send: TokenBucket,
+    /// `5 / 10 s`, burst `5`.
+    pub fetch_attachment: TokenBucket,
+    /// `30 / s`, burst `60`.
+    pub store_read: TokenBucket,
+    /// `10 / s`, burst `10`.
+    pub visible_channel: TokenBucket,
+    /// `1 / 5 s`, burst `2`.
+    pub set_status: TokenBucket,
+    /// `5 / s`, burst `10`.
+    pub copy_text: TokenBucket,
+    /// `4 / s`, burst `4`.
+    pub navigate: TokenBucket,
+    /// `2 / s`, burst `4`.
+    pub rpc_update: TokenBucket,
+}
+
+impl Default for V2RateLimiters {
+    fn default() -> Self {
+        Self {
+            rest_send: TokenBucket::new(8, 20_000),
+            fetch_attachment: TokenBucket::new(5, 10_000),
+            store_read: TokenBucket::new(60, 2_000),
+            visible_channel: TokenBucket::new(10, 1_000),
+            set_status: TokenBucket::new(2, 10_000),
+            copy_text: TokenBucket::new(10, 2_000),
+            navigate: TokenBucket::new(4, 1_000),
+            rpc_update: TokenBucket::new(4, 2_000),
+        }
+    }
+}
 
 /// Tracks every ABI v2 host resource and policy registered by a single plugin instance.
 #[derive(Debug, Default)]
@@ -21,7 +74,7 @@ pub(crate) struct OwnedResourcesV2 {
     pub has_upload_policy: bool,
     pub has_upload_callback: bool,
     pub has_rest_intercept_sub: bool,
-    pub in_flight_requests: BTreeSet<u64>,
+    pub in_flight_requests: BTreeMap<u64, RequestKind>,
     pub has_typing_policy: bool,
     pub has_message_alert_policy: bool,
     pub has_custom_idle_policy: bool,
@@ -30,14 +83,33 @@ pub(crate) struct OwnedResourcesV2 {
     pub restore_status: Option<UserStatus>,
     pub client_ui_policy_keys: BTreeSet<&'static str>,
     pub has_experiments: bool,
-    pub has_input_policy: bool,
+    pub has_input_no_f1: bool,
+    pub has_input_no_middle_click: bool,
     pub has_system_badge: bool,
-    pub active_timers: BTreeSet<u64>,
+    /// Maps `timer_id -> repeating` so one-shot timers drop before callback invocation.
+    pub active_timers: BTreeMap<u64, bool>,
     pub has_custom_rpc: bool,
     pub has_music_rpc: bool,
+    pub limiters: V2RateLimiters,
 }
 
 impl OwnedResourcesV2 {
+    pub fn count_in_flight(&self, kind: RequestKind) -> usize {
+        self.in_flight_requests
+            .values()
+            .filter(|&&k| k == kind)
+            .count()
+    }
+
+    pub fn take_request(&mut self, req_id: u64, expected: RequestKind) -> bool {
+        if self.in_flight_requests.get(&req_id) == Some(&expected) {
+            self.in_flight_requests.remove(&req_id);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn has_any(&self) -> bool {
         self.has_url_intercept
             || self.has_url_confirm_policy
@@ -58,7 +130,8 @@ impl OwnedResourcesV2 {
             || self.restore_status.is_some()
             || !self.client_ui_policy_keys.is_empty()
             || self.has_experiments
-            || self.has_input_policy
+            || self.has_input_no_f1
+            || self.has_input_no_middle_click
             || self.has_system_badge
             || !self.active_timers.is_empty()
             || self.has_custom_rpc
@@ -96,7 +169,7 @@ impl OwnedResourcesV2 {
         if std::mem::take(&mut self.has_rest_intercept_sub) {
             let _ = backend.subscribe_rest_responses(plugin_id, &[]);
         }
-        for req_id in std::mem::take(&mut self.in_flight_requests) {
+        for req_id in std::mem::take(&mut self.in_flight_requests).into_keys() {
             let _ = backend.cancel_request(plugin_id, req_id);
         }
         if std::mem::take(&mut self.has_typing_policy) {
@@ -124,13 +197,19 @@ impl OwnedResourcesV2 {
         if std::mem::take(&mut self.has_experiments) {
             let _ = backend.set_experiments_enabled(plugin_id, false);
         }
-        if std::mem::take(&mut self.has_input_policy) {
-            let _ = backend.set_input_policy(plugin_id, Some(false), Some(false));
+        let reset_f1 = std::mem::take(&mut self.has_input_no_f1);
+        let reset_mid = std::mem::take(&mut self.has_input_no_middle_click);
+        if reset_f1 || reset_mid {
+            let _ = backend.set_input_policy(
+                plugin_id,
+                reset_f1.then_some(false),
+                reset_mid.then_some(false),
+            );
         }
         if std::mem::take(&mut self.has_system_badge) {
             let _ = backend.set_system_badge_suppressed(plugin_id, false);
         }
-        for timer_id in std::mem::take(&mut self.active_timers) {
+        for timer_id in std::mem::take(&mut self.active_timers).into_keys() {
             let _ = backend.cancel_timer(plugin_id, timer_id);
         }
         if std::mem::take(&mut self.has_custom_rpc) {

@@ -4,7 +4,6 @@
 
 use phencord_sdk::types::Grant;
 use phencord_sdk::types_v2::GrantV2;
-use phencord_sdk::types_v2_system::ClientUiPolicyPatch;
 
 use crate::bindings::phencord::plugin::types as wt;
 use crate::bindings_v2::phencord::plugin0_2_0::{host_presence, host_system, types_v2};
@@ -19,11 +18,15 @@ use crate::convert_v2_system::{
 use crate::limits::{truncate_utf8, MAX_TEXT_BYTES};
 use crate::security_v2::{validate_listenbrainz_base as host_validate_lb, MAX_CLIPBOARD_BYTES};
 use crate::security_v2_ops::{
-    is_valid_snowflake, validate_local_overlay_request, MAX_IDLE_TIMEOUT_MS,
-    MAX_QUICK_REACTION_COUNT, MAX_TIMERS_PER_PLUGIN, MAX_TYPING_EXCLUDED_CHANNELS,
-    MIN_IDLE_TIMEOUT_MS, MIN_QUICK_REACTION_COUNT, MIN_TIMER_INTERVAL_MS,
+    is_valid_snowflake, validate_local_overlay_request, MAX_IDLE_TIMEOUT_MS, MAX_TIMERS_PER_PLUGIN,
+    MAX_TYPING_EXCLUDED_CHANNELS, MIN_IDLE_TIMEOUT_MS, MIN_TIMER_INTERVAL_MS,
+};
+use crate::security_v2_validate::{
+    validate_client_ui_policy_patch, validate_custom_rpc_snapshot, validate_message_alert_policy,
+    validate_music_rpc_snapshot, validate_nav_route, validate_presence_filter_policy,
 };
 use crate::store_state::PluginStoreState;
+use crate::store_state_v2::{RequestKind, MAX_IN_FLIGHT_VISIBLE_CHANNEL};
 
 impl host_presence::Host for PluginStoreState {
     fn set_typing_suppression(
@@ -59,6 +62,9 @@ impl host_presence::Host for PluginStoreState {
         )
         .map_err(host_error_to_wit)?;
         let converted = policy.map(message_alert_policy_from_wit);
+        if let Some(ref p) = converted {
+            validate_message_alert_policy(p).map_err(host_error_to_wit)?;
+        }
         self.backend
             .set_message_alert_mute(&self.plugin_id, converted.as_ref())
             .map_err(host_error_to_wit)?;
@@ -93,6 +99,9 @@ impl host_presence::Host for PluginStoreState {
         )
         .map_err(host_error_to_wit)?;
         let converted = policy.map(presence_filter_policy_from_wit);
+        if let Some(ref p) = converted {
+            validate_presence_filter_policy(p).map_err(host_error_to_wit)?;
+        }
         self.backend
             .set_presence_filter(&self.plugin_id, converted.as_ref())
             .map_err(host_error_to_wit)?;
@@ -124,6 +133,10 @@ impl host_presence::Host for PluginStoreState {
     ) -> Result<(), wt::HostError> {
         self.require_grant_v2(GrantV2::PresenceControl, "host-presence::set-status")
             .map_err(host_error_to_wit)?;
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.set_status.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
         self.backend
             .set_status(&self.plugin_id, user_status_from_wit(status), duration_ms)
             .map_err(host_error_to_wit)
@@ -177,10 +190,8 @@ impl host_system::Host for PluginStoreState {
     ) -> Result<(), wt::HostError> {
         self.require_grant_v2(GrantV2::ClientUiPolicy, "host-system::set-client-ui-policy")
             .map_err(host_error_to_wit)?;
-        let mut converted = client_ui_policy_patch_from_wit(patch);
-        if let ClientUiPolicyPatch::QuickReactionCount(Some(ref mut c)) = converted {
-            *c = (*c).clamp(MIN_QUICK_REACTION_COUNT, MAX_QUICK_REACTION_COUNT);
-        }
+        let converted = validate_client_ui_policy_patch(client_ui_policy_patch_from_wit(patch))
+            .map_err(host_error_to_wit)?;
         self.backend
             .set_client_ui_policy(&self.plugin_id, &converted)
             .map_err(host_error_to_wit)?;
@@ -213,8 +224,12 @@ impl host_system::Host for PluginStoreState {
         self.backend
             .set_input_policy(&self.plugin_id, no_f1, no_middle_click_paste)
             .map_err(host_error_to_wit)?;
-        self.owned_v2.has_input_policy =
-            no_f1.unwrap_or(false) || no_middle_click_paste.unwrap_or(false);
+        if let Some(v) = no_f1 {
+            self.owned_v2.has_input_no_f1 = v;
+        }
+        if let Some(v) = no_middle_click_paste {
+            self.owned_v2.has_input_no_middle_click = v;
+        }
         Ok(())
     }
 
@@ -254,6 +269,10 @@ impl host_system::Host for PluginStoreState {
         if text.len() > MAX_CLIPBOARD_BYTES {
             return Err(wt::HostError::LimitExceeded);
         }
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.copy_text.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
         self.backend
             .copy_text(&self.plugin_id, &text)
             .map_err(host_error_to_wit)
@@ -266,6 +285,11 @@ impl host_system::Host for PluginStoreState {
         self.require_grant_v2(GrantV2::Navigation, "host-system::navigate")
             .map_err(host_error_to_wit)?;
         let converted = nav_route_from_wit(route);
+        validate_nav_route(&converted).map_err(host_error_to_wit)?;
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.navigate.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
         self.backend
             .navigate(&self.plugin_id, &converted)
             .map(navigate_status_to_wit)
@@ -275,11 +299,22 @@ impl host_system::Host for PluginStoreState {
     fn request_visible_channel(&mut self) -> Result<u64, wt::HostError> {
         self.require_grant_v2(GrantV2::Navigation, "host-system::request-visible-channel")
             .map_err(host_error_to_wit)?;
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.visible_channel.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
+        if self.owned_v2.count_in_flight(RequestKind::VisibleChannel)
+            >= MAX_IN_FLIGHT_VISIBLE_CHANNEL
+        {
+            return Err(wt::HostError::LimitExceeded);
+        }
         let req_id = self
             .backend
             .request_visible_channel(&self.plugin_id)
             .map_err(host_error_to_wit)?;
-        self.owned_v2.in_flight_requests.insert(req_id);
+        self.owned_v2
+            .in_flight_requests
+            .insert(req_id, RequestKind::VisibleChannel);
         Ok(req_id)
     }
 
@@ -304,14 +339,14 @@ impl host_system::Host for PluginStoreState {
             .backend
             .set_timer(&self.plugin_id, interval_ms, repeating)
             .map_err(host_error_to_wit)?;
-        self.owned_v2.active_timers.insert(timer_id);
+        self.owned_v2.active_timers.insert(timer_id, repeating);
         Ok(timer_id)
     }
 
     fn cancel_timer(&mut self, timer_id: u64) -> Result<(), wt::HostError> {
         self.require_grant_v2(GrantV2::Timers, "host-system::cancel-timer")
             .map_err(host_error_to_wit)?;
-        if !self.owned_v2.active_timers.remove(&timer_id) {
+        if self.owned_v2.active_timers.remove(&timer_id).is_none() {
             return Ok(());
         }
         self.backend
@@ -349,6 +384,13 @@ impl host_system::Host for PluginStoreState {
         self.require_grant_v2(GrantV2::RpcIpc, "host-system::update-custom-rpc")
             .map_err(host_error_to_wit)?;
         let converted = snapshot.map(custom_rpc_snapshot_from_wit);
+        if let Some(ref s) = converted {
+            validate_custom_rpc_snapshot(s).map_err(host_error_to_wit)?;
+        }
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.rpc_update.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
         self.backend
             .update_custom_rpc(&self.plugin_id, converted.as_ref())
             .map_err(host_error_to_wit)?;
@@ -362,7 +404,14 @@ impl host_system::Host for PluginStoreState {
     ) -> Result<(), wt::HostError> {
         self.require_grant_v2(GrantV2::RpcIpc, "host-system::update-music-rpc")
             .map_err(host_error_to_wit)?;
-        let converted = snapshot.map(music_rpc_snapshot_from_wit);
+        let converted = match snapshot.map(music_rpc_snapshot_from_wit) {
+            Some(s) => Some(validate_music_rpc_snapshot(&s).map_err(host_error_to_wit)?),
+            None => None,
+        };
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.rpc_update.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
         self.backend
             .update_music_rpc(&self.plugin_id, converted.as_ref())
             .map_err(host_error_to_wit)?;

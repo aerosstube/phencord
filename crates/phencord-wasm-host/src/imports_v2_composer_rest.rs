@@ -14,12 +14,18 @@ use crate::convert_v2_rest::{
 };
 use crate::security_v2::{
     is_valid_attachment_url as host_is_valid_attachment_url, MAX_COMPOSER_INSERT_BYTES,
-    MAX_IN_FLIGHT_REQUESTS, MAX_STORE_READ_BATCH,
+    MAX_STORE_READ_BATCH,
 };
 use crate::security_v2_ops::{
     is_valid_snowflake, validate_rest_route, validate_upload_filename_policy,
+    MAX_REST_INTERCEPT_CLASSES,
 };
+use crate::security_v2_validate::validate_store_queries;
 use crate::store_state::PluginStoreState;
+use crate::store_state_v2::{
+    RequestKind, MAX_IN_FLIGHT_ATTACHMENT, MAX_IN_FLIGHT_COMPOSER_TEXT, MAX_IN_FLIGHT_REST,
+    MAX_IN_FLIGHT_STORE_READ,
+};
 
 impl host_composer::Host for PluginStoreState {
     fn request_composer_text(&mut self) -> Result<u64, wt::HostError> {
@@ -29,14 +35,17 @@ impl host_composer::Host for PluginStoreState {
         if !self.composer_read_limiter.try_acquire(now_ms) {
             return Err(wt::HostError::LimitExceeded);
         }
-        if self.owned_v2.in_flight_requests.len() >= MAX_IN_FLIGHT_REQUESTS {
+        if self.owned_v2.count_in_flight(RequestKind::ComposerText) >= MAX_IN_FLIGHT_COMPOSER_TEXT
+        {
             return Err(wt::HostError::LimitExceeded);
         }
         let req_id = self
             .backend
             .request_composer_text(&self.plugin_id)
             .map_err(host_error_to_wit)?;
-        self.owned_v2.in_flight_requests.insert(req_id);
+        self.owned_v2
+            .in_flight_requests
+            .insert(req_id, RequestKind::ComposerText);
         Ok(req_id)
     }
 
@@ -93,10 +102,10 @@ impl host_composer::Host for PluginStoreState {
             "host-composer::set-upload-filename-policy",
         )
         .map_err(host_error_to_wit)?;
-        let converted = policy.map(upload_filename_policy_from_wit);
-        if let Some(ref p) = converted {
-            validate_upload_filename_policy(p).map_err(host_error_to_wit)?;
-        }
+        let converted = match policy.map(upload_filename_policy_from_wit) {
+            Some(p) => Some(validate_upload_filename_policy(&p).map_err(host_error_to_wit)?),
+            None => None,
+        };
         self.backend
             .set_upload_filename_policy(&self.plugin_id, converted.as_ref())
             .map_err(host_error_to_wit)?;
@@ -132,19 +141,25 @@ impl host_rest::Host for PluginStoreState {
         self.require_grant_v2(required_grant, "host-rest::rest-send")
             .map_err(host_error_to_wit)?;
         let normalized = validate_rest_route(&converted).map_err(host_error_to_wit)?;
-        if self.owned_v2.in_flight_requests.len() >= MAX_IN_FLIGHT_REQUESTS {
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.rest_send.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
+        if self.owned_v2.count_in_flight(RequestKind::Rest) >= MAX_IN_FLIGHT_REST {
             return Err(wt::HostError::LimitExceeded);
         }
         let req_id = self
             .backend
             .rest_send(&self.plugin_id, &normalized)
             .map_err(host_error_to_wit)?;
-        self.owned_v2.in_flight_requests.insert(req_id);
+        self.owned_v2
+            .in_flight_requests
+            .insert(req_id, RequestKind::Rest);
         Ok(req_id)
     }
 
     fn cancel_request(&mut self, req_id: u64) -> Result<(), wt::HostError> {
-        if !self.owned_v2.in_flight_requests.remove(&req_id) {
+        if self.owned_v2.in_flight_requests.remove(&req_id).is_none() {
             return Ok(());
         }
         self.backend
@@ -161,10 +176,15 @@ impl host_rest::Host for PluginStoreState {
             "host-rest::subscribe-rest-responses",
         )
         .map_err(host_error_to_wit)?;
-        let converted: Vec<_> = classes
-            .into_iter()
-            .map(rest_intercept_class_from_wit)
-            .collect();
+        if classes.len() > MAX_REST_INTERCEPT_CLASSES {
+            return Err(wt::HostError::LimitExceeded);
+        }
+        let mut converted = Vec::with_capacity(classes.len());
+        for cls in classes.into_iter().map(rest_intercept_class_from_wit) {
+            if !converted.contains(&cls) {
+                converted.push(cls);
+            }
+        }
         self.backend
             .subscribe_rest_responses(&self.plugin_id, &converted)
             .map_err(host_error_to_wit)?;
@@ -182,14 +202,20 @@ impl host_rest::Host for PluginStoreState {
         if !host_is_valid_attachment_url(&url) {
             return Err(wt::HostError::InvalidArgument);
         }
-        if self.owned_v2.in_flight_requests.len() >= MAX_IN_FLIGHT_REQUESTS {
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.fetch_attachment.try_acquire(now_ms) {
+            return Err(wt::HostError::LimitExceeded);
+        }
+        if self.owned_v2.count_in_flight(RequestKind::Attachment) >= MAX_IN_FLIGHT_ATTACHMENT {
             return Err(wt::HostError::LimitExceeded);
         }
         let req_id = self
             .backend
             .fetch_attachment(&self.plugin_id, &url)
             .map_err(host_error_to_wit)?;
-        self.owned_v2.in_flight_requests.insert(req_id);
+        self.owned_v2
+            .in_flight_requests
+            .insert(req_id, RequestKind::Attachment);
         Ok(req_id)
     }
 
@@ -199,15 +225,22 @@ impl host_rest::Host for PluginStoreState {
         if queries.len() > MAX_STORE_READ_BATCH {
             return Err(wt::HostError::LimitExceeded);
         }
-        if self.owned_v2.in_flight_requests.len() >= MAX_IN_FLIGHT_REQUESTS {
+        let converted: Vec<_> = queries.into_iter().map(store_query_from_wit).collect();
+        validate_store_queries(&converted).map_err(host_error_to_wit)?;
+        let now_ms = self.backend.now_ms();
+        if !self.owned_v2.limiters.store_read.try_acquire(now_ms) {
             return Err(wt::HostError::LimitExceeded);
         }
-        let converted: Vec<_> = queries.into_iter().map(store_query_from_wit).collect();
+        if self.owned_v2.count_in_flight(RequestKind::StoreRead) >= MAX_IN_FLIGHT_STORE_READ {
+            return Err(wt::HostError::LimitExceeded);
+        }
         let req_id = self
             .backend
             .store_read(&self.plugin_id, &converted)
             .map_err(host_error_to_wit)?;
-        self.owned_v2.in_flight_requests.insert(req_id);
+        self.owned_v2
+            .in_flight_requests
+            .insert(req_id, RequestKind::StoreRead);
         Ok(req_id)
     }
 }

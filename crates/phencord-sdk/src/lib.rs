@@ -23,6 +23,18 @@ pub mod wit_abi;
 #[cfg(all(target_arch = "wasm32", feature = "abi-v2"))]
 pub mod wit_abi_v2;
 
+/// Fails compilation loudly on `wasm32` when a v2 plugin forgets `features = ["abi-v2"]`.
+#[cfg(all(target_arch = "wasm32", not(feature = "abi-v2")))]
+#[macro_export]
+macro_rules! export_plugin_v2 {
+    ($($tt:tt)*) => {
+        compile_error!(
+            "ABI v2 plugins targeting wasm32-unknown-unknown must enable `phencord-sdk` feature \
+             `abi-v2` (e.g. `phencord-sdk = { workspace = true, features = [\"abi-v2\"] }`)"
+        );
+    };
+}
+
 #[cfg(target_arch = "wasm32")]
 pub use wit_bindgen;
 

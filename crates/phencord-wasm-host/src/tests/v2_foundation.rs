@@ -45,6 +45,7 @@ use crate::store_state::PluginStoreState;
 fn sample_manifest_v2(id: &str) -> PluginManifestV2 {
     let mut base = sample_manifest(id);
     base.abi_version = ABI_VERSION_V2;
+    base.needs.push(Grant::Gateway);
     PluginManifestV2 {
         base,
         needs_v2: vec![GrantV2::OpenUrl, GrantV2::LocalTimezone],

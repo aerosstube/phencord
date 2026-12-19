@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use anyhow::{bail, Result};
 use phencord_sdk::{
-    GrantV2, PluginManifest, PluginManifestV2, SettingKind, ABI_VERSION, ABI_VERSION_V2,
+    Grant, GrantV2, PluginManifest, PluginManifestV2, SettingKind, ABI_VERSION, ABI_VERSION_V2,
     ALLOWED_GATEWAY_EVENTS, ALL_PLUGIN_TAGS, MAX_GATEWAY_EVENTS,
 };
 
@@ -22,6 +22,10 @@ const MAX_PLUGIN_AUTHORS: usize = 16;
 const MAX_PLUGIN_DEPENDENCIES: usize = 32;
 const MAX_PLUGIN_SETTINGS: usize = 128;
 const MAX_SETTING_KEY_LEN: usize = 128;
+const MAX_SETTING_LABEL_LEN: usize = 256;
+const MAX_SETTING_DESC_LEN: usize = 1024;
+const MAX_SETTING_VALUE_LEN: usize = 1024;
+const MAX_SETTING_UNIT_LEN: usize = 32;
 const MAX_SELECT_OPTIONS: usize = 128;
 
 const WASM_MAGIC: &[u8; 4] = b"\0asm";
@@ -84,6 +88,9 @@ pub fn validate_manifest_v2(manifest: &PluginManifestV2) -> Result<()> {
             bail!("duplicate grant `{}` in manifest.needs_v2", grant.as_str());
         }
     }
+    if !manifest.gateway_events.is_empty() && !manifest.base.needs.contains(&Grant::Gateway) {
+        bail!("manifest.gateway_events requires `Gateway` in manifest.base.needs");
+    }
     if manifest.gateway_events.len() > MAX_GATEWAY_EVENTS {
         bail!(
             "plugin declares {} gateway_events, exceeding limit of {MAX_GATEWAY_EVENTS}",
@@ -143,6 +150,13 @@ fn validate_manifest_with_abi(manifest: &PluginManifest, expected_abi: u32) -> R
         }
     }
 
+    if manifest.tags.len() > ALL_PLUGIN_TAGS.len() {
+        bail!(
+            "plugin declares {} tags, exceeding limit of {}",
+            manifest.tags.len(),
+            ALL_PLUGIN_TAGS.len()
+        );
+    }
     let mut seen_tags = HashSet::with_capacity(manifest.tags.len());
     for tag in &manifest.tags {
         if !ALL_PLUGIN_TAGS.contains(&tag.as_str()) {
@@ -153,6 +167,13 @@ fn validate_manifest_with_abi(manifest: &PluginManifest, expected_abi: u32) -> R
         }
     }
 
+    if manifest.needs.len() > Grant::ALL.len() {
+        bail!(
+            "plugin declares {} grants, exceeding limit of {}",
+            manifest.needs.len(),
+            Grant::ALL.len()
+        );
+    }
     let mut seen_needs = HashSet::with_capacity(manifest.needs.len());
     for grant in &manifest.needs {
         if !seen_needs.insert(*grant) {
@@ -187,11 +208,26 @@ fn validate_manifest_with_abi(manifest: &PluginManifest, expected_abi: u32) -> R
     }
     let mut seen_keys = HashSet::with_capacity(manifest.settings.len());
     for def in &manifest.settings {
-        if def.key.trim().is_empty() || def.key.len() > MAX_SETTING_KEY_LEN {
+        if def.key.trim().is_empty()
+            || def.key.trim() != def.key
+            || def.key.len() > MAX_SETTING_KEY_LEN
+        {
             bail!("invalid setting key `{}`", def.key);
         }
         if !seen_keys.insert(def.key.as_str()) {
             bail!("duplicate setting key `{}`", def.key);
+        }
+        if def.label.len() > MAX_SETTING_LABEL_LEN {
+            bail!(
+                "setting `{}` label exceeds {MAX_SETTING_LABEL_LEN} bytes",
+                def.key
+            );
+        }
+        if def.description.len() > MAX_SETTING_DESC_LEN {
+            bail!(
+                "setting `{}` description exceeds {MAX_SETTING_DESC_LEN} bytes",
+                def.key
+            );
         }
         validate_setting_kind(&def.key, &def.kind)?;
     }
@@ -201,7 +237,16 @@ fn validate_manifest_with_abi(manifest: &PluginManifest, expected_abi: u32) -> R
 
 fn validate_setting_kind(key: &str, kind: &SettingKind) -> Result<()> {
     match kind {
-        SettingKind::Bool(_) | SettingKind::String(_) => Ok(()),
+        SettingKind::Bool(_) => Ok(()),
+        SettingKind::String(spec) => {
+            if spec.default_val.len() > MAX_SETTING_VALUE_LEN {
+                bail!("string setting `{key}` default exceeds {MAX_SETTING_VALUE_LEN} bytes");
+            }
+            if spec.placeholder.len() > MAX_SETTING_LABEL_LEN {
+                bail!("string setting `{key}` placeholder exceeds {MAX_SETTING_LABEL_LEN} bytes");
+            }
+            Ok(())
+        }
         SettingKind::Select(spec) => {
             if spec.options.is_empty() {
                 bail!("select setting `{key}` must declare at least one option");
@@ -212,8 +257,17 @@ fn validate_setting_kind(key: &str, kind: &SettingKind) -> Result<()> {
                     spec.options.len()
                 );
             }
+            if spec.default_val.len() > MAX_SETTING_LABEL_LEN {
+                bail!("select setting `{key}` default exceeds {MAX_SETTING_LABEL_LEN} bytes");
+            }
             let mut seen_values = HashSet::with_capacity(spec.options.len());
             for opt in &spec.options {
+                if opt.label.len() > MAX_SETTING_LABEL_LEN {
+                    bail!("select setting `{key}` option label exceeds {MAX_SETTING_LABEL_LEN} bytes");
+                }
+                if opt.value.len() > MAX_SETTING_LABEL_LEN {
+                    bail!("select setting `{key}` option value exceeds {MAX_SETTING_LABEL_LEN} bytes");
+                }
                 if !seen_values.insert(opt.value.as_str()) {
                     bail!(
                         "select setting `{key}` has duplicate option value `{}`",
@@ -257,6 +311,9 @@ fn validate_setting_kind(key: &str, kind: &SettingKind) -> Result<()> {
                     range.min,
                     range.max
                 );
+            }
+            if range.unit.len() > MAX_SETTING_UNIT_LEN {
+                bail!("number setting `{key}` unit exceeds {MAX_SETTING_UNIT_LEN} bytes");
             }
             Ok(())
         }

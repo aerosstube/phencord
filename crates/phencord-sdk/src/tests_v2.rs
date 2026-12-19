@@ -262,6 +262,100 @@ fn cached_plugin_v2_and_step5_ui_types_work() {
             label: None,
         }],
     };
+    // Ensure step5 UI fields work and TestHarnessV2 invokes *_v2 with full CxV2 access.
     assert_eq!(targets.len(), 3);
     assert_eq!(snap.ancestors[0].automation_id.as_deref(), Some("message-row-123"));
+}
+
+#[derive(Default)]
+struct LifecycleV2Plugin {
+    enabled_v2: bool,
+    disabled_v2: bool,
+    v1_fallback_ran: bool,
+    saw_sessions_replace: bool,
+}
+
+impl Plugin for LifecycleV2Plugin {
+    type Settings = NoSettings;
+
+    fn manifest() -> PluginManifest {
+        PluginManifest {
+            abi_version: ABI_VERSION_V2,
+            id: "lifecycleV2".to_owned(),
+            name: "Lifecycle V2".to_owned(),
+            version: "0.2.0".to_owned(),
+            description: "Test".to_owned(),
+            authors: vec![],
+            tags: vec!["Utility".to_owned()],
+            default_enabled: false,
+            requires_restart: false,
+            dependencies: vec![],
+            needs: vec![Grant::Gateway, Grant::Notifications],
+            settings: vec![],
+        }
+    }
+
+    fn enable(&mut self, _cx: &mut crate::Cx<'_, Self::Settings>) -> Result<(), crate::PluginError> {
+        Ok(())
+    }
+
+    fn on_tick(&mut self, _cx: &mut crate::Cx<'_, Self::Settings>, _now_ms: u64) {
+        self.v1_fallback_ran = true;
+    }
+}
+
+impl PluginV2 for LifecycleV2Plugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        PluginManifestV2 {
+            base: Self::manifest(),
+            needs_v2: vec![GrantV2::OpenUrl, GrantV2::LocalTimezone],
+            gateway_events: vec!["SESSIONS_REPLACE".to_owned()],
+            hooks: ImplementedHooks::GATEWAY_EVENT | ImplementedHooks::TICK,
+        }
+    }
+
+    fn enable_v2(&mut self, cx: &mut crate::CxV2<'_, Self::Settings>) -> Result<(), crate::PluginError> {
+        self.enabled_v2 = true;
+        cx.urls().set_url_intercept_enabled(true)?;
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut crate::CxV2<'_, Self::Settings>) {
+        self.disabled_v2 = true;
+        let _ = cx.urls().set_url_intercept_enabled(false);
+    }
+
+    fn on_gateway_event_v2(
+        &mut self,
+        cx: &mut crate::CxV2<'_, Self::Settings>,
+        event: &crate::GatewayEvent,
+    ) {
+        if event.name == "SESSIONS_REPLACE" {
+            self.saw_sessions_replace = true;
+            let _ = cx.system().local_utc_offset_at(0);
+        }
+    }
+}
+
+#[test]
+fn test_harness_v2_dispatches_cxv2_lifecycle_and_v1_fallback() {
+    let mut harness = crate::testing::TestHarnessV2::<LifecycleV2Plugin>::new();
+    harness.host_mut().local_utc_offset_secs = Some(3_600);
+    harness.enable().expect("enable_v2 succeeds");
+    assert!(harness.plugin().enabled_v2);
+    assert!(harness.host().url_intercept);
+
+    harness.dispatch_gateway(&crate::GatewayEvent {
+        name: "SESSIONS_REPLACE".to_owned(),
+        payload_json: "[]".to_owned(),
+        current_user_id: None,
+    });
+    assert!(harness.plugin().saw_sessions_replace);
+
+    harness.tick(42);
+    assert!(harness.plugin().v1_fallback_ran);
+
+    harness.disable();
+    assert!(harness.plugin().disabled_v2);
+    assert!(!harness.host().url_intercept);
 }

@@ -132,6 +132,11 @@ pub fn validate_manifest_v2(manifest: &PluginManifestV2) -> Result<(), HostInitE
         }
     }
 
+    if !manifest.gateway_events.is_empty() && !manifest.base.needs.contains(&Grant::Gateway) {
+        return Err(HostInitError::InvalidManifest(
+            "gateway_events requires Grant::Gateway in base.needs".to_owned(),
+        ));
+    }
     if manifest.gateway_events.len() > MAX_GATEWAY_EVENTS {
         return Err(HostInitError::InvalidManifest(format!(
             "too many gateway_events ({} > {MAX_GATEWAY_EVENTS})",

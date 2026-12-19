@@ -214,6 +214,9 @@ pub fn is_allowed_import(name: &str) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GrantSet(u64);
 
+/// Valid grant bit mask covering v0.1 (`0..=14`) and v0.2 (`16..=44`), zeroing reserved bits.
+pub const VALID_GRANT_MASK: u64 = 0x7FFF | (((1u64 << 29) - 1) << 16);
+
 impl GrantSet {
     pub const EMPTY: Self = Self(0);
 
@@ -248,9 +251,9 @@ impl GrantSet {
         1u64 << grant.bit_index()
     }
 
-    /// Builds a [`GrantSet`] from raw `u64` bits.
+    /// Builds a [`GrantSet`] from raw `u64` bits, masking off reserved bits (`15`, `45..=63`).
     pub const fn from_bits_u64(bits: u64) -> Self {
-        Self(bits)
+        Self(bits & VALID_GRANT_MASK)
     }
 
     /// Builds a [`GrantSet`] from a slice of v0.1 grants.

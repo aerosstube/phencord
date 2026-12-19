@@ -384,7 +384,15 @@ impl HostBackend for MockHostBackend {
         Ok(())
     }
     fn set_input_policy(&self, p: &str, f1: Option<bool>, mid: Option<bool>) -> Result<(), HostError> {
-        self.with_state_mut(|s| { s.v2.input_policies.insert(p.to_owned(), (f1, mid)); });
+        self.with_state_mut(|s| {
+            let entry = s.v2.input_policies.entry(p.to_owned()).or_insert((None, None));
+            if let Some(v) = f1 {
+                entry.0 = Some(v);
+            }
+            if let Some(v) = mid {
+                entry.1 = Some(v);
+            }
+        });
         Ok(())
     }
     fn set_system_badge_suppressed(&self, p: &str, sup: bool) -> Result<(), HostError> {

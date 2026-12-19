@@ -65,6 +65,7 @@ pub struct GuildNotificationPatch {
     pub message_notifications: Option<u8>,
     pub mobile_push: Option<bool>,
     pub mute_scheduled_events: Option<bool>,
+    pub notify_highlights: Option<u8>,
     pub flags: Option<u32>,
 }
 

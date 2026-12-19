@@ -20,17 +20,24 @@ pub const MAX_UI_ELEMENT_TEXT_BYTES: usize = 512;
 pub const MAX_MENU_KINDS: usize = 4;
 pub const MAX_DYNAMIC_MENU_ITEMS: usize = 16;
 pub const MAX_MENU_LABEL_BYTES: usize = 128;
+pub const MAX_MENU_SUBLABEL_BYTES: usize = 256;
+pub const MAX_REST_INTERCEPT_CLASSES: usize = 4;
 pub const MAX_UPLOAD_FILENAME_BYTES: usize = 128;
 pub const MAX_EMOJI_SEGMENT_BYTES: usize = 64;
 pub const MAX_TYPING_EXCLUDED_CHANNELS: usize = 256;
 pub const MIN_IDLE_TIMEOUT_MS: u64 = 60_000;
 pub const MAX_IDLE_TIMEOUT_MS: u64 = 86_400_000;
-pub const MIN_QUICK_REACTION_COUNT: u32 = 1;
-pub const MAX_QUICK_REACTION_COUNT: u32 = 20;
+pub const MIN_QUICK_REACTION_COUNT: u32 = 0;
+pub const MAX_QUICK_REACTION_COUNT: u32 = 42;
 pub const MIN_TIMER_INTERVAL_MS: u64 = 1_000;
 pub const MAX_TIMERS_PER_PLUGIN: usize = 4;
 pub const MIN_LOOPBACK_PORT: u16 = 1_024;
 pub const MAX_OVERLAY_PAYLOAD_BYTES: usize = 16 * 1024;
+
+const WINDOWS_RESERVED_DEVICES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
 
 const BLACKLISTED_FIRST_SEGMENTS: &[&str] = &[
     "auth",
@@ -88,7 +95,40 @@ pub fn is_valid_emoji_segment(emoji: &str) -> bool {
             .any(|b| b <= 0x1F || b == 0x7F || matches!(b, b'/' | b'\\' | b'?' | b'#' | b'%'))
 }
 
-/// Defense-in-depth blacklist check for Discord REST paths (case-insensitive, traversal-safe).
+/// Percent-decodes `%XX` ASCII bytes in `raw`, returning `None` on malformed or dangerous escapes.
+fn percent_decode_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            out.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        let hi = *bytes.get(i + 1)?;
+        let lo = *bytes.get(i + 2)?;
+        let val = (hex_val(hi)? << 4) | hex_val(lo)?;
+        // Reject encoded controls, slash, backslash, percent (double-encoding), or `@`.
+        if val <= 0x20 || val == 0x7F || matches!(val, b'/' | b'\\' | b'%' | b'@') {
+            return None;
+        }
+        out.push(val.to_ascii_lowercase());
+        i += 3;
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Defense-in-depth blacklist check for Discord REST paths (case-insensitive, percent-decode & traversal safe).
 pub fn is_blacklisted_rest_path(path: &str) -> bool {
     if path.is_empty()
         || path.len() > 2_048
@@ -100,16 +140,11 @@ pub fn is_blacklisted_rest_path(path: &str) -> bool {
     if !raw_path.starts_with('/') || raw_path.contains("//") {
         return true;
     }
-    let lower = raw_path.to_ascii_lowercase();
-    if lower.contains("%2f")
-        || lower.contains("%5c")
-        || lower.contains("%2e")
-        || lower.contains("%00")
-        || lower.contains("%40")
-    {
+    let lower_raw = raw_path.to_ascii_lowercase();
+    let Some(decoded) = percent_decode_path(&lower_raw) else {
         return true;
-    }
-    let mut segments: Vec<&str> = lower.split('/').skip(1).collect();
+    };
+    let mut segments: Vec<&str> = decoded.split('/').skip(1).collect();
     if segments.iter().any(|s| s.is_empty() || *s == "." || *s == "..") {
         return true;
     }
@@ -172,15 +207,18 @@ pub fn validate_rest_route(route: &RestRoute) -> Result<RestRoute, HostError> {
     }
 }
 
-/// Sanitizes a guest-supplied upload filename (strips separators, bidi, controls, caps at 128 B).
+/// Sanitizes a guest-supplied upload filename (strips separators, Windows-forbidden chars, C0/C1/BiDi, reserved devices).
 pub fn sanitize_upload_filename(raw: &str) -> Option<String> {
     let mut cleaned = String::with_capacity(raw.len().min(MAX_UPLOAD_FILENAME_BYTES));
     for ch in raw.chars() {
         let code = ch as u32;
-        let is_ctrl = code <= 0x1F || code == 0x7F;
-        let is_bidi = matches!(code, 0x202A..=0x202E | 0x2066..=0x2069);
-        let is_sep = matches!(ch, '/' | '\\' | ':');
-        if is_ctrl || is_bidi || is_sep {
+        let is_ctrl = code <= 0x1F || (0x7F..=0x9F).contains(&code);
+        let is_bidi = matches!(
+            code,
+            0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069
+        );
+        let is_forbidden = matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+        if is_ctrl || is_bidi || is_forbidden {
             continue;
         }
         if cleaned.len() + ch.len_utf8() > MAX_UPLOAD_FILENAME_BYTES {
@@ -188,23 +226,38 @@ pub fn sanitize_upload_filename(raw: &str) -> Option<String> {
         }
         cleaned.push(ch);
     }
-    let trimmed = cleaned.trim_end_matches(['.', ' ']).trim_start();
+    let trimmed = cleaned
+        .trim_end()
+        .trim_end_matches(['.', ' '])
+        .trim_start();
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return None;
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    let upper = stem.to_ascii_uppercase();
+    if WINDOWS_RESERVED_DEVICES.contains(&upper.as_str()) {
         return None;
     }
     Some(trimmed.to_owned())
 }
 
-/// Validates a push-based upload filename anonymisation policy.
-pub fn validate_upload_filename_policy(policy: &UploadFilenamePolicy) -> Result<(), HostError> {
+/// Validates and normalizes a push-based upload filename policy, rejecting traversal/BiDi names.
+pub fn validate_upload_filename_policy(
+    policy: &UploadFilenamePolicy,
+) -> Result<UploadFilenamePolicy, HostError> {
     if policy.name_length == 0 || usize::from(policy.name_length) > MAX_UPLOAD_FILENAME_BYTES {
         return Err(HostError::InvalidArgument);
     }
-    if !policy.consistent_name.is_empty() && sanitize_upload_filename(&policy.consistent_name).is_none()
-    {
-        return Err(HostError::InvalidArgument);
+    let mut normalized = policy.clone();
+    if !policy.consistent_name.is_empty() {
+        let sanitized = sanitize_upload_filename(&policy.consistent_name)
+            .ok_or(HostError::InvalidArgument)?;
+        if sanitized != policy.consistent_name {
+            return Err(HostError::InvalidArgument);
+        }
+        normalized.consistent_name = sanitized;
     }
-    Ok(())
+    Ok(normalized)
 }
 
 /// Validates a loopback-only local overlay notification request (no hostname/IP accepted).
@@ -241,10 +294,15 @@ pub fn validate_and_bound_ui_ops(
             UiOp::Hide | UiOp::RemoveChild(_) => {}
             UiOp::PushElement(el) => validate_ui_element(el)?,
             UiOp::InsertElement(ins) => validate_ui_element(&ins.element)?,
-            UiOp::AttachClick(_) | UiOp::AttachMouseDown(_) => {
+            UiOp::AttachClick(b) | UiOp::AttachMouseDown(b) => {
                 if !allow_mouse {
                     return Err(HostError::PermissionDenied);
                 }
+                crate::security_v2_validate::validate_ui_action_binding(
+                    &b.action_id,
+                    b.target_id.as_deref(),
+                    b.payload_json.as_deref(),
+                )?;
             }
         }
     }
@@ -263,6 +321,8 @@ fn validate_ui_box(b: &UiBoxSpec) -> Result<(), HostError> {
     if b.children.len() > MAX_UI_BOX_CHILDREN {
         return Err(HostError::LimitExceeded);
     }
+    crate::security_v2_validate::validate_opt_dim(b.gap_px)?;
+    crate::security_v2_validate::validate_opt_dim(b.padding_px)?;
     for child in &b.children {
         validate_ui_leaf(child)?;
     }
@@ -270,11 +330,37 @@ fn validate_ui_box(b: &UiBoxSpec) -> Result<(), HostError> {
 }
 
 fn validate_ui_leaf(leaf: &UiLeafElement) -> Result<(), HostError> {
+    use crate::security_v2_validate::{
+        validate_opt_color, validate_opt_dim, validate_ui_action_binding,
+    };
     match leaf {
-        UiLeafElement::Text(t) => check_elem_text(&t.text, t.tooltip.as_deref()),
-        UiLeafElement::Icon(i) => check_elem_text(&i.icon_name, i.tooltip.as_deref()),
-        UiLeafElement::IconButton(b) => check_elem_text(&b.icon_name, b.tooltip.as_deref()),
-        UiLeafElement::Button(b) => check_elem_text(&b.label, b.tooltip.as_deref()),
+        UiLeafElement::Text(t) => {
+            check_elem_text(&t.text, t.tooltip.as_deref())?;
+            validate_opt_color(t.color.as_ref())?;
+            validate_opt_dim(t.font_size_px)
+        }
+        UiLeafElement::Icon(i) => {
+            check_elem_text(&i.icon_name, i.tooltip.as_deref())?;
+            validate_opt_color(i.color.as_ref())?;
+            validate_opt_dim(i.size_px)
+        }
+        UiLeafElement::IconButton(b) => {
+            check_elem_text(&b.icon_name, b.tooltip.as_deref())?;
+            validate_opt_color(b.color.as_ref())?;
+            validate_ui_action_binding(
+                &b.action_id,
+                b.target_id.as_deref(),
+                b.payload_json.as_deref(),
+            )
+        }
+        UiLeafElement::Button(b) => {
+            check_elem_text(&b.label, b.tooltip.as_deref())?;
+            validate_ui_action_binding(
+                &b.action_id,
+                b.target_id.as_deref(),
+                b.payload_json.as_deref(),
+            )
+        }
     }
 }
 
@@ -290,10 +376,17 @@ fn check_elem_text(text: &str, tooltip: Option<&str>) -> Result<(), HostError> {
     Ok(())
 }
 
-/// Validates and bounds `on-ui-text` ops (`<= 64` ops per text snapshot).
+/// Validates and bounds `on-ui-text` ops (`<= 64` ops per text snapshot, bounded semantic tokens).
 pub fn validate_and_bound_ui_text_ops(ops: Vec<UiTextOp>) -> Result<Vec<UiTextOp>, HostError> {
     if ops.len() > MAX_UI_TEXT_OPS {
         return Err(HostError::LimitExceeded);
+    }
+    for op in &ops {
+        let color = match op {
+            UiTextOp::SetColor(c) => c,
+            UiTextOp::SetRunColor(r) => &r.color,
+        };
+        crate::security_v2_validate::validate_opt_color(Some(color))?;
     }
     Ok(ops)
 }

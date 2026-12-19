@@ -31,6 +31,8 @@ pub struct BuiltFixtures {
     pub pilots_dir: PathBuf,
     pub pilots: BTreeMap<String, Vec<u8>>,
     pub faulty_bytes: Vec<u8>,
+    pub faulty_v2_bytes: Vec<u8>,
+    pub slim_v2_bytes: Vec<u8>,
 }
 
 impl BuiltFixtures {
@@ -58,8 +60,10 @@ fn workspace_root() -> PathBuf {
 
 fn compile_all_fixtures() -> BuiltFixtures {
     let root = workspace_root();
-    let out_dir = root.join("target").join("wasm-plugins-test");
-    let pilot_target_dir = root.join("target");
+    let pilot_target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let out_dir = pilot_target_dir.join("wasm-plugins-test");
     let faulty_out_dir = out_dir.join("fixtures");
     let faulty_target_dir = out_dir.join("faulty-target");
     let faulty_manifest = root
@@ -67,6 +71,18 @@ fn compile_all_fixtures() -> BuiltFixtures {
         .join("phencord-wasm-host")
         .join("test-fixtures")
         .join("faulty-plugin")
+        .join("Cargo.toml");
+    let faulty_v2_manifest = root
+        .join("crates")
+        .join("phencord-wasm-host")
+        .join("test-fixtures")
+        .join("faulty-plugin-v2")
+        .join("Cargo.toml");
+    let slim_v2_manifest = root
+        .join("crates")
+        .join("phencord-wasm-host")
+        .join("test-fixtures")
+        .join("slim-plugin-v2")
         .join("Cargo.toml");
 
     // Remove stale top-level .wasm files so scan_dir tests see only the 10 built pilots.
@@ -114,11 +130,55 @@ fn compile_all_fixtures() -> BuiltFixtures {
         faulty_path.display()
     );
 
+    let (faulty_v2_bytes, faulty_v2_manifest_data) =
+        build_crate_to_component(&faulty_v2_manifest, "faulty-plugin-v2", &faulty_target_dir)
+            .expect("build faulty-plugin-v2 wasm component");
+    let faulty_v2_path = faulty_out_dir.join("faulty-plugin-v2.wasm");
+    write_atomic(&faulty_v2_path, &faulty_v2_bytes).expect("write faulty-plugin-v2.wasm");
+    println!(
+        "  {:<24} {:>8} B ({:>6.2} KiB)  {}",
+        faulty_v2_manifest_data.id,
+        faulty_v2_bytes.len(),
+        faulty_v2_bytes.len() as f64 / 1024.0,
+        faulty_v2_path.display()
+    );
+
+    let (slim_v2_bytes, slim_v2_manifest_data) =
+        build_crate_to_component(&slim_v2_manifest, "slim-plugin-v2", &faulty_target_dir)
+            .expect("build slim-plugin-v2 wasm component");
+    let slim_v2_path = faulty_out_dir.join("slim-plugin-v2.wasm");
+    write_atomic(&slim_v2_path, &slim_v2_bytes).expect("write slim-plugin-v2.wasm");
+    println!(
+        "  {:<24} {:>8} B ({:>6.2} KiB)  {}",
+        slim_v2_manifest_data.id,
+        slim_v2_bytes.len(),
+        slim_v2_bytes.len() as f64 / 1024.0,
+        slim_v2_path.display()
+    );
+
     BuiltFixtures {
         pilots_dir: out_dir,
         pilots,
         faulty_bytes,
+        faulty_v2_bytes,
+        slim_v2_bytes,
     }
+}
+
+pub fn host_with_faulty_v2() -> (WasmPluginHost, Arc<MockHostBackend>) {
+    let backend = Arc::new(MockHostBackend::new());
+    let mut host = WasmPluginHost::new(Arc::clone(&backend) as Arc<_>);
+    host.register_wasm_bytes(fixtures().faulty_v2_bytes.clone())
+        .expect("register faulty-plugin-v2 wasm");
+    (host, backend)
+}
+
+pub fn host_with_slim_v2() -> (WasmPluginHost, Arc<MockHostBackend>) {
+    let backend = Arc::new(MockHostBackend::new());
+    let mut host = WasmPluginHost::new(Arc::clone(&backend) as Arc<_>);
+    host.register_wasm_bytes(fixtures().slim_v2_bytes.clone())
+        .expect("register slim-plugin-v2 wasm");
+    (host, backend)
 }
 
 pub fn host_with_pilot(id: &str) -> (WasmPluginHost, Arc<MockHostBackend>) {

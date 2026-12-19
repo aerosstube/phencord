@@ -74,6 +74,7 @@ pub(crate) fn rest_route_from_wit(r: wh_rest::RestRoute) -> st::RestRoute {
                     message_notifications: g.patch.message_notifications,
                     mobile_push: g.patch.mobile_push,
                     mute_scheduled_events: g.patch.mute_scheduled_events,
+                    notify_highlights: g.patch.notify_highlights,
                     flags: g.patch.flags,
                 },
             })

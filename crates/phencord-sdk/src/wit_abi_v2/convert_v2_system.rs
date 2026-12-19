@@ -38,6 +38,7 @@ impl From<&st::PresenceFilterPolicy> for wh_pres::PresenceFilterPolicy {
             ignore_competing: p.ignore_competing,
             ignored_app_ids: p.ignored_app_ids.clone(),
             ignored_names: p.ignored_names.clone(),
+            whitelist_mode: p.whitelist_mode,
         }
     }
 }
@@ -58,6 +59,7 @@ impl From<&st::ClientUiPolicyPatch> for wh_sys::ClientUiPolicyPatch {
             st::ClientUiPolicyPatch::ShowAllMessageButtons(cfg) => {
                 Self::ShowAllMessageButtons(cfg.as_ref().map(|c| wh_sys::ShowAllButtonsConfig {
                     no_delete_safety: c.no_delete_safety,
+                    hide_reactions: c.hide_reactions,
                 }))
             }
             st::ClientUiPolicyPatch::LoadingQuote(q) => Self::LoadingQuote(q.clone()),

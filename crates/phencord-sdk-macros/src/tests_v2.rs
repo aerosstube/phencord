@@ -34,7 +34,7 @@ fn plugin_macro_auto_selects_v2_on_v2_attrs_and_keeps_v1_unchanged() {
             description = "v2",
             needs = [Gateway],
             needs_v2 = [OpenUrl, "local-timezone"],
-            gateway_events = ["GUILD_MEMBER_LIST_UPDATE"],
+            gateway_events = ["GUILD_MEMBER_LIST_UPDATE", "SESSIONS_REPLACE"],
             hooks = [UrlEval, "timer-callback"],
         },
         item.clone(),
@@ -117,6 +117,18 @@ fn plugin_v2_macro_rejects_invalid_abi_grants_hooks_and_events() {
             id = "bad",
             name = "Bad",
             description = "x",
+            gateway_events = ["GUILD_MEMBER_LIST_UPDATE"],
+        },
+        item.clone(),
+    )
+    .is_err());
+
+    assert!(expand_plugin_v2(
+        quote! {
+            id = "bad",
+            name = "Bad",
+            description = "x",
+            needs = [Gateway],
             gateway_events = ["NOT_ALLOWED_EVENT"],
         },
         item.clone(),

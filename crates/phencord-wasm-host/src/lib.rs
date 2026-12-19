@@ -30,6 +30,7 @@ mod mock_backend_impl;
 mod mock_backend_v2;
 pub mod security_v2;
 pub mod security_v2_ops;
+pub mod security_v2_validate;
 mod store_state;
 mod store_state_v2;
 

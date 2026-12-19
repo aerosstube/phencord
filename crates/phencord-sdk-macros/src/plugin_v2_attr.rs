@@ -39,6 +39,7 @@ pub(crate) const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
     "RELATIONSHIP_REMOVE",
     "RELATIONSHIP_UPDATE",
     "USER_SETTINGS_PROTO_UPDATE",
+    "SESSIONS_REPLACE",
     "TYPING_START",
 ];
 
@@ -136,7 +137,13 @@ pub(crate) fn parse_named_enum_array(
     Ok(values)
 }
 
-pub(crate) fn validate_gateway_events(events: &[LitStr]) -> syn::Result<()> {
+pub(crate) fn validate_gateway_events(events: &[LitStr], needs: &[String]) -> syn::Result<()> {
+    if !events.is_empty() && !needs.iter().any(|g| g == "Gateway") {
+        return Err(syn::Error::new(
+            events[0].span(),
+            "`gateway_events` requires `Gateway` in `needs`",
+        ));
+    }
     if events.len() > MAX_GATEWAY_EVENTS {
         return Err(syn::Error::new(
             Span::call_site(),

@@ -6,7 +6,9 @@ use crate::context::Cx;
 use crate::context_v2::CxV2;
 use crate::plugin::{HostApi, Plugin, PluginError};
 use crate::settings::Settings;
-use crate::types::{HostError, Verdict};
+use crate::types::{
+    GatewayEvent, HostError, SettingValue, UiActionEvent, Verdict, VoiceDecision, VoiceEvent,
+};
 use crate::types_v2::{OpenUrlRequest, PluginManifestV2, ToastKind, UrlConfirmPolicy, UrlVerdict};
 use crate::types_v2_rest::{
     AttachmentPayload, PickerSendEvent, PickerVerdict, RestInterceptClass, RestInterceptEvent,
@@ -216,8 +218,73 @@ pub trait HostApiV2: HostApi {
 }
 
 /// Optional ABI v2 callbacks implemented by plugins targeting `phencord:plugin@0.2.0`.
+///
+/// The 10 `*_v2` lifecycle and core callbacks default to forwarding to [`Plugin`] via
+/// [`CxV2::with_v1`], keeping existing `impl Plugin` + `impl PluginV2` crates compiling while
+/// letting v2 plugins access `CxV2` handles inside `enable_v2` and all core event handlers.
 pub trait PluginV2: Plugin {
     fn manifest_v2() -> PluginManifestV2;
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        cx.with_v1(|v1| self.enable(v1))
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        cx.with_v1(|v1| self.disable(v1));
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        key: &str,
+        value: &SettingValue,
+    ) {
+        cx.with_v1(|v1| self.on_setting_changed(v1, key, value));
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        cx.with_v1(|v1| self.on_gateway_event(v1, event));
+    }
+
+    fn on_outgoing_message_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        payload_json: &str,
+    ) -> Verdict {
+        cx.with_v1(|v1| self.on_outgoing_message(v1, payload_json))
+    }
+
+    fn on_edit_message_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        content: &str,
+    ) -> Verdict {
+        cx.with_v1(|v1| self.on_edit_message(v1, content))
+    }
+
+    fn on_incoming_message_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        payload_json: &str,
+    ) -> Verdict {
+        cx.with_v1(|v1| self.on_incoming_message(v1, payload_json))
+    }
+
+    fn on_voice_event_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        event: &VoiceEvent,
+    ) -> VoiceDecision {
+        cx.with_v1(|v1| self.on_voice_event(v1, event))
+    }
+
+    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
+        cx.with_v1(|v1| self.on_ui_action(v1, action));
+    }
+
+    fn on_tick_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, now_ms: u64) {
+        cx.with_v1(|v1| self.on_tick(v1, now_ms));
+    }
 
     fn evaluate_open_url(
         &mut self,
@@ -338,8 +405,8 @@ pub struct CachedPluginV2<P: PluginV2> {
 
 impl<P: PluginV2> CachedPluginV2<P> {
     pub fn enable(mut plugin: P, host: &mut dyn HostApiV2) -> Result<Self, PluginError> {
-        let mut cx = Cx::new(host);
-        plugin.enable(&mut cx)?;
+        let mut cx = CxV2::new(host);
+        plugin.enable_v2(&mut cx)?;
         Ok(Self {
             plugin,
             settings: Some(cx.into_settings()),
@@ -351,8 +418,8 @@ impl<P: PluginV2> CachedPluginV2<P> {
             .settings
             .take()
             .unwrap_or_else(|| P::Settings::load(host));
-        let mut cx = Cx::with_settings(host, settings);
-        self.plugin.disable(&mut cx);
+        let mut cx = CxV2::with_settings(host, settings);
+        self.plugin.disable_v2(&mut cx);
     }
 
     pub fn with_v1_cx<R>(

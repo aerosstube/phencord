@@ -31,6 +31,7 @@ pub struct PresenceFilterPolicy {
     pub ignore_competing: bool,
     pub ignored_app_ids: Vec<String>,
     pub ignored_names: Vec<String>,
+    pub whitelist_mode: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +43,7 @@ pub struct AutoDndPolicy {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShowAllButtonsConfig {
     pub no_delete_safety: bool,
+    pub hide_reactions: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,30 +8,14 @@ use super::bindings_v2::exports::phencord::plugin0_2_0::{
     guest_async as wg_async, guest_composer as wg_comp, guest_menus as wg_menus,
     guest_ui_tap as wg_ui, guest_urls as wg_urls,
 };
+use super::bindings_v2::phencord::plugin0_1_0::types as wt1;
 use super::bindings_v2::phencord::plugin0_2_0::types_v2 as wt2;
 use super::host_api_v2::WasmHostApiV2;
-use crate::context::Cx;
 use crate::context_v2::CxV2;
 use crate::plugin::PluginError;
 use crate::plugin_v2::{CachedPluginV2, PluginV2};
 use crate::types;
 use crate::types_v2_rest as st_rest;
-use crate::wit_abi::bindings::phencord::plugin::types as wt1;
-
-fn with_v1<P: PluginV2, R>(
-    slot: &RefCell<Option<CachedPluginV2<P>>>,
-    default: R,
-    f: impl FnOnce(&mut P, &mut Cx<'_, P::Settings>) -> R,
-) -> R {
-    let Ok(mut guard) = slot.try_borrow_mut() else {
-        return default;
-    };
-    let Some(state) = guard.as_mut() else {
-        return default;
-    };
-    let mut host = WasmHostApiV2;
-    state.with_v1_cx(&mut host, f)
-}
 
 fn with_v2<P: PluginV2, R>(
     slot: &RefCell<Option<CachedPluginV2<P>>>,
@@ -87,7 +71,7 @@ pub fn bridge_v2_on_setting_changed<P: PluginV2>(
     };
     let val = value.into();
     let mut host = WasmHostApiV2;
-    state.with_reloaded_v1_cx(&mut host, |p, cx| p.on_setting_changed(cx, &key, &val));
+    state.with_reloaded_cx(&mut host, |p, cx| p.on_setting_changed_v2(cx, &key, &val));
 }
 
 pub fn bridge_v2_on_gateway_event<P: PluginV2>(
@@ -95,15 +79,15 @@ pub fn bridge_v2_on_gateway_event<P: PluginV2>(
     event: wt1::GatewayEvent,
 ) {
     let ev = event.into();
-    with_v1(slot, (), |p, cx| p.on_gateway_event(cx, &ev));
+    with_v2(slot, (), |p, cx| p.on_gateway_event_v2(cx, &ev));
 }
 
 pub fn bridge_v2_on_outgoing_message<P: PluginV2>(
     slot: &RefCell<Option<CachedPluginV2<P>>>,
     payload_json: String,
 ) -> wt1::Verdict {
-    with_v1(slot, wt1::Verdict::Pass, |p, cx| {
-        p.on_outgoing_message(cx, &payload_json).into()
+    with_v2(slot, wt1::Verdict::Pass, |p, cx| {
+        p.on_outgoing_message_v2(cx, &payload_json).into()
     })
 }
 
@@ -111,8 +95,8 @@ pub fn bridge_v2_on_edit_message<P: PluginV2>(
     slot: &RefCell<Option<CachedPluginV2<P>>>,
     content: String,
 ) -> wt1::Verdict {
-    with_v1(slot, wt1::Verdict::Pass, |p, cx| {
-        p.on_edit_message(cx, &content).into()
+    with_v2(slot, wt1::Verdict::Pass, |p, cx| {
+        p.on_edit_message_v2(cx, &content).into()
     })
 }
 
@@ -120,8 +104,8 @@ pub fn bridge_v2_on_incoming_message<P: PluginV2>(
     slot: &RefCell<Option<CachedPluginV2<P>>>,
     payload_json: String,
 ) -> wt1::Verdict {
-    with_v1(slot, wt1::Verdict::Pass, |p, cx| {
-        p.on_incoming_message(cx, &payload_json).into()
+    with_v2(slot, wt1::Verdict::Pass, |p, cx| {
+        p.on_incoming_message_v2(cx, &payload_json).into()
     })
 }
 
@@ -130,8 +114,8 @@ pub fn bridge_v2_on_voice_event<P: PluginV2>(
     event: wt1::VoiceEvent,
 ) -> wt1::VoiceDecision {
     let ev = event.into();
-    with_v1(slot, wt1::VoiceDecision::Pass, |p, cx| {
-        p.on_voice_event(cx, &ev).into()
+    with_v2(slot, wt1::VoiceDecision::Pass, |p, cx| {
+        p.on_voice_event_v2(cx, &ev).into()
     })
 }
 
@@ -140,11 +124,11 @@ pub fn bridge_v2_on_ui_action<P: PluginV2>(
     action: wt1::UiActionEvent,
 ) {
     let ev = action.into();
-    with_v1(slot, (), |p, cx| p.on_ui_action(cx, &ev));
+    with_v2(slot, (), |p, cx| p.on_ui_action_v2(cx, &ev));
 }
 
 pub fn bridge_v2_on_tick<P: PluginV2>(slot: &RefCell<Option<CachedPluginV2<P>>>, now_ms: u64) {
-    with_v1(slot, (), |p, cx| p.on_tick(cx, now_ms));
+    with_v2(slot, (), |p, cx| p.on_tick_v2(cx, now_ms));
 }
 
 pub fn bridge_v2_evaluate_open_url<P: PluginV2>(

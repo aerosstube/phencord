@@ -6,6 +6,7 @@ mod security;
 mod security_imports;
 mod store_imports;
 mod v2_foundation;
+mod v2_hardening;
 
 use std::collections::BTreeSet;
 use std::env;

@@ -12,6 +12,7 @@ use crate::convert_v2_ui::{menu_kind_from_wit, ui_target_from_wit};
 use crate::limits::MAX_ID_BYTES;
 use crate::security_v2::{validate_url_confirm_policy, MAX_PANELS, MAX_PANEL_SNAPSHOT_BYTES};
 use crate::security_v2_ops::{MAX_MENU_KINDS, MAX_UI_TARGETS, MAX_UI_TEXT_SCOPES};
+use crate::security_v2_validate::validate_ui_targets;
 use crate::store_state::PluginStoreState;
 
 impl types_v2::Host for PluginStoreState {}
@@ -64,6 +65,7 @@ impl host_ui_tap::Host for PluginStoreState {
             return Err(wt::HostError::LimitExceeded);
         }
         let converted: Vec<_> = targets.into_iter().map(ui_target_from_wit).collect();
+        validate_ui_targets(&converted).map_err(host_error_to_wit)?;
         self.backend
             .set_ui_targets(&self.plugin_id, &converted)
             .map_err(host_error_to_wit)?;
@@ -81,6 +83,7 @@ impl host_ui_tap::Host for PluginStoreState {
             return Err(wt::HostError::LimitExceeded);
         }
         let converted: Vec<_> = scopes.into_iter().map(ui_target_from_wit).collect();
+        validate_ui_targets(&converted).map_err(host_error_to_wit)?;
         self.backend
             .set_ui_text_scopes(&self.plugin_id, &converted)
             .map_err(host_error_to_wit)?;
@@ -109,7 +112,12 @@ impl host_ui_tap::Host for PluginStoreState {
         if kinds.len() > MAX_MENU_KINDS {
             return Err(wt::HostError::LimitExceeded);
         }
-        let converted: Vec<_> = kinds.into_iter().map(menu_kind_from_wit).collect();
+        let mut converted = Vec::with_capacity(kinds.len());
+        for kind in kinds.into_iter().map(menu_kind_from_wit) {
+            if !converted.contains(&kind) {
+                converted.push(kind);
+            }
+        }
         self.backend
             .register_menu_contributor(&self.plugin_id, &converted)
             .map_err(host_error_to_wit)?;

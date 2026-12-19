@@ -284,6 +284,7 @@ impl WasmPluginHost {
                 }
             } else {
                 self.backend.revoke_plugin_resources(id);
+                self.backend.revoke_plugin_v2_resources(id);
             }
             slot.breaker.mark_disabled();
         }
@@ -344,11 +345,14 @@ impl WasmPluginHost {
         self.active_grants().bits_u64()
     }
 
-    /// Returns the union of extra Gateway dispatch event names declared by active v0.2 plugins.
+    /// Returns the union of extra Gateway dispatch event names declared by active v0.2 plugins
+    /// holding `Grant::Gateway`.
     pub fn active_gateway_events(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for slot in self.slots.values() {
-            if slot.active.is_some() || slot.breaker.needs_restart() {
+            if slot.grants.contains(phencord_sdk::types::Grant::Gateway)
+                && (slot.active.is_some() || slot.breaker.needs_restart())
+            {
                 if let Some(m2) = slot.manifest.v2() {
                     out.extend(m2.gateway_events.iter().cloned());
                 }

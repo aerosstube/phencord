@@ -28,6 +28,7 @@ interface host-presence {
         ignore-competing: bool,
         ignored-app-ids: list<string>,
         ignored-names: list<string>,
+        whitelist-mode: bool,
     }
 
     record auto-dnd-policy {
@@ -72,6 +73,7 @@ interface host-system {
 
     record show-all-buttons-config {
         no-delete-safety: bool,
+        hide-reactions: bool,
     }
 
     record search-query-policy {
@@ -95,7 +97,7 @@ interface host-system {
         search-query-policy(option<search-query-policy>),
         no-unblock-to-jump(bool),
         no-masked-url-paste(bool),
-        /// Clamped 1..=20 by host.
+        /// Clamped 0..=42 by host.
         quick-reaction-count(option<u32>),
         super-reaction-policy(option<super-reaction-config>),
         typing-animation-disabled(bool),

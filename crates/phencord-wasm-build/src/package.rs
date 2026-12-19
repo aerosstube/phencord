@@ -73,10 +73,11 @@ fn append_manifest_section(
             component_wasm.len()
         );
     }
-    let existing = count_top_level_custom_sections(component_wasm, section_name)?;
-    if existing > 0 {
+    let existing_v1 = count_top_level_custom_sections(component_wasm, MANIFEST_SECTION_NAME)?;
+    let existing_v2 = count_top_level_custom_sections(component_wasm, MANIFEST_V2_SECTION_NAME)?;
+    if existing_v1 > 0 || existing_v2 > 0 {
         bail!(
-            "component already contains {existing} top-level `{section_name}` custom section(s)"
+            "component already contains top-level manifest section(s) (v1={existing_v1}, v2={existing_v2}); refusing to append `{section_name}`"
         );
     }
     if json.len() > MAX_MANIFEST_SECTION_BYTES {

@@ -89,6 +89,7 @@ interface host-rest {
         message-notifications: option<u8>,
         mobile-push: option<bool>,
         mute-scheduled-events: option<bool>,
+        notify-highlights: option<u8>,
         %flags: option<u32>,
     }
 

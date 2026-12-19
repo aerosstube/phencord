@@ -9,10 +9,25 @@ use phencord_sdk::types_v2::{UrlConfirmPolicy, UrlConfirmPrompt, UrlVerdict};
 
 use crate::limits::CallBudget;
 
-/// Budget for `guest-urls::evaluate-open-url`, menus, mouse, composer, and async callbacks.
+/// Budget for `guest-urls::evaluate-open-url`, menus, mouse, and composer callbacks.
 pub const BUDGET_V2_EVENT: CallBudget = CallBudget {
     fuel: 500_000,
     epoch_ticks: 5,
+};
+/// Budget for `guest-async::on-rest-response` (matches Blueprint Section 3.3).
+pub const BUDGET_V2_REST: CallBudget = CallBudget {
+    fuel: 2_000_000,
+    epoch_ticks: 15,
+};
+/// Budget for rest-intercept, attachment, store-read, and timer callbacks.
+pub const BUDGET_V2_ASYNC: CallBudget = CallBudget {
+    fuel: 1_000_000,
+    epoch_ticks: 10,
+};
+/// Budget for large `READY` / `GUILD_CREATE` gateway payloads decoded in Pulley64.
+pub const BUDGET_GATEWAY_READY: CallBudget = CallBudget {
+    fuel: 20_000_000,
+    epoch_ticks: 30,
 };
 /// Budget for frame-bound `guest-ui-tap::{on-ui,on-ui-text}` callbacks.
 pub const BUDGET_UI_FRAME: CallBudget = CallBudget {
@@ -37,8 +52,10 @@ pub const ALLOWED_APP_SCHEMES: &[&str] = &[
     "spotify",
     "steam",
     "epicgames",
+    "com.epicgames.launcher",
     "tidal",
     "itunes",
+    "itmss",
     "applemusic",
     "vscode",
     "vscodium",
@@ -85,14 +102,17 @@ pub fn parse_safe_url(raw: &str, max_bytes: usize) -> Result<ParsedUrl<'_>, Host
             HostError::LimitExceeded
         });
     }
-    if raw.bytes().any(|b| b <= 0x1F || b == 0x7F) || raw.starts_with(r"\\") || raw.starts_with("//")
+    if raw.bytes().any(|b| b <= 0x1F || b == 0x7F)
+        || raw.contains('\\')
+        || raw.starts_with("//")
     {
         return Err(HostError::InvalidArgument);
     }
     let Some((raw_scheme, after_scheme)) = raw.split_once(':') else {
         return Err(HostError::InvalidArgument);
     };
-    if raw_scheme.is_empty()
+    if after_scheme.is_empty()
+        || raw_scheme.is_empty()
         || !raw_scheme.bytes().enumerate().all(|(i, b)| {
             if i == 0 {
                 b.is_ascii_alphabetic()
@@ -119,7 +139,7 @@ pub fn parse_safe_url(raw: &str, max_bytes: usize) -> Result<ParsedUrl<'_>, Host
 
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
-    if authority.is_empty() || authority.contains('\\') {
+    if authority.is_empty() {
         return Err(HostError::InvalidArgument);
     }
 
@@ -127,6 +147,9 @@ pub fn parse_safe_url(raw: &str, max_bytes: usize) -> Result<ParsedUrl<'_>, Host
         Some((_, hp)) => (true, hp),
         None => (false, authority),
     };
+    if has_userinfo && scheme != "mailto" {
+        return Err(HostError::InvalidArgument);
+    }
     let (host, port) = parse_host_port(host_port)?;
     Ok(ParsedUrl {
         scheme,
@@ -179,30 +202,53 @@ fn parse_optional_port(tail: &str) -> Result<Option<u16>, HostError> {
     Ok(Some(port))
 }
 
-/// Returns `true` when `ipv4` is loopback, RFC1918, link-local, CGNAT, multicast, unspecified, or reserved.
+/// Returns `true` when `ipv4` is loopback, RFC1918, link-local, CGNAT, RFC 2544, doc, or reserved.
 pub fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
-    let [a, b, _, _] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     a == 0
         || a == 10
         || a == 127
         || (a == 100 && (64..=127).contains(&b))
         || (a == 169 && b == 254)
         || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
         || (a == 192 && b == 168)
+        || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
+        || (a == 203 && b == 0 && c == 113)
         || a >= 224
 }
 
-/// Returns `true` when `ipv6` is loopback, unspecified, ULA, link-local, multicast, or blocked IPv4-mapped.
+/// Returns `true` when `ipv6` is special-purpose, transition-encoded, or maps to a blocked IPv4.
 pub fn is_blocked_ipv6(ip: Ipv6Addr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
         return true;
     }
-    let seg0 = ip.segments()[0];
-    if (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80 {
+    let segs = ip.segments();
+    let seg0 = segs[0];
+    // ULA (fc00::/7), link-local (fe80::/10), deprecated site-local (fec0::/10), 6to4 (2002::/16).
+    if (seg0 & 0xfe00) == 0xfc00
+        || (seg0 & 0xffc0) == 0xfe80
+        || (seg0 & 0xffc0) == 0xfec0
+        || seg0 == 0x2002
+    {
         return true;
     }
-    if let Some(mapped) = ip.to_ipv4_mapped() {
-        return is_blocked_ipv4(mapped);
+    // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48).
+    if seg0 == 0x0064
+        && segs[1] == 0xff9b
+        && ((segs[2] == 0 && segs[3] == 0 && segs[4] == 0 && segs[5] == 0) || segs[2] == 1)
+    {
+        return true;
+    }
+    // SIIT IPv4-translated (::ffff:0:0:0/96) and alternate zero-prefix form.
+    if (segs[0..4] == [0, 0, 0, 0] && segs[4] == 0xffff && segs[5] == 0)
+        || (segs[0..5] == [0, 0, 0, 0, 0] && segs[5] == 0xffff && segs[6] == 0)
+    {
+        return true;
+    }
+    // Covers both IPv4-mapped (::ffff:0:0/96) and deprecated IPv4-compatible (::/96).
+    if ip.to_ipv4().is_some_and(is_blocked_ipv4) {
+        return true;
     }
     false
 }
@@ -228,8 +274,11 @@ pub fn is_public_hostname(raw_host: &str) -> bool {
     if host.contains(':') {
         return false;
     }
-    // Reject hex, octal, or single-integer IPv4 obfuscations (e.g. 0x7f000001, 2130706433, 0177.0.0.1).
+    // Require multi-label DNS names to block single-label internal hosts (`metadata`, `redis`, etc.).
     let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
     if labels.iter().any(|l| {
         l.is_empty()
             || l.len() > 63
@@ -289,6 +338,16 @@ pub fn validate_open_url(raw: &str) -> Result<(), HostError> {
     Err(HostError::InvalidArgument)
 }
 
+/// Returns `true` if `s` contains ASCII controls, C1 controls, or Unicode BiDi override markers.
+pub(crate) fn has_ctrl_or_bidi(s: &str) -> bool {
+    s.chars().any(|ch| {
+        let code = ch as u32;
+        code <= 0x1F
+            || (0x7F..=0x9F).contains(&code)
+            || matches!(code, 0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069)
+    })
+}
+
 /// Re-validates a guest `UrlVerdict`, downgrading invalid rewrites or prompts to `Block`.
 pub fn validate_url_verdict(verdict: UrlVerdict) -> UrlVerdict {
     match verdict {
@@ -305,6 +364,8 @@ pub fn validate_url_verdict(verdict: UrlVerdict) -> UrlVerdict {
             if validate_open_url(&prompt.proceed_url).is_ok()
                 && prompt.title.len() <= 256
                 && prompt.body.len() <= 1024
+                && !has_ctrl_or_bidi(&prompt.title)
+                && !has_ctrl_or_bidi(&prompt.body)
             {
                 UrlVerdict::Confirm(UrlConfirmPrompt {
                     title: prompt.title,
@@ -318,15 +379,19 @@ pub fn validate_url_verdict(verdict: UrlVerdict) -> UrlVerdict {
     }
 }
 
-/// Validates a push-based `url-confirm-policy` (strict exact lowercase public hostnames).
+/// Validates a push-based `url-confirm-policy` (strict exact lowercase public domain names only).
 pub fn validate_url_confirm_policy(policy: &UrlConfirmPolicy) -> Result<(), HostError> {
     if policy.trusted_domains.len() > MAX_TRUSTED_DOMAINS {
         return Err(HostError::LimitExceeded);
     }
     for domain in &policy.trusted_domains {
         if domain != &domain.to_ascii_lowercase()
+            || domain.ends_with('.')
             || domain.contains('*')
             || domain.contains('/')
+            || domain.contains(':')
+            || domain.parse::<Ipv4Addr>().is_ok()
+            || domain.parse::<Ipv6Addr>().is_ok()
             || !is_public_hostname(domain)
         {
             return Err(HostError::InvalidArgument);

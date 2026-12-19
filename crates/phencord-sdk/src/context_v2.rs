@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::context::{
-    GatewayHandle, LogHandle, MessagesHandle, StoreHandle, TimeHandle, UiHandle, VoiceHandle,
+    Cx, GatewayHandle, LogHandle, MessagesHandle, StoreHandle, TimeHandle, UiHandle, VoiceHandle,
 };
 use crate::plugin_v2::HostApiV2;
 use crate::settings::Settings;
@@ -20,29 +20,55 @@ use crate::types_v2_ui::{MenuKind, UiTarget};
 /// Context passed into ABI v2 callbacks with access to both v0.1 and v0.2 host handles.
 pub struct CxV2<'a, S: Settings> {
     host: &'a mut dyn HostApiV2,
-    settings: S,
+    settings: Option<S>,
 }
 
 impl<'a, S: Settings> CxV2<'a, S> {
     pub fn new(host: &'a mut dyn HostApiV2) -> Self {
         let settings = S::load(host);
-        Self { host, settings }
+        Self {
+            host,
+            settings: Some(settings),
+        }
     }
 
     pub fn with_settings(host: &'a mut dyn HostApiV2, settings: S) -> Self {
-        Self { host, settings }
+        Self {
+            host,
+            settings: Some(settings),
+        }
     }
 
     pub fn settings(&self) -> &S {
-        &self.settings
+        self.settings
+            .as_ref()
+            .expect("CxV2 settings missing after with_v1")
+    }
+
+    pub fn settings_mut(&mut self) -> &mut S {
+        self.settings
+            .as_mut()
+            .expect("CxV2 settings missing after with_v1")
     }
 
     pub fn reload_settings(&mut self) {
-        self.settings = S::load(self.host);
+        self.settings = Some(S::load(self.host));
     }
 
     pub fn into_settings(self) -> S {
-        self.settings
+        self.settings.expect("CxV2 settings missing after with_v1")
+    }
+
+    /// Temporarily lends `self` as a v0.1 [`Cx`] so default `*_v2` methods can forward safely.
+    pub fn with_v1<R>(&mut self, f: impl FnOnce(&mut Cx<'_, S>) -> R) -> R {
+        let settings = self
+            .settings
+            .take()
+            .expect("CxV2 settings missing after with_v1");
+        let mut v1 = Cx::with_settings(self.host, settings);
+        let out = f(&mut v1);
+        self.settings = Some(v1.into_settings());
+        out
     }
 
     pub fn log(&mut self) -> LogHandle<'_> {

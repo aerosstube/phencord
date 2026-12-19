@@ -6,8 +6,9 @@ use phencord_sdk::types::{
     GatewayEvent, Grant, SettingValue, SoundDecision, SoundPlayEvent, UiActionEvent, Verdict,
     VoiceDecision, VoiceEvent,
 };
+use phencord_sdk::types_v2::ImplementedHooks;
 
-use super::WasmPluginHost;
+use super::{PluginSlot, WasmPluginHost};
 use crate::breaker::BreakerOutcome;
 use crate::engine::EpochWatchdog;
 use crate::instance::ActiveInstance;
@@ -51,7 +52,7 @@ impl WasmPluginHost {
 
     /// Dispatches a Discord gateway event to active plugins holding [`Grant::Gateway`].
     pub fn dispatch_gateway_event(&mut self, event: &GatewayEvent) {
-        let ids = self.eligible_ids_for(Grant::Gateway);
+        let ids = self.eligible_ids_for_hook(Grant::Gateway, ImplementedHooks::GATEWAY_EVENT);
         for id in ids {
             if !self.prepare_dispatch(&id) {
                 continue;
@@ -62,41 +63,61 @@ impl WasmPluginHost {
 
     /// Chains outgoing message inspection across active plugins holding [`Grant::OutgoingMessage`].
     pub fn dispatch_outgoing_message(&mut self, payload_json: &str) -> Verdict {
-        self.dispatch_message_hook(Grant::OutgoingMessage, payload_json, true, |inst, wd, s| {
-            inst.call_on_outgoing_message(wd, s)
-        })
+        self.dispatch_message_hook(
+            Grant::OutgoingMessage,
+            ImplementedHooks::OUTGOING_MESSAGE,
+            payload_json,
+            true,
+            |inst, wd, s| inst.call_on_outgoing_message(wd, s),
+        )
         .0
     }
 
     /// Chains outgoing message inspection without aborting on [`Verdict::Block`], preserving
     /// earlier [`Verdict::Modified`] edits and reporting whether any plugin requested a block.
     pub fn dispatch_outgoing_message_nonblocking(&mut self, payload_json: &str) -> (Verdict, bool) {
-        self.dispatch_message_hook(Grant::OutgoingMessage, payload_json, false, |inst, wd, s| {
-            inst.call_on_outgoing_message(wd, s)
-        })
+        self.dispatch_message_hook(
+            Grant::OutgoingMessage,
+            ImplementedHooks::OUTGOING_MESSAGE,
+            payload_json,
+            false,
+            |inst, wd, s| inst.call_on_outgoing_message(wd, s),
+        )
     }
 
     /// Chains edited message inspection across active plugins holding [`Grant::EditMessage`].
     pub fn dispatch_edit_message(&mut self, content: &str) -> Verdict {
-        self.dispatch_message_hook(Grant::EditMessage, content, true, |inst, wd, s| {
-            inst.call_on_edit_message(wd, s)
-        })
+        self.dispatch_message_hook(
+            Grant::EditMessage,
+            ImplementedHooks::EDIT_MESSAGE,
+            content,
+            true,
+            |inst, wd, s| inst.call_on_edit_message(wd, s),
+        )
         .0
     }
 
     /// Chains edited message inspection without aborting on [`Verdict::Block`], preserving
     /// earlier [`Verdict::Modified`] edits and reporting whether any plugin requested a block.
     pub fn dispatch_edit_message_nonblocking(&mut self, content: &str) -> (Verdict, bool) {
-        self.dispatch_message_hook(Grant::EditMessage, content, false, |inst, wd, s| {
-            inst.call_on_edit_message(wd, s)
-        })
+        self.dispatch_message_hook(
+            Grant::EditMessage,
+            ImplementedHooks::EDIT_MESSAGE,
+            content,
+            false,
+            |inst, wd, s| inst.call_on_edit_message(wd, s),
+        )
     }
 
     /// Chains incoming message transforms across active plugins holding [`Grant::IncomingMessage`].
     pub fn dispatch_incoming_message(&mut self, payload_json: &str) -> Verdict {
-        self.dispatch_message_hook(Grant::IncomingMessage, payload_json, false, |inst, wd, s| {
-            inst.call_on_incoming_message(wd, s)
-        })
+        self.dispatch_message_hook(
+            Grant::IncomingMessage,
+            ImplementedHooks::INCOMING_MESSAGE,
+            payload_json,
+            false,
+            |inst, wd, s| inst.call_on_incoming_message(wd, s),
+        )
         .0
     }
 
@@ -111,7 +132,7 @@ impl WasmPluginHost {
 
     /// Dispatches a UI action event to active plugins holding [`Grant::UiSurface`].
     pub fn dispatch_ui_action(&mut self, action: &UiActionEvent) {
-        let ids = self.eligible_ids_for(Grant::UiSurface);
+        let ids = self.eligible_ids_for_hook(Grant::UiSurface, ImplementedHooks::UI_ACTION);
         for id in ids {
             if !self.prepare_dispatch(&id) {
                 continue;
@@ -122,7 +143,7 @@ impl WasmPluginHost {
 
     /// Dispatches a periodic timer tick to active plugins holding [`Grant::Time`].
     pub fn dispatch_tick(&mut self, now_ms: u64) {
-        let ids = self.eligible_ids_for(Grant::Time);
+        let ids = self.eligible_ids_for_hook(Grant::Time, ImplementedHooks::TICK);
         for id in ids {
             if !self.prepare_dispatch(&id) {
                 continue;
@@ -132,7 +153,7 @@ impl WasmPluginHost {
     }
 
     fn dispatch_sound_play(&mut self, ev: &SoundPlayEvent) -> VoiceDecision {
-        let ids = self.eligible_ids_for(Grant::Sound);
+        let ids = self.eligible_ids_for_hook(Grant::Sound, ImplementedHooks::VOICE_EVENT);
         let mut current = ev.clone();
         let mut rename_to: Option<String> = None;
         let mut changed = false;
@@ -182,7 +203,7 @@ impl WasmPluginHost {
     }
 
     fn dispatch_voice_join(&mut self, event: &VoiceEvent) -> VoiceDecision {
-        let ids = self.eligible_ids_for(Grant::VoiceJoin);
+        let ids = self.eligible_ids_for_hook(Grant::VoiceJoin, ImplementedHooks::VOICE_EVENT);
         let mut saw_allow = false;
 
         for id in ids {
@@ -204,7 +225,7 @@ impl WasmPluginHost {
     }
 
     fn dispatch_voice_volume(&mut self, initial: f32) -> VoiceDecision {
-        let ids = self.eligible_ids_for(Grant::VoiceVolume);
+        let ids = self.eligible_ids_for_hook(Grant::VoiceVolume, ImplementedHooks::VOICE_EVENT);
         let mut current = initial;
         let mut changed = false;
 
@@ -230,11 +251,20 @@ impl WasmPluginHost {
         }
     }
 
-    pub(super) fn eligible_ids_for(&self, grant: Grant) -> Vec<String> {
+    pub(super) fn slot_implements_hook(slot: &PluginSlot, hook: ImplementedHooks) -> bool {
+        match slot.manifest.v2() {
+            Some(m2) if !m2.hooks.is_empty() => m2.hooks.contains(hook),
+            _ => true,
+        }
+    }
+
+    fn eligible_ids_for_hook(&self, grant: Grant, hook: ImplementedHooks) -> Vec<String> {
         self.slots
             .iter()
             .filter(|(_, s)| {
-                s.grants.contains(grant) && (s.active.is_some() || s.breaker.needs_restart())
+                s.grants.contains(grant)
+                    && Self::slot_implements_hook(s, hook)
+                    && (s.active.is_some() || s.breaker.needs_restart())
             })
             .map(|(id, _)| id.clone())
             .collect()
@@ -257,6 +287,7 @@ impl WasmPluginHost {
     fn dispatch_message_hook<F>(
         &mut self,
         grant: Grant,
+        hook: ImplementedHooks,
         initial: &str,
         honor_block: bool,
         mut call: F,
@@ -264,7 +295,7 @@ impl WasmPluginHost {
     where
         F: FnMut(&mut ActiveInstance, &EpochWatchdog, &str) -> Result<Verdict, String>,
     {
-        let ids = self.eligible_ids_for(grant);
+        let ids = self.eligible_ids_for_hook(grant, hook);
         let mut current = initial.to_owned();
         let mut modified = false;
         let mut saw_block = false;
@@ -312,6 +343,7 @@ impl WasmPluginHost {
                     poisoned.cleanup_after_trap();
                 } else {
                     self.backend.revoke_plugin_resources(id);
+                    self.backend.revoke_plugin_v2_resources(id);
                 }
                 let outcome = slot.breaker.record_trap(self.backend.now_ms(), reason.clone());
                 match outcome {

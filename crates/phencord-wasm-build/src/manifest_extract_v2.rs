@@ -9,6 +9,7 @@ use crate::bindings::phencord::plugin::types as wt;
 use crate::bindings_v2::phencord::plugin0_2_0::{
     host_composer, host_presence, host_rest, host_system, host_ui_tap, host_urls, types_v2 as wt2,
 };
+use crate::bindings_v2::base::PluginV2Base;
 use crate::bindings_v2::PluginV2;
 use crate::manifest_extract::{
     build_manifest_engine, convert_manifest, wt_ctx, EpochTimer, StubHost, FUEL_MANIFEST,
@@ -329,9 +330,15 @@ fn extract_v2_from_component(
         .map_err(|e| wt_ctx("failed to set v2 manifest extraction fuel budget", e))?;
 
     let _timer = EpochTimer::start(engine.clone(), MANIFEST_EPOCH_TIMEOUT)?;
-    let instance = PluginV2::instantiate(&mut store, component, &linker)
+    let instance_pre = linker
+        .instantiate_pre(component)
+        .map_err(|e| wt_ctx("failed to pre-instantiate v2 wasm component", e))?;
+    let instance = instance_pre
+        .instantiate(&mut store)
         .map_err(|e| wt_ctx("failed to instantiate v2 wasm component for manifest extraction", e))?;
-    let raw = instance
+    let base = PluginV2Base::new(&mut store, &instance)
+        .map_err(|e| wt_ctx("failed to bind plugin-v2-base exports for manifest extraction", e))?;
+    let raw = base
         .call_manifest_v2(&mut store)
         .map_err(|e| wt_ctx("component export `manifest-v2()` trapped or failed", e))?;
 

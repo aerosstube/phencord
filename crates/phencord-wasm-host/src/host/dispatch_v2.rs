@@ -1,9 +1,11 @@
-//! Grant-filtered ABI v2 event dispatch helpers for [`WasmPluginHost`].
+//! Grant-filtered and hook-gated ABI v2 event dispatch helpers for [`WasmPluginHost`].
 
 #![forbid(unsafe_code)]
 
+use std::sync::atomic::Ordering;
+
 use phencord_sdk::types::{HostError, Verdict};
-use phencord_sdk::types_v2::{GrantV2, OpenUrlRequest, UrlVerdict};
+use phencord_sdk::types_v2::{GrantV2, ImplementedHooks, OpenUrlRequest, UrlVerdict};
 use phencord_sdk::types_v2_rest::{
     AttachmentPayload, PickerSendEvent, PickerVerdict, RestInterceptEvent, RestResponse,
     StoreSnapshotEntry,
@@ -13,27 +15,44 @@ use phencord_sdk::types_v2_ui::{
     UiTextSnapshot,
 };
 
+use super::dispatch::max_modified_message_len;
 use super::WasmPluginHost;
-use crate::security_v2::validate_url_verdict;
+use crate::security_v2::{
+    validate_url_verdict, MAX_ATTACHMENT_BYTES, MAX_COMPOSER_INSERT_BYTES,
+    MAX_REST_INTERCEPT_BODY_BYTES,
+};
 use crate::security_v2_ops::{
     sanitize_upload_filename, validate_and_bound_ui_ops, validate_and_bound_ui_text_ops,
-    MAX_DYNAMIC_MENU_ITEMS, MAX_MENU_LABEL_BYTES,
+    MAX_DYNAMIC_MENU_ITEMS,
 };
+use crate::security_v2_validate::is_valid_dynamic_menu_item;
 
 impl WasmPluginHost {
-    pub(crate) fn eligible_ids_for_v2(&self, grant: GrantV2) -> Vec<String> {
+    pub(crate) fn eligible_ids_for_v2_hook(
+        &self,
+        grant: GrantV2,
+        hook: ImplementedHooks,
+    ) -> Vec<String> {
         self.slots
             .iter()
             .filter(|(_, s)| {
-                s.grants.contains_v2(grant) && (s.active.is_some() || s.breaker.needs_restart())
+                s.grants.contains_v2(grant)
+                    && Self::slot_implements_hook(s, hook)
+                    && (s.active.is_some() || s.breaker.needs_restart())
             })
             .map(|(id, _)| id.clone())
             .collect()
     }
 
+    fn is_live_with_any_grant(&self, id: &str, grants: &[GrantV2]) -> bool {
+        self.slots
+            .get(id)
+            .is_some_and(|s| s.active.is_some() && s.grants.has_any_v2(grants))
+    }
+
     /// Evaluates an `OPEN_URL` request across active `open-url` plugins, re-validating every rewrite.
     pub fn dispatch_open_url(&mut self, req: &OpenUrlRequest) -> UrlVerdict {
-        for id in self.eligible_ids_for_v2(GrantV2::OpenUrl) {
+        for id in self.eligible_ids_for_v2_hook(GrantV2::OpenUrl, ImplementedHooks::URL_EVAL) {
             if !self.prepare_dispatch(&id) {
                 continue;
             }
@@ -57,7 +76,9 @@ impl WasmPluginHost {
         let Some(slot) = self.slots.get(id) else {
             return Vec::new();
         };
-        if !slot.grants.contains_v2(GrantV2::UiTapLayout) {
+        if !slot.grants.contains_v2(GrantV2::UiTapLayout)
+            || !Self::slot_implements_hook(slot, ImplementedHooks::UI_LAYOUT)
+        {
             return Vec::new();
         }
         let allow_mouse = slot.grants.contains_v2(GrantV2::UiTapMouse);
@@ -67,16 +88,28 @@ impl WasmPluginHost {
         let Some(ops) = self.invoke_on_slot(id, |i, wd| i.call_on_ui(wd, node)) else {
             return Vec::new();
         };
-        validate_and_bound_ui_ops(ops, allow_mouse, frame_ops_used).unwrap_or_default()
+        match validate_and_bound_ui_ops(ops, allow_mouse, frame_ops_used) {
+            Ok(valid) => valid,
+            Err(HostError::PermissionDenied) => {
+                if let Some(slot) = self.slots.get(id) {
+                    slot.permission_denials.fetch_add(1, Ordering::Relaxed);
+                }
+                log::warn!("wasm plugin `{id}` denied ungranted UI mouse op");
+                Vec::new()
+            }
+            Err(err) => {
+                log::warn!("wasm plugin `{id}` returned invalid UI ops: {err:?}");
+                Vec::new()
+            }
+        }
     }
 
-    /// Dispatches a UI text snapshot to `id`, enforcing the `<= 64` ops cap.
+    /// Dispatches a UI text snapshot to `id`, enforcing the `<= 64` ops cap and token bounds.
     pub fn dispatch_ui_text(&mut self, id: &str, snap: &UiTextSnapshot) -> Vec<UiTextOp> {
-        if !self
-            .slots
-            .get(id)
-            .is_some_and(|s| s.grants.contains_v2(GrantV2::UiTapText))
-        {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::UiTapText)
+                && Self::slot_implements_hook(s, ImplementedHooks::UI_TEXT)
+        }) {
             return Vec::new();
         }
         if !self.prepare_dispatch(id) {
@@ -85,16 +118,21 @@ impl WasmPluginHost {
         let Some(ops) = self.invoke_on_slot(id, |i, wd| i.call_on_ui_text(wd, snap)) else {
             return Vec::new();
         };
-        validate_and_bound_ui_text_ops(ops).unwrap_or_default()
+        match validate_and_bound_ui_text_ops(ops) {
+            Ok(valid) => valid,
+            Err(err) => {
+                log::warn!("wasm plugin `{id}` returned invalid UI text ops: {err:?}");
+                Vec::new()
+            }
+        }
     }
 
     /// Dispatches a mouse action event to `id` if it holds `GrantV2::UiTapMouse`.
     pub fn dispatch_ui_mouse_action(&mut self, id: &str, ev: &UiMouseEvent) -> UiMouseVerdict {
-        if !self
-            .slots
-            .get(id)
-            .is_some_and(|s| s.grants.contains_v2(GrantV2::UiTapMouse))
-        {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::UiTapMouse)
+                && Self::slot_implements_hook(s, ImplementedHooks::UI_MOUSE)
+        }) {
             return UiMouseVerdict::default();
         }
         if !self.prepare_dispatch(id) {
@@ -104,17 +142,16 @@ impl WasmPluginHost {
             .unwrap_or_default()
     }
 
-    /// Collects up to `16` bounded context menu items from `id`.
+    /// Collects up to `16` strictly bounded context menu items from `id`.
     pub fn dispatch_build_menu_items(
         &mut self,
         id: &str,
         target: &MenuTarget,
     ) -> Vec<DynamicMenuItem> {
-        if !self
-            .slots
-            .get(id)
-            .is_some_and(|s| s.grants.contains_v2(GrantV2::ContextMenus))
-        {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::ContextMenus)
+                && Self::slot_implements_hook(s, ImplementedHooks::MENU_CONTRIBUTOR)
+        }) {
             return Vec::new();
         }
         if !self.prepare_dispatch(id) {
@@ -125,31 +162,41 @@ impl WasmPluginHost {
             .unwrap_or_default();
         items
             .into_iter()
-            .filter(|item| !item.item_id.is_empty() && item.label.len() <= MAX_MENU_LABEL_BYTES)
+            .filter(is_valid_dynamic_menu_item)
             .take(MAX_DYNAMIC_MENU_ITEMS)
             .collect()
     }
 
     pub fn dispatch_menu_click(&mut self, id: &str, item_id: &str, target: &MenuTarget) {
-        if !self
-            .slots
-            .get(id)
-            .is_some_and(|s| s.grants.contains_v2(GrantV2::ContextMenus))
-            || !self.prepare_dispatch(id)
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains_v2(GrantV2::ContextMenus)
+                && Self::slot_implements_hook(s, ImplementedHooks::MENU_CONTRIBUTOR)
+        }) || !self.prepare_dispatch(id)
         {
             return;
         }
         self.invoke_on_slot(id, |i, wd| i.call_on_menu_click(wd, item_id, target));
     }
 
+    /// Runs `on-picker-send`, enforcing `<= MAX_COMPOSER_INSERT_BYTES` on composer insertions.
     pub fn dispatch_picker_send(&mut self, ev: &PickerSendEvent) -> PickerVerdict {
-        for id in self.eligible_ids_for_v2(GrantV2::PickerSend) {
+        for id in self.eligible_ids_for_v2_hook(GrantV2::PickerSend, ImplementedHooks::PICKER_SEND)
+        {
             if !self.prepare_dispatch(&id) {
                 continue;
             }
             if let Some(v) = self.invoke_on_slot(&id, |i, wd| i.call_on_picker_send(wd, ev)) {
-                if !matches!(v, PickerVerdict::Pass) {
-                    return v;
+                match v {
+                    PickerVerdict::Pass => continue,
+                    PickerVerdict::InsertIntoComposer(ref text)
+                        if text.len() > MAX_COMPOSER_INSERT_BYTES =>
+                    {
+                        log::warn!(
+                            "wasm plugin `{id}` picker insert exceeded {MAX_COMPOSER_INSERT_BYTES} bytes"
+                        );
+                        continue;
+                    }
+                    other => return other,
                 }
             }
         }
@@ -158,7 +205,9 @@ impl WasmPluginHost {
 
     /// Runs `rewrite-upload-filename` across active `upload-filename` plugins with strict sanitization.
     pub fn dispatch_rewrite_upload_filename(&mut self, original_name: &str) -> Option<String> {
-        for id in self.eligible_ids_for_v2(GrantV2::UploadFilename) {
+        for id in self
+            .eligible_ids_for_v2_hook(GrantV2::UploadFilename, ImplementedHooks::UPLOAD_FILENAME)
+        {
             if !self.prepare_dispatch(&id) {
                 continue;
             }
@@ -173,74 +222,107 @@ impl WasmPluginHost {
         None
     }
 
+    /// Delivers a REST completion strictly to an already-live instance holding REST read/write grants.
     pub fn dispatch_rest_response(
         &mut self,
         id: &str,
         req_id: u64,
         res: Result<&RestResponse, HostError>,
     ) {
-        if self.prepare_dispatch(id) {
+        if self.is_live_with_any_grant(id, &[GrantV2::DiscordRestRead, GrantV2::DiscordRestWrite]) {
             self.invoke_on_slot(id, |i, wd| i.call_on_rest_response(wd, req_id, res));
         }
     }
 
+    /// Runs `on-rest-intercept` with strict input and `Verdict::Modified` output bounds.
     pub fn dispatch_rest_intercept(&mut self, ev: &RestInterceptEvent) -> Verdict {
-        for id in self.eligible_ids_for_v2(GrantV2::DiscordRestIntercept) {
+        if ev.body_json.len() > MAX_REST_INTERCEPT_BODY_BYTES {
+            log::warn!(
+                "skipping rest intercept: body {} bytes exceeds {MAX_REST_INTERCEPT_BODY_BYTES}",
+                ev.body_json.len()
+            );
+            return Verdict::Pass;
+        }
+        let max_out = max_modified_message_len(ev.body_json.len());
+        for id in self.eligible_ids_for_v2_hook(
+            GrantV2::DiscordRestIntercept,
+            ImplementedHooks::ASYNC_CALLBACKS,
+        ) {
             if !self.prepare_dispatch(&id) {
                 continue;
             }
             if let Some(v) = self.invoke_on_slot(&id, |i, wd| i.call_on_rest_intercept(wd, ev)) {
-                if !matches!(v, Verdict::Pass) {
-                    return v;
+                match v {
+                    Verdict::Pass => continue,
+                    Verdict::Modified(ref next) if next.len() > max_out => {
+                        log::warn!(
+                            "wasm plugin `{id}` rest intercept output exceeded {max_out} bytes"
+                        );
+                        continue;
+                    }
+                    other => return other,
                 }
             }
         }
         Verdict::Pass
     }
 
+    /// Delivers an attachment fetch completion strictly to a live instance holding `AttachmentFetch`,
+    /// enforcing `MAX_ATTACHMENT_BYTES`.
     pub fn dispatch_attachment_response(
         &mut self,
         id: &str,
         req_id: u64,
         res: Result<&AttachmentPayload, HostError>,
     ) {
-        if self.prepare_dispatch(id) {
-            self.invoke_on_slot(id, |i, wd| i.call_on_attachment_response(wd, req_id, res));
+        if !self.is_live_with_any_grant(id, &[GrantV2::AttachmentFetch]) {
+            return;
         }
+        let checked = match res {
+            Ok(payload) if payload.bytes.len() > MAX_ATTACHMENT_BYTES => {
+                Err(HostError::LimitExceeded)
+            }
+            other => other,
+        };
+        self.invoke_on_slot(id, |i, wd| i.call_on_attachment_response(wd, req_id, checked));
     }
 
+    /// Delivers a store-read completion strictly to a live instance holding `DiscordStoreRead`.
     pub fn dispatch_store_response(
         &mut self,
         id: &str,
         req_id: u64,
         res: Result<&[StoreSnapshotEntry], HostError>,
     ) {
-        if self.prepare_dispatch(id) {
+        if self.is_live_with_any_grant(id, &[GrantV2::DiscordStoreRead]) {
             self.invoke_on_slot(id, |i, wd| i.call_on_store_response(wd, req_id, res));
         }
     }
 
+    /// Delivers a composer-text completion strictly to a live instance holding `ComposerRead`.
     pub fn dispatch_composer_text(&mut self, id: &str, req_id: u64, text: Option<&str>) {
-        if self.prepare_dispatch(id) {
+        if self.is_live_with_any_grant(id, &[GrantV2::ComposerRead]) {
             self.invoke_on_slot(id, |i, wd| i.call_on_composer_text(wd, req_id, text));
         }
     }
 
+    /// Delivers a visible-channel completion strictly to a live instance holding `Navigation`.
     pub fn dispatch_visible_channel(&mut self, id: &str, req_id: u64, channel_id: Option<&str>) {
-        if self.prepare_dispatch(id) {
+        if self.is_live_with_any_grant(id, &[GrantV2::Navigation]) {
             self.invoke_on_slot(id, |i, wd| {
                 i.call_on_visible_channel(wd, req_id, channel_id)
             });
         }
     }
 
+    /// Fires a timer strictly on an already-live instance holding `Timers` and `TIMER_CALLBACK`.
     pub fn dispatch_timer(&mut self, id: &str, timer_id: u64, now_ms: u64) {
-        if self
-            .slots
-            .get(id)
-            .is_some_and(|s| s.grants.contains_v2(GrantV2::Timers))
-            && self.prepare_dispatch(id)
-        {
+        let eligible = self.slots.get(id).is_some_and(|s| {
+            s.active.is_some()
+                && s.grants.contains_v2(GrantV2::Timers)
+                && Self::slot_implements_hook(s, ImplementedHooks::TIMER_CALLBACK)
+        });
+        if eligible {
             self.invoke_on_slot(id, |i, wd| i.call_on_timer(wd, timer_id, now_ms));
         }
     }

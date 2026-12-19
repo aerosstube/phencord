@@ -1,9 +1,10 @@
-//! Quarantined `wasm32` Component Model v0.2 bindings and export bridge via `wit-bindgen`.
+//! Quarantined `wasm32` Component Model v0.2 export bridge backed by `phencord-sdk-abi-v2`.
 
 #![deny(unsafe_code)]
 
-pub mod bindings_v2;
+pub use phencord_sdk_abi_v2::bindings_v2;
 mod bridge_v2;
+mod convert_v1;
 mod convert_v2;
 mod convert_v2_rest;
 mod convert_v2_system;
@@ -13,6 +14,9 @@ mod host_api_v2;
 
 pub use bindings_v2::exports::phencord::plugin0_2_0::{
     guest_async, guest_composer, guest_menus, guest_timers, guest_ui_tap, guest_urls,
+};
+pub use bindings_v2::phencord::plugin0_1_0::types::{
+    GatewayEvent, SettingValue, UiActionEvent, Verdict, VoiceDecision, VoiceEvent,
 };
 pub use bindings_v2::phencord::plugin0_2_0::types_v2::PluginManifestV2;
 pub use bindings_v2::{__export_phencord_plugin_v2, Guest};

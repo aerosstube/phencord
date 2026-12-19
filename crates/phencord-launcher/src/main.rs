@@ -6,23 +6,35 @@ mod check_actions;
 mod download_phoenix;
 mod platform;
 
-use std::env;
-use std::fs;
-use std::path::PathBuf;
+use std::{
+   env,
+   fs,
+   path::PathBuf,
+};
 
-use anyhow::{bail, Result};
-use phencord_common::{PhencordConfig, PhencordPaths};
+use anyhow::{
+   Result,
+   bail,
+};
+use phencord_common::{
+   PhencordConfig,
+   PhencordPaths,
+};
 use phencord_sigscan::patcher;
 use phencord_updater::{
-    check_release, is_update_available, UpdateChannel, BUILD_CHANNEL, BUILD_COMMIT,
-    CURRENT_VERSION,
+   BUILD_CHANNEL,
+   BUILD_COMMIT,
+   CURRENT_VERSION,
+   UpdateChannel,
+   check_release,
+   is_update_available,
 };
 
 const SAMPLE_GLASS_THEME: &str = include_str!("../../../themes/phencord-glass.theme.css");
 
 fn print_usage() {
-    println!(
-        "Phencord v{CURRENT_VERSION} - cross-platform Desktop mod loader for Discord Phoenix\n\
+   println!(
+      "Phencord v{CURRENT_VERSION} - cross-platform Desktop mod loader for Discord Phoenix\n\
          \n\
          Usage:\n\
            phencord install [--app <path>] [--dylib <path>]\n\
@@ -34,200 +46,195 @@ fn print_usage() {
            phencord update [--channel <beta|nightly>]\n\
            phencord apply-update --pid <pid> --src <lib> --dst <lib> --relaunch <target>\n\
            phencord init"
-    );
+   );
 }
 
 pub(crate) fn ensure_starter_assets(paths: &PhencordPaths) -> Result<()> {
-    paths.ensure_dirs()?;
-    if !paths.config_file.exists() {
-        PhencordConfig::default().save(&paths.config_file)?;
-    }
-    let glass_path = paths.themes_dir.join("phencord-glass.theme.css");
-    if !glass_path.exists() {
-        fs::write(&glass_path, SAMPLE_GLASS_THEME)?;
-    }
-    Ok(())
+   paths.ensure_dirs()?;
+   if !paths.config_file.exists() {
+      PhencordConfig::default().save(&paths.config_file)?;
+   }
+   let glass_path = paths.themes_dir.join("phencord-glass.theme.css");
+   if !glass_path.exists() {
+      fs::write(&glass_path, SAMPLE_GLASS_THEME)?;
+   }
+   Ok(())
 }
 
 fn resolve_loader_library(explicit: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(p) = explicit {
-        if p.exists() {
-            return Ok(p);
-        }
-        bail!("loader library not found at {}", p.display());
-    }
-    let lib_name = platform::loader_filename();
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let beside = dir.join(lib_name);
-            if beside.exists() {
-                return Ok(beside);
-            }
-            let deps = dir.join("deps").join(lib_name);
-            if deps.exists() {
-                return Ok(deps);
-            }
-        }
-    }
-    bail!("could not locate {lib_name} beside phencord binary; build workspace first or pass --dylib <path>")
+   if let Some(p) = explicit {
+      if p.exists() {
+         return Ok(p);
+      }
+      bail!("loader library not found at {}", p.display());
+   }
+   let lib_name = platform::loader_filename();
+   if let Ok(exe) = env::current_exe() {
+      if let Some(dir) = exe.parent() {
+         let beside = dir.join(lib_name);
+         if beside.exists() {
+            return Ok(beside);
+         }
+         let deps = dir.join("deps").join(lib_name);
+         if deps.exists() {
+            return Ok(deps);
+         }
+      }
+   }
+   bail!(
+      "could not locate {lib_name} beside phencord binary; build workspace first or pass --dylib <path>"
+   )
 }
 
 fn cmd_run(app_arg: Option<PathBuf>, dylib_arg: Option<PathBuf>, safe_mode: bool) -> Result<()> {
-    let paths = PhencordPaths::resolve()?;
-    ensure_starter_assets(&paths)?;
-    let app_path = platform::find_phoenix_app(app_arg)?;
-    let loader_lib = resolve_loader_library(dylib_arg)?;
+   let paths = PhencordPaths::resolve()?;
+   ensure_starter_assets(&paths)?;
+   let app_path = platform::find_phoenix_app(app_arg)?;
+   let loader_lib = resolve_loader_library(dylib_arg)?;
 
-    println!("Phencord home: {}", paths.root.display());
-    println!("Phoenix app:   {}", app_path.display());
-    println!("Loader lib:    {}", loader_lib.display());
-    if safe_mode {
-        println!("Mode:          SAFE MODE (access gate only)");
-    }
+   println!("Phencord home: {}", paths.root.display());
+   println!("Phoenix app:   {}", app_path.display());
+   println!("Loader lib:    {}", loader_lib.display());
+   if safe_mode {
+      println!("Mode:          SAFE MODE (access gate only)");
+   }
 
-    platform::launch_with_loader(&paths, &app_path, &loader_lib, safe_mode)
+   platform::launch_with_loader(&paths, &app_path, &loader_lib, safe_mode)
 }
 
 fn cmd_update(channel_override: Option<&str>) -> Result<()> {
-    let paths = PhencordPaths::resolve()?;
-    let cfg = PhencordConfig::load_or_default(&paths.config_file)?;
-    let channel = UpdateChannel::parse(channel_override.unwrap_or(&cfg.updates.channel));
-    println!(
-        "Current Phencord build: v{CURRENT_VERSION} (channel={BUILD_CHANNEL}, commit={})",
-        if BUILD_COMMIT.is_empty() {
-            "unknown"
-        } else {
-            BUILD_COMMIT
-        }
-    );
-    println!(
-        "Checking GitHub {} releases ({})...",
-        channel.label(),
-        cfg.updates.github_repo
-    );
-    match check_release(&cfg.updates.github_repo, channel) {
-        Ok(rel) => {
-            if is_update_available(
-                CURRENT_VERSION,
-                BUILD_COMMIT,
-                BUILD_CHANNEL,
-                channel,
-                &rel,
-            ) {
-                println!("New {} release available: {}", channel.label(), rel.version);
-                println!("Release page: {}", rel.html_url);
-                if let Some(asset) = rel.archive_asset_url.or(rel.platform_asset_url) {
-                    println!("Platform package: {asset}");
-                }
-            } else {
-                println!(
-                    "Phencord is up to date (latest {}: {}).",
-                    channel.label(),
-                    rel.version
-                );
+   let paths = PhencordPaths::resolve()?;
+   let cfg = PhencordConfig::load_or_default(&paths.config_file)?;
+   let channel = UpdateChannel::parse(channel_override.unwrap_or(&cfg.updates.channel));
+   println!(
+      "Current Phencord build: v{CURRENT_VERSION} (channel={BUILD_CHANNEL}, commit={})",
+      if BUILD_COMMIT.is_empty() {
+         "unknown"
+      } else {
+         BUILD_COMMIT
+      }
+   );
+   println!(
+      "Checking GitHub {} releases ({})...",
+      channel.label(),
+      cfg.updates.github_repo
+   );
+   match check_release(&cfg.updates.github_repo, channel) {
+      Ok(rel) => {
+         if is_update_available(CURRENT_VERSION, BUILD_COMMIT, BUILD_CHANNEL, channel, &rel) {
+            println!("New {} release available: {}", channel.label(), rel.version);
+            println!("Release page: {}", rel.html_url);
+            if let Some(asset) = rel.archive_asset_url.or(rel.platform_asset_url) {
+               println!("Platform package: {asset}");
             }
-        }
-        Err(e) => println!("Could not check GitHub releases: {e}"),
-    }
-    Ok(())
+         } else {
+            println!(
+               "Phencord is up to date (latest {}: {}).",
+               channel.label(),
+               rel.version
+            );
+         }
+      },
+      Err(e) => println!("Could not check GitHub releases: {e}"),
+   }
+   Ok(())
 }
 
 fn main() -> Result<()> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        print_usage();
-        return Ok(());
-    }
+   let args: Vec<String> = env::args().skip(1).collect();
+   if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+      print_usage();
+      return Ok(());
+   }
 
-    let cmd = args[0].as_str();
-    if cmd == "apply-update" {
-        return apply_update::cmd_apply_update(&args[1..]);
-    }
-    if cmd == "download-phoenix" {
-        return download_phoenix::cmd_download_phoenix(&args[1..]);
-    }
+   let cmd = args[0].as_str();
+   if cmd == "apply-update" {
+      return apply_update::cmd_apply_update(&args[1..]);
+   }
+   if cmd == "download-phoenix" {
+      return download_phoenix::cmd_download_phoenix(&args[1..]);
+   }
 
-    let mut app_arg: Option<PathBuf> = None;
-    let mut dylib_arg: Option<PathBuf> = None;
-    let mut channel_arg: Option<String> = None;
-    let mut safe_mode = cmd == "safe";
-    let mut json_out = false;
+   let mut app_arg: Option<PathBuf> = None;
+   let mut dylib_arg: Option<PathBuf> = None;
+   let mut channel_arg: Option<String> = None;
+   let mut safe_mode = cmd == "safe";
+   let mut json_out = false;
 
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--app" if i + 1 < args.len() => {
-                app_arg = Some(PathBuf::from(&args[i + 1]));
-                i += 2;
-            }
-            "--dylib" | "--loader" if i + 1 < args.len() => {
-                dylib_arg = Some(PathBuf::from(&args[i + 1]));
-                i += 2;
-            }
-            "--channel" if i + 1 < args.len() => {
-                channel_arg = Some(args[i + 1].clone());
-                i += 2;
-            }
-            "--safe" => {
-                safe_mode = true;
-                i += 1;
-            }
-            "--json" => {
-                json_out = true;
-                i += 1;
-            }
-            other => {
-                bail!("unknown argument: {other}");
-            }
-        }
-    }
+   let mut i = 1;
+   while i < args.len() {
+      match args[i].as_str() {
+         "--app" if i + 1 < args.len() => {
+            app_arg = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+         },
+         "--dylib" | "--loader" if i + 1 < args.len() => {
+            dylib_arg = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+         },
+         "--channel" if i + 1 < args.len() => {
+            channel_arg = Some(args[i + 1].clone());
+            i += 2;
+         },
+         "--safe" => {
+            safe_mode = true;
+            i += 1;
+         },
+         "--json" => {
+            json_out = true;
+            i += 1;
+         },
+         other => {
+            bail!("unknown argument: {other}");
+         },
+      }
+   }
 
-    match cmd {
-        "init" => {
-            let paths = PhencordPaths::resolve()?;
-            ensure_starter_assets(&paths)?;
-            println!("Initialized Phencord home at {}", paths.root.display());
-            Ok(())
-        }
-        "check" => check::cmd_check(app_arg, json_out),
-        "run" | "safe" => cmd_run(app_arg, dylib_arg, safe_mode),
-        "update" => cmd_update(channel_arg.as_deref()),
-        "install" | "install-app" => {
-            let paths = PhencordPaths::resolve()?;
-            ensure_starter_assets(&paths)?;
-            let app_path = platform::find_phoenix_app(app_arg)?;
-            let loader_lib = resolve_loader_library(dylib_arg)?;
-            let msg = patcher::patch_install(&app_path, &loader_lib)?;
-            #[cfg(target_os = "windows")]
-            if let Ok(exe_path) = platform::resolve_executable(&app_path) {
-                let self_exe = env::current_exe().ok();
-                if let Err(e) = phencord_common::windows_shell::register_windows_installation(
-                    &exe_path,
-                    &paths,
-                    CURRENT_VERSION,
-                    self_exe.as_deref(),
-                ) {
-                    eprintln!("Warning: Windows Control Panel/Start Menu registration skipped: {e}");
-                }
+   match cmd {
+      "init" => {
+         let paths = PhencordPaths::resolve()?;
+         ensure_starter_assets(&paths)?;
+         println!("Initialized Phencord home at {}", paths.root.display());
+         Ok(())
+      },
+      "check" => check::cmd_check(app_arg, json_out),
+      "run" | "safe" => cmd_run(app_arg, dylib_arg, safe_mode),
+      "update" => cmd_update(channel_arg.as_deref()),
+      "install" | "install-app" => {
+         let paths = PhencordPaths::resolve()?;
+         ensure_starter_assets(&paths)?;
+         let app_path = platform::find_phoenix_app(app_arg)?;
+         let loader_lib = resolve_loader_library(dylib_arg)?;
+         let msg = patcher::patch_install(&app_path, &loader_lib)?;
+         #[cfg(target_os = "windows")]
+         if let Ok(exe_path) = platform::resolve_executable(&app_path) {
+            let self_exe = env::current_exe().ok();
+            if let Err(e) = phencord_common::windows_shell::register_windows_installation(
+               &exe_path,
+               &paths,
+               CURRENT_VERSION,
+               self_exe.as_deref(),
+            ) {
+               eprintln!("Warning: Windows Control Panel/Start Menu registration skipped: {e}");
             }
-            println!("{msg}");
-            Ok(())
-        }
-        "uninstall" => {
-            let paths = PhencordPaths::resolve()?;
-            let msg = match platform::find_phoenix_app(app_arg) {
-                Ok(app_path) => patcher::unpatch_install(&app_path)?,
-                Err(_) => {
-                    "Discord Phoenix binary already removed; cleaned up Phencord registration"
-                        .to_owned()
-                }
-            };
-            platform::uninstall(&paths)?;
-            println!("{msg}");
-            Ok(())
-        }
-        other => {
-            bail!("unknown command '{other}'. Run `phencord --help`.");
-        }
-    }
+         }
+         println!("{msg}");
+         Ok(())
+      },
+      "uninstall" => {
+         let paths = PhencordPaths::resolve()?;
+         let msg = match platform::find_phoenix_app(app_arg) {
+            Ok(app_path) => patcher::unpatch_install(&app_path)?,
+            Err(_) => {
+               "Discord Phoenix binary already removed; cleaned up Phencord registration".to_owned()
+            },
+         };
+         platform::uninstall(&paths)?;
+         println!("{msg}");
+         Ok(())
+      },
+      other => {
+         bail!("unknown command '{other}'. Run `phencord --help`.");
+      },
+   }
 }

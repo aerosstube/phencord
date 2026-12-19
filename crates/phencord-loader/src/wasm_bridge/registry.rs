@@ -1,10 +1,21 @@
-//! Decoupled leaf snapshots, grant-to-HookCaps mapping, and shadow-exclusion policy.
+//! Decoupled leaf snapshots, grant-to-HookCaps mapping, and shadow-exclusion
+//! policy.
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::{
+   collections::HashSet,
+   sync::{
+      LazyLock,
+      PoisonError,
+      RwLock,
+      atomic::{
+         AtomicU32,
+         AtomicUsize,
+         Ordering,
+      },
+   },
+};
 
 use phencord_sdk::types::Grant;
 use phencord_wasm_host::GrantSet;
@@ -16,157 +27,162 @@ pub(super) static WASM_ACTIVE_GRANTS: AtomicU32 = AtomicU32::new(0);
 pub(super) static WASM_SHADOWED_COUNT: AtomicUsize = AtomicUsize::new(0);
 pub(super) static WASM_ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// Decoupled leaf snapshots so `is_shadowed()` and `is_plugin_active()` never lock `BRIDGE`.
+/// Decoupled leaf snapshots so `is_shadowed()` and `is_plugin_active()` never
+/// lock `BRIDGE`.
 static SHADOWED_IDS: LazyLock<RwLock<HashSet<String>>> =
-    LazyLock::new(|| RwLock::new(HashSet::new()));
+   LazyLock::new(|| RwLock::new(HashSet::new()));
 static ACTIVE_IDS: LazyLock<RwLock<HashSet<String>>> =
-    LazyLock::new(|| RwLock::new(HashSet::new()));
+   LazyLock::new(|| RwLock::new(HashSet::new()));
 
 pub(super) fn set_shadowed_snapshot(next: HashSet<String>) -> bool {
-    let mut guard = SHADOWED_IDS.write().unwrap_or_else(PoisonError::into_inner);
-    let changed = *guard != next;
-    let len = next.len();
-    *guard = next;
-    WASM_SHADOWED_COUNT.store(len, Ordering::Release);
-    changed
+   let mut guard = SHADOWED_IDS.write().unwrap_or_else(PoisonError::into_inner);
+   let changed = *guard != next;
+   let len = next.len();
+   *guard = next;
+   WASM_SHADOWED_COUNT.store(len, Ordering::Release);
+   changed
 }
 
 pub(super) fn publish_active_snapshot(active_set: HashSet<String>, grants: GrantSet) {
-    let caps = grants_to_hook_caps(grants);
-    let active_len = active_set.len();
-    *ACTIVE_IDS.write().unwrap_or_else(PoisonError::into_inner) = active_set;
-    WASM_ACTIVE_COUNT.store(active_len, Ordering::Release);
-    WASM_ACTIVE_GRANTS.store(grants.bits(), Ordering::Release);
-    WASM_ACTIVE_CAPS.store(caps.0, Ordering::Release);
+   let caps = grants_to_hook_caps(grants);
+   let active_len = active_set.len();
+   *ACTIVE_IDS.write().unwrap_or_else(PoisonError::into_inner) = active_set;
+   WASM_ACTIVE_COUNT.store(active_len, Ordering::Release);
+   WASM_ACTIVE_GRANTS.store(grants.bits(), Ordering::Release);
+   WASM_ACTIVE_CAPS.store(caps.0, Ordering::Release);
 }
 
-/// Returns `true` for core, API, `required = true`, and `fakeNitro` plugin IDs that `.wasm`
-/// plugins are strictly forbidden from shadowing or overriding.
+/// Returns `true` for core, API, `required = true`, and `fakeNitro` plugin IDs
+/// that `.wasm` plugins are strictly forbidden from shadowing or overriding.
 pub(crate) fn is_shadow_forbidden(id: &str) -> bool {
-    let cid = crate::plugins::canonical_plugin_id(id);
-    if cid.starts_with("_core/")
-        || cid.starts_with("_api/")
-        || cid == crate::plugins::FAKENITRO_SPEC.id
-    {
-        return true;
-    }
-    crate::plugins::find_spec(cid).is_some_and(|spec| spec.required)
+   let cid = crate::plugins::canonical_plugin_id(id);
+   if cid.starts_with("_core/")
+      || cid.starts_with("_api/")
+      || cid == crate::plugins::FAKENITRO_SPEC.id
+   {
+      return true;
+   }
+   crate::plugins::find_spec(cid).is_some_and(|spec| spec.required)
 }
 
 /// Maps active WASM capability grants into Discord `plugin_bus` [`HookCaps`].
 ///
-/// `Grant::UiSurface` deliberately maps to [`HookCaps::NONE`] because WASM UI descriptors are
-/// pure data and must not attach heavy GPUI `ui_tap` layout detours.
+/// `Grant::UiSurface` deliberately maps to [`HookCaps::NONE`] because WASM UI
+/// descriptors are pure data and must not attach heavy GPUI `ui_tap` layout
+/// detours.
 pub(crate) fn grants_to_hook_caps(grants: GrantSet) -> HookCaps {
-    let mut caps = HookCaps::NONE;
-    if grants.contains(Grant::Gateway) {
-        caps = caps.union(HookCaps::GATEWAY);
-    }
-    if grants.contains(Grant::OutgoingMessage) {
-        caps = caps.union(HookCaps::OUTGOING_MESSAGE);
-    }
-    if grants.contains(Grant::EditMessage) {
-        caps = caps.union(HookCaps::EDIT_MESSAGE);
-    }
-    if grants.contains(Grant::IncomingMessage) {
-        caps = caps.union(HookCaps::INCOMING_MESSAGE);
-    }
-    if grants.contains(Grant::DynamicTheme) {
-        caps = caps.union(HookCaps::DYNAMIC_THEME);
-    }
-    if grants.contains(Grant::Notifications) {
-        caps = caps.union(HookCaps::NOTIFICATIONS);
-    }
-    if grants.contains(Grant::LocalStore) {
-        caps = caps.union(HookCaps::LOCAL_STORE);
-    }
-    if grants.contains(Grant::Sound) {
-        caps = caps.union(HookCaps::SOUND);
-    }
-    if grants.contains(Grant::VoiceVolume) {
-        caps = caps.union(HookCaps::VOICE_VOLUME);
-    }
-    if grants.contains(Grant::VoiceCallIdle) {
-        caps = caps.union(HookCaps::CALL_IDLE);
-    }
-    if grants.contains(Grant::VoiceJoin) {
-        caps = caps.union(HookCaps::VOICE_JOIN);
-    }
-    if grants.contains(Grant::StreamerMode) {
-        caps = caps.union(HookCaps::STREAMER_MODE);
-    }
-    caps
+   let mut caps = HookCaps::NONE;
+   if grants.contains(Grant::Gateway) {
+      caps = caps.union(HookCaps::GATEWAY);
+   }
+   if grants.contains(Grant::OutgoingMessage) {
+      caps = caps.union(HookCaps::OUTGOING_MESSAGE);
+   }
+   if grants.contains(Grant::EditMessage) {
+      caps = caps.union(HookCaps::EDIT_MESSAGE);
+   }
+   if grants.contains(Grant::IncomingMessage) {
+      caps = caps.union(HookCaps::INCOMING_MESSAGE);
+   }
+   if grants.contains(Grant::DynamicTheme) {
+      caps = caps.union(HookCaps::DYNAMIC_THEME);
+   }
+   if grants.contains(Grant::Notifications) {
+      caps = caps.union(HookCaps::NOTIFICATIONS);
+   }
+   if grants.contains(Grant::LocalStore) {
+      caps = caps.union(HookCaps::LOCAL_STORE);
+   }
+   if grants.contains(Grant::Sound) {
+      caps = caps.union(HookCaps::SOUND);
+   }
+   if grants.contains(Grant::VoiceVolume) {
+      caps = caps.union(HookCaps::VOICE_VOLUME);
+   }
+   if grants.contains(Grant::VoiceCallIdle) {
+      caps = caps.union(HookCaps::CALL_IDLE);
+   }
+   if grants.contains(Grant::VoiceJoin) {
+      caps = caps.union(HookCaps::VOICE_JOIN);
+   }
+   if grants.contains(Grant::StreamerMode) {
+      caps = caps.union(HookCaps::STREAMER_MODE);
+   }
+   caps
 }
 
-/// Returns a cloned snapshot of shadowed canonical plugin IDs without touching `BRIDGE`.
+/// Returns a cloned snapshot of shadowed canonical plugin IDs without touching
+/// `BRIDGE`.
 pub(crate) fn shadowed_ids_snapshot() -> HashSet<String> {
-    if WASM_SHADOWED_COUNT.load(Ordering::Acquire) == 0 {
-        return HashSet::new();
-    }
-    SHADOWED_IDS
-        .read()
-        .map(|s| s.clone())
-        .unwrap_or_default()
+   if WASM_SHADOWED_COUNT.load(Ordering::Acquire) == 0 {
+      return HashSet::new();
+   }
+   SHADOWED_IDS.read().map(|s| s.clone()).unwrap_or_default()
 }
 
-/// Lock-free-when-empty check whether `id` is shadowed by a discovered non-forbidden `.wasm` plugin.
+/// Lock-free-when-empty check whether `id` is shadowed by a discovered
+/// non-forbidden `.wasm` plugin.
 #[inline]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_shadowed(id: &str) -> bool {
-    if WASM_SHADOWED_COUNT.load(Ordering::Acquire) == 0 {
-        return false;
-    }
-    let cid = crate::plugins::canonical_plugin_id(id);
-    if is_shadow_forbidden(cid) {
-        return false;
-    }
-    SHADOWED_IDS
-        .read()
-        .map(|s| s.contains(cid))
-        .unwrap_or(false)
+   if WASM_SHADOWED_COUNT.load(Ordering::Acquire) == 0 {
+      return false;
+   }
+   let cid = crate::plugins::canonical_plugin_id(id);
+   if is_shadow_forbidden(cid) {
+      return false;
+   }
+   SHADOWED_IDS
+      .read()
+      .map(|s| s.contains(cid))
+      .unwrap_or(false)
 }
 
-/// Lock-free-when-empty check whether a WASM plugin with canonical ID `id` is currently active.
+/// Lock-free-when-empty check whether a WASM plugin with canonical ID `id` is
+/// currently active.
 #[inline]
 pub(crate) fn is_plugin_active(id: &str) -> bool {
-    if WASM_ACTIVE_COUNT.load(Ordering::Acquire) == 0 {
-        return false;
-    }
-    let cid = crate::plugins::canonical_plugin_id(id);
-    ACTIVE_IDS.read().map(|s| s.contains(cid)).unwrap_or(false)
+   if WASM_ACTIVE_COUNT.load(Ordering::Acquire) == 0 {
+      return false;
+   }
+   let cid = crate::plugins::canonical_plugin_id(id);
+   ACTIVE_IDS.read().map(|s| s.contains(cid)).unwrap_or(false)
 }
 
-/// Returns the number of plugin IDs currently shadowed by discovered `.wasm` files.
+/// Returns the number of plugin IDs currently shadowed by discovered `.wasm`
+/// files.
 #[inline]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn shadowed_count() -> usize {
-    WASM_SHADOWED_COUNT.load(Ordering::Acquire)
+   WASM_SHADOWED_COUNT.load(Ordering::Acquire)
 }
 
-/// Returns the union of [`HookCaps`] required by all currently active (or restarting) WASM plugins.
+/// Returns the union of [`HookCaps`] required by all currently active (or
+/// restarting) WASM plugins.
 #[inline]
 pub(crate) fn active_hook_caps() -> HookCaps {
-    HookCaps(WASM_ACTIVE_CAPS.load(Ordering::Acquire))
+   HookCaps(WASM_ACTIVE_CAPS.load(Ordering::Acquire))
 }
 
-/// Fast lock-free check whether any currently active (or restarting) WASM plugin holds `grant`.
+/// Fast lock-free check whether any currently active (or restarting) WASM
+/// plugin holds `grant`.
 #[inline]
 pub(crate) fn has_active_grant(grant: Grant) -> bool {
-    (WASM_ACTIVE_GRANTS.load(Ordering::Acquire) & GrantSet::bit(grant)) != 0
+   (WASM_ACTIVE_GRANTS.load(Ordering::Acquire) & GrantSet::bit(grant)) != 0
 }
 
 #[cfg(test)]
 pub(super) fn reset_snapshots_for_tests() {
-    SHADOWED_IDS
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
-    ACTIVE_IDS
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
-    WASM_ACTIVE_CAPS.store(0, Ordering::Release);
-    WASM_ACTIVE_GRANTS.store(0, Ordering::Release);
-    WASM_SHADOWED_COUNT.store(0, Ordering::Release);
-    WASM_ACTIVE_COUNT.store(0, Ordering::Release);
+   SHADOWED_IDS
+      .write()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clear();
+   ACTIVE_IDS
+      .write()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clear();
+   WASM_ACTIVE_CAPS.store(0, Ordering::Release);
+   WASM_ACTIVE_GRANTS.store(0, Ordering::Release);
+   WASM_SHADOWED_COUNT.store(0, Ordering::Release);
+   WASM_ACTIVE_COUNT.store(0, Ordering::Release);
 }

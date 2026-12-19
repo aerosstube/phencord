@@ -24,6 +24,7 @@ mod theme_hook;
 pub(crate) mod theme_node;
 pub(crate) mod theme_paint;
 pub(crate) mod ui_tap;
+#[forbid(unsafe_code)] pub(crate) mod wasm_bridge;
 #[forbid(unsafe_code)] mod watcher;
 #[cfg(test)]
 #[forbid(unsafe_code)]

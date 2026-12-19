@@ -234,7 +234,7 @@ fn is_blacklisted_segments(segs: &[&str]) -> bool {
 
 /// Fail-closed blacklist check evaluated on raw or sanitized paths. Malformed,
 /// empty, traversal, or sensitive paths all return `true`.
-pub(super) fn is_blacklisted_path(path: &str) -> bool {
+pub(crate) fn is_blacklisted_path(path: &str) -> bool {
    let Some((segs, _)) = parse_and_normalize(path.as_bytes()) else {
       return true;
    };

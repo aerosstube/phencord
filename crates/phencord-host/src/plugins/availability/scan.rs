@@ -74,6 +74,7 @@ pub struct ScanAvailability {
    pub search_serializer:            bool,
    pub motion_fade:                  bool,
    pub actions_fetch_attachment:     bool,
+   pub rest_intercept:               bool,
    pub jump_gate:                    bool,
    pub forum_post_to_value:          bool,
    pub upload_slot_rename:           bool,
@@ -195,6 +196,7 @@ impl ScanAvailability {
          out.actions_composer_mention = crate::actions::has_composer_mention_sigs(act);
          out.actions_composer_text = crate::actions::has_composer_text_sigs(act);
          out.actions_fetch_attachment = crate::actions::has_fetch_attachment_sigs(act);
+         out.rest_intercept = act.rest.has_rest_intercept();
       }
       if let Ok(menus) = &report.menus {
          out.menus_pipeline1 = menus.has_pipeline1();
@@ -289,6 +291,7 @@ impl ScanAvailability {
          search_serializer:            true,
          motion_fade:                  true,
          actions_fetch_attachment:     true,
+         rest_intercept:               true,
          jump_gate:                    true,
          forum_post_to_value:          true,
          upload_slot_rename:           true,

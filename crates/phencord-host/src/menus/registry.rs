@@ -36,6 +36,7 @@ use crate::plugins::api::menus::{
 
 const MAX_ITEMS_PER_MENU: usize = 32;
 const MAX_LIVE_SLOTS: usize = 4096;
+const WASM_MENU_PLUGIN_OWNER: &str = "__phencord_wasm_v2_menu__";
 
 struct ContributorEntry {
    plugin_id:   &'static str,
@@ -253,6 +254,16 @@ fn gather_raw_specs(target: &MenuTarget) -> Vec<(&'static str, Vec<MenuItemSpec>
          }
       }
    }
+   if crate::wasm_v2_io::has_menu_contributors() {
+      let res = panic::catch_unwind(AssertUnwindSafe(|| {
+         crate::wasm_v2_io::collect_menu_items(target)
+      }));
+      if let Ok(items) = res {
+         if !items.is_empty() {
+            out.push((WASM_MENU_PLUGIN_OWNER, items));
+         }
+      }
+   }
    out
 }
 
@@ -327,11 +338,15 @@ pub(super) fn invoke_slot(slot_id: u64) -> bool {
    let Some((plugin_id, target, on_click)) = entry else {
       return false;
    };
-   if !is_plugin_active(plugin_id) {
+   if plugin_id != WASM_MENU_PLUGIN_OWNER && !is_plugin_active(plugin_id) {
       return false;
    }
    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-      crate::actions::with_plugin_scope(plugin_id, || on_click(target));
+      if plugin_id == WASM_MENU_PLUGIN_OWNER {
+         on_click(target);
+      } else {
+         crate::actions::with_plugin_scope(plugin_id, || on_click(target));
+      }
    }));
    true
 }
@@ -344,19 +359,21 @@ pub(super) fn release_slot(slot_id: u64) -> bool {
 /// Returns `true` when at least one contributor is registered for any Pipeline
 /// 1 menu kind.
 pub(super) fn has_pipeline1_contributors() -> bool {
-   lock_reg()
-      .contributors
-      .iter()
-      .any(|c| c.kinds.iter().any(|k| k.is_pipeline1()))
+   crate::wasm_v2_io::has_menu_p1_contributors()
+      || lock_reg()
+         .contributors
+         .iter()
+         .any(|c| c.kinds.iter().any(|k| k.is_pipeline1()))
 }
 
 /// Returns `true` when at least one contributor is registered for any Pipeline
 /// 2 menu kind.
 pub(super) fn has_pipeline2_contributors() -> bool {
-   lock_reg()
-      .contributors
-      .iter()
-      .any(|c| c.kinds.iter().any(|k| k.is_pipeline2()))
+   crate::wasm_v2_io::has_menu_p2_contributors()
+      || lock_reg()
+         .contributors
+         .iter()
+         .any(|c| c.kinds.iter().any(|k| k.is_pipeline2()))
 }
 
 #[cfg(test)]

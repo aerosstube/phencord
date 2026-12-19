@@ -166,12 +166,20 @@ unsafe fn handle_upload_slot(
    if tramp == 0 {
       return sret;
    }
-   let renamed = if crate::plugins::chat_input::is_anonymise_file_names_active() {
+   let wasm_upload = crate::wasm_v2_io::has_upload_filename_hook();
+   let renamed = if wasm_upload || crate::plugins::chat_input::is_anonymise_file_names_active() {
       panic::catch_unwind(AssertUnwindSafe(|| {
          // SAFETY: `attachment` is a live `&PendingUpload` borrowed for this
          // call.
          let orig_name = unsafe { read_attachment_filename(attachment) }?;
-         crate::plugins::chat_input::anonymise_upload_filename(&orig_name)
+         if wasm_upload {
+            if let Some(next) = crate::wasm_v2_io::rewrite_upload_filename(&orig_name) {
+               return Some(next);
+            }
+         }
+         crate::plugins::chat_input::is_anonymise_file_names_active()
+            .then(|| crate::plugins::chat_input::anonymise_upload_filename(&orig_name))
+            .flatten()
       }))
       .ok()
       .flatten()

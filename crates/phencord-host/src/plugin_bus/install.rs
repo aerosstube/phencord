@@ -267,6 +267,7 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
       // plugins share a HookCaps bit).
       if effective_needed.contains(HookCaps::PICKER_SEND)
          || effective_needed.contains(HookCaps::CLIENT_GATES)
+         || crate::wasm_v2_io::has_picker_intercept()
       {
          // SAFETY: `ph.composer` was validated and registered via `unsafe
          // init_plugin_hooks`.
@@ -288,7 +289,8 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
    let missing = HookCaps(hooks_for(effective_needed, incoming_plugins).0 & !already.0);
    let want_jump_gate = effective_needed.contains(HookCaps::CLIENT_GATES)
       && crate::plugins::message_pipeline::is_no_unblock_to_jump_active();
-   let want_upload_slot = crate::plugins::chat_input::is_anonymise_file_names_active();
+   let want_upload_slot = crate::plugins::chat_input::is_anonymise_file_names_active()
+      || crate::wasm_v2_io::has_upload_filename_hook();
    let want_forum_post = effective_needed.contains(HookCaps::OUTGOING_MESSAGE);
    if !missing.is_empty() || want_jump_gate || want_upload_slot || want_forum_post {
       let targets = {

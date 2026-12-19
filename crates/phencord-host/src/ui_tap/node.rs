@@ -319,6 +319,11 @@ impl<'a> UiNode<'a> {
       self.ancestors.number(id_name)
    }
 
+   /// Nearest enclosing `ElementId` name (or own id name when present).
+   pub(super) fn nearest_id(&self) -> Option<&'a str> {
+      self.ancestors.nearest_id()
+   }
+
    /// Nearest enclosing `automation_id` starting with `prefix`.
    pub fn ancestor_automation_id(&self, prefix: &str) -> Option<&str> {
       self.ancestors.automation_id(prefix)

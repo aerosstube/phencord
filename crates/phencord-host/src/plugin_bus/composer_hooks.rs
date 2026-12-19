@@ -86,44 +86,45 @@ pub(super) unsafe fn sync_composer_hooks(
 ) -> HookCaps {
    let mut attached = HookCaps::NONE;
 
-   if effective_needed.contains(HookCaps::PICKER_SEND) {
-      if is_gif_paste_active() {
-         if let (Some(site), Some(gif_url_off)) = (sigs.gif_picker_send, sigs.gif_url_off) {
-            GIF_PICKER_STATE_OFF.store(site.state_offset as usize, Ordering::Release);
-            GIF_URL_OFF.store(gif_url_off, Ordering::Release);
-            // SAFETY: `site.rva` is the verified `chat_send_gif_link` `sret`
-            // `Future::poll`.
-            if unsafe {
-               attach_once(
-                  base_live,
-                  Some(site.rva),
-                  detour_gif_picker_send as *const () as usize,
-                  &ORIG_GIF_PICKER_SEND,
-                  true,
-                  outcome,
-               )
-            } {
-               attached = attached.union(HookCaps::PICKER_SEND);
-            }
+   let want_gif = effective_needed.contains(HookCaps::PICKER_SEND) && is_gif_paste_active();
+   let want_sticker =
+      effective_needed.contains(HookCaps::PICKER_SEND) && is_sticker_paste_active();
+   if want_gif || crate::wasm_v2_io::wants_gif_picker() {
+      if let (Some(site), Some(gif_url_off)) = (sigs.gif_picker_send, sigs.gif_url_off) {
+         GIF_PICKER_STATE_OFF.store(site.state_offset as usize, Ordering::Release);
+         GIF_URL_OFF.store(gif_url_off, Ordering::Release);
+         // SAFETY: `site.rva` is the verified `chat_send_gif_link` `sret`
+         // `Future::poll`.
+         if unsafe {
+            attach_once(
+               base_live,
+               Some(site.rva),
+               detour_gif_picker_send as *const () as usize,
+               &ORIG_GIF_PICKER_SEND,
+               true,
+               outcome,
+            )
+         } {
+            attached = attached.union(HookCaps::PICKER_SEND);
          }
       }
-      if is_sticker_paste_active() {
-         if let Some(site) = sigs.sticker_picker_send {
-            STICKER_PICKER_STATE_OFF.store(site.state_offset as usize, Ordering::Release);
-            // SAFETY: `site.rva` is the verified `chat_send_sticker_now` `sret`
-            // `Future::poll`.
-            if unsafe {
-               attach_once(
-                  base_live,
-                  Some(site.rva),
-                  detour_sticker_picker_send as *const () as usize,
-                  &ORIG_STICKER_PICKER_SEND,
-                  true,
-                  outcome,
-               )
-            } {
-               attached = attached.union(HookCaps::PICKER_SEND);
-            }
+   }
+   if want_sticker || crate::wasm_v2_io::wants_sticker_picker() {
+      if let Some(site) = sigs.sticker_picker_send {
+         STICKER_PICKER_STATE_OFF.store(site.state_offset as usize, Ordering::Release);
+         // SAFETY: `site.rva` is the verified `chat_send_sticker_now` `sret`
+         // `Future::poll`.
+         if unsafe {
+            attach_once(
+               base_live,
+               Some(site.rva),
+               detour_sticker_picker_send as *const () as usize,
+               &ORIG_STICKER_PICKER_SEND,
+               true,
+               outcome,
+            )
+         } {
+            attached = attached.union(HookCaps::PICKER_SEND);
          }
       }
    }
@@ -277,7 +278,8 @@ unsafe extern "C" fn detour_gif_picker_send(
    cx: *mut c_void,
 ) -> *mut u64 {
    let tramp = ORIG_GIF_PICKER_SEND.load(Ordering::Acquire);
-   if is_gif_paste_active() && !fut.is_null() && !out.is_null() {
+   let wasm_gif = crate::wasm_v2_io::wants_gif_picker();
+   if (wasm_gif || is_gif_paste_active()) && !fut.is_null() && !out.is_null() {
       let state_off = GIF_PICKER_STATE_OFF.load(Ordering::Acquire);
       let url_off = GIF_URL_OFF.load(Ordering::Acquire);
       // SAFETY: `state_off` was decoded from this `Future::poll`'s own
@@ -287,14 +289,38 @@ unsafe extern "C" fn detour_gif_picker_send(
          // SAFETY: State `0` guarantees the captured GIF URL `String` at
          // `+url_off` is intact.
          if let Some(url) = unsafe { read_future_gif_url(fut, url_off) } {
-            let queued =
-               crate::actions::with_plugin_scope("gifPaste", || handle_gif_picker_url(&url));
-            if queued {
-               // SAFETY: `out` is the caller's `Poll<Result<..>>` slot; leaving
-               // state `0` lets Discord's drop glue free all captured fields
-               // cleanly.
-               unsafe { out.write(POLL_READY_OK) };
-               return out;
+            if wasm_gif {
+               use phencord_sdk::types_v2_rest::{
+                  PickerSendEvent,
+                  PickerVerdict,
+               };
+               match crate::wasm_v2_io::eval_picker_send(&PickerSendEvent::GifUrl(url.clone())) {
+                  PickerVerdict::InsertIntoComposer(text)
+                     if crate::actions::composer_insert(&text, true) =>
+                  {
+                     // SAFETY: `out` holds `Poll<Result<..>>`; leave state `0`
+                     // so Discord drops captured fields cleanly.
+                     unsafe { out.write(POLL_READY_OK) };
+                     return out;
+                  },
+                  PickerVerdict::Block => {
+                     // SAFETY: same as above.
+                     unsafe { out.write(POLL_READY_OK) };
+                     return out;
+                  },
+                  PickerVerdict::Pass | PickerVerdict::InsertIntoComposer(_) => {},
+               }
+            }
+            if is_gif_paste_active() {
+               let queued =
+                  crate::actions::with_plugin_scope("gifPaste", || handle_gif_picker_url(&url));
+               if queued {
+                  // SAFETY: `out` is the caller's `Poll<Result<..>>` slot; leaving
+                  // state `0` lets Discord's drop glue free all captured fields
+                  // cleanly.
+                  unsafe { out.write(POLL_READY_OK) };
+                  return out;
+               }
             }
          }
       }
@@ -315,7 +341,8 @@ unsafe extern "C" fn detour_sticker_picker_send(
    cx: *mut c_void,
 ) -> *mut u64 {
    let tramp = ORIG_STICKER_PICKER_SEND.load(Ordering::Acquire);
-   if is_sticker_paste_active() && !fut.is_null() && !out.is_null() {
+   let wasm_sticker = crate::wasm_v2_io::wants_sticker_picker();
+   if (wasm_sticker || is_sticker_paste_active()) && !fut.is_null() && !out.is_null() {
       let state_off = STICKER_PICKER_STATE_OFF.load(Ordering::Acquire);
       // SAFETY: `state_off` was decoded from this `Future::poll`'s own
       // state-byte load.
@@ -324,14 +351,40 @@ unsafe extern "C" fn detour_sticker_picker_send(
          // SAFETY: State `0` holds the captured `sticker_id: u64` at `fut +
          // 0x28`.
          let sticker_id = unsafe { fut.add(STICKER_ID_OFF).cast::<u64>().read_unaligned() };
-         let queued = crate::actions::with_plugin_scope("stickerPaste", || {
-            handle_sticker_picker_id(sticker_id)
-         });
-         if queued {
-            // SAFETY: `out` holds `Poll<Result<..>>`; leaving state `0` drops
-            // `Arc<Client>`.
-            unsafe { out.write(POLL_READY_OK) };
-            return out;
+         if wasm_sticker {
+            use phencord_sdk::types_v2_rest::{
+               PickerSendEvent,
+               PickerVerdict,
+            };
+            match crate::wasm_v2_io::eval_picker_send(&PickerSendEvent::StickerId(
+               sticker_id.to_string(),
+            )) {
+               PickerVerdict::InsertIntoComposer(text)
+                  if crate::actions::composer_insert(&text, true) =>
+               {
+                  // SAFETY: `out` holds `Poll<Result<..>>`; leaving state `0`
+                  // drops `Arc<Client>`.
+                  unsafe { out.write(POLL_READY_OK) };
+                  return out;
+               },
+               PickerVerdict::Block => {
+                  // SAFETY: same as above.
+                  unsafe { out.write(POLL_READY_OK) };
+                  return out;
+               },
+               PickerVerdict::Pass | PickerVerdict::InsertIntoComposer(_) => {},
+            }
+         }
+         if is_sticker_paste_active() {
+            let queued = crate::actions::with_plugin_scope("stickerPaste", || {
+               handle_sticker_picker_id(sticker_id)
+            });
+            if queued {
+               // SAFETY: `out` holds `Poll<Result<..>>`; leaving state `0` drops
+               // `Arc<Client>`.
+               unsafe { out.write(POLL_READY_OK) };
+               return out;
+            }
          }
       }
    }

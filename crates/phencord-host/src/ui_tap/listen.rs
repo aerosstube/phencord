@@ -287,12 +287,19 @@ fn is_plugin_active(plugin: usize) -> bool {
    if let Some(active) = test_rt::try_is_active(plugin) {
       return active;
    }
+   if plugin == crate::wasm_v2_io::WASM_UI_PLUGIN_SLOT {
+      return crate::wasm_v2_io::has_ui_targets();
+   }
    crate::plugins::is_ui_plugin_active(plugin)
 }
 
 fn dispatch_action(plugin: usize, action: UiAction) {
    #[cfg(test)]
    if test_rt::try_dispatch(plugin, action) {
+      return;
+   }
+   if plugin == crate::wasm_v2_io::WASM_UI_PLUGIN_SLOT {
+      crate::wasm_v2_io::dispatch_ui_action(action);
       return;
    }
    crate::plugins::call_on_ui_action(plugin, action);

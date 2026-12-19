@@ -21,6 +21,7 @@ use std::{
 mod frames;
 mod reply;
 mod slots;
+mod wasm_tap;
 
 use frames::{
    FrameMeta,
@@ -42,10 +43,7 @@ use super::{
    THEME_GENERATION,
    THEME_RULES,
    TapSyms,
-   node::{
-      UiNode,
-      names_of,
-   },
+   node::names_of,
    raw::IdPath,
    table::{
       Hit,
@@ -54,10 +52,7 @@ use super::{
       Names,
       Table,
    },
-   text::{
-      TextContext,
-      UiText,
-   },
+   text::TextContext,
    theme_rules::{
       self,
       FrameSnap,
@@ -254,12 +249,14 @@ unsafe fn before_div_with(
       super::refresh::saw_main_window(window as usize);
    }
    let table = table();
+   let has_wasm_ui = crate::wasm_v2_io::has_any_ui_hook();
    let rules = (!super::element_rules_poisoned())
       .then(theme_rules)
       .flatten();
-   if table.is_none() && rules.is_none() {
+   if table.is_none() && rules.is_none() && !has_wasm_ui {
       return false;
    }
+   STACK.with_borrow(|s| wasm_tap::reset_frame_ops_if_root(s.len()));
    let names = Names {
       id: id.map(|i| i.name),
       automation,
@@ -496,7 +493,30 @@ unsafe fn before_div_with(
       if !hits.is_empty() {
          hits.sort_unstable();
          hits.dedup();
-         call_plugins(table, syms, div, inter, path, live_stack, &hits);
+         let (ancestors, outer) = ancestors();
+         // SAFETY: `div`, `inter`, `ancestors`, `path`, and `live_stack` remain
+         // live until `orig` runs.
+         unsafe {
+            wasm_tap::call_native_ui_plugins(
+               table,
+               syms,
+               div,
+               inter,
+               path,
+               live_stack,
+               &ancestors,
+               outer,
+               &hits,
+            );
+         }
+      }
+   }
+   if crate::wasm_v2_io::has_ui_targets() {
+      let (ancestors, outer) = ancestors();
+      // SAFETY: `div`, `inter`, `ancestors`, `path`, and `live_stack` remain
+      // live until `orig` runs.
+      unsafe {
+         wasm_tap::call_wasm_ui_plugins(syms, div, inter, path, live_stack, &ancestors, outer);
       }
    }
    STACK.with_borrow_mut(|s| {
@@ -570,45 +590,6 @@ fn ancestors() -> (Vec<*mut u8>, Option<IdPath>) {
    })
 }
 
-fn call_plugins(
-   table: &Table,
-   syms: &'static TapSyms,
-   div: *mut u8,
-   inter: *mut u8,
-   path: Option<IdPath>,
-   stack_path: Option<IdPath>,
-   hits: &[Hit],
-) {
-   let (ancestors, outer) = ancestors();
-   // Without its own id, the live window id stack (or outer Div path) names
-   // everything around it.
-   let around = path.map(IdPath::without_last).or(stack_path).or(outer);
-   for &hit in hits {
-      let plugin = table.plugins[hit.slot];
-      // SAFETY: `div` and `inter` stay live and unborrowed until the original
-      // lays `div` out, which happens after this call; `ancestors` and `around`
-      // describe what is around it.
-      let mut node = unsafe {
-         UiNode::new(
-            div,
-            inter,
-            table.target(hit),
-            plugin.index,
-            syms,
-            &ancestors,
-            path,
-            around,
-         )
-      };
-      let result = catch_unwind(AssertUnwindSafe(|| {
-         crate::plugins::call_on_ui(plugin.index, &mut node, &table.config);
-      }));
-      if result.is_err() {
-         log::warn!("ui_tap: plugin #{} panicked in on_ui", plugin.index);
-      }
-   }
-}
-
 pub(super) unsafe extern "C-unwind" fn text_model_detour(
    model: *mut u8,
    layout: *const c_void,
@@ -654,27 +635,25 @@ unsafe fn after_text(model: *mut u8) {
       // SAFETY: `model` is the text model the original just built.
       unsafe { super::text::apply_text_color(model, color.to_hsla_f32()) };
    }
-   if mask == 0 {
+   let has_wasm_text = crate::wasm_v2_io::has_ui_text_scopes();
+   if mask == 0 && !has_wasm_text {
       return;
    }
-   let (Some(syms), Some(table)) = (SYMS.get(), table()) else {
+   let Some(syms) = SYMS.get() else {
       return;
    };
    let (ancestors, path, text_ctx) = text_ancestors();
-   for (slot, plugin) in table.plugins.iter().enumerate() {
-      if slot >= u64::BITS as usize || mask & (1 << slot) == 0 {
-         continue;
-      }
-      // SAFETY: `model` is the text model the original just built, owned by
-      // Discord's caller and not used by anybody else until this detour
-      // returns.
-      let mut text = unsafe { UiText::new(model, syms, &ancestors, path, text_ctx) };
-      let result = catch_unwind(AssertUnwindSafe(|| {
-         crate::plugins::call_on_ui_text(plugin.index, &mut text, &table.config);
-      }));
-      if result.is_err() {
-         log::warn!("ui_tap: plugin #{} panicked in on_ui_text", plugin.index);
-      }
+   // SAFETY: `model` and `ancestors` remain live until this detour returns.
+   unsafe {
+      wasm_tap::dispatch_after_text(
+         model,
+         syms,
+         &ancestors,
+         path,
+         text_ctx,
+         mask,
+         (mask != 0).then(table).flatten(),
+      );
    }
 }
 

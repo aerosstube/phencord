@@ -176,6 +176,22 @@ pub(crate) fn register_contributor(
    }
 }
 
+/// Lazily attaches menu pipeline hook(s) requested by WASM v0.2 menu
+/// contributors.
+#[allow(dead_code)]
+pub(crate) fn ensure_wasm_hooks(needs_p1: bool, needs_p2: bool) {
+   let mut want = 0u8;
+   if needs_p1 {
+      want |= HOOK_BIT_P1;
+   }
+   if needs_p2 {
+      want |= HOOK_BIT_P2;
+   }
+   if want != 0 {
+      ensure_hook_bits(want);
+   }
+}
+
 /// Removes all menu contributors, pending click slots, search policies, and
 /// motion overrides owned by `plugin_id`.
 pub(crate) fn unregister_plugin(plugin_id: &'static str) {

@@ -28,8 +28,11 @@ pub(crate) use filter::{
    ALL_CLASSES_MASK,
    ClassifiedRequest,
    MAX_INTERCEPT_BODY_BYTES,
+};
+pub(crate) use filter::{
    ObservedRestEvent,
    RestInterceptClass,
+   is_blacklisted_path,
 };
 pub(crate) use hook::suppress_rest_observe;
 use phencord_common::health::{
@@ -38,8 +41,9 @@ use phencord_common::health::{
 };
 use phencord_hook::HookError;
 use phencord_sigscan::RestActionSigs;
-#[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use state::drain_observed_events;
+#[cfg(test)]
+pub(crate) use state::push_observed_for_tests;
 
 #[derive(Clone, Copy, Debug)]
 struct InterceptTargets {

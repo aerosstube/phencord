@@ -2,18 +2,11 @@
 //! pipelines, plus lazy search-query serializer and floating-motion fade hooks.
 //!
 //! Strictly lazy zero-overhead invariant: [`init`] records resolved RVAs only
-#![allow(dead_code)]
 //! and attaches **0** hooks. Each hook group (Pipeline 1, Pipeline 2, Search
 //! serializer, Floating motion) attaches on demand only when an active plugin
 //! registers for it.
 
-#![cfg_attr(
-   not(any(
-      all(target_os = "windows", target_arch = "x86_64"),
-      all(target_os = "macos", target_arch = "aarch64")
-   )),
-   allow(dead_code)
-)]
+#![allow(dead_code)]
 
 mod alloc;
 mod extras;

@@ -75,6 +75,7 @@ fn set_no_f1(enabled: bool) {
    } else {
       crate::wasm_bridge::revoke_plugin_v2_resources("noF1");
    }
+   crate::native_input::sync_no_f1();
 }
 
 /// Stands in for Discord's window; the test thread is its UI thread.

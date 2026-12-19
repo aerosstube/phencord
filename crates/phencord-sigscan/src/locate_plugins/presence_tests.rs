@@ -253,3 +253,75 @@ fn arm64_presence_loop_is_found_once_or_not_at_all() {
 fn x64_presence_loop_is_found_once_or_not_at_all() {
    check(Arch::X64);
 }
+
+#[test]
+fn arm64_presence_update_abi_distinguishes_serialize_from_sret_to_value() {
+   let mk = |words: &[u32]| {
+      let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+      (bytes.clone(), bytes.len() as u64)
+   };
+   let check_words = |words: &[u32]| {
+      let (text, len) = mk(words);
+      let img = BinaryImage {
+         format:          BinaryFormat::MachO,
+         arch:            Arch::Arm64,
+         base_va:         TEXT,
+         slide:           0,
+         text:            Section {
+            name:       ".text".to_owned(),
+            va:         TEXT,
+            bytes:      &text,
+            executable: true,
+         },
+         rodata:          Vec::new(),
+         data:            Vec::new(),
+         function_starts: vec![TEXT],
+         pointer_mode:    PointerMode::Direct,
+         relocs:          Vec::new(),
+      };
+      super::presence::arm64_reads_x1_before_x8(&img, TEXT, TEXT + len)
+   };
+
+   // `Serialize::serialize(&self, serializer)`: saves `x1` and dereferences it
+   // without reading `x8` (even after `movz w8, #1` overwrites `x8`).
+   assert!(check_words(&[
+      0xA9BD_57F6, // stp x22, x21, [sp, #-0x30]!
+      0xA901_4FF4, // stp x20, x19, [sp, #0x10]
+      0xA902_7BFD, // stp x29, x30, [sp, #0x20]
+      0x9100_83FD, // add x29, sp, #0x20
+      0xAA01_03F4, // mov x20, x1
+      0xAA00_03F3, // mov x19, x0
+      0x5280_0028, // mov w8, #1
+      0xF940_0020, // ldr x0, [x1]
+   ]));
+
+   // Direct dereference of `serializer` in `x1` without prior `mov`.
+   assert!(check_words(&[
+      0xF940_0020, // ldr x0, [x1]
+      0xD65F_03C0, // ret
+   ]));
+
+   // Legacy `to_value(sret, &PresenceUpdate)`: saves `x8` before using `x1`.
+   assert!(!check_words(&[
+      0xA9BD_57F6, // stp x22, x21, [sp, #-0x30]!
+      0xA901_4FF4, // stp x20, x19, [sp, #0x10]
+      0xA902_7BFD, // stp x29, x30, [sp, #0x20]
+      0xAA08_03F3, // mov x19, x8
+      0xAA00_03F4, // mov x20, x0
+      0x5280_0021, // mov w1, #1
+      0xF940_0020, // ldr x0, [x1]
+   ]));
+
+   // Both `x8` and `x1` read before write (e.g. `sret` + 2nd arg): not
+   // classified as `Serialize::serialize`.
+   assert!(!check_words(&[
+      0xAA08_03F3, // mov x19, x8
+      0xAA01_03F4, // mov x20, x1
+   ]));
+
+   // Overwriting `x1` before reading it must not trigger.
+   assert!(!check_words(&[
+      0xAA00_03E1, // mov x1, x0
+      0xF940_0020, // ldr x0, [x1]
+   ]));
+}

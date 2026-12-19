@@ -11,13 +11,14 @@
 
 /// Outcome of evaluating an external URL through WASM v0.2 `open-url` plugins
 /// and the native `openInApp` / `replaceGoogleSearch` rewrite chain.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub(crate) enum OpenUrlAction {
    Pass,
    Rewrite(String),
    Block,
 }
 
-#[cfg_attr(all(not(any(target_os = "macos", target_os = "windows")), not(test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub(crate) fn evaluate_external_url(raw: &str) -> OpenUrlAction {
    let verdict = crate::wasm_bridge::evaluate_open_url(raw);
    match verdict {
@@ -340,6 +341,27 @@ mod macos {
 #[cfg(all(test, target_os = "macos"))]
 #[path = "open_in_app_tests.rs"]
 mod macos_tests;
+
+#[cfg(test)]
+mod common_tests {
+   use super::{
+      OpenUrlAction,
+      evaluate_external_url,
+   };
+
+   #[test]
+   fn evaluate_external_url_defaults_to_pass_without_plugins() {
+      let _lock = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      crate::wasm_bridge::reset_for_tests();
+      match evaluate_external_url("https://example.com") {
+         OpenUrlAction::Pass => {},
+         OpenUrlAction::Rewrite(next) => panic!("unexpected rewrite to {next}"),
+         OpenUrlAction::Block => panic!("unexpected block"),
+      }
+   }
+}
 
 #[cfg(all(target_os = "windows", not(test)))]
 mod windows {

@@ -9,8 +9,6 @@ use std::sync::{
    PoisonError,
 };
 
-use phencord_common::PhencordConfig;
-
 use super::*;
 
 const PM_REMOVE: u32 = 0x0001;
@@ -72,9 +70,11 @@ impl Drop for TestEnv {
 }
 
 fn set_no_f1(enabled: bool) {
-   let mut cfg = PhencordConfig::default();
-   cfg.plugins.insert("noF1".to_owned(), enabled);
-   crate::plugins::apply_config(&cfg);
+   if enabled {
+      crate::wasm_bridge::set_input_policy("noF1", Some(true), None).unwrap();
+   } else {
+      crate::wasm_bridge::revoke_plugin_v2_resources("noF1");
+   }
 }
 
 /// Stands in for Discord's window; the test thread is its UI thread.

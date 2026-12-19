@@ -102,10 +102,19 @@ pub struct PluginHookSigs {
    /// -> bool`. Powers `Experiments` (unlocks Discord's native Experiments,
    /// Build Overrides, and Developer Options tabs).
    pub experiments_page_vis_rva:    Option<u64>,
-   /// Outbound Gateway `PresenceUpdate` serializer `to_value(sret, presence:
-   /// &PresenceUpdate) -> sret`. Powers `CustomIdle`, `IgnoreActivities`,
-   /// `AutoDndWhilePlaying`, and `GameActivityToggle`.
+   /// Outbound Gateway `PresenceUpdate` serializer:
+   /// - legacy `to_value(sret, presence: &PresenceUpdate) -> sret` when
+   ///   `presence_update_is_sret` is `true`
+   /// - `impl Serialize for PresenceUpdate::serialize(&self, serializer) ->
+   ///   *mut SerdeError` when `presence_update_is_sret` is `false`.
+   ///
+   /// Powers `CustomIdle`, `IgnoreActivities`, `AutoDndWhilePlaying`, and
+   /// `GameActivityToggle`.
    pub presence_update_rva:         Option<u64>,
+   /// Whether `presence_update_rva` uses the legacy `sret` `to_value` ABI
+   /// instead of `Serialize::serialize(&self, serializer)`.
+   #[serde(default)]
+   pub presence_update_is_sret:     bool,
    /// Profile popout roles slice/truncation builder
    /// `compute_visible_roles(sret, roles_ptr, roles_len, limit, width_f32,
    /// expanded_bool) -> sret`. Powers `AlwaysExpandRoles`.
@@ -262,6 +271,7 @@ pub(crate) fn locate_plugin_hooks_from_refs(
    call_ringing_beat_vas: &HashSet<u64>,
    call_idle_vas: &HashSet<u64>,
    presence_update_vas: &HashSet<u64>,
+   presence_uses_legacy_sret_anchor: bool,
    voice_joins_slots: &HashSet<u64>,
    roles_list_vas: &HashSet<u64>,
    typing_dots_vas: &HashSet<u64>,
@@ -345,10 +355,23 @@ pub(crate) fn locate_plugin_hooks_from_refs(
       })
       .or(is_page_visible_rva);
 
-   let presence_update_rva = presence_update_funcs
+   let presence_update_range = presence_update_funcs
       .iter()
       .find(|&&(s, e)| (0x100..=0x600).contains(&e.saturating_sub(s)))
-      .map(|&(s, _)| img.va_to_rva(s));
+      .copied();
+   let presence_update_rva = presence_update_range.map(|(s, _)| img.va_to_rva(s));
+   let presence_update_is_sret = match presence_update_range {
+      None => false,
+      Some((start, end)) => {
+         let mut is_sret = presence_uses_legacy_sret_anchor;
+         if img.arch == crate::image::Arch::Arm64
+            && presence::arm64_reads_x1_before_x8(img, start, end)
+         {
+            is_sret = false;
+         }
+         is_sret
+      },
+   };
 
    let expand_roles_rva = ui_roles_typing::locate_expand_roles(img, &roles_list_funcs);
    let (typing_dots_anim_patch, typing_dots_leaf_anim_patch) =
@@ -389,6 +412,7 @@ pub(crate) fn locate_plugin_hooks_from_refs(
       voice_join_guard_rva,
       experiments_page_vis_rva,
       presence_update_rva,
+      presence_update_is_sret,
       expand_roles_rva,
       typing_dots_anim_patch,
       typing_dots_leaf_anim_patch,

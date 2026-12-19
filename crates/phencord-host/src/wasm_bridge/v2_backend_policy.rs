@@ -251,7 +251,7 @@ pub(super) fn set_presence_filter(
    Ok(())
 }
 
-pub(super) fn set_auto_dnd_policy(
+pub(crate) fn set_auto_dnd_policy(
    plugin_id: &str,
    policy: Option<&AutoDndPolicy>,
 ) -> Result<(), HostError> {

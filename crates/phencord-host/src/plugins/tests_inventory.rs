@@ -333,22 +333,8 @@ fn plugin_support_lists_are_valid_disjoint_and_accurate() {
    );
    assert_eq!(plugin_support("colorSighted"), PluginSupport::NotYetWorking);
 
-   // Spot-check genuinely working native plugins (cross-platform + OS-specific
-   // desktop hooks).
-   for id in [
-      "fakeNitro",
-      "fakenitro",
-      "silentTyping",
-      "volumeBooster",
-      "alwaysExpandRoles",
-      "noTypingAnimation",
-      "loadingQuotes",
-      "noMosaic",
-      "customRPC",
-      "customIdle",
-      "streamerModeOnStream",
-      "notificationVolume",
-   ] {
+   // Spot-check host-resident native plugins after Stage 6 cutover.
+   for id in ["fakeNitro", "fakenitro", "startupTimings"] {
       assert_eq!(
          plugin_support(id),
          PluginSupport::Native,
@@ -358,27 +344,18 @@ fn plugin_support_lists_are_valid_disjoint_and_accurate() {
       assert!(plugin_support(id).card_badge().is_none());
       assert!(plugin_support(id).modal_notice().is_none());
    }
-   for id in [
-      "noF1",
-      "noSystemBadge.discordDesktop",
-      "openInApp",
-      "spotifyControls",
-      "relationshipNotifier",
-      "ircColors",
-      "hideAttachments",
-   ] {
-      if cfg!(any(target_os = "macos", target_os = "windows")) {
-         assert_eq!(
-            plugin_support(id),
-            PluginSupport::Native,
-            "{id} should be Native"
-         );
-         assert!(plugin_support(id).is_working());
-      } else {
-         assert!(
-            plugin_support(id).is_unavailable_on_platform(),
-            "{id} should be unavailable on this platform"
-         );
-      }
+
+   // Hidden platform-unavailable marker stays unavailable on every platform.
+   assert!(
+      plugin_support("noMiddleClickPaste").is_unavailable_on_platform(),
+      "noMiddleClickPaste should be unavailable on this platform"
+   );
+
+   // Retired WASM-only plugin IDs must not remain in the native registry.
+   for id in ["noF1", "openInApp", "spotifyControls", "silentTyping"] {
+      assert!(
+         !by_id.contains_key(id),
+         "{id} should have been retired from native REGISTRY"
+      );
    }
 }

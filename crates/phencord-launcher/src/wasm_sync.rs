@@ -69,6 +69,7 @@ fn sibling_search_dirs(exe_path: &Path) -> Vec<PathBuf> {
    let Some(dir) = exe_path.parent() else {
       return Vec::new();
    };
+   #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
    let mut dirs = vec![dir.to_path_buf(), dir.join("deps")];
    #[cfg(target_os = "macos")]
    if is_macos_app_macos_dir(dir) {

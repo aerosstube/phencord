@@ -155,6 +155,7 @@ use snapshot::{
 pub(crate) use v2_backend_policy::{
    flush_deferred_policy_side_effects,
    revoke_plugin_v2_resources,
+   set_auto_dnd_policy,
    set_client_ui_policy,
    set_custom_idle_policy,
    set_experiments_enabled,
@@ -402,6 +403,17 @@ fn enabled_ids_for_host(host: &WasmPluginHost, cfg: &PhencordConfig) -> BTreeSet
       .collect()
 }
 
+fn count_overrides(host: &WasmPluginHost) -> usize {
+   host
+      .discovered_plugins()
+      .into_iter()
+      .filter(|p| {
+         !is_shadow_forbidden(&p.manifest.id)
+            && p.source == phencord_wasm_host::PluginSource::UserOverride
+      })
+      .count()
+}
+
 fn collect_shadowed_and_count_forbidden(host: &WasmPluginHost) -> (HashSet<String>, usize) {
    let mut shadowed = HashSet::new();
    let mut forbidden = 0usize;
@@ -440,6 +452,7 @@ pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
          let (shadowed, forbidden) = collect_shadowed_and_count_forbidden(host);
          let discovered = shadowed.len();
          let rejected = report.rejected.len();
+         let overrides = count_overrides(host);
          let engine_up = host.has_engine();
          st.last_rejected = rejected;
          st.last_forbidden = forbidden;
@@ -448,7 +461,7 @@ pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
          st.refresh_ui_snapshot(&shadowed);
          let shadowed_count = WASM_SHADOWED_COUNT.load(Ordering::Acquire);
          log::info!(
-            "wasm_plugins: pre-scan complete (discovered={discovered}, shadowed={shadowed_count}, active=0, rejected={}, engine_initialized={engine_up})",
+            "wasm_plugins: pre-scan complete (discovered={discovered}, shadowed={shadowed_count}, overrides={overrides}, active=0, rejected={}, engine_initialized={engine_up})",
             rejected + forbidden,
          );
       },
@@ -473,7 +486,7 @@ pub(super) fn rescan_disk_no_apply(paths: &PhencordPaths) -> (bool, bool, bool) 
          "no .wasm plugins found (0 engine bytes)",
       );
       log::info!(
-         "wasm_plugins: reload complete (discovered=0, shadowed=0, active=0, rejected=0, engine_initialized=false)"
+         "wasm_plugins: reload complete (discovered=0, shadowed=0, overrides=0, active=0, rejected=0, engine_initialized=false)"
       );
       return (false, false, false);
    }
@@ -599,6 +612,7 @@ pub(super) fn sync_config_inner(
    let (
       discovered,
       shadowed,
+      overrides,
       active,
       rejected,
       engine_up,
@@ -660,13 +674,14 @@ pub(super) fn sync_config_inner(
       }
       let (snap_changed, dt_changed) = st.refresh_ui_snapshot(&shadowed_set);
       let (d, sh, a, r, e, hs, hd) = st.summary_and_health();
-      (d, sh, a, r, e, hs, hd, snap_changed, dt_changed)
+      let ov = st.host.as_ref().map_or(0, count_overrides);
+      (d, sh, ov, a, r, e, hs, hd, snap_changed, dt_changed)
    };
 
    v2_backend_policy::flush_deferred_policy_side_effects();
    health::set_subsystem("wasm_plugins", health_state, health_detail);
    log::info!(
-      "wasm_plugins: sync complete (discovered={discovered}, shadowed={shadowed}, active={active}, rejected={rejected}, engine_initialized={engine_up})"
+      "wasm_plugins: sync complete (discovered={discovered}, shadowed={shadowed}, overrides={overrides}, active={active}, rejected={rejected}, engine_initialized={engine_up})"
    );
    if allow_ui_refresh {
       if dt_changed {

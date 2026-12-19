@@ -31,7 +31,7 @@ def _fill(fields: tuple[str, ...], start: int = 100) -> dict[str, int]:
     return {name: start + idx for idx, name in enumerate(fields)}
 
 
-def make_report(fmt: str = "macho", arch: str = "arm64", schema: int = 41) -> dict[str, Any]:
+def make_report(fmt: str = "macho", arch: str = "arm64", schema: int = 42) -> dict[str, Any]:
     gpui: dict[str, Any] = _fill(cpr.GPUI_REQUIRED_INTS, 1000)
     gpui["style"] = {"bytes": 648, "display": 631, "flex_direction": 632, "align_self": 634}
     ui_tap = _fill(cpr.UI_TAP_FIELDS, 2000)
@@ -55,6 +55,7 @@ def make_report(fmt: str = "macho", arch: str = "arm64", schema: int = 41) -> di
         icons={"names": ["Settings"]},
     )
     ph: dict[str, Any] = _fill(cpr.PLUGIN_HOOKS_REQUIRED_INTS, 5000)
+    ph["presence_update_is_sret"] = False
     for name in cpr.PLUGIN_HOOKS_REQUIRED_PATCHES:
         ph[name] = _patch(5100)
     ph["shell_execute_slot_rvas"] = [6000] if fmt == "pe" else []
@@ -168,6 +169,20 @@ class CheckPhoenixReportTests(unittest.TestCase):
         bad_mg["plugin_hooks"]["Ok"]["message_gates"]["jump_alert_rva"] = None
         self.assertTrue(self._validate(bad_mg))
 
+    def test_schema_v42_requires_bool_presence_update_is_sret(self) -> None:
+        v41_ok = make_report(schema=41)
+        del v41_ok["plugin_hooks"]["Ok"]["presence_update_is_sret"]
+        self.assertEqual(self._validate(v41_ok), [])
+
+        for bad_val in (None, 0, 1, "false"):
+            bad = make_report(schema=42)
+            bad["plugin_hooks"]["Ok"]["presence_update_is_sret"] = bad_val
+            self.assertTrue(self._validate(bad), f"expected failure for {bad_val!r}")
+
+        missing = make_report(schema=42)
+        del missing["plugin_hooks"]["Ok"]["presence_update_is_sret"]
+        self.assertTrue(self._validate(missing))
+
     def test_rejects_zero_negative_bool_rvas_and_bad_code_patches(self) -> None:
         # Zero offset is allowed.
         zero_off = make_report()
@@ -196,7 +211,7 @@ class CheckPhoenixReportTests(unittest.TestCase):
 
     def test_valid_linux_elf_and_base_va_rules(self) -> None:
         def make_elf(arch: str) -> dict[str, Any]:
-            rep = make_report("elf", arch, schema=41)
+            rep = make_report("elf", arch, schema=42)
             rep["base_va"] = 0
             fn = rep["fake_nitro"]["Ok"]
             for missing in ("has_premium_feature_rva", "from_str_message_rva", "channel_perms_rva"):

@@ -253,3 +253,145 @@ fn keeps_publish_args(img: &BinaryImage<'_>, steps: &[Step]) -> bool {
       && stores_byte(head, force)
       && stores_byte(head, flag)
 }
+
+#[derive(Default)]
+struct AbiRegState {
+   x1_read:    bool,
+   x1_written: bool,
+   x8_read:    bool,
+   x8_written: bool,
+}
+
+impl AbiRegState {
+   fn note_read(&mut self, reg: u8) {
+      if reg == 1 && !self.x1_written {
+         self.x1_read = true;
+      } else if reg == 8 && !self.x8_written {
+         self.x8_read = true;
+      }
+   }
+
+   fn note_write(&mut self, reg: u8) {
+      if reg == 1 {
+         self.x1_written = true;
+      } else if reg == 8 {
+         self.x8_written = true;
+      }
+   }
+}
+
+/// Returns `true` when the first 16 ARM64 instructions of `[start, end)` read
+/// incoming `x1` (second argument, e.g. `serializer`) before overwriting it
+/// and never read incoming `x8` (indirect `sret` pointer) before overwriting
+/// it, distinguishing `Serialize::serialize(&self, serializer)` from `sret`
+/// `to_value(sret, &self)`.
+pub(super) fn arm64_reads_x1_before_x8(img: &BinaryImage<'_>, start: u64, end: u64) -> bool {
+   let len = end.saturating_sub(start).min(16 * 4) as usize;
+   let Some(bytes) = img.read_va(start, len) else {
+      return false;
+   };
+   let mut st = AbiRegState::default();
+   for chunk in bytes.as_chunks::<4>().0 {
+      let word = u32::from_le_bytes(*chunk);
+      let rd = (word & 0x1F) as u8;
+      let rn = ((word >> 5) & 0x1F) as u8;
+      let rm = ((word >> 16) & 0x1F) as u8;
+
+      if (word & 0xFC00_0000) == 0x9400_0000
+         || (word & 0xFC00_0000) == 0x1400_0000
+         || (word & 0xFFFF_FC1F) == 0xD65F_0000
+      {
+         break;
+      }
+      if (word & 0xFFFF_FC1F) == 0xD63F_0000 || (word & 0xFFFF_FC1F) == 0xD61F_0000 {
+         st.note_read(rn);
+         break;
+      }
+      if (word & 0xFFFF_F01F) == 0xD503_201F {
+         continue;
+      }
+
+      if (word & 0x1F00_0000) == 0x1000_0000 {
+         st.note_write(rd);
+      } else if (word & 0x1F00_0000) == 0x0A00_0000
+         || (word & 0x1F00_0000) == 0x0B00_0000
+         || (word & 0x1FE0_0000) == 0x1A80_0000
+      {
+         st.note_read(rn);
+         st.note_read(rm);
+         st.note_write(rd);
+      } else if (word & 0x1F00_0000) == 0x1100_0000 || (word & 0x1F80_0000) == 0x1200_0000 {
+         st.note_read(rn);
+         st.note_write(rd);
+      } else if (word & 0x1F80_0000) == 0x1280_0000 {
+         if ((word >> 29) & 3) == 3 {
+            st.note_read(rd);
+         }
+         st.note_write(rd);
+      } else if (word & 0x1F80_0000) == 0x1300_0000 {
+         st.note_read(rn);
+         if ((word >> 29) & 3) == 1 {
+            st.note_read(rd);
+         }
+         st.note_write(rd);
+      } else if (word & 0x3F00_0000) == 0x3900_0000 {
+         let size = (word >> 30) & 3;
+         let opc = (word >> 22) & 3;
+         st.note_read(rn);
+         if opc == 0 {
+            st.note_read(rd);
+         } else if !(size == 3 && opc == 2) {
+            st.note_write(rd);
+         }
+      } else if (word & 0x3F00_0000) == 0x3D00_0000 {
+         st.note_read(rn);
+      } else if (word & 0x3F20_0000) == 0x3800_0000 {
+         let size = (word >> 30) & 3;
+         let opc = (word >> 22) & 3;
+         let wb = (word >> 10) & 3;
+         st.note_read(rn);
+         if opc == 0 {
+            st.note_read(rd);
+         } else if !(size == 3 && opc == 2) {
+            st.note_write(rd);
+         }
+         if wb == 1 || wb == 3 {
+            st.note_write(rn);
+         }
+      } else if (word & 0x3F20_0000) == 0x3C00_0000 {
+         let wb = (word >> 10) & 3;
+         st.note_read(rn);
+         if wb == 1 || wb == 3 {
+            st.note_write(rn);
+         }
+      } else if (word & 0x3E00_0000) == 0x2800_0000 {
+         let rt2 = ((word >> 10) & 0x1F) as u8;
+         let is_load = ((word >> 22) & 1) != 0;
+         let wb = (word >> 23) & 3;
+         st.note_read(rn);
+         if is_load {
+            st.note_write(rd);
+            st.note_write(rt2);
+         } else {
+            st.note_read(rd);
+            st.note_read(rt2);
+         }
+         if wb == 1 || wb == 3 {
+            st.note_write(rn);
+         }
+      } else if (word & 0x3E00_0000) == 0x2C00_0000 {
+         let wb = (word >> 23) & 3;
+         st.note_read(rn);
+         if wb == 1 || wb == 3 {
+            st.note_write(rn);
+         }
+      } else if (word & 0x7E00_0000) == 0x3400_0000 || (word & 0x7E00_0000) == 0x3600_0000 {
+         st.note_read(rd);
+      }
+
+      if st.x8_read {
+         return false;
+      }
+   }
+   st.x1_read && !st.x8_read
+}

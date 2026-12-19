@@ -12,6 +12,7 @@ from typing import Any
 MIN_SCHEMA_VERSION = 36
 SCHEMA_V40 = 40
 SCHEMA_V41 = 41
+SCHEMA_V42 = 42
 
 SECTIONS = (
     "access_gate", "mana_theme", "gateway", "settings", "gpui",
@@ -335,13 +336,17 @@ def validate_core_sections(ok_sections: dict[str, dict[str, Any]], is_v40: bool,
     return "absent"
 
 
-def validate_plugin_hooks(ph: dict[str, Any], expect: dict[str, Any], is_v40: bool, errors: list[str]) -> None:
+def validate_plugin_hooks(
+    ph: dict[str, Any], expect: dict[str, Any], is_v40: bool, is_v42: bool, errors: list[str]
+) -> None:
     is_elf = expect["format"] == "elf"
     req_ints = tuple(
         n for n in PLUGIN_HOOKS_REQUIRED_INTS
         if not (is_elf and n in PLUGIN_HOOKS_ELF_OPTIONAL_INTS)
     )
     require_fields(ph, req_ints, "plugin_hooks", errors)
+    if is_v42 and not isinstance(ph.get("presence_update_is_sret"), bool):
+        errors.append("plugin_hooks.presence_update_is_sret must be a boolean for schema_version >= 42")
     for name in PLUGIN_HOOKS_REQUIRED_PATCHES:
         if is_elf and name in PLUGIN_HOOKS_ELF_OPTIONAL_PATCHES:
             continue
@@ -395,6 +400,7 @@ def validate_report(
         errors.append(f"schema_version must be an integer >= {MIN_SCHEMA_VERSION}, got {schema_ver!r}")
     is_v40 = is_int(schema_ver) and schema_ver >= SCHEMA_V40
     is_v41 = is_int(schema_ver) and schema_ver >= SCHEMA_V41
+    is_v42 = is_int(schema_ver) and schema_ver >= SCHEMA_V42
     if report.get("format") != expect["format"]:
         errors.append(f"format mismatch: expected {expect['format']!r}, got {report.get('format')!r}")
     if report.get("arch") != expect["arch"]:
@@ -422,7 +428,7 @@ def validate_report(
         if fn_count < int(expect["fake_nitro_min"]):
             errors.append(f"fake_nitro resolved {fn_count}/17 (min {expect['fake_nitro_min']}); missing={missing_fn}")
     if "plugin_hooks" in ok_sections:
-        validate_plugin_hooks(ok_sections["plugin_hooks"], expect, is_v40, errors)
+        validate_plugin_hooks(ok_sections["plugin_hooks"], expect, is_v40, is_v42, errors)
     act_core = act_raw = act_eff = rest_ic_ok = 0
     if "actions" in ok_sections:
         act = ok_sections["actions"]

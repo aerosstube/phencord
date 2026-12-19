@@ -206,38 +206,23 @@ pub fn outgoing_activity_flags() -> (bool, bool) {
    )
 }
 
-pub(super) unsafe extern "C" fn detour_presence_update_to_value(
-   sret: *mut c_void,
-   presence: *const u8,
-) -> *mut c_void {
-   let tramp = ORIG_PRESENCE_UPDATE.load(Ordering::Acquire);
-   if tramp == 0 {
-      return sret;
-   }
-   // SAFETY: `ORIG_PRESENCE_UPDATE` was published by `attach_sret_into` for
-   // `PresenceUpdate::to_value`.
-   let orig: unsafe extern "C" fn(*mut c_void, *const u8) -> *mut c_void =
-      unsafe { std::mem::transmute(tramp) };
-
-   if !ACTIVE_PRESENCE.load(Ordering::Relaxed) || presence.is_null() {
-      // SAFETY: Forwarding original host arguments to the trampoline.
-      unsafe { orig(sret, presence) };
-      return sret;
-   }
-
+/// Builds a rewritten copy of `presence` when activity filtering or
+/// `AutoDndWhilePlaying` changes it. Keep the returned `Vec<u64>` alive across
+/// the original host call so `copy.activities_ptr` remains valid.
+///
+/// # Safety
+/// `presence` must be a non-null pointer to an initialized Discord
+/// `PresenceUpdate`.
+unsafe fn prepare_rewritten_presence(presence: *const u8) -> Option<(RawPresenceUpdate, Vec<u64>)> {
    // SAFETY: `presence` is a non-null `&PresenceUpdate` passed by Discord
    // Phoenix.
    let raw = unsafe { presence.cast::<RawPresenceUpdate>().read_unaligned() };
    // Sanity-check status enum (`0..=5`) and bounded activity count before
    // reading fields.
    if raw.status > 5 || raw.afk > 1 || raw.activities_len > 32 {
-      // SAFETY: Forwarding original host arguments to the trampoline.
-      unsafe { orig(sret, presence) };
-      return sret;
+      return None;
    }
 
-   // Back copied `Activity` elements with `Vec<u64>` so the buffer satisfies
-   // 8-byte alignment.
    let mut filtered_buf: Vec<u64> = Vec::new();
    let mut copy = RawPresenceUpdate {
       activities_cap: raw.activities_cap,
@@ -306,8 +291,6 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
             }
          }
          copy.activities_ptr = if kept_indices.is_empty() {
-            // Use an 8-byte-aligned dangling pointer so `&[Activity]` with len
-            // 0 is sound.
             std::ptr::NonNull::<u64>::dangling().as_ptr().cast::<u8>()
          } else {
             filtered_buf.as_ptr().cast::<u8>()
@@ -319,15 +302,67 @@ pub(super) unsafe extern "C" fn detour_presence_update_to_value(
    }))
    .unwrap_or(false);
 
-   if rewritten {
-      // SAFETY: `copy` and `filtered_buf` remain live for the duration of
-      // `orig(&copy)`.
+   rewritten.then_some((copy, filtered_buf))
+}
+
+pub(super) unsafe extern "C" fn detour_presence_update_to_value(
+   sret: *mut c_void,
+   presence: *const u8,
+) -> *mut c_void {
+   let tramp = ORIG_PRESENCE_UPDATE.load(Ordering::Acquire);
+   if tramp == 0 {
+      return sret;
+   }
+   // SAFETY: `ORIG_PRESENCE_UPDATE` was published by `attach_sret_into` for
+   // `PresenceUpdate::to_value`.
+   let orig: unsafe extern "C" fn(*mut c_void, *const u8) -> *mut c_void =
+      unsafe { std::mem::transmute(tramp) };
+
+   if !ACTIVE_PRESENCE.load(Ordering::Relaxed) || presence.is_null() {
+      // SAFETY: Forwarding original host arguments to the trampoline.
+      unsafe { orig(sret, presence) };
+      return sret;
+   }
+
+   // SAFETY: `presence` is non-null and borrowed from Discord Phoenix.
+   if let Some((copy, _filtered_buf)) = unsafe { prepare_rewritten_presence(presence) } {
+      // SAFETY: `copy` and `_filtered_buf` remain live for the duration of
+      // `orig(sret, &copy)`.
       unsafe { orig(sret, (&raw const copy).cast::<u8>()) };
    } else {
       // SAFETY: Forwarding original host arguments to the trampoline.
       unsafe { orig(sret, presence) };
    }
    sret
+}
+
+pub(super) unsafe extern "C" fn detour_presence_update_serialize(
+   presence: *const u8,
+   serializer: *mut c_void,
+) -> *mut c_void {
+   let tramp = ORIG_PRESENCE_UPDATE.load(Ordering::Acquire);
+   if tramp == 0 {
+      return std::ptr::null_mut();
+   }
+   // SAFETY: `ORIG_PRESENCE_UPDATE` was published by `attach_into` for
+   // `impl Serialize for PresenceUpdate::serialize`.
+   let orig: unsafe extern "C" fn(*const u8, *mut c_void) -> *mut c_void =
+      unsafe { std::mem::transmute(tramp) };
+
+   if !ACTIVE_PRESENCE.load(Ordering::Relaxed) || presence.is_null() {
+      // SAFETY: Forwarding original host arguments to the trampoline.
+      return unsafe { orig(presence, serializer) };
+   }
+
+   // SAFETY: `presence` is non-null and borrowed from Discord Phoenix.
+   if let Some((copy, _filtered_buf)) = unsafe { prepare_rewritten_presence(presence) } {
+      // SAFETY: `copy` and `_filtered_buf` remain live for the duration of
+      // `orig(&copy, serializer)`.
+      unsafe { orig((&raw const copy).cast::<u8>(), serializer) }
+   } else {
+      // SAFETY: Forwarding original host arguments to the trampoline.
+      unsafe { orig(presence, serializer) }
+   }
 }
 
 /// Fast pre-filter so unrelated Gateway events incur zero JSON parsing
@@ -590,5 +625,119 @@ mod tests {
          buf.len() * std::mem::size_of::<u64>(),
          RAW_ACTIVITY_STRIDE * 2
       );
+   }
+
+   #[test]
+   fn presence_update_detours_preserve_abi_and_rewrite_copy() {
+      use std::cell::Cell;
+
+      thread_local! {
+         static SERIALIZE_SEEN: Cell<Option<(usize, usize, u8, usize)>> = const { Cell::new(None) };
+         static SERIALIZE_RET: Cell<usize> = const { Cell::new(0) };
+         static TO_VALUE_SEEN: Cell<Option<(usize, usize, u8, usize)>> = const { Cell::new(None) };
+      }
+
+      unsafe extern "C" fn fake_serialize(
+         presence: *const u8,
+         serializer: *mut c_void,
+      ) -> *mut c_void {
+         // SAFETY: `presence` points to `RawPresenceUpdate` passed by the test.
+         let raw = unsafe { presence.cast::<RawPresenceUpdate>().read_unaligned() };
+         SERIALIZE_SEEN.with(|c| {
+            c.set(Some((
+               presence as usize,
+               serializer as usize,
+               raw.status,
+               raw.activities_len,
+            )));
+         });
+         SERIALIZE_RET.with(Cell::get) as *mut c_void
+      }
+
+      unsafe extern "C" fn fake_to_value(
+         sret: *mut c_void,
+         presence: *const u8,
+      ) -> *mut c_void {
+         // SAFETY: `presence` points to `RawPresenceUpdate` passed by the test.
+         let raw = unsafe { presence.cast::<RawPresenceUpdate>().read_unaligned() };
+         TO_VALUE_SEEN.with(|c| {
+            c.set(Some((
+               sret as usize,
+               presence as usize,
+               raw.status,
+               raw.activities_len,
+            )));
+         });
+         sret
+      }
+
+      let _lock = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let prev_orig = ORIG_PRESENCE_UPDATE.load(Ordering::Acquire);
+      let prev_active = ACTIVE_PRESENCE.load(Ordering::Acquire);
+      crate::wasm_bridge::reset_for_tests();
+
+      let (game_elem, _arc) = fake_activity(0, "Lab Game", Some(42));
+      let input = RawPresenceUpdate {
+         activities_cap: 1,
+         activities_ptr: game_elem.as_ptr().cast::<u8>(),
+         activities_len: 1,
+         since:          0,
+         afk:            0,
+         status:         0, // online
+         _pad:           [0; 6],
+      };
+      let input_ptr = (&raw const input).cast::<u8>();
+      let mut sret_slot = 0usize;
+      let sret_ptr = (&raw mut sret_slot).cast::<c_void>();
+      let mut ser_slot = 0x1234usize;
+      let ser_ptr = (&raw mut ser_slot).cast::<c_void>();
+
+      // Active `autoDndWhilePlaying` forces DND (`2`) on a copy.
+      crate::wasm_bridge::set_auto_dnd_policy(
+         "autoDndWhilePlaying.discordDesktop",
+         Some(&phencord_sdk::types_v2_system::AutoDndPolicy {
+            enabled:           true,
+            exclude_invisible: false,
+            target_status:     phencord_sdk::types_v2_system::UserStatus::Dnd,
+         }),
+      )
+      .unwrap();
+      ACTIVE_PRESENCE.store(true, Ordering::Release);
+
+      // 1. `Serialize::serialize`: preserves `serializer` verbatim, passes copy,
+      //    and returns `orig`'s exact `*mut c_void` (both null and error ptr).
+      ORIG_PRESENCE_UPDATE.store(fake_serialize as *const () as usize, Ordering::Release);
+      SERIALIZE_RET.with(|c| c.set(0));
+      // SAFETY: `ORIG_PRESENCE_UPDATE` holds `fake_serialize`.
+      let ret_ok = unsafe { detour_presence_update_serialize(input_ptr, ser_ptr) };
+      assert!(ret_ok.is_null());
+      let (seen_p, seen_ser, seen_status, seen_len) =
+         SERIALIZE_SEEN.with(Cell::get).expect("fake_serialize ran");
+      assert_ne!(seen_p, input_ptr as usize, "rewritten presence must use copy");
+      assert_eq!(seen_ser, ser_ptr as usize, "serializer pointer must be unchanged");
+      assert_eq!((seen_status, seen_len), (2, 1));
+
+      let err_sentinel = 0xDEAD_BEEFusize;
+      SERIALIZE_RET.with(|c| c.set(err_sentinel));
+      // SAFETY: `ORIG_PRESENCE_UPDATE` holds `fake_serialize`.
+      let ret_err = unsafe { detour_presence_update_serialize(input_ptr, ser_ptr) };
+      assert_eq!(ret_err as usize, err_sentinel);
+
+      // 2. Legacy `to_value(sret, presence)`: preserves `sret` and passes copy.
+      ORIG_PRESENCE_UPDATE.store(fake_to_value as *const () as usize, Ordering::Release);
+      // SAFETY: `ORIG_PRESENCE_UPDATE` holds `fake_to_value`.
+      let ret_sret = unsafe { detour_presence_update_to_value(sret_ptr, input_ptr) };
+      assert_eq!(ret_sret, sret_ptr);
+      let (seen_sret, seen_p, seen_status, seen_len) =
+         TO_VALUE_SEEN.with(Cell::get).expect("fake_to_value ran");
+      assert_eq!(seen_sret, sret_ptr as usize);
+      assert_ne!(seen_p, input_ptr as usize);
+      assert_eq!((seen_status, seen_len), (2, 1));
+
+      crate::wasm_bridge::reset_for_tests();
+      ORIG_PRESENCE_UPDATE.store(prev_orig, Ordering::Release);
+      ACTIVE_PRESENCE.store(prev_active, Ordering::Release);
    }
 }

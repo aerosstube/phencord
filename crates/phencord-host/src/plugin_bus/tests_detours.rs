@@ -15,7 +15,6 @@ use std::{
 };
 
 use phencord_common::PhencordConfig;
-use serde_json::json;
 
 use super::{
    ORIG_AFK_MOVE,
@@ -333,8 +332,9 @@ fn message_sounds_follow_notification_volume_and_one_ping_per_dm() {
 )]
 fn one_shot_sounds_pass_untouched_where_their_layout_was_not_checked() {
    let mut cfg = PhencordConfig::default();
-   cfg.set_plugin_setting("notificationVolume", "notificationVolume", json!(50.0));
-   let _env = Env::with_plugins(&["notificationVolume", "onePingPerDM"], &mut cfg);
+   let _env = Env::with_plugins(&[], &mut cfg);
+   crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(0.5));
+   super::set_active_caps(HookCaps::SOUND.union(HookCaps::MESSAGE_ALERT));
    publish(&ORIG_SOUND_CMD_SEND, fake_send as *const () as usize);
    publish(&ORIG_MESSAGE_ALERT, fake_alert as *const () as usize);
 
@@ -345,6 +345,8 @@ fn one_shot_sounds_pass_untouched_where_their_layout_was_not_checked() {
       (1, 1.0)
    );
    assert_eq!(play(&mut ring("call_ringing", 1.0), None), (0, 0.5));
+
+   crate::wasm_bridge::voice_hooks::clear_voice_policies_for("notificationVolume");
 }
 
 #[test]

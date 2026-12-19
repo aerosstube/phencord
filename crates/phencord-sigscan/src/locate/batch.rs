@@ -124,7 +124,8 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
    let pl_ringtone_vas = rodata_set(img, b"call_ringing_beat");
    let pl_call_idle_vas = rodata_set(img, b"call_idle_disconnect");
    let mut pl_presence_vas = rodata_set(img, b"PresenceUpdatestatussinceactivitiesafk");
-   if pl_presence_vas.is_empty() {
+   let presence_uses_legacy_sret_anchor = !pl_presence_vas.is_empty();
+   if !presence_uses_legacy_sret_anchor {
       pl_presence_vas = rodata_set(img, b"statussinceactivitiesafk");
    }
    let pl_roles_list_vas = rodata_set(img, b"pb-roles-list");
@@ -401,6 +402,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
       &pl_ringtone_vas,
       &pl_call_idle_vas,
       &pl_presence_vas,
+      presence_uses_legacy_sret_anchor,
       &pl_voice_joins_slots,
       &pl_roles_list_vas,
       &pl_typing_dots_vas,

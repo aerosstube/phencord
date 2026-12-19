@@ -44,6 +44,7 @@ use super::{
    },
    presence::{
       detour_gateway_dispatch,
+      detour_presence_update_serialize,
       detour_presence_update_to_value,
    },
    retry::SyncOutcome,
@@ -345,21 +346,34 @@ pub(super) unsafe fn attach_plugin_hooks(
       let loop_outcome =
          unsafe { super::presence_loop::attach_presence_loop(base_live, &ph.presence_loop) };
       outcome.merge(loop_outcome);
-      // SAFETY: `PresenceUpdate::to_value` is a validated `sret` entry matching
-      // detour.
+      let (presence_detour, presence_is_sret, presence_abi_name) = if ph.presence_update_is_sret {
+         (
+            detour_presence_update_to_value as *const () as usize,
+            true,
+            "PresenceUpdate::to_value (sret)",
+         )
+      } else {
+         (
+            detour_presence_update_serialize as *const () as usize,
+            false,
+            "PresenceUpdate::serialize",
+         )
+      };
+      // SAFETY: `ph.presence_update_is_sret` selects the detour and `sret`
+      // wrapper matching Discord's resolved `PresenceUpdate` ABI.
       let update_ok = unsafe {
          attach_once(
             base_live,
             ph.presence_update_rva,
-            detour_presence_update_to_value as *const () as usize,
+            presence_detour,
             &ORIG_PRESENCE_UPDATE,
-            true,
+            presence_is_sret,
             &mut outcome,
          )
       };
       if update_ok && !loop_outcome.busy && !loop_outcome.failed {
          newly_attached = newly_attached.union(HookCaps::PRESENCE);
-         log::info!("plugin_bus: lazily attached PRESENCE hooks (PresenceUpdate::to_value + loop)");
+         log::info!("plugin_bus: lazily attached PRESENCE hooks ({presence_abi_name} + loop)");
       } else if update_ok {
          log::warn!(
             "plugin_bus: PRESENCE loop hooks incomplete (busy={}, failed={}); keeping PRESENCE pending",

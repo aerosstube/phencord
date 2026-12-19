@@ -42,11 +42,19 @@ pub(super) struct Names<'a> {
 
 #[derive(Default)]
 pub(super) struct Index {
-   id:         HashMap<&'static str, Vec<Hit>>,
-   automation: HashMap<&'static str, Vec<Hit>>,
-   label:      HashMap<&'static str, Vec<Hit>>,
+   id:                      HashMap<&'static str, Vec<Hit>>,
+   automation:              HashMap<&'static str, Vec<Hit>>,
+   label:                   HashMap<&'static str, Vec<Hit>>,
    /// `IdPrefix` targets, checked one by one; plugins name only a few.
-   id_prefix:  Vec<(&'static str, Hit)>,
+   id_prefix:               Vec<(&'static str, Hit)>,
+   /// `AutomationPrefix` targets checked against `automation_id`.
+   automation_prefix:       Vec<(&'static str, Hit)>,
+   /// `IdOrAutomation` targets; checked once across both slots so dual-slot
+   /// nodes emit at most one `Hit` per target.
+   id_or_automation:        HashMap<&'static str, Vec<Hit>>,
+   /// `IdOrAutomationPrefix` targets; emits at most one `Hit` per target even
+   /// when both `id` and `automation` match the prefix.
+   id_or_automation_prefix: Vec<(&'static str, Hit)>,
 }
 
 impl Index {
@@ -57,6 +65,15 @@ impl Index {
          UiTarget::Label(k) => (&mut self.label, k),
          UiTarget::IdPrefix(prefix) => {
             self.id_prefix.push((prefix, hit));
+            return;
+         },
+         UiTarget::AutomationPrefix(prefix) => {
+            self.automation_prefix.push((prefix, hit));
+            return;
+         },
+         UiTarget::IdOrAutomation(k) => (&mut self.id_or_automation, k),
+         UiTarget::IdOrAutomationPrefix(prefix) => {
+            self.id_or_automation_prefix.push((prefix, hit));
             return;
          },
          UiTarget::ParentOf(_) | UiTarget::Within(_) => return,
@@ -82,6 +99,34 @@ impl Index {
                .filter(|(prefix, _)| id.starts_with(prefix))
                .map(|&(_, hit)| hit),
          );
+         if let Some(hits) = self.id_or_automation.get(id) {
+            out.extend_from_slice(hits);
+         }
+      }
+      if let Some(auto) = names.automation {
+         out.extend(
+            self
+               .automation_prefix
+               .iter()
+               .filter(|(prefix, _)| auto.starts_with(prefix))
+               .map(|&(_, hit)| hit),
+         );
+         if names.id != Some(auto) {
+            if let Some(hits) = self.id_or_automation.get(auto) {
+               out.extend_from_slice(hits);
+            }
+         }
+      }
+      if names.id.is_some() || names.automation.is_some() {
+         for &(prefix, hit) in &self.id_or_automation_prefix {
+            let matched = names.id.is_some_and(|id| id.starts_with(prefix))
+               || names
+                  .automation
+                  .is_some_and(|auto| auto.starts_with(prefix));
+            if matched {
+               out.push(hit);
+            }
+         }
       }
    }
 
@@ -90,6 +135,9 @@ impl Index {
          && self.automation.is_empty()
          && self.label.is_empty()
          && self.id_prefix.is_empty()
+         && self.automation_prefix.is_empty()
+         && self.id_or_automation.is_empty()
+         && self.id_or_automation_prefix.is_empty()
    }
 }
 

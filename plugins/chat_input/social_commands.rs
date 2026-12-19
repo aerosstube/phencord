@@ -232,7 +232,7 @@ impl NativePlugin for QuickMention {
 
    fn on_ui(&self, node: &mut UiNode<'_>, _ctx: &PluginContext<'_>) {
       let target = node.target();
-      let msg_id = node.ancestor_number("msg");
+      let msg_id = node.ancestor_message_id();
       let len = node.len();
       apply_quick_mention_hover_insert(target, msg_id, len, |idx, btn| {
          let _ = node.insert(idx, btn);

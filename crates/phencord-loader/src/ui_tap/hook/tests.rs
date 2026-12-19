@@ -285,7 +285,7 @@ fn push_meta(
    children: usize,
    scopes: u64,
 ) {
-   let mut meta = enter_div(stack, id, label, || children);
+   let mut meta = enter_div(stack, id, None, label, || children);
    meta.scopes = scopes;
    stack.push(meta);
 }

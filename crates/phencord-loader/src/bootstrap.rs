@@ -47,6 +47,7 @@ use crate::{
    native_input,
    plugin_bus,
    plugins,
+   rest_intercept,
    self_update,
    settings,
    theme_hook,
@@ -517,6 +518,7 @@ pub(crate) fn bootstrap_entry() {
       // SAFETY: `base_live` and `act_sigs` were verified against the live
       // Discord Phoenix process image.
       unsafe { actions::init(base_live, act_sigs) };
+      rest_intercept::init(base_live, &act_sigs.rest);
    }
    if let Ok(menu_sigs) = &report.menus {
       // SAFETY: `base_live` and `menu_sigs` were verified against the live

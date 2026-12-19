@@ -9,6 +9,7 @@ use super::reply::{
    advance_reply_bar,
 };
 use crate::ui_tap::{
+   anchors,
    table::{
       Hit,
       Learned,
@@ -95,11 +96,12 @@ impl HasMeta for FrameMeta {
 pub(super) fn enter_div<F: HasMeta>(
    stack: &mut [F],
    id_name: Option<&str>,
+   automation: Option<&str>,
    label: Option<&str>,
    child_count: impl FnOnce() -> usize,
 ) -> FrameMeta {
    let is_el = id_name == Some("el");
-   let is_member = id_name == Some("member");
+   let is_member = anchors::is_member_row_anchor(id_name, automation);
    let mut ordinal = 0;
    let mut reply_author = false;
    let mut parent_scopes = 0;

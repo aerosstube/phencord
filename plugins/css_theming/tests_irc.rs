@@ -36,8 +36,12 @@ fn irc_colors_hooks_the_ui_tap_and_the_gateway() {
    let caps = plugin.spec().capabilities;
    assert!(caps.contains(HookCaps::UI) && caps.contains(HookCaps::GATEWAY));
    assert_eq!(plugin.ui_text_scopes(), &[
+      UiTarget::IdOrAutomationPrefix("message-row-"),
+      UiTarget::IdOrAutomation("message-row"),
       UiTarget::Id("msg"),
-      UiTarget::Id("member")
+      UiTarget::IdOrAutomationPrefix("member-row-"),
+      UiTarget::IdOrAutomation("member-row"),
+      UiTarget::Id("member"),
    ]);
 }
 

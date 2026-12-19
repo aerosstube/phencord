@@ -338,7 +338,7 @@ unsafe fn before_div_with(
       let parent_slot = s
          .last_mut()
          .and_then(|p| p.slots.next_slot_for(div as usize));
-      let mut meta = frames::enter_div(s, id.map(|i| i.name), label, || raw_children);
+      let mut meta = frames::enter_div(s, id.map(|i| i.name), automation, label, || raw_children);
       meta.child_index = resolve_child_index(parent_slot, meta.ordinal);
       meta.child_count = u32::try_from(raw_children).unwrap_or(u32::MAX);
       let slots = if rules.is_some() && raw_children > 0 {

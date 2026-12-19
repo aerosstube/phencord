@@ -11,8 +11,9 @@ use phencord_sigscan::{
 };
 
 /// Formats the `actions` section of `phencord check`, showing core (`n/25`) and
-/// total (`m/75`) counts plus an explicit `[OK]` or `[FAIL]` line for every
-/// field.
+/// total (`m/83`) counts (or ELF REST-only summary when `core_ok == 0` and
+/// `has_rest_intercept()` holds) plus an explicit `[OK]` or `[FAIL]` line for
+/// every field.
 pub(crate) fn format_actions_report(actions: &Result<ActionSigs, String>) -> String {
    let mut out = String::new();
    match actions {
@@ -24,16 +25,26 @@ pub(crate) fn format_actions_report(actions: &Result<ActionSigs, String>) -> Str
             && a.rest.request_rva.is_some()
             && a.rest.options_drop_rva.is_some();
          let effective_ok = total_ok + usize::from(inlined_opts_ok);
-         let status = if core_ok == ActionSigs::CORE_FIELDS && effective_ok == total {
-            "[OK]  "
+         let elf_rest_only = core_ok == 0 && a.rest.has_rest_intercept();
+         let status =
+            if elf_rest_only || (core_ok == ActionSigs::CORE_FIELDS && effective_ok == total) {
+               "[OK]  "
+            } else {
+               "[FAIL]"
+            };
+         if elf_rest_only {
+            let _ = writeln!(
+               out,
+               "{status} actions      -> (ELF REST-only: {}/20 rest)",
+               a.rest.resolved_count(),
+            );
          } else {
-            "[FAIL]"
-         };
-         let _ = writeln!(
-            out,
-            "{status} actions      -> ({core_ok}/{} core, {total_ok}/{total} total)",
-            ActionSigs::CORE_FIELDS
-         );
+            let _ = writeln!(
+               out,
+               "{status} actions      -> ({core_ok}/{} core, {total_ok}/{total} total)",
+               ActionSigs::CORE_FIELDS
+            );
+         }
          for (name, val) in a.all_fields() {
             match val {
                Some(v) => {
@@ -180,14 +191,31 @@ mod tests {
       sigs.store.read_lock_rva = Some(0x9ABC);
       sigs.ops.pick_status_rva = Some(0xDEF0);
       let text = format_actions_report(&Ok(sigs));
-      assert!(text.starts_with("[FAIL] actions      -> (1/25 core, 5/75 total)\n"));
+      assert!(text.starts_with("[FAIL] actions      -> (1/25 core, 5/83 total)\n"));
       assert!(text.contains("[OK]   app_borrow_mut_rva                 = 0x1234\n"));
       assert!(text.contains("[OK]   entity_map_off                     = 0x28\n"));
       assert!(text.contains("[OK]   rest.request_rva                   = 0x5678\n"));
       assert!(text.contains("[OK]   store.read_lock_rva                = 0x9abc\n"));
       assert!(text.contains("[OK]   ops.pick_status_rva                = 0xdef0\n"));
       assert!(text.contains("[FAIL] toast_rva                          = NONE\n"));
-      // 1 summary line + 75 field lines.
+      // 1 summary line + 83 field lines.
+      assert_eq!(text.lines().count(), 1 + ActionSigs::TOTAL_FIELDS);
+   }
+
+   #[test]
+   fn formats_elf_rest_only_when_rest_intercept_resolved() {
+      let mut sigs = ActionSigs::default();
+      sigs.rest.box_request_future_rva = Some(0x1000);
+      sigs.rest.request_future_vtable_rva = Some(0x2000);
+      sigs.rest.request_future_drop_rva = Some(0x3000);
+      sigs.rest.request_future_poll_rva = Some(0x4000);
+      sigs.rest.request_future_size = Some(0x1EF8);
+      sigs.rest.request_future_align = Some(8);
+      sigs.rest.request_future_state_off = Some(0x1EF0);
+      let text = format_actions_report(&Ok(sigs));
+      assert!(text.starts_with("[OK]   actions      -> (ELF REST-only: 7/20 rest)\n"));
+      assert!(text.contains("[OK]   rest.request_future_poll_rva       = 0x4000\n"));
+      assert!(text.contains("[OK]   rest.request_future_drop_rva       = 0x3000\n"));
       assert_eq!(text.lines().count(), 1 + ActionSigs::TOTAL_FIELDS);
    }
 

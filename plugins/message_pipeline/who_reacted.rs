@@ -426,7 +426,7 @@ impl NativePlugin for WhoReactedPlugin {
          return;
       };
       let Some((msg_id, raw_emoji)) =
-         parse_reaction_element_id(id_name, node.ancestor_number("msg"))
+         parse_reaction_element_id(id_name, node.ancestor_message_id())
       else {
          return;
       };

@@ -80,7 +80,11 @@ const ROLE_DOT_TARGETS: &[UiTarget] = &[
    UiTarget::IdPrefix("member-activity-role-dot-"),
    UiTarget::IdPrefix("pb-role-"),
 ];
-const ROLE_DOT_TEXT_SCOPES: &[UiTarget] = &[UiTarget::Id("msg")];
+const ROLE_DOT_TEXT_SCOPES: &[UiTarget] = &[
+   UiTarget::IdOrAutomationPrefix(crate::ui_tap::anchors::MESSAGE_ROW_PREFIX),
+   UiTarget::IdOrAutomation(crate::ui_tap::anchors::MESSAGE_ROW),
+   UiTarget::Id(crate::ui_tap::anchors::LEGACY_MSG),
+];
 
 /// Caches `msg_id -> role_rgb` observed on RoleDots for `bothStyles` name
 /// colouring.
@@ -117,7 +121,9 @@ pub fn role_dot_copy_color(
 
 fn is_profile_popout_role_dot(node: &UiNode<'_>) -> bool {
    node.id_name().is_some_and(|n| n.starts_with("pb-role-"))
-      || node.has_ancestor(UiTarget::Id("pb-roles-list"))
+      || node.has_ancestor(UiTarget::IdOrAutomation(
+         crate::ui_tap::anchors::PB_ROLES_LIST,
+      ))
       || node.has_ancestor(UiTarget::Id("popout-frame"))
       || node.has_ancestor(UiTarget::Id("profile-body"))
       || node.has_ancestor(HOSTED_ROLES_MSG_TARGET)
@@ -126,7 +132,9 @@ fn is_profile_popout_role_dot(node: &UiNode<'_>) -> bool {
 fn in_profile_surface(node: &UiNode<'_>) -> bool {
    node.has_ancestor(UiTarget::Id("profile-body"))
       || node.has_ancestor(UiTarget::Id("popout-frame"))
-      || node.has_ancestor(UiTarget::Id("pb-roles-list"))
+      || node.has_ancestor(UiTarget::IdOrAutomation(
+         crate::ui_tap::anchors::PB_ROLES_LIST,
+      ))
 }
 
 pub(super) struct BetterRoleDotPlugin;
@@ -193,7 +201,7 @@ impl NativePlugin for BetterRoleDotPlugin {
                   cache_role_color(&WRAPPER_ROLE_DOT_COLORS, wrapper_id, rgb);
                }
                if ctx.bool("bothStyles") {
-                  if let Some(msg_id) = node.ancestor_number("msg") {
+                  if let Some(msg_id) = node.ancestor_message_id() {
                      cache_role_color(&MSG_ROLE_DOT_COLORS, msg_id, rgb);
                   }
                }
@@ -220,7 +228,7 @@ impl NativePlugin for BetterRoleDotPlugin {
          },
       };
       if ctx.bool("bothStyles") {
-         if let Some(msg_id) = node.ancestor_number("msg") {
+         if let Some(msg_id) = node.ancestor_message_id() {
             cache_role_color(&MSG_ROLE_DOT_COLORS, msg_id, rgb);
          }
       }
@@ -254,7 +262,7 @@ impl NativePlugin for BetterRoleDotPlugin {
       if !is_name {
          return;
       }
-      let Some(msg_id) = text.ancestor_number("msg") else {
+      let Some(msg_id) = text.ancestor_message_id() else {
          return;
       };
       let rgb = MSG_ROLE_DOT_COLORS

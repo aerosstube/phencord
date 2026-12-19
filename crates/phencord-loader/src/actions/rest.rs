@@ -218,6 +218,7 @@ unsafe extern "C" fn rest_future_poll(ptr: *mut RestFuture, cx: usize) -> u8 {
         let mut out = OutBuf::<0x98>::new();
         // SAFETY: `inner.1 + 0x18` is `Future::poll(out 0x88, data, cx)` in the boxed future vtable.
         unsafe {
+            let _suppress = crate::rest_intercept::suppress_rest_observe();
             let poll_fn = *((f.inner[1] + 0x18) as *const usize);
             abi::call_sret_2(poll_fn, out.as_mut_ptr(), f.inner[0], cx);
         }

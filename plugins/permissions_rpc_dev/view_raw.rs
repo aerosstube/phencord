@@ -453,7 +453,7 @@ impl NativePlugin for ViewRawPlugin {
 
    fn on_ui(&self, node: &mut UiNode<'_>, ctx: &PluginContext<'_>) {
       let target = node.target();
-      let msg = node.ancestor_number("msg");
+      let msg = node.ancestor_message_id();
       let len = node.len();
       apply_hover_bar_insert(target, msg, len, ctx, |idx, button| {
          node.insert(idx, button);

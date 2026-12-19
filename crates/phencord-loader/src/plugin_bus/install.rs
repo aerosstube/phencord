@@ -183,6 +183,10 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
       effective_needed.contains(HookCaps::SYSTEM_BADGE),
       is_final_retry,
    );
+   let (rest_busy, rest_failed) = crate::rest_intercept::sync_active(
+      effective_needed.contains(HookCaps::REST_INTERCEPT),
+      is_final_retry,
+   );
    crate::open_in_app::sync_active(effective_needed.contains(HookCaps::OPEN_URL));
    crate::ui_tap::sync(effective_needed.contains(HookCaps::UI));
    let want_os_notif_sound = crate::plugins::notifications_state::is_one_ping_per_dm_enabled()
@@ -354,8 +358,8 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
       health::set_subsystem("plugin_bus", HookState::Active, "hooks and patches synced");
    }
 
-   let any_busy = bus_outcome.busy || badge_busy;
-   let any_failed = bus_outcome.failed || badge_failed;
+   let any_busy = bus_outcome.busy || badge_busy || rest_busy;
+   let any_failed = bus_outcome.failed || badge_failed || rest_failed;
    if any_busy && !is_final_retry {
       RetryOutcome::Busy
    } else if any_busy || any_failed {

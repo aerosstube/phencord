@@ -91,11 +91,12 @@ pub(crate) const TARGET_RTC_PANEL: UiTarget = UiTarget::IdOrAutomation(RTC_PANEL
 pub(crate) const TARGET_RAIL_GUILD: UiTarget = UiTarget::IdOrAutomation(RAIL_GUILD);
 pub(crate) const TARGET_RAIL_DM: UiTarget = UiTarget::IdOrAutomationPrefix(RAIL_DM_PREFIX);
 
-/// Parses the first `-`-delimited non-zero `u64` right after `prefix`
-/// (e.g. `message-row-1300000000000000001` or `member-row-42-0`).
+/// Parses the first `-`- or `.`-delimited non-zero `u64` right after `prefix`
+/// (e.g. `message-row-1300000000000000001`, `member-row-42-0`, or
+/// `chat-row-140000000000000011.3.0.0.0.0.ktext-0.1`).
 pub(crate) fn parse_prefixed_snowflake(s: &str, prefix: &str) -> Option<u64> {
    let rest = s.strip_prefix(prefix)?;
-   let head = rest.split('-').next()?;
+   let head = rest.split(['-', '.']).next()?;
    if head.is_empty() || !head.bytes().all(|b| b.is_ascii_digit()) {
       return None;
    }

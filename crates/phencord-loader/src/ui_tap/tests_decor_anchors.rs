@@ -413,4 +413,40 @@ fn node_and_text_resolve_ancestor_infos_message_id_member_id_and_legacy_fallback
       ui_text.ancestor_member_id(),
       Some(1_300_000_000_000_000_077)
    );
+
+   // Dotted `chat-row-<id>.<child>` fallback parses cleanly and
+   // `IdOrAutomationPrefix(MESSAGE_CONTENT_PREFIX)` matches automation-only
+   // ancestors.
+   assert_eq!(
+      anchors::parse_prefixed_snowflake(
+         "chat-row-140000000000000011.3.0.0.0.0.ktext-0.1",
+         anchors::CHAT_ROW_PREFIX,
+      ),
+      Some(140_000_000_000_000_011)
+   );
+   let mut msg_content_auto = make_inter(
+      None,
+      None,
+      Some("message-content-140000000000000011"),
+      None,
+   );
+   let content_ancestors = [msg_content_auto.as_mut_ptr()];
+   // SAFETY: Synthetic buffers live across `content_node`.
+   let content_node = unsafe {
+      UiNode::new(
+         div.as_mut_ptr(),
+         self_inter.as_mut_ptr(),
+         anchors::TARGET_MESSAGE_ROW,
+         1,
+         &SYMS,
+         &content_ancestors,
+         None,
+         None,
+      )
+   };
+   assert!(
+      content_node.has_ancestor(UiTarget::IdOrAutomationPrefix(
+         anchors::MESSAGE_CONTENT_PREFIX
+      ))
+   );
 }

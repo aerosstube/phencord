@@ -10,6 +10,7 @@ use std::time::{
 use phencord_sigscan::RestActionSigs;
 
 use super::{
+   apply_attach_result,
    filter::{
       ALL_CLASSES_MASK,
       METHOD_GET_TAG,
@@ -19,6 +20,7 @@ use super::{
       is_blacklisted_path,
    },
    init,
+   is_attach_complete,
    is_attached,
    is_available,
    reset_targets_for_tests,
@@ -61,6 +63,20 @@ fn blacklist_blocks_all_sensitive_and_traversal_paths() {
       "/connections/github",
       "/entitlements/gift-codes",
       "/store/published-listings/skus",
+      "/api/store/skus",
+      "/api/users/@me/settings",
+      "/api/handoff",
+      "/api/science",
+      "/api/track",
+      "/api/metrics",
+      "/api/v9",
+      "/%61uth/login",
+      "/%6dfa/finish",
+      "/users/%40%6de/profile",
+      "/%61pi/store/skus",
+      "/channels/1300000000000000001/messages/1300000000000000002/reactions/%61uth",
+      "/channels/1300000000000000001/messages/1300000000000000002/reactions/%ZZ",
+      "/channels/1300000000000000001/messages/1300000000000000002/reactions/%6",
       "/remote-auth/ws",
       "/handoff",
       "/sso/login",
@@ -133,7 +149,7 @@ fn allowlist_accepts_only_get_on_four_classes_and_strips_query_and_fragment() {
    assert_eq!(got_u.sanitized_path, format!("/users/{USER}/profile"));
 
    // Non-GET methods rejected even on allowlisted paths.
-   for method in [0u64, 2, 3, 4, 8, 99] {
+   for method in [0u8, 2, 3, 4, 8, 99] {
       assert_eq!(
          classify_request(method, msg_path.as_bytes(), ALL_CLASSES_MASK),
          None
@@ -177,6 +193,7 @@ fn in_flight_enforces_cap_and_ttl_and_queue_drops_oldest() {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
    state::reset_for_tests();
+   set_subscribed_classes(ALL_CLASSES_MASK);
 
    let base = Instant::now();
    let meta = classify_request(
@@ -238,6 +255,7 @@ fn init_is_lazy_and_panic_breaker_trips_at_threshold() {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
    state::reset_for_tests();
+   set_subscribed_classes(ALL_CLASSES_MASK);
    reset_targets_for_tests();
 
    let mut rest = RestActionSigs::default();
@@ -276,6 +294,124 @@ fn init_is_lazy_and_panic_breaker_trips_at_threshold() {
       0
    );
    assert_eq!(sync_active(true, false), (false, true));
+   state::reset_for_tests();
+   reset_targets_for_tests();
+}
+
+#[test]
+fn insert_and_subscribe_respect_active_mask_and_poisoned_breaker() {
+   let _g = crate::plugins::api::THEME_TEST_LOCK
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+   state::reset_for_tests();
+
+   let meta = classify_request(
+      METHOD_GET_TAG,
+      format!("/guilds/{GUILD}").as_bytes(),
+      ALL_CLASSES_MASK,
+   )
+   .unwrap();
+   let now = Instant::now();
+
+   // Refused when unsubscribed or subscribed to a different class.
+   state::insert_in_flight_at(0x1001, meta.clone(), now);
+   assert_eq!(state::in_flight_len(), 0);
+   set_subscribed_classes(RestInterceptClass::ChannelMessages.bit());
+   state::insert_in_flight_at(0x1002, meta.clone(), now);
+   assert_eq!(state::in_flight_len(), 0);
+
+   // Accepted when matching class bit is active.
+   set_subscribed_classes(RestInterceptClass::GuildProfile.bit());
+   state::insert_in_flight_at(0x1003, meta.clone(), now);
+   assert_eq!(state::in_flight_len(), 1);
+
+   // Once poisoned, `set_subscribed_classes` is a no-op and inserts fail
+   // closed.
+   for _ in 0..PANIC_BREAKER_THRESHOLD {
+      state::record_panic();
+   }
+   assert!(state::POISONED.load(std::sync::atomic::Ordering::Acquire));
+   assert_eq!(state::in_flight_len(), 0);
+   set_subscribed_classes(ALL_CLASSES_MASK);
+   assert_eq!(
+      state::SUBSCRIBED_CLASSES.load(std::sync::atomic::Ordering::Acquire),
+      0
+   );
+   state::insert_in_flight_at(0x1004, meta, now);
+   assert_eq!(state::in_flight_len(), 0);
+   assert_eq!(
+      state::IN_FLIGHT_COUNT.load(std::sync::atomic::Ordering::Acquire),
+      0
+   );
+   state::reset_for_tests();
+}
+
+#[test]
+fn init_rejects_invalid_rvas_and_apply_attach_result_tracks_partial_state() {
+   let _g = crate::plugins::api::THEME_TEST_LOCK
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+   state::reset_for_tests();
+   reset_targets_for_tests();
+
+   let valid = RestActionSigs {
+      box_request_future_rva: Some(0x1000),
+      request_future_vtable_rva: Some(0x2000),
+      request_future_drop_rva: Some(0x3000),
+      request_future_poll_rva: Some(0x4000),
+      request_future_size: Some(0x1EF8),
+      request_future_align: Some(8),
+      request_future_state_off: Some(0x1EF0),
+      ..RestActionSigs::default()
+   };
+   init(0x10_0000, &valid);
+   assert!(is_available());
+
+   for (poll, drop) in [(0, 0x3000), (0x4000, 0), (0x4000, 0x4000)] {
+      let mut bad = valid.clone();
+      bad.request_future_poll_rva = Some(poll);
+      bad.request_future_drop_rva = Some(drop);
+      init(0x10_0000, &valid);
+      assert!(is_available());
+      init(0x10_0000, &bad);
+      assert!(
+         !is_available(),
+         "expected rejected RVAs poll={poll:#x} drop={drop:#x}"
+      );
+   }
+
+   // Drop `Busy` with `poll` not yet attached leaves `is_attached() == false`.
+   reset_targets_for_tests();
+   assert_eq!(
+      apply_attach_result(
+         Err(phencord_hook::HookError::Busy { addr: 0x104000 }),
+         false,
+         false
+      ),
+      (true, false)
+   );
+   assert!(!is_attached());
+   assert!(!is_attach_complete());
+
+   // Drop `Busy` after `poll` attached reports `is_attached() == true`.
+   assert_eq!(
+      apply_attach_result(
+         Err(phencord_hook::HookError::Busy { addr: 0x103000 }),
+         true,
+         true
+      ),
+      (true, true)
+   );
+   assert!(is_attached());
+   assert!(!is_attach_complete());
+
+   // Drop `UnsupportedInstruction` (`Ok(false)`) latches completion so later
+   // `sync_active(true, false)` short-circuits without re-probing.
+   assert_eq!(apply_attach_result(Ok(false), true, false), (false, false));
+   assert!(is_attached());
+   assert!(is_attach_complete());
+   assert_eq!(sync_active(true, false), (false, false));
+
    state::reset_for_tests();
    reset_targets_for_tests();
 }

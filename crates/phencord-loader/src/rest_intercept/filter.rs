@@ -3,13 +3,15 @@
 
 #![forbid(unsafe_code)]
 
+use std::borrow::Cow;
+
 /// Maximum request path byte length inspected on Poll #1.
 pub(super) const MAX_PATH_BYTES: usize = 2048;
 /// Maximum observed response body size (`256 KiB`). Oversized payloads are
 /// skipped completely so partial/corrupt JSON is never forwarded.
 pub(crate) const MAX_INTERCEPT_BODY_BYTES: usize = 256 * 1024;
-/// `http::Method::Get` discriminant in Discord Phoenix's `RequestFuture`.
-pub(super) const METHOD_GET_TAG: u64 = 1;
+/// `http::Method::Get` 1-byte discriminant in Discord Phoenix's `RequestFuture`.
+pub(super) const METHOD_GET_TAG: u8 = 1;
 
 const BLACKLIST_FIRST_SEGMENTS: &[&str] = &[
    "auth",
@@ -149,8 +151,60 @@ fn parse_and_normalize(path_bytes: &[u8]) -> Option<(Vec<&str>, Option<&str>)> {
    Some((segs, query))
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+   match b {
+      b'0'..=b'9' => Some(b - b'0'),
+      b'a'..=b'f' => Some(b - b'a' + 10),
+      b'A'..=b'F' => Some(b - b'A' + 10),
+      _ => None,
+   }
+}
+
+/// Percent-decodes a single path segment strictly (valid hex, valid UTF-8, no
+/// decoded `/`, `\`, NUL, `.`, or `..`).
+fn decode_percent_segment(seg: &str) -> Option<Cow<'_, str>> {
+   let bytes = seg.as_bytes();
+   if !bytes.contains(&b'%') {
+      return Some(Cow::Borrowed(seg));
+   }
+   let mut out = Vec::with_capacity(bytes.len());
+   let mut i = 0;
+   while i < bytes.len() {
+      if bytes[i] == b'%' {
+         let hi = *bytes.get(i + 1)?;
+         let lo = *bytes.get(i + 2)?;
+         let decoded = (hex_val(hi)? << 4) | hex_val(lo)?;
+         if matches!(decoded, b'/' | b'\\' | b'\0') {
+            return None;
+         }
+         out.push(decoded);
+         i += 3;
+      } else {
+         out.push(bytes[i]);
+         i += 1;
+      }
+   }
+   let s = String::from_utf8(out).ok()?;
+   if s == "." || s == ".." {
+      return None;
+   }
+   Some(Cow::Owned(s))
+}
+
 fn is_blacklisted_segments(segs: &[&str]) -> bool {
-   let Some(&first) = segs.first() else {
+   let mut decoded = Vec::with_capacity(segs.len());
+   for &seg in segs {
+      let Some(d) = decode_percent_segment(seg) else {
+         return true;
+      };
+      decoded.push(d);
+   }
+   let view = if decoded.len() >= 2 && decoded[0].eq_ignore_ascii_case("api") {
+      &decoded[1..]
+   } else {
+      decoded.as_slice()
+   };
+   let Some(first) = view.first() else {
       return true;
    };
    if BLACKLIST_FIRST_SEGMENTS
@@ -159,19 +213,19 @@ fn is_blacklisted_segments(segs: &[&str]) -> bool {
    {
       return true;
    }
-   if segs.len() >= 2
+   if view.len() >= 2
       && first.eq_ignore_ascii_case("users")
-      && (segs[1].eq_ignore_ascii_case("@me") || segs[1].eq_ignore_ascii_case("%40me"))
+      && view[1].eq_ignore_ascii_case("@me")
    {
       return true;
    }
-   if segs.len() >= 3
+   if view.len() >= 3
       && first.eq_ignore_ascii_case("applications")
-      && segs[2].eq_ignore_ascii_case("tokens")
+      && view[2].eq_ignore_ascii_case("tokens")
    {
       return true;
    }
-   segs.iter().any(|seg| {
+   view.iter().any(|seg| {
       BLACKLIST_ANY_SEGMENTS
          .iter()
          .any(|b| seg.eq_ignore_ascii_case(b))
@@ -215,7 +269,7 @@ fn extract_query_snowflake(query: &str, key: &str) -> Option<u64> {
 /// 4. Strict allowlist SECOND (exact path shapes + snowflake validation),
 /// 5. Active subscriber bitmask check THIRD.
 pub(super) fn classify_request(
-   method_tag: u64,
+   method_tag: u8,
    path_bytes: &[u8],
    active_mask: u32,
 ) -> Option<ClassifiedRequest> {

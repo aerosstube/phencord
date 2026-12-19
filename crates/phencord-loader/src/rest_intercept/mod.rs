@@ -52,6 +52,7 @@ static TARGETS: LazyLock<Mutex<Option<InterceptTargets>>> = LazyLock::new(|| Mut
 static ATTACH_LOCK: Mutex<()> = Mutex::new(());
 static ATTACHED: AtomicBool = AtomicBool::new(false);
 static DROP_HOOK_ATTACHED: AtomicBool = AtomicBool::new(false);
+static DROP_HOOK_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Records validated live `RequestFuture` addresses without attaching any hooks
 /// (strictly lazy). Independent of `STORE_ADDRS` and `ACTIONS_ENABLED_ON_MACOS`
@@ -67,14 +68,31 @@ pub(crate) fn init(base_live: usize, rest: &RestActionSigs) {
       rest.request_future_drop_rva,
       rest.request_future_state_off,
    ) else {
+      *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) = None;
       return;
    };
-   let Ok(state_off) = usize::try_from(state_off) else {
+   if poll_rva == 0 || drop_rva == 0 || poll_rva == drop_rva {
+      *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+      return;
+   }
+   let (Ok(poll_rva), Ok(drop_rva), Ok(state_off)) = (
+      usize::try_from(poll_rva),
+      usize::try_from(drop_rva),
+      usize::try_from(state_off),
+   ) else {
+      *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+      return;
+   };
+   let (Some(poll_addr), Some(drop_addr)) = (
+      base_live.checked_add(poll_rva),
+      base_live.checked_add(drop_rva),
+   ) else {
+      *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) = None;
       return;
    };
    let targets = InterceptTargets {
-      poll_addr: base_live.wrapping_add(poll_rva as usize),
-      drop_addr: base_live.wrapping_add(drop_rva as usize),
+      poll_addr,
+      drop_addr,
       state_off,
    };
    *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) = Some(targets);
@@ -114,28 +132,24 @@ pub(crate) fn set_subscribed_classes(mask: u32) {
    state::set_subscribed_classes(mask);
 }
 
-/// Lazily attaches `request_future_poll` and `request_future_drop` when
-/// `wanted == true`. Returns `(busy, failed)` matching `plugin_bus` retry
-/// handling. Attaches zero hooks when `wanted == false`.
 #[forbid(unsafe_code)]
-pub(crate) fn sync_active(wanted: bool, is_final_retry: bool) -> (bool, bool) {
-   if !wanted {
-      return (false, false);
-   }
-   let _guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-   if ATTACHED.load(Ordering::Acquire) && DROP_HOOK_ATTACHED.load(Ordering::Acquire) {
-      return (false, false);
-   }
-   if state::POISONED.load(Ordering::Acquire) {
-      return (false, true);
-   }
-   let Some(targets) = *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) else {
-      return (false, false);
-   };
-   match hook::attach_hooks(targets.poll_addr, targets.drop_addr, targets.state_off) {
+pub(super) fn is_attach_complete() -> bool {
+   ATTACHED.load(Ordering::Acquire)
+      && (DROP_HOOK_ATTACHED.load(Ordering::Acquire)
+         || DROP_HOOK_UNSUPPORTED.load(Ordering::Acquire))
+}
+
+#[forbid(unsafe_code)]
+pub(super) fn apply_attach_result(
+   result: Result<bool, HookError>,
+   poll_attached: bool,
+   is_final_retry: bool,
+) -> (bool, bool) {
+   match result {
       Ok(drop_attached) => {
          ATTACHED.store(true, Ordering::Release);
          DROP_HOOK_ATTACHED.store(drop_attached, Ordering::Release);
+         DROP_HOOK_UNSUPPORTED.store(!drop_attached, Ordering::Release);
          let detail = if drop_attached {
             "poll + drop hooks active"
          } else {
@@ -146,6 +160,9 @@ pub(crate) fn sync_active(wanted: bool, is_final_retry: bool) -> (bool, bool) {
          (false, false)
       },
       Err(HookError::Busy { .. }) => {
+         if poll_attached {
+            ATTACHED.store(true, Ordering::Release);
+         }
          if is_final_retry {
             health::set_subsystem(
                "rest_intercept",
@@ -165,6 +182,9 @@ pub(crate) fn sync_active(wanted: bool, is_final_retry: bool) -> (bool, bool) {
          }
       },
       Err(e) => {
+         if poll_attached {
+            ATTACHED.store(true, Ordering::Release);
+         }
          let detail = format!("hook attach failed: {e}");
          health::set_subsystem("rest_intercept", HookState::Failed, detail.clone());
          log::warn!("rest_intercept: {detail}");
@@ -173,9 +193,32 @@ pub(crate) fn sync_active(wanted: bool, is_final_retry: bool) -> (bool, bool) {
    }
 }
 
+/// Lazily attaches `request_future_poll` and `request_future_drop` when
+/// `wanted == true`. Returns `(busy, failed)` matching `plugin_bus` retry
+/// handling. Attaches zero hooks when `wanted == false`.
+#[forbid(unsafe_code)]
+pub(crate) fn sync_active(wanted: bool, is_final_retry: bool) -> (bool, bool) {
+   if !wanted {
+      return (false, false);
+   }
+   let _guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+   if is_attach_complete() {
+      return (false, false);
+   }
+   if state::POISONED.load(Ordering::Acquire) {
+      return (false, true);
+   }
+   let Some(targets) = *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) else {
+      return (false, false);
+   };
+   let res = hook::attach_hooks(targets.poll_addr, targets.drop_addr, targets.state_off);
+   apply_attach_result(res, hook::is_poll_attached(), is_final_retry)
+}
+
 #[cfg(test)]
 pub(super) fn reset_targets_for_tests() {
    *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) = None;
    ATTACHED.store(false, Ordering::Release);
    DROP_HOOK_ATTACHED.store(false, Ordering::Release);
+   DROP_HOOK_UNSUPPORTED.store(false, Ordering::Release);
 }

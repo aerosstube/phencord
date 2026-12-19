@@ -119,7 +119,10 @@ pub(super) fn enter_div<F: HasMeta>(
          );
       }
    }
-   if parent_scopes != 0 && id_name.is_some_and(|n| n.starts_with("member-avatar-")) {
+   if parent_scopes != 0
+      && (id_name.is_some_and(|n| n.starts_with(anchors::MEMBER_AVATAR_PREFIX))
+         || automation.is_some_and(|a| a.starts_with(anchors::MEMBER_AVATAR_PREFIX)))
+   {
       if let Some(lbl) = label {
          if let Some(member) = stack
             .iter_mut()

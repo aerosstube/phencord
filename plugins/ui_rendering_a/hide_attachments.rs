@@ -82,7 +82,8 @@ pub(super) const TARGETS: &[UiTarget] = &[
 ];
 /// The text of a message, whose spoilers and links share labels and ids with
 /// media.
-const MESSAGE_TEXT: UiTarget = UiTarget::IdPrefix("message-content-");
+const MESSAGE_TEXT: UiTarget =
+   UiTarget::IdOrAutomationPrefix(crate::ui_tap::anchors::MESSAGE_CONTENT_PREFIX);
 
 struct HiddenState {
    hydrated: bool,

@@ -58,13 +58,20 @@ static OBSERVED_QUEUE: LazyLock<Mutex<VecDeque<ObservedRestEvent>>> =
    LazyLock::new(|| Mutex::new(VecDeque::new()));
 
 pub(super) fn set_subscribed_classes(mask: u32) {
-   let masked = mask & ALL_CLASSES_MASK;
-   SUBSCRIBED_CLASSES.store(masked, Ordering::Release);
-   if IN_FLIGHT_COUNT.load(Ordering::Acquire) > 0 {
-      let mut map = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
-      map.retain(|_, entry| (masked & entry.meta.class.bit()) != 0);
-      IN_FLIGHT_COUNT.store(map.len(), Ordering::Release);
+   if POISONED.load(Ordering::Acquire) {
+      return;
    }
+   let masked = mask & ALL_CLASSES_MASK;
+   let mut map = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+   if POISONED.load(Ordering::Acquire) {
+      SUBSCRIBED_CLASSES.store(0, Ordering::Release);
+      map.clear();
+      IN_FLIGHT_COUNT.store(0, Ordering::Release);
+      return;
+   }
+   SUBSCRIBED_CLASSES.store(masked, Ordering::Release);
+   map.retain(|_, entry| (masked & entry.meta.class.bit()) != 0);
+   IN_FLIGHT_COUNT.store(map.len(), Ordering::Release);
 }
 
 pub(super) fn insert_in_flight(fut_addr: usize, meta: ClassifiedRequest) {
@@ -73,6 +80,11 @@ pub(super) fn insert_in_flight(fut_addr: usize, meta: ClassifiedRequest) {
 
 pub(super) fn insert_in_flight_at(fut_addr: usize, meta: ClassifiedRequest, now: Instant) {
    let mut map = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+   if POISONED.load(Ordering::Acquire)
+      || (SUBSCRIBED_CLASSES.load(Ordering::Acquire) & meta.class.bit()) == 0
+   {
+      return;
+   }
    if map.len() >= MAX_IN_FLIGHT && !map.contains_key(&fut_addr) {
       map.retain(|_, entry| now.saturating_duration_since(entry.started_at) < IN_FLIGHT_TTL);
       if map.len() >= MAX_IN_FLIGHT {
@@ -118,11 +130,15 @@ pub(crate) fn drain_observed_events() -> Vec<ObservedRestEvent> {
 /// breaker permanently for this session and clear tracked state.
 pub(super) fn record_panic() {
    let count = PANIC_COUNT.fetch_add(1, Ordering::AcqRel).saturating_add(1);
-   if count >= PANIC_BREAKER_THRESHOLD && !POISONED.swap(true, Ordering::AcqRel) {
-      SUBSCRIBED_CLASSES.store(0, Ordering::Release);
+   if count >= PANIC_BREAKER_THRESHOLD && !POISONED.load(Ordering::Acquire) {
       let mut map = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+      if POISONED.swap(true, Ordering::AcqRel) {
+         return;
+      }
+      SUBSCRIBED_CLASSES.store(0, Ordering::Release);
       map.clear();
       IN_FLIGHT_COUNT.store(0, Ordering::Release);
+      drop(map);
       health::set_subsystem(
          "rest_intercept",
          HookState::Failed,

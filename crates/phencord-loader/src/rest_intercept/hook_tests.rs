@@ -42,7 +42,7 @@ static FAKE_BODY_LEN: AtomicUsize = AtomicUsize::new(0);
 static FAKE_NEXT_STATE: AtomicU8 = AtomicU8::new(3);
 static FAKE_DROP_CALLS: AtomicUsize = AtomicUsize::new(0);
 
-unsafe extern "C" fn fake_orig_poll(out: *mut u8, fut: *mut u8, _cx: usize) -> *mut u8 {
+unsafe extern "C-unwind" fn fake_orig_poll(out: *mut u8, fut: *mut u8, _cx: usize) -> *mut u8 {
    let tag_val = match FAKE_TAG.load(Ordering::Acquire) {
       1 => POLL_PENDING_TAG,
       2 => POLL_ERR_TAG,
@@ -68,17 +68,21 @@ unsafe extern "C" fn fake_orig_poll(out: *mut u8, fut: *mut u8, _cx: usize) -> *
    out
 }
 
-unsafe extern "C" fn fake_orig_drop(_fut: *mut u8) {
+unsafe extern "C-unwind" fn fake_orig_drop(_fut: *mut u8) {
    FAKE_DROP_CALLS.fetch_add(1, Ordering::AcqRel);
 }
 
-fn make_future(state_byte: u8, method_tag: u64, path: &str) -> Vec<u8> {
+fn make_future_with_method_bytes(state_byte: u8, method_bytes: [u8; 8], path: &str) -> Vec<u8> {
    let mut fut = vec![0u8; 0x120];
-   fut[0x00..0x08].copy_from_slice(&method_tag.to_le_bytes());
+   fut[0x00..0x08].copy_from_slice(&method_bytes);
    fut[0x20..0x28].copy_from_slice(&(path.as_ptr() as u64).to_le_bytes());
    fut[0x28..0x30].copy_from_slice(&(path.len() as u64).to_le_bytes());
    fut[TEST_STATE_OFF] = state_byte;
    fut
+}
+
+fn make_future(state_byte: u8, method_tag: u8, path: &str) -> Vec<u8> {
+   make_future_with_method_bytes(state_byte, [method_tag; 8], path)
 }
 
 fn setup() -> std::sync::MutexGuard<'static, ()> {
@@ -251,5 +255,42 @@ fn skips_oversized_invalid_utf8_and_suppressed_self_loops_and_blacklist_recheck(
    // 0x60..0x80`.
    unsafe { detour_request_future_poll(out.as_mut_ptr(), fut.as_mut_ptr(), 0) };
    assert!(drain_observed_events().is_empty());
+   state::reset_for_tests();
+}
+
+#[test]
+fn reads_method_discriminant_as_single_byte_ignoring_padding_bytes() {
+   let _g = setup();
+   let body = b"{\"ok\":true}";
+   FAKE_BODY_PTR.store(body.as_ptr() as usize, Ordering::Release);
+   FAKE_BODY_LEN.store(body.len(), Ordering::Release);
+   let mut out = [0u8; 0x90];
+
+   // Broadcast 64-bit GET discriminant (`0x0101_0101_0101_0101`) from LLVM
+   // `mov xN, #0x101010101010101` must be accepted.
+   let mut fut_broadcast = make_future_with_method_bytes(0, [0x01; 8], GUILD_PATH);
+   // SAFETY: Synthetic buffers live across detour call.
+   unsafe { detour_request_future_poll(out.as_mut_ptr(), fut_broadcast.as_mut_ptr(), 0) };
+   assert_eq!(drain_observed_events().len(), 1);
+
+   // `strb` caller leaving arbitrary garbage in bytes `+0x01..+0x07` must still
+   // be accepted as GET.
+   let mut fut_garbage = make_future_with_method_bytes(
+      0,
+      [0x01, 0xDE, 0xAD, 0xBE, 0xEF, 0xFF, 0x42, 0x99],
+      GUILD_PATH,
+   );
+   // SAFETY: Synthetic buffers live across detour call.
+   unsafe { detour_request_future_poll(out.as_mut_ptr(), fut_garbage.as_mut_ptr(), 0) };
+   assert_eq!(drain_observed_events().len(), 1);
+
+   // Non-GET (`POST` tag 0x02) must be rejected both zero-padded and broadcast.
+   for method_bytes in [[0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], [0x02; 8]] {
+      let mut fut_post = make_future_with_method_bytes(0, method_bytes, GUILD_PATH);
+      // SAFETY: Synthetic buffers live across detour call.
+      unsafe { detour_request_future_poll(out.as_mut_ptr(), fut_post.as_mut_ptr(), 0) };
+      assert!(drain_observed_events().is_empty());
+      assert_eq!(state::in_flight_len(), 0);
+   }
    state::reset_for_tests();
 }

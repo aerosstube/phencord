@@ -29,8 +29,8 @@ use super::{
    state,
 };
 
-type RequestFuturePollFn = unsafe extern "C" fn(*mut u8, *mut u8, usize) -> *mut u8;
-type RequestFutureDropFn = unsafe extern "C" fn(*mut u8);
+type RequestFuturePollFn = unsafe extern "C-unwind" fn(*mut u8, *mut u8, usize) -> *mut u8;
+type RequestFutureDropFn = unsafe extern "C-unwind" fn(*mut u8);
 
 pub(super) static ORIG_REQUEST_FUTURE_POLL: AtomicUsize = AtomicUsize::new(0);
 pub(super) static ORIG_REQUEST_FUTURE_DROP: AtomicUsize = AtomicUsize::new(0);
@@ -104,16 +104,19 @@ unsafe fn read_u16_le(ptr: *const u8, off: usize) -> u16 {
    }
 }
 
+/// Returns `(was_poll1, classified)` so post-poll skips a redundant `IN_FLIGHT`
+/// lookup when Poll #1 was already cleared and rejected.
+///
 /// # Safety
 /// `fut` must point to a live `RequestFuture` on Poll #1 (`state == 0`).
-unsafe fn pre_poll_classify(fut: *mut u8, fut_addr: usize) -> Option<ClassifiedRequest> {
+unsafe fn pre_poll_classify(fut: *mut u8, fut_addr: usize) -> (bool, Option<ClassifiedRequest>) {
    let state_off = STATE_OFF.load(Ordering::Acquire);
    // SAFETY: `state_off` was validated by
    // `RestActionSigs::has_rest_intercept()` (`state_off == size - 8 < size`)
    // for this build's `RequestFuture`.
    let fut_state = unsafe { *fut.add(state_off) };
    if fut_state != 0 {
-      return None;
+      return (false, None);
    }
    // Unconditionally clear any stale entry for `fut_addr` BEFORE classifying
    // the new request so recycled heap addresses can never misattribute bodies.
@@ -122,25 +125,29 @@ unsafe fn pre_poll_classify(fut: *mut u8, fut_addr: usize) -> Option<ClassifiedR
    }
    let active_mask = state::SUBSCRIBED_CLASSES.load(Ordering::Acquire);
    if active_mask == 0 {
-      return None;
+      return (true, None);
    }
    // SAFETY: Because `fut_state == 0`, `fut` still contains the untouched
-   // initial `RequestFuture` fields (`method@+0x00`, `path_ptr@+0x20`,
-   // `path_len@+0x28`).
+   // initial `RequestFuture` fields (`method@+0x00` 1-byte `u8` discriminant,
+   // `path_ptr@+0x20`, `path_len@+0x28`). Reading only 1 byte avoids the 7
+   // padding/broadcast bytes LLVM leaves in `+0x01..+0x07`.
    let (method_tag, path_ptr, path_len) = unsafe {
       (
-         read_u64_le(fut, FUT_METHOD_OFF),
+         *fut.add(FUT_METHOD_OFF),
          read_u64_le(fut, FUT_PATH_PTR_OFF) as usize,
          read_u64_le(fut, FUT_PATH_LEN_OFF) as usize,
       )
    };
    if path_ptr < MIN_VALID_PTR || path_len == 0 || path_len > MAX_PATH_BYTES {
-      return None;
+      return (true, None);
    }
    // SAFETY: `path_ptr` is non-null (`>= 0x10000`) and `path_len <=
    // MAX_PATH_BYTES` from Discord's live Poll #1 `RequestFuture` path slice.
    let path_bytes = unsafe { std::slice::from_raw_parts(path_ptr as *const u8, path_len) };
-   filter::classify_request(method_tag, path_bytes, active_mask)
+   (
+      true,
+      filter::classify_request(method_tag, path_bytes, active_mask),
+   )
 }
 
 /// # Safety
@@ -189,7 +196,7 @@ unsafe fn observe_response_readonly(out: *mut u8, meta: ClassifiedRequest) {
 /// # Safety
 /// Must only be invoked via `InlineHook::attach_sret_into` (or matching unit
 /// test trampoline) with valid `out` and `fut` pointers.
-pub(super) unsafe extern "C" fn detour_request_future_poll(
+pub(super) unsafe extern "C-unwind" fn detour_request_future_poll(
    out: *mut u8,
    fut: *mut u8,
    cx: usize,
@@ -202,27 +209,29 @@ pub(super) unsafe extern "C" fn detour_request_future_poll(
    // `attach_sret_into`.
    let orig: RequestFuturePollFn = unsafe { std::mem::transmute(tramp) };
 
-   // Zero-overhead fast path when no REST observers are active or in flight.
-   if state::SUBSCRIBED_CLASSES.load(Ordering::Relaxed) == 0
-      && state::IN_FLIGHT_COUNT.load(Ordering::Relaxed) == 0
+   // Zero-overhead fast path when poisoned or no REST observers are active or
+   // in flight.
+   if state::POISONED.load(Ordering::Relaxed)
+      || (state::SUBSCRIBED_CLASSES.load(Ordering::Relaxed) == 0
+         && state::IN_FLIGHT_COUNT.load(Ordering::Relaxed) == 0)
    {
       // SAFETY: Forwarding unchanged arguments straight to the trampoline.
       return unsafe { orig(out, fut, cx) };
    }
-   if fut.is_null() || out.is_null() || state::POISONED.load(Ordering::Relaxed) || is_suppressed() {
+   if fut.is_null() || out.is_null() || is_suppressed() {
       // SAFETY: Forwarding unchanged arguments straight to the trampoline.
       return unsafe { orig(out, fut, cx) };
    }
 
    let fut_addr = fut as usize;
-   let poll1_meta = match panic::catch_unwind(AssertUnwindSafe(|| {
+   let (was_poll1, poll1_meta) = match panic::catch_unwind(AssertUnwindSafe(|| {
       // SAFETY: `fut` is non-null and live for the duration of this poll call.
       unsafe { pre_poll_classify(fut, fut_addr) }
    })) {
-      Ok(meta) => meta,
+      Ok(res) => res,
       Err(_) => {
          state::record_panic();
-         None
+         (false, None)
       },
    };
 
@@ -242,13 +251,13 @@ pub(super) unsafe extern "C" fn detour_request_future_poll(
          },
          POLL_ERR_TAG => {
             // Never inspect `HttpError` bodies; only clean up tracking state.
-            if poll1_meta.is_none() && state::IN_FLIGHT_COUNT.load(Ordering::Acquire) > 0 {
+            if !was_poll1 && state::IN_FLIGHT_COUNT.load(Ordering::Acquire) > 0 {
                let _ = state::remove_in_flight(fut_addr);
             }
          },
          _ => {
             let meta = poll1_meta.or_else(|| {
-               (state::IN_FLIGHT_COUNT.load(Ordering::Acquire) > 0)
+               (!was_poll1 && state::IN_FLIGHT_COUNT.load(Ordering::Acquire) > 0)
                   .then(|| state::remove_in_flight(fut_addr))
                   .flatten()
             });
@@ -280,7 +289,7 @@ pub(super) unsafe extern "C" fn detour_request_future_poll(
 /// # Safety
 /// Must only be invoked via `InlineHook::attach_into` (or matching unit test
 /// trampoline) with a valid `fut` pointer.
-pub(super) unsafe extern "C" fn detour_request_future_drop(fut: *mut u8) {
+pub(super) unsafe extern "C-unwind" fn detour_request_future_drop(fut: *mut u8) {
    if !fut.is_null()
       && state::IN_FLIGHT_COUNT.load(Ordering::Acquire) > 0
       && panic::catch_unwind(AssertUnwindSafe(|| {
@@ -350,6 +359,10 @@ pub(super) fn attach_hooks(
       }
    }
    Ok(true)
+}
+
+pub(super) fn is_poll_attached() -> bool {
+   ORIG_REQUEST_FUTURE_POLL.load(Ordering::Acquire) != 0
 }
 
 #[cfg(test)]

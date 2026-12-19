@@ -621,8 +621,16 @@ mod tests {
 
    impl SymlinkTempHome {
       fn new() -> Self {
-         let base =
-            std::env::temp_dir().join(format!("phencord-watcher-symlink-{}", std::process::id()));
+         use std::sync::atomic::{
+            AtomicU64,
+            Ordering,
+         };
+         static SEQ: AtomicU64 = AtomicU64::new(1);
+         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+         let base = std::env::temp_dir().join(format!(
+            "phencord-watcher-symlink-{}-{seq}",
+            std::process::id()
+         ));
          let _ = fs::remove_dir_all(&base);
          let real_root = base.join("real");
          let link_root = base.join("link");

@@ -415,3 +415,64 @@ fn snapshot_normalizes_multiline_filenames_and_tripped_reasons() {
    assert_eq!(rej[0].reason, truncate_reason("io error: line1\nline2"));
    assert!(!rej[0].reason.contains('\n'));
 }
+
+#[test]
+fn coalesced_batch_and_direct_sync_reject_out_of_order_older_generation() {
+   let _g = Guard::acquire();
+   let home = TempHome::new("gen-order");
+   let paths = home.paths();
+   fs::write(
+      paths.plugins_dir.join("disableCallIdle.wasm"),
+      encode_manifest_wasm(&manifest("disableCallIdle")),
+   )
+   .unwrap();
+
+   let mut cfg_old = PhencordConfig::default();
+   cfg_old.plugins.insert("disableCallIdle".to_owned(), false);
+   let mut cfg_new = PhencordConfig::default();
+   cfg_new.plugins.insert("disableCallIdle".to_owned(), true);
+
+   // Within a single CoalescedBatch, a newer generation must win even if an
+   // older SyncConfig or RescanDisk arrives after it (kills GW-M1).
+   let g_older = next_config_gen();
+   let g_old = next_config_gen();
+   let g_new = next_config_gen();
+   let batch = coalesce_cmds(
+      WasmCmd::SyncConfig {
+         gen: g_new,
+         cfg: Arc::new(cfg_new.clone()),
+      },
+      vec![
+         WasmCmd::SyncConfig {
+            gen: g_old,
+            cfg: Arc::new(cfg_old.clone()),
+         },
+         WasmCmd::RescanDisk {
+            paths: Box::new(paths.clone()),
+            cfg:   Some((g_older, Arc::new(cfg_old.clone()))),
+         },
+      ],
+   );
+   assert_eq!(batch.cfg.as_ref().map(|(g, _)| *g), Some(g_new));
+   assert_eq!(
+      batch
+         .cfg
+         .as_ref()
+         .and_then(|(_, c)| c.plugins.get("disableCallIdle")),
+      Some(&true)
+   );
+
+   // Direct `sync_config_inner` must also reject an older generation without
+   // going through `resolve_batch_config` (kills GW-M2).
+   execute_batch(batch);
+   assert_eq!(
+      current_config_for_tests().plugins.get("disableCallIdle"),
+      Some(&true)
+   );
+   let (snap_changed, dt_changed) = super::sync_config_inner(&cfg_old, g_old, false);
+   assert!(!snap_changed && !dt_changed);
+   assert_eq!(
+      current_config_for_tests().plugins.get("disableCallIdle"),
+      Some(&true)
+   );
+}

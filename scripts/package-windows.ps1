@@ -73,6 +73,9 @@ try {
     if ($WasmBundle) {
         $env:PHENCORD_EMBED_WASM_BUNDLE_PATH = $WasmBundle
         $env:PHENCORD_EMBED_WASM_MANIFEST_PATH = $WasmManifest
+    } else {
+        Remove-Item Env:PHENCORD_EMBED_WASM_BUNDLE_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PHENCORD_EMBED_WASM_MANIFEST_PATH -ErrorAction SilentlyContinue
     }
     try {
         & cargo build --release @TargetArgs -p phencord-installer
@@ -96,7 +99,7 @@ try {
     if ($WasmBundle) {
         $ZipItems += @($WasmBundle, $WasmManifest)
     }
-    Compress-Archive -Path $ZipItems -DestinationPath $ZipOut -Force
+    Compress-Archive -LiteralPath $ZipItems -DestinationPath $ZipOut -Force
 
     Write-Host "Packaged:"
     Write-Host "  Standalone: $StandaloneOut"

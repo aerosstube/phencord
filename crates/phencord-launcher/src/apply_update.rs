@@ -6,15 +6,14 @@
 //! failure, ad-hoc signs ONLY the dylib on macOS (never re-signing any `.app`
 //! bundle), and relaunches Discord cleanly.
 
+#[path = "apply_update_wasm.rs"] mod wasm;
+
 use std::{
    fs::{
       self,
       OpenOptions,
    },
-   io::{
-      Read as _,
-      Write as _,
-   },
+   io::Write as _,
    path::{
       Path,
       PathBuf,
@@ -41,10 +40,12 @@ use anyhow::{
 use phencord_common::PhencordPaths;
 use phencord_updater::{
    ArchiveTarget,
-   MAX_WASM_BUNDLE_BYTES,
-   MAX_WASM_MANIFEST_BYTES,
-   stage_builtin_plugins_from_bundle,
    validate_binary_magic,
+};
+use wasm::{
+   cleanup_contained_staged_file,
+   prepare_wasm_stage,
+   resolve_contained_stage_dir,
 };
 
 const PID_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -156,34 +157,6 @@ fn parse_apply_args(args: &[String]) -> Result<Option<ApplyUpdateArgs>> {
       wasm_manifest,
       wasm_sha256,
    }))
-}
-
-fn read_staged_regular_capped(src: &Path, cap: usize, label: &str) -> Result<Vec<u8>> {
-   let meta = fs::symlink_metadata(src)
-      .with_context(|| format!("{label} source missing: {}", src.display()))?;
-   if meta.file_type().is_symlink() || !meta.is_file() {
-      bail!(
-         "{label} source must be a regular non-symlink file: {}",
-         src.display()
-      );
-   }
-   if meta.len() > cap as u64 {
-      bail!(
-         "{label} source exceeds {cap} byte safety limit ({} bytes)",
-         meta.len()
-      );
-   }
-   let file =
-      fs::File::open(src).with_context(|| format!("failed opening {label} {}", src.display()))?;
-   let mut out = Vec::with_capacity((meta.len() as usize).min(1024 * 1024));
-   file
-      .take((cap as u64).saturating_add(1))
-      .read_to_end(&mut out)
-      .with_context(|| format!("failed reading {label} source {}", src.display()))?;
-   if out.len() > cap {
-      bail!("{label} source exceeded {cap} byte safety limit");
-   }
-   Ok(out)
 }
 
 fn validate_staged_source(src: &Path, label: &str) -> Result<Vec<u8>> {
@@ -317,19 +290,12 @@ impl SwappedBinary {
       }
    }
 
-   fn finish(self) {
+   fn finish(self, canon_stage: Option<&Path>) {
       if let Some(bak) = self.backup {
          let _ = fs::remove_file(bak);
       }
-      cleanup_staged_file(&self.src);
-   }
-}
-
-fn cleanup_staged_file(path: &Path) {
-   let _ = fs::remove_file(path);
-   if let Some(stage_dir) = path.parent() {
-      if stage_dir.file_name().and_then(|n| n.to_str()) == Some("staged-update") {
-         let _ = fs::remove_dir(stage_dir);
+      if let Some(stage_dir) = canon_stage {
+         cleanup_contained_staged_file(&self.src, stage_dir);
       }
    }
 }
@@ -429,8 +395,8 @@ fn swap_binary_file_keep_backup(src: &Path, dst: &Path, bytes: &[u8]) -> Result<
    })
 }
 
-fn swap_binary_file(src: &Path, dst: &Path, bytes: &[u8]) -> Result<()> {
-   swap_binary_file_keep_backup(src, dst, bytes)?.finish();
+fn swap_binary_file(src: &Path, dst: &Path, bytes: &[u8], canon_stage: Option<&Path>) -> Result<()> {
+   swap_binary_file_keep_backup(src, dst, bytes)?.finish(canon_stage);
    Ok(())
 }
 
@@ -438,6 +404,7 @@ fn apply_loader_and_wasm_with<F>(
    loader_src: &Path,
    loader_dst: &Path,
    loader_bytes: &[u8],
+   canon_stage: Option<&Path>,
    wasm_bundle_src: Option<&Path>,
    wasm_manifest_src: Option<&Path>,
    commit_wasm: F,
@@ -450,12 +417,14 @@ where
       swapped_loader.rollback();
       return Err(err).context("failed to commit built-in WASM plugins (rolled back loader)");
    }
-   swapped_loader.finish();
-   if let Some(m) = wasm_manifest_src {
-      cleanup_staged_file(m);
-   }
-   if let Some(b) = wasm_bundle_src {
-      cleanup_staged_file(b);
+   swapped_loader.finish(canon_stage);
+   if let Some(stage_dir) = canon_stage {
+      if let Some(m) = wasm_manifest_src {
+         cleanup_contained_staged_file(m, stage_dir);
+      }
+      if let Some(b) = wasm_bundle_src {
+         cleanup_contained_staged_file(b, stage_dir);
+      }
    }
    Ok(())
 }
@@ -527,30 +496,26 @@ fn run_apply_update_with_paths(parsed: &ApplyUpdateArgs, paths: &PhencordPaths) 
       },
       _ => None,
    };
-   let staged_wasm = match &parsed.wasm_bundle {
+   let prepared_wasm = match &parsed.wasm_bundle {
       Some(bundle_path) => {
-         let bundle_bytes =
-            read_staged_regular_capped(bundle_path, MAX_WASM_BUNDLE_BYTES, "WASM bundle")?;
-         let manifest_bytes = match &parsed.wasm_manifest {
-            Some(mp) => {
-               Some(read_staged_regular_capped(
-                  mp,
-                  MAX_WASM_MANIFEST_BYTES,
-                  "WASM manifest",
-               )?)
-            },
-            None => None,
-         };
-         Some(stage_builtin_plugins_from_bundle(
+         Some(prepare_wasm_stage(
             paths,
-            &bundle_bytes,
+            bundle_path,
+            parsed.wasm_manifest.as_deref(),
             parsed.wasm_sha256.as_deref(),
-            manifest_bytes.as_deref(),
-            false,
          )?)
       },
       None => None,
    };
+   let canon_stage = prepared_wasm
+      .as_ref()
+      .map(|p| p.stage_dir.clone())
+      .or_else(|| resolve_contained_stage_dir(paths).ok());
+   let wasm_bundle_canon = prepared_wasm.as_ref().map(|p| p.bundle_path.clone());
+   let wasm_manifest_canon = prepared_wasm
+      .as_ref()
+      .and_then(|p| p.manifest_path.clone());
+   let staged_wasm = prepared_wasm.map(|p| p.staged);
 
    if parsed.pid != 0 && parsed.pid != std::process::id() {
       wait_for_pid_exit(parsed.pid, PID_WAIT_TIMEOUT);
@@ -560,8 +525,9 @@ fn run_apply_update_with_paths(parsed: &ApplyUpdateArgs, paths: &PhencordPaths) 
       &parsed.src,
       &parsed.dst,
       &loader_bytes,
-      parsed.wasm_bundle.as_deref(),
-      parsed.wasm_manifest.as_deref(),
+      canon_stage.as_deref(),
+      wasm_bundle_canon.as_deref(),
+      wasm_manifest_canon.as_deref(),
       || {
          if let Some(staged) = staged_wasm {
             let _ = staged.commit()?;
@@ -571,7 +537,7 @@ fn run_apply_update_with_paths(parsed: &ApplyUpdateArgs, paths: &PhencordPaths) 
    )?;
 
    if let Some((l_src, l_dst, l_bytes)) = launcher_pair {
-      if let Err(err) = swap_binary_file(l_src, l_dst, &l_bytes) {
+      if let Err(err) = swap_binary_file(l_src, l_dst, &l_bytes, canon_stage.as_deref()) {
          eprintln!("Warning: optional launcher binary swap skipped: {err:#}");
       }
    }

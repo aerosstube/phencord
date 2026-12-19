@@ -67,15 +67,28 @@ fn read_regular_file_capped(path: &Path, cap: usize, label: &str) -> Result<Vec<
    Ok(out)
 }
 
-fn sibling_search_dirs(exe_path: &Path) -> Vec<PathBuf> {
+#[cfg(target_os = "macos")]
+fn is_macos_app_macos_dir(dir: &Path) -> bool {
+   dir.file_name() == Some(std::ffi::OsStr::new("MacOS"))
+      && dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("Contents"))
+      && dir
+         .parent()
+         .and_then(Path::parent)
+         .and_then(Path::file_name)
+         .and_then(|n| n.to_str())
+         .is_some_and(|n| n.ends_with(".app"))
+}
+
+pub(super) fn sibling_search_dirs(exe_path: &Path) -> Vec<PathBuf> {
    let Some(dir) = exe_path.parent() else {
       return Vec::new();
    };
-   vec![
-      dir.to_path_buf(),
-      dir.join("deps"),
-      dir.join("../Resources"),
-   ]
+   let mut dirs = vec![dir.to_path_buf(), dir.join("deps")];
+   #[cfg(target_os = "macos")]
+   if is_macos_app_macos_dir(dir) {
+      dirs.push(dir.join("../Resources"));
+   }
+   dirs
 }
 
 fn embedded_fallback() -> Option<(&'static [u8], &'static [u8], &'static str)> {
@@ -97,6 +110,17 @@ pub(super) fn resolve_wasm_bundle_in_dirs<'a>(
    dirs: &[PathBuf],
    embedded: Option<(&'a [u8], &'a [u8], &'a str)>,
 ) -> Result<Option<BundledWasmSource<'a>>> {
+   // Always prefer the SHA-256-verified embedded payload over sibling files so
+   // an untrusted file dropped next to a standalone installer (e.g. in
+   // ~/Downloads) cannot shadow the release-verified bundle.
+   if let Some((bundle, manifest, sha)) = embedded {
+      return Ok(Some(BundledWasmSource {
+         bundle:          Cow::Borrowed(bundle),
+         manifest:        Some(Cow::Borrowed(manifest)),
+         expected_sha256: Some(sha),
+      }));
+   }
+
    for dir in dirs {
       let bundle_path = dir.join(WASM_BUNDLE_ASSET_NAME);
       if let Ok(meta) = fs::symlink_metadata(&bundle_path) {
@@ -126,26 +150,25 @@ pub(super) fn resolve_wasm_bundle_in_dirs<'a>(
       }
    }
 
-   Ok(embedded.map(|(bundle, manifest, sha)| {
-      BundledWasmSource {
-         bundle:          Cow::Borrowed(bundle),
-         manifest:        Some(Cow::Borrowed(manifest)),
-         expected_sha256: Some(sha),
-      }
-   }))
+   Ok(None)
 }
 
-/// Syncs bundled built-in WASM plugins into `<root>/plugins/builtin/` when a
-/// sibling or embedded `phencord-plugins-wasm.tar.gz` bundle is available.
+/// Syncs bundled built-in WASM plugins into `<root>/plugins/builtin/` when an
+/// embedded or sibling `phencord-plugins-wasm.tar.gz` bundle is available.
 pub(super) fn sync_bundled_wasm_plugins(
    paths: &PhencordPaths,
    force_repair: bool,
 ) -> Result<Option<SyncStatus>> {
-   let dirs = env::current_exe()
-      .ok()
-      .map(|exe| sibling_search_dirs(&exe))
-      .unwrap_or_default();
-   let Some(source) = resolve_wasm_bundle_in_dirs(&dirs, embedded_fallback())? else {
+   let embedded = embedded_fallback();
+   let dirs = if embedded.is_some() {
+      Vec::new()
+   } else {
+      env::current_exe()
+         .ok()
+         .map(|exe| sibling_search_dirs(&exe))
+         .unwrap_or_default()
+   };
+   let Some(source) = resolve_wasm_bundle_in_dirs(&dirs, embedded)? else {
       return Ok(None);
    };
    let status = sync_builtin_plugins_from_bundle(

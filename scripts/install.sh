@@ -182,6 +182,8 @@ else
     fi
     cp "$EXTRACT/phencord-plugins-wasm.tar.gz" "$EXTRACT/plugins-manifest.json" "$DEST/"
     chmod 0644 "$DEST/phencord-plugins-wasm.tar.gz" "$DEST/plugins-manifest.json"
+  else
+    rm -f "$DEST/phencord-plugins-wasm.tar.gz" "$DEST/plugins-manifest.json"
   fi
   "$DEST/phencord" init
   echo "Installed Phencord to $DEST"

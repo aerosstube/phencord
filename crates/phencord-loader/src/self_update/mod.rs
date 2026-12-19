@@ -8,6 +8,7 @@ mod phoenix_info;
 mod platform;
 mod prompt;
 #[forbid(unsafe_code)] mod swap;
+#[forbid(unsafe_code)] mod swap_wasm;
 
 use std::{
    fs,
@@ -144,8 +145,8 @@ pub(crate) fn format_download_progress(
    }
 }
 
-/// Removes leftover staged-update files and Windows `.phencord-old` DLL backups
-/// on startup.
+/// Removes leftover staged-update files, stale built-in WASM temp dirs, and
+/// Windows `.phencord-old` DLL backups on startup.
 pub(crate) fn cleanup_stale_update_artifacts(paths: &PhencordPaths) {
    let raw_stage = paths.cache_dir.join("staged-update");
    if !fs::symlink_metadata(&raw_stage).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -157,6 +158,7 @@ pub(crate) fn cleanup_stale_update_artifacts(paths: &PhencordPaths) {
          }
       }
    }
+   phencord_updater::cleanup_stale_builtin_plugin_temps(paths);
    #[cfg(target_os = "windows")]
    if let Ok(live) = platform::current_loader_path() {
       if let (Some(parent), Some(fname)) =
@@ -302,7 +304,7 @@ fn run_native_update(paths: &PhencordPaths) -> Result<(), String> {
    );
    std::thread::sleep(Duration::from_millis(320));
 
-   swap::apply_and_schedule_relaunch(&staged, &live_loader, &relaunch_target)
+   swap::apply_and_schedule_relaunch(paths, &staged, &live_loader, &relaunch_target)
       .map_err(|e| format!("{e:#}"))?;
    Ok(())
 }

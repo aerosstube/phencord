@@ -2,9 +2,14 @@
 //! temp cleanup, and safe built-in removal for `plugins/builtin/`.
 
 use std::{
+   collections::hash_map::RandomState,
    fs::{
       self,
       OpenOptions,
+   },
+   hash::{
+      BuildHasher,
+      Hasher,
    },
    io::{
       self,
@@ -35,23 +40,76 @@ use phencord_common::PhencordPaths;
 pub(super) const BUILTIN_TEMP_NEW_PREFIX: &str = ".plugins-builtin-new.";
 pub(super) const BUILTIN_TEMP_OLD_PREFIX: &str = ".plugins-builtin-old.";
 const SWAP_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_TEMP_ATTEMPTS: usize = 16;
 
 pub(super) static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
+fn strip_trailing_separators(path: &Path) -> PathBuf {
+   #[cfg(unix)]
+   {
+      use std::os::unix::ffi::OsStrExt;
+      let bytes = path.as_os_str().as_bytes();
+      let mut end = bytes.len();
+      while end > 1 && bytes[end - 1] == b'/' {
+         end -= 1;
+      }
+      PathBuf::from(std::ffi::OsStr::from_bytes(&bytes[..end]))
+   }
+   #[cfg(not(unix))]
+   {
+      let raw = path.as_os_str().to_string_lossy();
+      let trimmed = raw.trim_end_matches(['/', '\\']);
+      if trimmed.is_empty() {
+         PathBuf::from("\\")
+      } else if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+         PathBuf::from(format!("{trimmed}\\"))
+      } else {
+         PathBuf::from(trimmed)
+      }
+   }
+}
+
+fn random_temp_name(prefix: &str) -> String {
+   let pid = std::process::id();
+   let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+   let nonce = RandomState::new().build_hasher().finish();
+   format!("{prefix}{pid}.{seq}.{nonce:016x}")
+}
+
+pub(super) fn create_unique_staging_dir(paths: &PhencordPaths) -> Result<PathBuf> {
+   for _ in 0..MAX_TEMP_ATTEMPTS {
+      let name = random_temp_name(BUILTIN_TEMP_NEW_PREFIX);
+      let staging_dir = paths
+         .resolve_contained(&format!("plugins/{name}"))
+         .context("staging directory escaped Phencord root")?;
+      match fs::create_dir(&staging_dir) {
+         Ok(()) => return Ok(staging_dir),
+         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+         Err(e) => {
+            return Err(e).with_context(|| {
+               format!("failed to create staging dir {}", staging_dir.display())
+            });
+         },
+      }
+   }
+   bail!("failed to allocate unique built-in plugin staging directory")
+}
+
 pub(super) fn ensure_real_dir(path: &Path, label: &str) -> Result<()> {
-   match fs::symlink_metadata(path) {
+   let clean = strip_trailing_separators(path);
+   match fs::symlink_metadata(&clean) {
       Ok(meta) => {
          if meta.file_type().is_symlink() {
-            bail!("refusing to follow symlink {label}: {}", path.display());
+            bail!("refusing to follow symlink {label}: {}", clean.display());
          }
          if !meta.is_dir() {
-            bail!("{label} is not a directory: {}", path.display());
+            bail!("{label} is not a directory: {}", clean.display());
          }
       },
       Err(e) if e.kind() == io::ErrorKind::NotFound => {
-         fs::create_dir_all(path)
-            .with_context(|| format!("failed to create {label} {}", path.display()))?;
-         set_dir_mode_0700(path)?;
+         fs::create_dir_all(&clean)
+            .with_context(|| format!("failed to create {label} {}", clean.display()))?;
+         set_dir_mode_0700(&clean)?;
       },
       Err(e) => return Err(e).with_context(|| format!("failed to inspect {label}")),
    }
@@ -206,22 +264,30 @@ pub(super) fn commit_staged_dir(
    plugins_dir: &Path,
    dest_dir: &Path,
 ) -> Result<bool> {
-   let pid = std::process::id();
-   let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
-   let backup_dir = plugins_dir.join(format!("{BUILTIN_TEMP_OLD_PREFIX}{pid}.{seq}"));
+   let mut backup_dir = None;
+   for _ in 0..MAX_TEMP_ATTEMPTS {
+      let cand = plugins_dir.join(random_temp_name(BUILTIN_TEMP_OLD_PREFIX));
+      if fs::symlink_metadata(&cand).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+         backup_dir = Some(cand);
+         break;
+      }
+   }
+   let backup_dir = backup_dir.context("failed to allocate unique built-in backup directory")?;
    swap_dir_with_rename(staging_dir, dest_dir, &backup_dir, rename_with_retry)
 }
 
 /// Best-effort cleanup of stale `.plugins-builtin-{new,old}.*` staging/backup
 /// directories strictly inside a real non-symlink `plugins/` directory.
 pub fn cleanup_stale_builtin_plugin_temps(paths: &PhencordPaths) {
-   let Ok(root_meta) = fs::symlink_metadata(&paths.root) else {
+   let root = strip_trailing_separators(&paths.root);
+   let Ok(root_meta) = fs::symlink_metadata(&root) else {
       return;
    };
    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
       return;
    }
-   let Ok(plugins_meta) = fs::symlink_metadata(&paths.plugins_dir) else {
+   let plugins_dir = strip_trailing_separators(&paths.plugins_dir);
+   let Ok(plugins_meta) = fs::symlink_metadata(&plugins_dir) else {
       return;
    };
    if plugins_meta.file_type().is_symlink() || !plugins_meta.is_dir() {
@@ -245,7 +311,10 @@ pub fn cleanup_stale_builtin_plugin_temps(paths: &PhencordPaths) {
       }
       let p = entry.path();
       if let Ok(meta) = fs::symlink_metadata(&p) {
-         if !meta.file_type().is_symlink() && meta.is_dir() {
+         if !meta.file_type().is_symlink()
+            && meta.is_dir()
+            && fs::canonicalize(&p).ok().as_deref() == Some(canon_plugins.join(&name).as_path())
+         {
             let _ = fs::remove_dir_all(&p);
          }
       }
@@ -256,32 +325,34 @@ pub fn cleanup_stale_builtin_plugin_temps(paths: &PhencordPaths) {
 /// directory contained under `<root>`, leaving user `<root>/plugins/*.wasm` and
 /// `<root>/plugin-data/` completely untouched.
 pub fn remove_builtin_plugins(paths: &PhencordPaths) -> Result<bool> {
-   match fs::symlink_metadata(&paths.root) {
+   let root = strip_trailing_separators(&paths.root);
+   match fs::symlink_metadata(&root) {
       Ok(meta) if meta.file_type().is_symlink() => {
          bail!(
             "refusing to traverse symlinked Phencord root: {}",
-            paths.root.display()
+            root.display()
          );
       },
       Ok(meta) if !meta.is_dir() => {
-         bail!("Phencord root is not a directory: {}", paths.root.display());
+         bail!("Phencord root is not a directory: {}", root.display());
       },
       Ok(_) => {},
       Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
       Err(e) => return Err(e).context("failed to inspect Phencord root"),
    }
 
-   match fs::symlink_metadata(&paths.plugins_dir) {
+   let plugins_dir = strip_trailing_separators(&paths.plugins_dir);
+   match fs::symlink_metadata(&plugins_dir) {
       Ok(meta) if meta.file_type().is_symlink() => {
          bail!(
             "refusing to traverse symlinked plugins directory: {}",
-            paths.plugins_dir.display()
+            plugins_dir.display()
          );
       },
       Ok(meta) if !meta.is_dir() => {
          bail!(
             "plugins path is not a directory: {}",
-            paths.plugins_dir.display()
+            plugins_dir.display()
          );
       },
       Ok(_) => {},

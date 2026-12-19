@@ -172,7 +172,8 @@ jobs:
           codesign --verify --deep --strict "dist/Phencord Installer.app"
           chmod +x scripts/create-dmg.sh
           ./scripts/create-dmg.sh "dist/Phencord Installer.app" "dist/PhencordInstaller-macos-universal.dmg" "Phencord Installer"
-          tar -czf dist/Phencord-macos-universal.tar.gz -C dist Phencord.app "Phencord Installer.app"
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - -C dist Phencord.app "Phencord Installer.app" \
+            | gzip -n > dist/Phencord-macos-universal.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: macos-universal
@@ -293,28 +294,55 @@ jobs:
           cargo run --release -p phencord-wasm-build -- --out target/wasm-plugins --target-dir target
           test -f target/wasm-plugins/plugins-manifest.json
           python3 - <<'PY'
-          import hashlib, json, pathlib, sys
+          import hashlib, json, pathlib, re, sys
           root = pathlib.Path("target/wasm-plugins")
           manifest = json.loads((root / "plugins-manifest.json").read_text(encoding="utf-8"))
           if manifest.get("schema_version") != 1:
               sys.exit(f"unexpected schema_version: {manifest.get('schema_version')!r}")
-          plugins = manifest.get("plugins") or []
-          if not plugins:
+          plugins = manifest.get("plugins")
+          if not isinstance(plugins, list) or not plugins:
               sys.exit("plugins-manifest.json contains no plugins")
+          if len(plugins) > 512:
+              sys.exit(f"too many plugins: {len(plugins)}")
+          id_re = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$")
+          file_re = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,249}\.wasm$")
+          reserved = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+          hex64 = re.compile(r"^[0-9a-f]{64}$")
+          seen_ids = set()
+          seen_files_ci = set()
           disk = sorted(p.name for p in root.iterdir() if p.is_file() and p.suffix == ".wasm")
-          listed = sorted(entry["file"] for entry in plugins)
+          listed = sorted(str(entry.get("file", "")) for entry in plugins)
           if disk != listed:
               sys.exit(f"manifest/disk mismatch: disk={len(disk)} listed={len(listed)}")
           magic = b"\x00asm\x0d\x00\x01\x00"
           for entry in plugins:
-              data = (root / entry["file"]).read_bytes()
+              pid = entry.get("id")
+              fname = entry.get("file")
+              size = entry.get("size")
+              sha = entry.get("sha256")
+              if not isinstance(pid, str) or not id_re.match(pid):
+                  sys.exit(f"invalid plugin id: {pid!r}")
+              if pid in seen_ids:
+                  sys.exit(f"duplicate plugin id: {pid!r}")
+              seen_ids.add(pid)
+              if not isinstance(fname, str) or ".." in fname or not file_re.match(fname):
+                  sys.exit(f"unsafe plugin filename: {fname!r}")
+              if fname.split(".", 1)[0].upper() in reserved:
+                  sys.exit(f"Windows reserved plugin filename: {fname!r}")
+              if fname.lower() in seen_files_ci:
+                  sys.exit(f"case-insensitive duplicate plugin filename: {fname!r}")
+              seen_files_ci.add(fname.lower())
+              if not isinstance(size, int) or isinstance(size, bool) or size < 0 or size > 4 * 1024 * 1024:
+                  sys.exit(f"invalid plugin size for {fname!r}: {size!r}")
+              if not isinstance(sha, str) or not hex64.match(sha.lower()):
+                  sys.exit(f"invalid sha256 for {fname!r}: {sha!r}")
+              data = (root / fname).read_bytes()
               if not data.startswith(magic):
-                  sys.exit(f"{entry['file']} missing WebAssembly Component magic")
-              if len(data) != entry["size"]:
-                  sys.exit(f"{entry['file']} size mismatch: {len(data)} != {entry['size']}")
-              digest = hashlib.sha256(data).hexdigest()
-              if digest != entry["sha256"].lower():
-                  sys.exit(f"{entry['file']} sha256 mismatch")
+                  sys.exit(f"{fname} missing WebAssembly Component magic")
+              if len(data) != size:
+                  sys.exit(f"{fname} size mismatch: {len(data)} != {size}")
+              if hashlib.sha256(data).hexdigest() != sha.lower():
+                  sys.exit(f"{fname} sha256 mismatch")
           print(f"Verified {len(plugins)} WASM component plugin(s).")
           PY
           mkdir -p dist/wasm-release
@@ -323,11 +351,11 @@ jobs:
           trap 'rm -f "$LIST_FILE"' EXIT
           {
             printf '%s\n' "plugins-manifest.json"
-            (cd target/wasm-plugins && find . -maxdepth 1 -type f -name '*.wasm' -exec basename {} \; | LC_ALL=C sort)
+            (cd target/wasm-plugins && find . -maxdepth 1 -type f -name '*.wasm' -exec basename -- {} \; | LC_ALL=C sort)
           } > "$LIST_FILE"
-          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
-            -czf dist/wasm-release/phencord-plugins-wasm.tar.gz \
-            -C target/wasm-plugins -T "$LIST_FILE"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 --verbatim-files-from \
+            -cf - -C target/wasm-plugins -T "$LIST_FILE" \
+            | gzip -n > dist/wasm-release/phencord-plugins-wasm.tar.gz
           ls -lh dist/wasm-release
       - uses: actions/upload-artifact@v7
         if: hashFiles('crates/phencord-wasm-build/Cargo.toml') != ''

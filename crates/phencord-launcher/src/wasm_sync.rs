@@ -53,15 +53,28 @@ fn read_regular_file_capped(path: &Path, cap: usize, label: &str) -> Result<Vec<
    Ok(out)
 }
 
+#[cfg(target_os = "macos")]
+fn is_macos_app_macos_dir(dir: &Path) -> bool {
+   dir.file_name() == Some(std::ffi::OsStr::new("MacOS"))
+      && dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("Contents"))
+      && dir
+         .parent()
+         .and_then(Path::parent)
+         .and_then(Path::file_name)
+         .and_then(|n| n.to_str())
+         .is_some_and(|n| n.ends_with(".app"))
+}
+
 fn sibling_search_dirs(exe_path: &Path) -> Vec<PathBuf> {
    let Some(dir) = exe_path.parent() else {
       return Vec::new();
    };
-   vec![
-      dir.to_path_buf(),
-      dir.join("deps"),
-      dir.join("../Resources"),
-   ]
+   let mut dirs = vec![dir.to_path_buf(), dir.join("deps")];
+   #[cfg(target_os = "macos")]
+   if is_macos_app_macos_dir(dir) {
+      dirs.push(dir.join("../Resources"));
+   }
+   dirs
 }
 
 /// Syncs a sibling `phencord-plugins-wasm.tar.gz` (next to the launcher binary,

@@ -715,5 +715,120 @@ fn refuses_symlinked_builtin_plugins_dir_on_sync_and_remove() {
       b"/* css */"
    );
 
+   // Trailing slash on symlinked PHENCORD_HOME must still be rejected.
+   let real_home = base.join("real-home");
+   let real_home_paths = PhencordPaths::from_root(real_home.clone());
+   real_home_paths.ensure_dirs().unwrap();
+   let stale = real_home_paths.plugins_dir.join(".plugins-builtin-new.7.0.deadbeef");
+   fs::create_dir_all(&stale).unwrap();
+   let sym_home = base.join("sym-home");
+   symlink(&real_home, &sym_home).unwrap();
+   let sym_home_slash = PathBuf::from(format!("{}/", sym_home.display()));
+   let slash_paths = PhencordPaths::from_root(sym_home_slash);
+   assert!(sync_builtin_plugins_from_bundle(&slash_paths, &bundle, None, None, false).is_err());
+   assert!(remove_builtin_plugins(&slash_paths).is_err());
+   cleanup_stale_builtin_plugin_temps(&slash_paths);
+   assert!(
+      stale.exists(),
+      "cleanup must not traverse symlinked root with trailing slash"
+   );
+
    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn rejects_case_insensitive_collisions_and_windows_illegal_or_reserved_names() {
+   let root = temp_dir("win-names");
+   let paths = PhencordPaths::from_root(root.clone());
+   let comp = fake_component(b"safe");
+
+   // Case-insensitive collision inside tar archive.
+   let ci_manifest = build_manifest_json(&[
+      ("alpha", "Alpha.wasm", &comp),
+      ("beta", "alpha.wasm", &comp),
+   ]);
+   let ci_bundle = build_raw_tar_gz(&[
+      (
+         WASM_MANIFEST_ASSET_NAME,
+         EntryType::Regular,
+         &ci_manifest,
+         None,
+      ),
+      ("Alpha.wasm", EntryType::Regular, &comp, None),
+      ("alpha.wasm", EntryType::Regular, &comp, None),
+   ]);
+   assert!(sync_builtin_plugins_from_bundle(&paths, &ci_bundle, None, None, false).is_err());
+   assert!(parse_and_validate_manifest(&ci_manifest).is_err());
+
+   // Windows reserved device names, forbidden chars, trailing dot/space, control
+   // chars, and non-ASCII names.
+   let bad_names = [
+      "CON.wasm",
+      "con.wasm",
+      "PRN.wasm",
+      "AUX.wasm",
+      "NUL.wasm",
+      "nul.extra.wasm",
+      "COM1.wasm",
+      "com9.wasm",
+      "LPT1.wasm",
+      "lpt9.wasm",
+      "a<b.wasm",
+      "a>b.wasm",
+      "a:b.wasm",
+      "a\"b.wasm",
+      "a/b.wasm",
+      "a\\b.wasm",
+      "a|b.wasm",
+      "a?b.wasm",
+      "a*b.wasm",
+      "foo..wasm",
+      "foo .wasm",
+      "foo\x01.wasm",
+      "plügin.wasm",
+   ];
+   for bad in bad_names {
+      assert!(
+         !manifest::is_safe_plain_wasm_filename(bad),
+         "expected unsafe filename {bad:?} to be rejected"
+      );
+      let bad_m = build_manifest_json(&[("bad", bad, &comp)]);
+      assert!(
+         parse_and_validate_manifest(&bad_m).is_err(),
+         "expected manifest filename {bad:?} to be rejected"
+      );
+   }
+
+   // Safe names including words that merely start with reserved prefixes stay
+   // accepted.
+   for good in ["console.wasm", "auxiliary.wasm", "com10.wasm", "a_b-1.0.wasm"] {
+      assert!(
+         manifest::is_safe_plain_wasm_filename(good),
+         "expected safe filename {good:?} to pass"
+      );
+   }
+
+   // Random nonce temp names stay unique and cleanup ignores symlinked temps.
+   paths.ensure_dirs().unwrap();
+   let d1 = fs_ops::create_unique_staging_dir(&paths).unwrap();
+   let d2 = fs_ops::create_unique_staging_dir(&paths).unwrap();
+   assert_ne!(d1, d2);
+   let name1 = d1.file_name().unwrap().to_string_lossy().into_owned();
+   assert!(name1.starts_with(fs_ops::BUILTIN_TEMP_NEW_PREFIX));
+   assert_eq!(name1.matches('.').count(), 4);
+
+   #[cfg(unix)]
+   {
+      let outside = root.join("outside-temp");
+      fs::create_dir_all(&outside).unwrap();
+      fs::write(outside.join("keep.txt"), b"SAFE").unwrap();
+      let sym_tmp = paths.plugins_dir.join(".plugins-builtin-old.123.0.deadbeef");
+      std::os::unix::fs::symlink(&outside, &sym_tmp).unwrap();
+      cleanup_stale_builtin_plugin_temps(&paths);
+      assert!(!d1.exists());
+      assert!(!d2.exists());
+      assert!(outside.join("keep.txt").exists());
+   }
+
+   let _ = fs::remove_dir_all(&root);
 }

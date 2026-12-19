@@ -30,14 +30,25 @@ use anyhow::{
 use phencord_common::PhencordPaths;
 use phencord_updater::ExtractedUpdate;
 
+use super::swap_wasm::{
+   append_wasm_args,
+   cleanup_staged_wasm_files,
+   launcher_supports_apply_update_wasm,
+   stage_wasm_artifacts,
+   stage_wasm_for_fallback,
+};
+
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub(super) struct StagedFiles {
-   pub(super) loader:   PathBuf,
-   pub(super) launcher: Option<PathBuf>,
+   pub(super) loader:        PathBuf,
+   pub(super) launcher:      Option<PathBuf>,
+   pub(super) wasm_bundle:   Option<PathBuf>,
+   pub(super) wasm_manifest: Option<PathBuf>,
+   pub(super) wasm_sha256:   Option<String>,
 }
 
 fn loader_staged_name() -> &'static str {
@@ -66,7 +77,12 @@ fn launcher_staged_name() -> &'static str {
    }
 }
 
-fn write_atomic_file(dir: &Path, final_name: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub(super) fn write_atomic_file_with_mode(
+   dir: &Path,
+   final_name: &str,
+   bytes: &[u8],
+   #[cfg_attr(not(unix), allow(unused_variables))] mode: u32,
+) -> Result<PathBuf> {
    let dest = dir.join(final_name);
    if fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
       bail!("refusing to overwrite symlink at {}", dest.display());
@@ -79,7 +95,7 @@ fn write_atomic_file(dir: &Path, final_name: &str, bytes: &[u8]) -> Result<PathB
       #[cfg(unix)]
       {
          use std::os::unix::fs::OpenOptionsExt;
-         opts.mode(0o755);
+         opts.mode(mode);
       }
       let mut f = opts
          .open(&tmp)
@@ -95,7 +111,7 @@ fn write_atomic_file(dir: &Path, final_name: &str, bytes: &[u8]) -> Result<PathB
    #[cfg(unix)]
    {
       use std::os::unix::fs::PermissionsExt;
-      let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+      let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
    }
    if dest.exists() {
       let _ = fs::remove_file(&dest);
@@ -105,6 +121,10 @@ fn write_atomic_file(dir: &Path, final_name: &str, bytes: &[u8]) -> Result<PathB
       return Err(err).with_context(|| format!("failed finalizing staged file {}", dest.display()));
    }
    Ok(dest)
+}
+
+fn write_atomic_file(dir: &Path, final_name: &str, bytes: &[u8]) -> Result<PathBuf> {
+   write_atomic_file_with_mode(dir, final_name, bytes, 0o755)
 }
 
 /// Writes verified extracted binaries into `paths.cache_dir/staged-update`
@@ -153,7 +173,14 @@ pub(super) fn stage_extracted_update(
       },
       None => None,
    };
-   Ok(StagedFiles { loader, launcher })
+   let wasm = stage_wasm_artifacts(&stage_dir, extracted)?;
+   Ok(StagedFiles {
+      loader,
+      launcher,
+      wasm_bundle: wasm.bundle,
+      wasm_manifest: wasm.manifest,
+      wasm_sha256: wasm.sha256,
+   })
 }
 
 fn launcher_supports_apply_update(launcher: &Path) -> bool {
@@ -190,20 +217,25 @@ fn find_sibling_installed_launcher(live_loader: &Path) -> Option<PathBuf> {
 /// in-place library swap with rollback and spawns a detached argv-only/env-only
 /// relauncher waiting on our PID.
 pub(super) fn apply_and_schedule_relaunch(
+   paths: &PhencordPaths,
    staged: &StagedFiles,
    live_loader: &Path,
    relaunch_target: &Path,
 ) -> Result<()> {
    let installed_launcher = find_sibling_installed_launcher(live_loader);
+   let needs_wasm = staged.wasm_bundle.is_some();
+   let helper_ok = |p: &Path| {
+      if needs_wasm {
+         launcher_supports_apply_update_wasm(p)
+      } else {
+         launcher_supports_apply_update(p)
+      }
+   };
    let helper = staged
       .launcher
       .as_deref()
-      .filter(|p| launcher_supports_apply_update(p))
-      .or_else(|| {
-         installed_launcher
-            .as_deref()
-            .filter(|p| launcher_supports_apply_update(p))
-      });
+      .filter(|p| helper_ok(p))
+      .or_else(|| installed_launcher.as_deref().filter(|p| helper_ok(p)));
 
    if let Some(helper_bin) = helper {
       let mut cmd = Command::new(helper_bin);
@@ -224,6 +256,7 @@ pub(super) fn apply_and_schedule_relaunch(
                .arg(l_dst);
          }
       }
+      append_wasm_args(&mut cmd, staged);
       cmd.stdin(Stdio::null())
          .stdout(Stdio::null())
          .stderr(Stdio::null());
@@ -239,19 +272,48 @@ pub(super) fn apply_and_schedule_relaunch(
       return Ok(());
    }
 
-   fallback_swap_and_relaunch(&staged.loader, live_loader, relaunch_target)
+   fallback_swap_and_relaunch(paths, staged, live_loader, relaunch_target)
 }
 
 pub(super) fn fallback_swap_and_relaunch(
-   staged_loader: &Path,
+   paths: &PhencordPaths,
+   staged: &StagedFiles,
    live_loader: &Path,
    relaunch_target: &Path,
 ) -> Result<()> {
-   fallback_swap_file(staged_loader, live_loader)?;
+   fallback_swap_staged(paths, staged, live_loader)?;
    spawn_detached_relaunch(std::process::id(), relaunch_target)
 }
 
+pub(super) fn fallback_swap_staged(
+   paths: &PhencordPaths,
+   staged: &StagedFiles,
+   live_loader: &Path,
+) -> Result<()> {
+   let staged_wasm = stage_wasm_for_fallback(paths, staged)?;
+   fallback_swap_with_commit(&staged.loader, live_loader, || {
+      if let Some(bundle) = staged_wasm {
+         let _ = bundle.commit()?;
+      }
+      Ok(())
+   })?;
+   cleanup_staged_wasm_files(paths, staged);
+   Ok(())
+}
+
+#[cfg(test)]
 pub(super) fn fallback_swap_file(staged_loader: &Path, live_loader: &Path) -> Result<()> {
+   fallback_swap_with_commit(staged_loader, live_loader, || Ok(()))
+}
+
+pub(super) fn fallback_swap_with_commit<F>(
+   staged_loader: &Path,
+   live_loader: &Path,
+   commit_wasm: F,
+) -> Result<()>
+where
+   F: FnOnce() -> Result<()>,
+{
    if fs::symlink_metadata(live_loader).is_ok_and(|m| m.file_type().is_symlink()) {
       bail!(
          "refusing to overwrite symlinked loader at {}",
@@ -335,6 +397,13 @@ pub(super) fn fallback_swap_file(staged_loader: &Path, live_loader: &Path) -> Re
          }
       }
 
+      if let Err(err) = commit_wasm() {
+         let _ = fs::remove_file(live_loader);
+         if had_existing {
+            let _ = fs::rename(&sibling_bak, live_loader);
+         }
+         return Err(err).context("failed to commit built-in WASM plugins (rolled back loader)");
+      }
       if had_existing {
          let _ = fs::remove_file(&sibling_bak);
       }
@@ -382,6 +451,13 @@ pub(super) fn fallback_swap_file(staged_loader: &Path, live_loader: &Path) -> Re
          }
          return Err(err)
             .with_context(|| format!("failed renaming updated DLL to {}", live_loader.display()));
+      }
+      if let Err(err) = commit_wasm() {
+         let _ = fs::remove_file(live_loader);
+         if had_existing {
+            let _ = fs::rename(&old_path, live_loader);
+         }
+         return Err(err).context("failed to commit built-in WASM plugins (rolled back loader)");
       }
       let _ = fs::remove_file(staged_loader);
       Ok(())

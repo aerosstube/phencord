@@ -113,16 +113,53 @@ pub fn validate_wasm_component_magic(bytes: &[u8]) -> Result<()> {
    Ok(())
 }
 
-/// Returns `true` when `name` is a safe plain `.wasm` filename (no traversal,
-/// separators, drive/ADS markers, dotfiles, leading dashes, or control bytes).
+fn is_windows_reserved_stem(name: &str) -> bool {
+   let stem = name.split('.').next().unwrap_or(name);
+   matches!(
+      stem.to_ascii_uppercase().as_str(),
+      "CON"
+         | "PRN"
+         | "AUX"
+         | "NUL"
+         | "COM1"
+         | "COM2"
+         | "COM3"
+         | "COM4"
+         | "COM5"
+         | "COM6"
+         | "COM7"
+         | "COM8"
+         | "COM9"
+         | "LPT1"
+         | "LPT2"
+         | "LPT3"
+         | "LPT4"
+         | "LPT5"
+         | "LPT6"
+         | "LPT7"
+         | "LPT8"
+         | "LPT9"
+   )
+}
+
+/// Returns `true` when `name` is a safe plain ASCII `.wasm` filename across
+/// Linux, macOS, and Windows (no traversal, separators, drive/ADS markers,
+/// dotfiles, leading dashes, non-ASCII, illegal Windows characters, or DOS
+/// reserved device names).
 pub(super) fn is_safe_plain_wasm_filename(name: &str) -> bool {
    if name.is_empty() || name.len() > 255 || !name.ends_with(".wasm") {
       return false;
    }
-   if name.starts_with('.') || name.starts_with('-') {
+   if name.starts_with('.') || name.starts_with('-') || name.contains("..") {
       return false;
    }
-   if name.bytes().any(|b| b <= 0x20 || b == 0x7F) || name.contains(['/', '\\', ':', '\0']) {
+   if !name
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+   {
+      return false;
+   }
+   if is_windows_reserved_stem(name) {
       return false;
    }
    let mut comps = Path::new(name).components();
@@ -210,7 +247,7 @@ pub fn parse_and_validate_manifest(bytes: &[u8]) -> Result<BuiltinPluginManifest
    }
 
    let mut seen_ids = BTreeSet::new();
-   let mut seen_files = BTreeSet::new();
+   let mut seen_files_ci = BTreeSet::new();
    for entry in &mut manifest.plugins {
       if !is_safe_plugin_id(&entry.id) {
          bail!(
@@ -238,9 +275,9 @@ pub fn parse_and_validate_manifest(bytes: &[u8]) -> Result<BuiltinPluginManifest
             entry.id
          );
       }
-      if !seen_files.insert(entry.file.clone()) {
+      if !seen_files_ci.insert(entry.file.to_ascii_lowercase()) {
          bail!(
-            "duplicate plugin file in {WASM_MANIFEST_ASSET_NAME}: {:?}",
+            "duplicate plugin file (case-insensitive) in {WASM_MANIFEST_ASSET_NAME}: {:?}",
             entry.file
          );
       }

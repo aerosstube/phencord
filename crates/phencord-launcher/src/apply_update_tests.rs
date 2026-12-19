@@ -248,13 +248,105 @@ fn apply_update_swaps_loader_and_wasm_bundle_cleans_stage_and_rolls_back_on_erro
    fs::write(&rb_src, &real_bin).unwrap();
    fs::write(&rb_dst, b"PREVIOUS-LOADER-BYTES").unwrap();
 
-   let err = apply_loader_and_wasm_with(&rb_src, &rb_dst, &real_bin, None, None, || {
+   let err = apply_loader_and_wasm_with(&rb_src, &rb_dst, &real_bin, None, None, None, || {
       bail!("simulated builtin plugin swap failure")
    })
    .unwrap_err();
    assert!(format!("{err:#}").contains("rolled back loader"));
    assert_eq!(fs::read(&rb_dst).unwrap(), b"PREVIOUS-LOADER-BYTES");
    assert!(rb_src.exists());
+
+   let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn apply_update_rejects_external_wasm_paths_and_leaves_files_untouched() {
+   let root = temp_dir("containment");
+   let paths = PhencordPaths::from_root(root.join("home"));
+   paths.ensure_dirs().unwrap();
+   let stage = paths.cache_dir.join("staged-update");
+   fs::create_dir_all(&stage).unwrap();
+
+   let real_bin = fs::read(env::current_exe().unwrap()).unwrap();
+   let comp = fake_component(b"containment-v1");
+   let (bundle_bytes, manifest_bytes) =
+      build_valid_wasm_tar_gz(&[("demo", "demo.wasm", comp)]);
+   let bundle_sha = sha256_hex(&bundle_bytes);
+
+   let src = stage.join("new.bin");
+   let dst = root.join("live.bin");
+   fs::write(&src, &real_bin).unwrap();
+   fs::write(&dst, b"OLD-LIVE-LOADER").unwrap();
+
+   // Valid bundle placed outside `cache/staged-update` (even inside a decoy
+   // directory literally named `staged-update`).
+   let decoy_dir = root.join("other").join("staged-update");
+   fs::create_dir_all(&decoy_dir).unwrap();
+   let external_bundle = decoy_dir.join("phencord-plugins-wasm.tar.gz");
+   let external_manifest = decoy_dir.join("plugins-manifest.json");
+   fs::write(&external_bundle, &bundle_bytes).unwrap();
+   fs::write(&external_manifest, &manifest_bytes).unwrap();
+
+   let ext_args = ApplyUpdateArgs {
+      pid:           0,
+      src:           src.clone(),
+      dst:           dst.clone(),
+      relaunch:      dst.clone(),
+      launcher_src:  None,
+      launcher_dst:  None,
+      wasm_bundle:   Some(external_bundle.clone()),
+      wasm_manifest: None,
+      wasm_sha256:   Some(bundle_sha.clone()),
+   };
+   assert!(run_apply_update_with_paths(&ext_args, &paths).is_err());
+   assert!(external_bundle.exists(), "external bundle must never be deleted");
+   assert_eq!(fs::read(&dst).unwrap(), b"OLD-LIVE-LOADER");
+
+   // Staged bundle paired with external manifest must fail without touching either.
+   let staged_bundle = stage.join("phencord-plugins-wasm.tar.gz");
+   fs::write(&staged_bundle, &bundle_bytes).unwrap();
+   let ext_manifest_args = ApplyUpdateArgs {
+      pid:           0,
+      src:           src.clone(),
+      dst:           dst.clone(),
+      relaunch:      dst.clone(),
+      launcher_src:  None,
+      launcher_dst:  None,
+      wasm_bundle:   Some(staged_bundle.clone()),
+      wasm_manifest: Some(external_manifest.clone()),
+      wasm_sha256:   Some(bundle_sha.clone()),
+   };
+   assert!(run_apply_update_with_paths(&ext_manifest_args, &paths).is_err());
+   assert!(external_manifest.exists(), "external manifest must never be deleted");
+   assert!(staged_bundle.exists());
+   assert_eq!(fs::read(&dst).unwrap(), b"OLD-LIVE-LOADER");
+
+   // Direct cleanup helper also refuses to delete files outside canon_stage.
+   let canon_stage = fs::canonicalize(&stage).unwrap();
+   cleanup_contained_staged_file(&external_bundle, &canon_stage);
+   assert!(external_bundle.exists());
+   assert!(decoy_dir.exists());
+
+   // Symlink inside `cache/staged-update` pointing to external bundle is rejected.
+   #[cfg(unix)]
+   {
+      let link_bundle = stage.join("link.tar.gz");
+      std::os::unix::fs::symlink(&external_bundle, &link_bundle).unwrap();
+      let sym_args = ApplyUpdateArgs {
+         pid:           0,
+         src:           src.clone(),
+         dst:           dst.clone(),
+         relaunch:      dst.clone(),
+         launcher_src:  None,
+         launcher_dst:  None,
+         wasm_bundle:   Some(link_bundle),
+         wasm_manifest: None,
+         wasm_sha256:   Some(bundle_sha),
+      };
+      assert!(run_apply_update_with_paths(&sym_args, &paths).is_err());
+      assert!(external_bundle.exists());
+      assert_eq!(fs::read(&dst).unwrap(), b"OLD-LIVE-LOADER");
+   }
 
    let _ = fs::remove_dir_all(&root);
 }

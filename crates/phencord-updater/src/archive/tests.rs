@@ -728,3 +728,40 @@ fn extracts_optional_wasm_bundle_and_manifest_and_rejects_partial_or_ambiguous()
       .is_err()
    );
 }
+
+#[test]
+fn bounded_reader_clamps_underlying_read_to_remaining_budget_plus_one() {
+   use std::io::Read as _;
+
+   struct CountingReader {
+      remaining: usize,
+      read_total: usize,
+   }
+   impl Read for CountingReader {
+      fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+         let n = buf.len().min(self.remaining);
+         buf[..n].fill(b'x');
+         self.remaining -= n;
+         self.read_total += n;
+         Ok(n)
+      }
+   }
+
+   let inner = CountingReader {
+      remaining: 100_000,
+      read_total: 0,
+   };
+   let mut bounded = BoundedReader::new(inner, 100);
+   let mut buf = vec![0u8; 65_536];
+   assert_eq!(bounded.read(&mut buf).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+   assert_eq!(bounded.inner.read_total, 101);
+
+   let inner_ok = CountingReader {
+      remaining: 100,
+      read_total: 0,
+   };
+   let mut bounded_ok = BoundedReader::new(inner_ok, 100);
+   let mut out = Vec::new();
+   assert_eq!(bounded_ok.read_to_end(&mut out).unwrap(), 100);
+   assert_eq!(bounded_ok.inner.read_total, 100);
+}

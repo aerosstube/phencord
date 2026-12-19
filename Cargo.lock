@@ -2419,7 +2419,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "phencord-sdk",
+ "phencord-updater",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "wasm-encoder 0.263.0",
  "wasmtime",
  "wit-component 0.263.0",

@@ -110,6 +110,7 @@ try {
     Copy-Item -Path (Join-Path $Stage "*") -Destination $Dest -Recurse -Force
 
     & (Join-Path $Dest "phencord.exe") init
+    if ($LASTEXITCODE -ne 0) { throw "phencord.exe init failed ($LASTEXITCODE)" }
 
     $Shell = New-Object -ComObject WScript.Shell
     $StartMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"

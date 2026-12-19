@@ -30,7 +30,10 @@ use super::{
       validate_external_url,
       write_exclusive_temp,
    },
-   wasm_payload::resolve_wasm_bundle_in_dirs,
+   wasm_payload::{
+      resolve_wasm_bundle_in_dirs,
+      sibling_search_dirs,
+   },
 };
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -392,8 +395,8 @@ fn find_all_installs_deduplicates_by_canonical_executable() {
 }
 
 #[test]
-fn wasm_bundle_prefers_sibling_over_embedded_and_rejects_symlink() {
-   let root = temp_dir("wasm-sibling");
+fn wasm_bundle_prefers_embedded_over_untrusted_siblings_and_rejects_symlink() {
+   let root = temp_dir("wasm-precedence");
    let exe_dir = root.join("MacOS");
    let resources_dir = root.join("Resources");
    fs::create_dir_all(&exe_dir).unwrap();
@@ -409,16 +412,7 @@ fn wasm_bundle_prefers_sibling_over_embedded_and_rejects_symlink() {
       embedded_sha.as_str(),
    ));
 
-   // Falls back to embedded when no sibling exists.
-   let from_embed = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
-   assert_eq!(from_embed.bundle.as_ref(), embedded_bundle);
-   assert_eq!(
-      from_embed.manifest.as_deref(),
-      Some(embedded_manifest.as_slice())
-   );
-   assert_eq!(from_embed.expected_sha256, Some(embedded_sha.as_str()));
-
-   // Prefers Resources sibling over embedded.
+   // Seed untrusted sibling bundles in both exe_dir and resources_dir.
    let res_bundle = b"\x1f\x8b-resources";
    let res_manifest = b"{\"resources\":true}";
    fs::write(
@@ -427,26 +421,66 @@ fn wasm_bundle_prefers_sibling_over_embedded_and_rejects_symlink() {
    )
    .unwrap();
    fs::write(resources_dir.join("plugins-manifest.json"), res_manifest).unwrap();
-   let from_res = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
+   let exe_bundle = b"\x1f\x8b-exedir";
+   fs::write(exe_dir.join("phencord-plugins-wasm.tar.gz"), exe_bundle).unwrap();
+
+   // Embedded SHA-256-verified payload MUST strictly override untrusted siblings.
+   let from_embed = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
+   assert_eq!(from_embed.bundle.as_ref(), embedded_bundle);
+   assert_eq!(
+      from_embed.manifest.as_deref(),
+      Some(embedded_manifest.as_slice())
+   );
+   assert_eq!(from_embed.expected_sha256, Some(embedded_sha.as_str()));
+
+   // Without embedded payload, exe_dir takes priority over Resources.
+   let from_exe = resolve_wasm_bundle_in_dirs(&dirs, None).unwrap().unwrap();
+   assert_eq!(from_exe.bundle.as_ref(), exe_bundle);
+   assert_eq!(from_exe.manifest, None);
+   assert_eq!(from_exe.expected_sha256, None);
+
+   // Removing exe_dir bundle falls back to Resources sibling.
+   fs::remove_file(exe_dir.join("phencord-plugins-wasm.tar.gz")).unwrap();
+   let from_res = resolve_wasm_bundle_in_dirs(&dirs, None).unwrap().unwrap();
    assert_eq!(from_res.bundle.as_ref(), res_bundle);
    assert_eq!(from_res.manifest.as_deref(), Some(res_manifest.as_slice()));
    assert_eq!(from_res.expected_sha256, None);
 
-   // Prefers exe_dir sibling over Resources sibling.
-   let exe_bundle = b"\x1f\x8b-exedir";
-   fs::write(exe_dir.join("phencord-plugins-wasm.tar.gz"), exe_bundle).unwrap();
-   let from_exe = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
-   assert_eq!(from_exe.bundle.as_ref(), exe_bundle);
-   assert_eq!(from_exe.manifest, None);
-
-   // Rejects symlinked sibling bundle.
+   // Rejects symlinked sibling bundle when not embedded, while embedded still
+   // succeeds without touching the untrusted symlink.
    #[cfg(unix)]
    {
       let outside = root.join("outside.tar.gz");
       fs::write(&outside, b"\x1f\x8b-outside").unwrap();
-      fs::remove_file(exe_dir.join("phencord-plugins-wasm.tar.gz")).unwrap();
       std::os::unix::fs::symlink(&outside, exe_dir.join("phencord-plugins-wasm.tar.gz")).unwrap();
-      assert!(resolve_wasm_bundle_in_dirs(&dirs, fb).is_err());
+      assert!(resolve_wasm_bundle_in_dirs(&dirs, None).is_err());
+      let still_embed = resolve_wasm_bundle_in_dirs(&dirs, fb).unwrap().unwrap();
+      assert_eq!(still_embed.bundle.as_ref(), embedded_bundle);
+   }
+
+   // `../Resources` is only searched for `.app/Contents/MacOS/` bundles on macOS.
+   let app_exe = std::path::Path::new("/Applications/Phencord Installer.app/Contents/MacOS/phencord-installer");
+   let app_dirs = sibling_search_dirs(app_exe);
+   #[cfg(target_os = "macos")]
+   assert!(
+      app_dirs
+         .iter()
+         .any(|d| d.ends_with("MacOS/../Resources"))
+   );
+   #[cfg(not(target_os = "macos"))]
+   assert!(!app_dirs.iter().any(|d| d.to_string_lossy().contains("Resources")));
+
+   for non_bundle in [
+      std::path::Path::new("/Users/me/Downloads/phencord-installer"),
+      std::path::Path::new("/Users/me/MacOS/phencord-installer"),
+   ] {
+      assert!(
+         !sibling_search_dirs(non_bundle)
+            .iter()
+            .any(|d| d.to_string_lossy().contains("Resources")),
+         "unexpected Resources probe for {}",
+         non_bundle.display()
+      );
    }
 
    let _ = fs::remove_dir_all(&root);

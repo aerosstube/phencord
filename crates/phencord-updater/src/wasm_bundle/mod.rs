@@ -17,7 +17,6 @@ use std::{
       Path,
       PathBuf,
    },
-   sync::atomic::Ordering,
 };
 
 use anyhow::{
@@ -28,9 +27,8 @@ use anyhow::{
 use flate2::read::GzDecoder;
 #[cfg(test)] use fs_ops::swap_dir_with_rename;
 use fs_ops::{
-   BUILTIN_TEMP_NEW_PREFIX,
-   STAGE_SEQ,
    commit_staged_dir,
+   create_unique_staging_dir,
    ensure_contained_plugins_and_dest,
    read_regular_capped,
    set_dir_mode_0700,
@@ -147,19 +145,32 @@ impl Drop for StagedBuiltinBundle {
    }
 }
 
+#[cfg(test)]
 fn verify_and_extract_bundle(
    bundle_bytes: &[u8],
    expected_sha256: Option<&str>,
    expected_manifest_bytes: Option<&[u8]>,
    stream_limit: u64,
 ) -> Result<VerifiedWasmBundle> {
+   let bundle_sha = verify_bundle_header_and_sha(bundle_bytes, expected_sha256)?;
+   verify_and_extract_bundle_with_sha(
+      bundle_bytes,
+      bundle_sha,
+      expected_manifest_bytes,
+      stream_limit,
+   )
+}
+
+fn verify_bundle_header_and_sha(
+   bundle_bytes: &[u8],
+   expected_sha256: Option<&str>,
+) -> Result<String> {
    if bundle_bytes.len() > MAX_WASM_BUNDLE_BYTES {
       bail!(
          "{WASM_BUNDLE_ASSET_NAME} exceeds {MAX_WASM_BUNDLE_BYTES} byte safety limit ({} bytes)",
          bundle_bytes.len()
       );
    }
-
    let bundle_sha = sha256_hex(bundle_bytes);
    if let Some(exp_raw) = expected_sha256 {
       let exp = validate_sha256_hex(exp_raw, "expected WASM bundle sha256")?;
@@ -167,7 +178,15 @@ fn verify_and_extract_bundle(
          bail!("WASM plugin bundle SHA-256 mismatch: expected {exp}, got {bundle_sha}");
       }
    }
+   Ok(bundle_sha)
+}
 
+fn verify_and_extract_bundle_with_sha(
+   bundle_bytes: &[u8],
+   bundle_sha: String,
+   expected_manifest_bytes: Option<&[u8]>,
+   stream_limit: u64,
+) -> Result<VerifiedWasmBundle> {
    if bundle_bytes.len() < 2 || bundle_bytes[0..2] != [0x1F, 0x8B] {
       bail!("{WASM_BUNDLE_ASSET_NAME} is not a valid gzip stream");
    }
@@ -178,6 +197,7 @@ fn verify_and_extract_bundle(
 
    let mut manifest_bytes: Option<Vec<u8>> = None;
    let mut wasm_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+   let mut seen_files_ci: BTreeSet<String> = BTreeSet::new();
    let mut count: usize = 0;
 
    for raw_entry in archive
@@ -221,8 +241,8 @@ fn verify_and_extract_bundle(
             WASM_MANIFEST_ASSET_NAME,
          )?);
       } else {
-         if wasm_files.contains_key(&name) {
-            bail!("duplicate plugin entry in WASM plugin bundle: {name:?}");
+         if !seen_files_ci.insert(name.to_ascii_lowercase()) {
+            bail!("duplicate plugin entry (case-insensitive) in WASM plugin bundle: {name:?}");
          }
          let data = read_entry_capped(entry, declared, MAX_WASM_COMPONENT_BYTES, &name)?;
          validate_wasm_component_magic(&data)
@@ -355,7 +375,7 @@ fn is_installed_up_to_date(
 }
 
 /// Validates and stages a built-in WASM plugin bundle inside
-/// `<root>/plugins/.plugins-builtin-new.<pid>.<seq>` without modifying
+/// `<root>/plugins/.plugins-builtin-new.<pid>.<seq>.<nonce>` without modifying
 /// `plugins/builtin/` until `StagedBuiltinBundle::commit()` is called.
 pub fn stage_builtin_plugins_from_bundle(
    paths: &PhencordPaths,
@@ -364,19 +384,7 @@ pub fn stage_builtin_plugins_from_bundle(
    expected_manifest_bytes: Option<&[u8]>,
    force_repair: bool,
 ) -> Result<StagedBuiltinBundle> {
-   if bundle_bytes.len() > MAX_WASM_BUNDLE_BYTES {
-      bail!(
-         "{WASM_BUNDLE_ASSET_NAME} exceeds {MAX_WASM_BUNDLE_BYTES} byte safety limit ({} bytes)",
-         bundle_bytes.len()
-      );
-   }
-   let bundle_sha = sha256_hex(bundle_bytes);
-   if let Some(exp_raw) = expected_sha256 {
-      let exp = validate_sha256_hex(exp_raw, "expected WASM bundle sha256")?;
-      if !constant_time_eq(bundle_sha.as_bytes(), exp.as_bytes()) {
-         bail!("WASM plugin bundle SHA-256 mismatch: expected {exp}, got {bundle_sha}");
-      }
-   }
+   let bundle_sha = verify_bundle_header_and_sha(bundle_bytes, expected_sha256)?;
 
    let (canon_plugins, dest_dir, had_dest) = ensure_contained_plugins_and_dest(paths)?;
    if !force_repair
@@ -393,22 +401,14 @@ pub fn stage_builtin_plugins_from_bundle(
       });
    }
 
-   let verified = verify_and_extract_bundle(
+   let verified = verify_and_extract_bundle_with_sha(
       bundle_bytes,
-      expected_sha256,
+      bundle_sha,
       expected_manifest_bytes,
       MAX_WASM_STREAM_BYTES,
    )?;
 
-   let pid = std::process::id();
-   let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
-   let staging_name = format!("{BUILTIN_TEMP_NEW_PREFIX}{pid}.{seq}");
-   let staging_dir = paths
-      .resolve_contained(&format!("plugins/{staging_name}"))
-      .context("staging directory escaped Phencord root")?;
-
-   fs::create_dir(&staging_dir)
-      .with_context(|| format!("failed to create staging dir {}", staging_dir.display()))?;
+   let staging_dir = create_unique_staging_dir(paths)?;
    let guard = StagedBuiltinBundle {
       staging_dir: Some(staging_dir.clone()),
       plugins_dir: canon_plugins,

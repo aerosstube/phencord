@@ -17,6 +17,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cd "$ROOT"
 
 echo "Building release binaries (v$VERSION)..."
+unset PHENCORD_EMBED_WASM_BUNDLE_PATH PHENCORD_EMBED_WASM_MANIFEST_PATH
 cargo build --release -p phencord-launcher -p phencord-loader -p phencord-installer
 
 rm -rf "$APP" "$DMG"
@@ -42,14 +43,15 @@ if [ -n "$WASM_DIR" ] && [ -f "$WASM_DIR/phencord-plugins-wasm.tar.gz" ] && [ -f
   cp "$WASM_DIR/phencord-plugins-wasm.tar.gz" "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz"
   cp "$WASM_DIR/plugins-manifest.json"        "$APP/Contents/Resources/plugins-manifest.json"
   chmod 0644 "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz" "$APP/Contents/Resources/plugins-manifest.json"
-elif [ -n "$WASM_DIR" ] && [ -f "$WASM_DIR/plugins-manifest.json" ] && [ -n "$(find "$WASM_DIR" -maxdepth 1 -name '*.wasm' -print -quit)" ]; then
+elif [ -n "$WASM_DIR" ] && [ -f "$WASM_DIR/plugins-manifest.json" ] && [ -n "$(find "$WASM_DIR" -maxdepth 1 -type f -name '*.wasm' -print -quit)" ]; then
   WASM_LIST="$(mktemp)"
   trap 'rm -f "$WASM_LIST"' EXIT
   {
     printf '%s\n' "plugins-manifest.json"
-    (cd "$WASM_DIR" && find . -maxdepth 1 -type f -name '*.wasm' -exec basename {} \; | LC_ALL=C sort)
+    (cd "$WASM_DIR" && find . -maxdepth 1 -type f -name '*.wasm' -exec basename -- {} \; | LC_ALL=C sort)
   } > "$WASM_LIST"
-  tar -czf "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz" -C "$WASM_DIR" -T "$WASM_LIST"
+  COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - -C "$WASM_DIR" -T "$WASM_LIST" \
+    | gzip -n > "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz"
   cp "$WASM_DIR/plugins-manifest.json" "$APP/Contents/Resources/plugins-manifest.json"
   chmod 0644 "$APP/Contents/Resources/phencord-plugins-wasm.tar.gz" "$APP/Contents/Resources/plugins-manifest.json"
 elif [ -n "$EXPLICIT_WASM_DIR" ]; then

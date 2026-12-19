@@ -202,6 +202,16 @@ fn watcher_ignores_atomic_temps_backups_and_plugin_data() {
       paths.logs_dir.join("phencord.log"),
       paths.cache_dir.join("sigscan.json"),
       paths.shadow_dir.join("copy.bin"),
+      paths.plugins_dir.join(".plugins-builtin-new.42.0.abcd"),
+      paths
+         .plugins_dir
+         .join(".plugins-builtin-new.42.0.abcd")
+         .join("demo.wasm"),
+      paths.plugins_dir.join(".plugins-builtin-old.42.1.ef01"),
+      paths
+         .plugins_dir
+         .join(".plugins-builtin-old.42.1.ef01")
+         .join("plugins-manifest.json"),
    ] {
       assert!(
          is_ignored_watcher_path(&ignored, &paths, &plugin_data, &config_tmp),
@@ -214,6 +224,8 @@ fn watcher_ignores_atomic_temps_backups_and_plugin_data() {
       paths.config_file.clone(),
       paths.themes_dir.join("custom.theme.css"),
       paths.root.join("config.json.new"),
+      paths.plugins_dir.join("builtin").join("demo.wasm"),
+      paths.plugins_dir.join("custom.wasm"),
    ] {
       assert!(
          !is_ignored_watcher_path(&watched, &paths, &plugin_data, &config_tmp),

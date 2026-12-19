@@ -77,10 +77,12 @@ if [ -n "$WASM_BUNDLE" ]; then
       cargo build --release -p phencord-installer
   fi
 elif [ -n "$TARGET" ]; then
+  unset PHENCORD_EMBED_WASM_BUNDLE_PATH PHENCORD_EMBED_WASM_MANIFEST_PATH
   PHENCORD_EMBED_LOADER_PATH="$LOADER_SO" \
   PHENCORD_EMBED_LAUNCHER_PATH="$LAUNCHER_BIN" \
     cargo build --release --target "$TARGET" -p phencord-installer
 else
+  unset PHENCORD_EMBED_WASM_BUNDLE_PATH PHENCORD_EMBED_WASM_MANIFEST_PATH
   PHENCORD_EMBED_LOADER_PATH="$LOADER_SO" \
   PHENCORD_EMBED_LAUNCHER_PATH="$LAUNCHER_BIN" \
     cargo build --release -p phencord-installer
@@ -99,9 +101,13 @@ if [ -n "$WASM_BUNDLE" ]; then
   cp "$WASM_BUNDLE" "$STAGE/phencord-plugins-wasm.tar.gz"
   cp "$WASM_MANIFEST" "$STAGE/plugins-manifest.json"
   chmod 0644 "$STAGE/phencord-plugins-wasm.tar.gz" "$STAGE/plugins-manifest.json"
-  tar -czf "$TAR_OUT" -C "$STAGE" phencord-installer phencord libphencord.so phencord-plugins-wasm.tar.gz plugins-manifest.json
+  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -cf - -C "$STAGE" phencord-installer phencord libphencord.so phencord-plugins-wasm.tar.gz plugins-manifest.json \
+    | gzip -n > "$TAR_OUT"
 else
-  tar -czf "$TAR_OUT" -C "$TARGET_DIR" phencord-installer phencord libphencord.so
+  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -cf - -C "$TARGET_DIR" phencord-installer phencord libphencord.so \
+    | gzip -n > "$TAR_OUT"
 fi
 
 echo "Packaged:"

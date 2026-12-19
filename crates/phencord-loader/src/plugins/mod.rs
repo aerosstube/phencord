@@ -116,6 +116,8 @@ pub use dispatch::{
     dispatch_incoming_message, dispatch_outgoing_message, note_ready_account, signed_in_accounts,
 };
 #[cfg(test)]
+pub(crate) use dispatch::{note_enabled_at_runtime_for_tests, waiting_for_ready_for_tests};
+#[cfg(test)]
 pub use lifecycle::{init_at_boot, reset_for_tests};
 #[allow(unused_imports)]
 pub use lifecycle::{active_count, is_active, BootSummary};

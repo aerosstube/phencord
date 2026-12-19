@@ -101,8 +101,14 @@ mod macos {
         } else {
             false
         };
-        let nv = crate::plugins::voice_audio::notification_volume_state();
-        decide_os_notification_sound(one_ping_muted, nv.enabled, nv.volume_percent)
+        let (nv_enabled, nv_percent) =
+            if let Some(scale) = crate::wasm_bridge::voice_hooks::notification_volume_state() {
+                (true, f64::from(scale.clamp(0.0, 1.0)) * 100.0)
+            } else {
+                let nv = crate::plugins::voice_audio::notification_volume_state();
+                (nv.enabled, nv.volume_percent)
+            };
+        decide_os_notification_sound(one_ping_muted, nv_enabled, nv_percent)
     }
 
     #[cfg(not(test))]

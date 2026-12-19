@@ -13,19 +13,22 @@ pub fn dispatch_outgoing_message(msg: &mut serde_json::Value) -> bool {
         let Ok(st) = STATE.read() else {
             return false;
         };
-        if st.active_outgoing.is_empty() {
-            return false;
-        }
         (st.active_outgoing.clone(), Arc::clone(&st.last_config))
     };
-    let _hook = crate::actions::enter_hook_scope();
     let mut modified = false;
-    for idx in indices {
-        let p = &REGISTRY.plugins[idx];
-        let ctx = PluginContext::new(p.spec(), &cfg);
-        if crate::actions::with_plugin_scope(p.spec().id, || p.on_outgoing_message(msg, &ctx)) {
-            modified = true;
+    if !indices.is_empty() {
+        let _hook = crate::actions::enter_hook_scope();
+        for idx in indices {
+            let p = &REGISTRY.plugins[idx];
+            let ctx = PluginContext::new(p.spec(), &cfg);
+            if crate::actions::with_plugin_scope(p.spec().id, || p.on_outgoing_message(msg, &ctx))
+            {
+                modified = true;
+            }
         }
+    }
+    if crate::wasm_bridge::dispatch_outgoing_message(msg) {
+        modified = true;
     }
     modified
 }
@@ -36,19 +39,21 @@ pub fn dispatch_edit_message(content: &mut String) -> bool {
         let Ok(st) = STATE.read() else {
             return false;
         };
-        if st.active_edit.is_empty() {
-            return false;
-        }
         (st.active_edit.clone(), Arc::clone(&st.last_config))
     };
-    let _hook = crate::actions::enter_hook_scope();
     let mut modified = false;
-    for idx in indices {
-        let p = &REGISTRY.plugins[idx];
-        let ctx = PluginContext::new(p.spec(), &cfg);
-        if crate::actions::with_plugin_scope(p.spec().id, || p.on_edit_message(content, &ctx)) {
-            modified = true;
+    if !indices.is_empty() {
+        let _hook = crate::actions::enter_hook_scope();
+        for idx in indices {
+            let p = &REGISTRY.plugins[idx];
+            let ctx = PluginContext::new(p.spec(), &cfg);
+            if crate::actions::with_plugin_scope(p.spec().id, || p.on_edit_message(content, &ctx)) {
+                modified = true;
+            }
         }
+    }
+    if crate::wasm_bridge::dispatch_edit_message(content) {
+        modified = true;
     }
     modified
 }
@@ -59,19 +64,22 @@ pub fn dispatch_incoming_message(msg: &mut serde_json::Value) -> bool {
         let Ok(st) = STATE.read() else {
             return false;
         };
-        if st.active_incoming.is_empty() {
-            return false;
-        }
         (st.active_incoming.clone(), Arc::clone(&st.last_config))
     };
-    let _hook = crate::actions::enter_hook_scope();
     let mut modified = false;
-    for idx in indices {
-        let p = &REGISTRY.plugins[idx];
-        let ctx = PluginContext::new(p.spec(), &cfg);
-        if crate::actions::with_plugin_scope(p.spec().id, || p.on_incoming_message(msg, &ctx)) {
-            modified = true;
+    if !indices.is_empty() {
+        let _hook = crate::actions::enter_hook_scope();
+        for idx in indices {
+            let p = &REGISTRY.plugins[idx];
+            let ctx = PluginContext::new(p.spec(), &cfg);
+            if crate::actions::with_plugin_scope(p.spec().id, || p.on_incoming_message(msg, &ctx))
+            {
+                modified = true;
+            }
         }
+    }
+    if crate::wasm_bridge::dispatch_incoming_message(msg) {
+        modified = true;
     }
     modified
 }
@@ -166,20 +174,22 @@ pub fn dispatch_gateway_event_from(connection: usize, event: &str, data: &serde_
         let Ok(st) = STATE.read() else {
             return;
         };
-        if st.active_gateway.is_empty() {
-            return;
-        }
         (st.active_gateway.clone(), Arc::clone(&st.last_config))
     };
+    let has_wasm = crate::wasm_bridge::has_active_grant(phencord_sdk::types::Grant::Gateway);
+    if indices.is_empty() && !has_wasm {
+        return;
+    }
     let _hook = crate::actions::enter_hook_scope();
     api::with_dispatch_user_id(account, || {
-        for idx in indices {
-            let p = &REGISTRY.plugins[idx];
+        for idx in &indices {
+            let p = &REGISTRY.plugins[*idx];
             let ctx = PluginContext::new(p.spec(), &cfg);
             crate::actions::with_plugin_scope(p.spec().id, || {
                 p.on_gateway_event(event, data, &ctx)
             });
         }
+        crate::wasm_bridge::dispatch_gateway_event(event, data);
     });
     if is_ready {
         WAITING_FOR_READY
@@ -219,6 +229,16 @@ pub(super) fn waiting_for_ready() -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .is_empty()
+}
+
+#[cfg(test)]
+pub(crate) fn note_enabled_at_runtime_for_tests(spec: &'static api::PluginSpec) {
+    note_enabled_at_runtime(spec);
+}
+
+#[cfg(test)]
+pub(crate) fn waiting_for_ready_for_tests() -> bool {
+    waiting_for_ready()
 }
 
 #[cfg(test)]

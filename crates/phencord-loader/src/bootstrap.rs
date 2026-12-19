@@ -23,6 +23,7 @@ static BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
+static APPLY_USER_CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
 /// Serializes backdrop drawn/config state into `ThemeEngine`, `theme_hook`, and health status
 /// so concurrent config reloads and async backdrop callbacks never publish stale transparency.
@@ -175,6 +176,9 @@ fn load_or_scan_sigs(
 }
 
 pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
+    let _apply_cfg_guard = APPLY_USER_CONFIG_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     gpui::invalidate_ui_caches();
     let cfg = match PhencordConfig::load_or_default(&paths.config_file) {
         Ok(c) => c,
@@ -185,7 +189,10 @@ pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
     };
 
     fakenitro::apply_config(&cfg.fake_nitro);
-    plugins::apply_config(&cfg);
+    // Scan WASM plugins first so any newly shadowed native plugins deactivate before WASM enables.
+    if !crate::wasm_bridge::reload_from_disk(paths, &cfg) {
+        plugins::apply_config(&cfg);
+    }
 
     let parsed_theme = match ThemeEngine::global().reload_from_config(paths, &cfg) {
         Ok(t) => t,
@@ -360,6 +367,7 @@ pub(crate) fn bootstrap_entry() {
         health::set_subsystem("fakenitro", HookState::Skipped, "safe mode");
         health::set_subsystem("backdrop", HookState::Skipped, "safe mode");
         health::set_subsystem("runtime", HookState::Skipped, "safe mode");
+        health::set_subsystem("wasm_plugins", HookState::Skipped, "safe mode");
         return;
     }
 
@@ -426,6 +434,8 @@ pub(crate) fn bootstrap_entry() {
         unsafe { menus::init(base_live, menu_sigs) };
     }
 
+    // Zero-Wasmtime manifest pre-scan so shadowed native plugins never activate at cold boot.
+    crate::wasm_bridge::pre_scan_for_boot(&paths);
     // SAFETY: `base_live` and `fn_sigs` were verified against the live Discord Phoenix image.
     let _ = run_plugin_boot(&report, &cfg, |fn_sigs| unsafe {
         fakenitro::install(base_live, fn_sigs)

@@ -271,6 +271,7 @@ pub(super) unsafe fn attach_plugin_hooks(
         if guard_ok && rows {
             if let Some(ms) = os_double_click_ms() {
                 crate::plugins::voice_audio::set_double_click_threshold_ms(ms);
+                crate::wasm_bridge::voice_hooks::set_os_double_click_ms(ms);
             }
             newly_attached = newly_attached.union(HookCaps::VOICE_JOIN);
             log::info!(
@@ -420,14 +421,18 @@ pub(super) unsafe fn attach_plugin_hooks(
         if let (Some(set), Some(get)) = (c.streamer_set_rva, c.streamer_get_rva) {
             STREAMER_SET_FN.store(base_live.wrapping_add(set as usize), Ordering::Release);
             STREAMER_GET_FN.store(base_live.wrapping_add(get as usize), Ordering::Release);
-            // SAFETY: `check_voice_sounds(app)` is a validated entry matching `detour_voice_tick`.
+            // SAFETY: `check_voice_sounds(sret, account, callbacks, app) -> sret` is a validated
+            // `sret` entry matching `detour_voice_tick` (on ARM64 it returns a 26-byte struct via
+            // `x8`, shifted `(x8, x0, x1, x2) <-> (x0, x1, x2, x3)` by `attach_sret_into`; on
+            // x86-64 SysV/Win64 `attach_sret_into` delegates to `attach_with_slot` with hidden
+            // `sret` in arg 0).
             if unsafe {
                 attach_once(
                     base_live,
                     c.voice_tick_rva,
                     detour_voice_tick as *const () as usize,
                     &ORIG_VOICE_TICK,
-                    false,
+                    true,
                     &mut outcome,
                 )
             } {

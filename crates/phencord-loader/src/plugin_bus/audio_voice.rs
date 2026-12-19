@@ -42,6 +42,29 @@ pub fn process_sound_play(
         }
     }
 
+    let wasm_sound = if crate::wasm_bridge::voice_hooks::has_sound_grant() {
+        let channel_id = message.map(|(ch, _)| ch.to_string());
+        let msg_id = message.map(|(_, m)| m.to_string());
+        let effective_name = next_name.unwrap_or(name);
+        crate::wasm_bridge::voice_hooks::process_sound_play(
+            effective_name,
+            next_vol,
+            channel_id.as_deref(),
+            msg_id.as_deref(),
+        )
+    } else {
+        None
+    };
+    if let Some((rename, eff_vol, mute)) = wasm_sound {
+        if let Some(r) = rename {
+            next_name = Some(r);
+        }
+        if mute {
+            return (next_name, 0.0);
+        }
+        next_vol = eff_vol;
+    }
+
     if let Some((channel_id, message_id)) = message {
         if is_message_sound(name)
             && crate::plugins::notifications_state::should_mute_message_ping(channel_id, message_id)
@@ -50,10 +73,14 @@ pub fn process_sound_play(
         }
     }
 
-    let nv = crate::plugins::voice_audio::notification_volume_state();
-    if nv.enabled {
-        let factor = (nv.volume_percent / 100.0).clamp(0.0, 1.0) as f32;
-        next_vol = (next_vol * factor).clamp(0.0, 1.0);
+    if let Some(scale) = crate::wasm_bridge::voice_hooks::notification_volume_state() {
+        next_vol = (next_vol * scale.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    } else {
+        let nv = crate::plugins::voice_audio::notification_volume_state();
+        if nv.enabled {
+            let factor = (nv.volume_percent / 100.0).clamp(0.0, 1.0) as f32;
+            next_vol = (next_vol * factor).clamp(0.0, 1.0);
+        }
     }
 
     (next_name, next_vol)
@@ -234,6 +261,9 @@ pub fn apply_volume_booster(volume: f32) -> f32 {
     if !volume.is_finite() {
         return 0.0;
     }
+    if let Some(boosted) = crate::wasm_bridge::voice_hooks::apply_volume_booster(volume) {
+        return boosted;
+    }
     let st = crate::plugins::voice_audio::volume_booster_state();
     if !st.enabled {
         return volume.clamp(0.0, 200.0);
@@ -274,11 +304,14 @@ pub(super) unsafe extern "C" fn detour_call_idle_poll(pin: *mut c_void, cx: *mut
     if tramp == 0 {
         return 1;
     }
-    if ACTIVE_CALL_IDLE.load(Ordering::Relaxed)
-        && crate::plugins::voice_audio::call_idle_policy().suppress_dm_disconnect
-    {
-        // `Poll::Pending` = 1 on both ARM64 & Win64 `Future::poll` -> suppresses idle kick.
-        return 1;
+    if ACTIVE_CALL_IDLE.load(Ordering::Relaxed) {
+        let suppress_dm = crate::wasm_bridge::voice_hooks::call_idle_policy()
+            .is_some_and(|(dm, _)| dm)
+            || crate::plugins::voice_audio::call_idle_policy().suppress_dm_disconnect;
+        if suppress_dm {
+            // `Poll::Pending` = 1 on both ARM64 & Win64 `Future::poll` -> suppresses idle kick.
+            return 1;
+        }
     }
     // SAFETY: `ORIG_CALL_IDLE_POLL` was published by `attach_into` for `call_idle_poll`.
     let orig: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u8 =
@@ -309,7 +342,8 @@ pub(super) unsafe extern "C" fn detour_voice_join_guard(
     if ACTIVE_VOICE_JOIN.load(Ordering::Relaxed) && channel_id != 0 && is_row_click_join() {
         let allow_join = panic::catch_unwind(|| {
             let cid = channel_id.to_string();
-            crate::plugins::voice_audio::should_join_voice_channel_click(&cid)
+            crate::wasm_bridge::voice_hooks::should_join_voice_channel_click(&cid)
+                .unwrap_or_else(|| crate::plugins::voice_audio::should_join_voice_channel_click(&cid))
         })
         .unwrap_or(true);
         if !allow_join {

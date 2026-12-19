@@ -45,6 +45,15 @@ use crate::plugins::api::HookCaps;
 pub use audio_voice::{apply_volume_booster, process_sound_play};
 pub(crate) use audio_voice::experiments_page_flags;
 pub use install::ensure_caps;
+
+/// Synchronizes macOS OS notification sound interception for dynamic scale updates.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn sync_mac_notifications() {
+    let want_os_notif_sound = crate::plugins::notifications_state::is_one_ping_per_dm_enabled()
+        || crate::plugins::voice_audio::notification_volume_state().enabled
+        || crate::wasm_bridge::voice_hooks::notification_volume_state().is_some();
+    mac_notifications::sync_active(want_os_notif_sound);
+}
 #[cfg(test)]
 pub use tests_gateway::observe_ready_for_tests;
 #[allow(unused_imports)]

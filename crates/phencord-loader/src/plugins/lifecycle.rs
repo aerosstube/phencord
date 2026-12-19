@@ -48,12 +48,24 @@ pub(super) static STATE: LazyLock<RwLock<ManagerState>> =
 static APPLY_LOCK: Mutex<()> = Mutex::new(());
 static ACTIVE_CAPS_MASK: AtomicU32 = AtomicU32::new(0);
 
-/// Returns whether a plugin ID is currently active in RAM.
+/// Returns `true` when `spec` may be shadowed by a discovered `.wasm` plugin and is currently in
+/// `shadowed`. Required, `_core/*`, and `_api/*` plugins can never be shadowed.
+fn is_native_shadowed(spec: &PluginSpec, shadowed: &HashSet<String>) -> bool {
+    !spec.required
+        && !spec.id.starts_with("_core/")
+        && !spec.id.starts_with("_api/")
+        && shadowed.contains(spec.id)
+}
+
+/// Returns whether a plugin ID is currently active in RAM (native or WASM).
 #[allow(dead_code)]
 pub fn is_active(id: &str) -> bool {
     let cid = canonical_plugin_id(id);
     if cid == FAKENITRO_SPEC.id {
         return fakenitro::was_hooked_at_boot();
+    }
+    if crate::wasm_bridge::is_plugin_active(cid) {
+        return true;
     }
     STATE
         .read()
@@ -67,16 +79,17 @@ pub fn active_count() -> usize {
     STATE.read().map(|st| st.active.len()).unwrap_or(0)
 }
 
-/// Fast lock-free check whether any currently active native plugin subscribes to `cap`.
+/// Fast lock-free check whether any currently active native or WASM plugin subscribes to `cap`.
 #[inline]
 pub fn has_active_cap(cap: HookCaps) -> bool {
-    (ACTIVE_CAPS_MASK.load(Ordering::Acquire) & cap.0) != 0
+    (active_caps().0 & cap.0) != 0
 }
 
-/// Union of all hook capabilities required by currently active native plugins.
+/// Union of all hook capabilities required by currently active native and WASM plugins.
 #[inline]
 pub fn active_caps() -> HookCaps {
     HookCaps(ACTIVE_CAPS_MASK.load(Ordering::Acquire))
+        .union(crate::wasm_bridge::active_hook_caps())
 }
 
 /// Returns whether `FakeNitro` should install its native hooks at boot for `cfg`.
@@ -132,7 +145,30 @@ pub fn init_at_boot_with_fakenitro(
 }
 
 fn init_at_boot_locked(cfg: &PhencordConfig, fakenitro_installed: bool) -> BootSummary {
-    let desired = compute_desired_active(cfg);
+    let shadowed = crate::wasm_bridge::shadowed_ids_snapshot();
+    let mut desired = if shadowed.is_empty() {
+        compute_desired_active(cfg)
+    } else {
+        let mut roots = HashSet::new();
+        for p in &REGISTRY.plugins {
+            let spec = p.spec();
+            if !is_native_shadowed(spec, &shadowed)
+                && plugin_support(spec.id).is_working()
+                && is_enabled(cfg, spec)
+            {
+                roots.insert(spec.id);
+            }
+        }
+        expand_dependencies(roots)
+    };
+    if !shadowed.is_empty() {
+        desired.retain(|id| {
+            REGISTRY
+                .by_id
+                .get(id)
+                .is_none_or(|&idx| !is_native_shadowed(REGISTRY.plugins[idx].spec(), &shadowed))
+        });
+    }
 
     // Publish `st.active` BEFORE calling `on_enable` so UI-thread jobs enqueued from `on_enable`
     // immediately observe `is_active(id) == true`, while keeping dispatch buckets (`st.active_*`)
@@ -153,7 +189,6 @@ fn init_at_boot_locked(cfg: &PhencordConfig, fakenitro_installed: bool) -> BootS
     }
 
     let buckets = collect_active_indices(&desired);
-    let caps = buckets.caps;
     {
         let mut st = STATE.write().unwrap_or_else(PoisonError::into_inner);
         st.boot_initialized = true;
@@ -163,10 +198,14 @@ fn init_at_boot_locked(cfg: &PhencordConfig, fakenitro_installed: bool) -> BootS
         st.active_gateway = buckets.gateway;
         st.active_ui = buckets.ui;
     }
-    ACTIVE_CAPS_MASK.store(caps.0, Ordering::Release);
+    // `ACTIVE_CAPS_MASK` tracks native plugins strictly; `active_caps()` unions live WASM caps.
+    ACTIVE_CAPS_MASK.store(buckets.caps.0, Ordering::Release);
+
+    // Activate enabled WASM plugins only after shadowed native plugins have been excluded.
+    crate::wasm_bridge::sync_config(cfg);
 
     // Attach ONLY the native hooks required by enabled plugins (plus FakeNitro if installed).
-    let total_bus_caps = boot_bus_caps(caps, cfg, fakenitro_installed);
+    let total_bus_caps = boot_bus_caps(active_caps(), cfg, fakenitro_installed);
     if !total_bus_caps.is_empty() {
         crate::plugin_bus::ensure_caps(total_bus_caps);
     }
@@ -209,6 +248,7 @@ fn init_at_boot_locked(cfg: &PhencordConfig, fakenitro_installed: bool) -> BootS
 /// hooks lazily on demand; restart-required plugins stay in their boot state until relaunch.
 pub fn apply_config(cfg: &PhencordConfig) {
     let _apply_guard = APPLY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let shadowed = crate::wasm_bridge::shadowed_ids_snapshot();
 
     let (next_active, to_enable, to_disable, to_refresh) = {
         let mut st = STATE.write().unwrap_or_else(PoisonError::into_inner);
@@ -224,6 +264,9 @@ pub fn apply_config(cfg: &PhencordConfig) {
         let mut effective_roots: HashSet<&'static str> = HashSet::new();
         for p in &REGISTRY.plugins {
             let spec = p.spec();
+            if is_native_shadowed(spec, &shadowed) {
+                continue;
+            }
             if spec.id.starts_with("_api/") && !spec.required {
                 continue;
             }
@@ -239,7 +282,15 @@ pub fn apply_config(cfg: &PhencordConfig) {
                 effective_roots.insert(spec.id);
             }
         }
-        let next_active = expand_dependencies(effective_roots);
+        let mut next_active = expand_dependencies(effective_roots);
+        if !shadowed.is_empty() {
+            next_active.retain(|id| {
+                REGISTRY
+                    .by_id
+                    .get(id)
+                    .is_none_or(|&idx| !is_native_shadowed(REGISTRY.plugins[idx].spec(), &shadowed))
+            });
+        }
 
         let mut to_enable: Vec<usize> = Vec::new();
         let mut to_disable: Vec<usize> = Vec::new();
@@ -293,6 +344,10 @@ pub fn apply_config(cfg: &PhencordConfig) {
         crate::menus::unregister_plugin(id);
         super::dispatch::note_disabled(id);
     }
+    // Reconcile WASM plugins AFTER shadowed native plugins have completely stopped so native and
+    // WASM counterparts never overlap in memory.
+    crate::wasm_bridge::sync_config(cfg);
+
     // Mark newly enabled plugins active in `st.active` BEFORE calling `on_enable` so UI-thread
     // jobs enqueued from `on_enable` never race with `!is_owner_active(id)` and get dropped.
     // Dispatch buckets (`st.active_*`) stay untouched until after `on_enable` completes.
@@ -316,7 +371,7 @@ pub fn apply_config(cfg: &PhencordConfig) {
         crate::actions::with_plugin_scope(id, || p.on_settings_changed(&ctx));
     }
 
-    let new_caps = {
+    let new_native_caps = {
         let mut st = STATE.write().unwrap_or_else(PoisonError::into_inner);
         st.active = next_active;
         let buckets = collect_active_indices(&st.active);
@@ -328,9 +383,9 @@ pub fn apply_config(cfg: &PhencordConfig) {
         buckets.caps
     };
 
-    ACTIVE_CAPS_MASK.store(new_caps.0, Ordering::Release);
+    ACTIVE_CAPS_MASK.store(new_native_caps.0, Ordering::Release);
 
-    let mut bus_caps = new_caps;
+    let mut bus_caps = active_caps();
     if cfg.fake_nitro.enabled && fakenitro::was_hooked_at_boot() {
         bus_caps = bus_caps.union(
             HookCaps::OUTGOING_MESSAGE
@@ -362,6 +417,7 @@ pub fn needs_restart(cfg: &PhencordConfig) -> bool {
     {
         return true;
     }
+    let shadowed = crate::wasm_bridge::shadowed_ids_snapshot();
     let Ok(st) = STATE.read() else {
         return false;
     };
@@ -370,6 +426,9 @@ pub fn needs_restart(cfg: &PhencordConfig) -> bool {
     }
     for p in &REGISTRY.plugins {
         let spec = p.spec();
+        if is_native_shadowed(spec, &shadowed) {
+            continue;
+        }
         if restart_applies(spec) {
             let want = is_enabled(cfg, spec);
             let was = st.boot_enabled.contains(spec.id);
@@ -406,6 +465,7 @@ pub fn reset_for_tests() {
         p.on_disable(&ctx);
     }
     crate::plugin_bus::reset_for_tests();
+    crate::wasm_bridge::reset_for_tests();
     crate::menus::reset_for_tests();
     super::api::clear_current_user_id_for_tests();
     super::availability::reset_for_tests();

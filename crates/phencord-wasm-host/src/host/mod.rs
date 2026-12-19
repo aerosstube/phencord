@@ -1,0 +1,451 @@
+//! High-level lazy WASM plugin host manager with discovery, activation, dispatch, and cleanup.
+
+#![forbid(unsafe_code)]
+
+mod discovery;
+mod dispatch;
+
+#[cfg(test)]
+pub(crate) use self::dispatch::{
+    clamp_sound_volume, clamp_voice_volume, is_valid_sound_name, max_modified_message_len,
+};
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use phencord_common::PhencordPaths;
+use phencord_sdk::types::PluginManifest;
+use wasmtime::component::Component;
+
+use self::discovery::{
+    collect_sorted_wasm_names, read_bounded_wasm, read_verified_wasm_from_disk, sha256_bytes,
+};
+use crate::backend::HostBackend;
+use crate::breaker::{CircuitBreaker, PluginHealth};
+use crate::engine::EngineRuntime;
+use crate::instance::{compile_and_audit, instantiate_and_verify, ActiveInstance};
+use crate::limits::MAX_DISCOVERED_PLUGINS;
+use crate::manifest::{extract_manifest_from_wasm, GrantSet, HostInitError};
+
+/// Summary returned by [`WasmPluginHost::scan_dir`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScanReport {
+    pub discovered: Vec<String>,
+    pub rejected: Vec<(PathBuf, HostInitError)>,
+}
+
+struct PluginSlot {
+    manifest: PluginManifest,
+    grants: GrantSet,
+    sha256: [u8; 32],
+    /// Retained only for uncompiled in-memory plugins; disk-backed plugins reload lazily on enable.
+    wasm_bytes: Option<Vec<u8>>,
+    compiled: Option<Arc<Component>>,
+    source_path: Option<PathBuf>,
+    active: Option<ActiveInstance>,
+    breaker: CircuitBreaker,
+    permission_denials: Arc<AtomicU64>,
+}
+
+/// Manages discovered and active WASM Component plugins with lazy Wasmtime initialization.
+///
+/// Scanning or registering plugins never creates a Wasmtime `Engine` or spawns the epoch watchdog.
+pub struct WasmPluginHost {
+    backend: Arc<dyn HostBackend>,
+    runtime: Option<Arc<EngineRuntime>>,
+    slots: BTreeMap<String, PluginSlot>,
+}
+
+impl WasmPluginHost {
+    /// Creates a new plugin host with zero Wasmtime runtime allocated until first enable.
+    pub fn new(backend: Arc<dyn HostBackend>) -> Self {
+        Self {
+            backend,
+            runtime: None,
+            slots: BTreeMap::new(),
+        }
+    }
+
+    /// Scans `dir` for `*.wasm` files in deterministic order using `wasmparser` only.
+    ///
+    /// Rejects escaping symlinks, non-regular files, oversized binaries, duplicate IDs owned by
+    /// another source, and entries beyond [`MAX_DISCOVERED_PLUGINS`].
+    pub fn scan_dir(&mut self, dir: &Path) -> Result<ScanReport, HostInitError> {
+        let mut report = ScanReport::default();
+        let Some(names) = collect_sorted_wasm_names(dir, &mut report)? else {
+            self.remove_stale_dir_slots(dir, &BTreeSet::new());
+            return Ok(report);
+        };
+
+        let paths = PhencordPaths::from_root(dir.to_path_buf());
+        let mut seen_canon = BTreeSet::new();
+        let mut seen_ids = BTreeSet::new();
+
+        for name in names {
+            let raw_path = dir.join(&name);
+            let Some(resolved) = paths.resolve_contained(&name) else {
+                report.rejected.push((
+                    raw_path,
+                    HostInitError::Io("path escapes plugin directory via symlink".to_owned()),
+                ));
+                continue;
+            };
+            if !seen_canon.insert(resolved.clone()) {
+                continue;
+            }
+            if seen_ids.len() >= MAX_DISCOVERED_PLUGINS {
+                report.rejected.push((
+                    resolved,
+                    HostInitError::Io(format!(
+                        "exceeded maximum discovered plugins ({MAX_DISCOVERED_PLUGINS})"
+                    )),
+                ));
+                continue;
+            }
+
+            let bytes = match read_bounded_wasm(&resolved) {
+                Ok(Some(data)) => data,
+                Ok(None) => continue,
+                Err(err) => {
+                    report.rejected.push((resolved, err));
+                    continue;
+                }
+            };
+            let manifest = match extract_manifest_from_wasm(&bytes) {
+                Ok(m) => m,
+                Err(err) => {
+                    log::warn!("rejecting wasm plugin `{}`: {err}", resolved.display());
+                    report.rejected.push((resolved, err));
+                    continue;
+                }
+            };
+            if seen_ids.contains(&manifest.id) {
+                report
+                    .rejected
+                    .push((resolved, HostInitError::DuplicatePluginId(manifest.id)));
+                continue;
+            }
+            if let Some(existing) = self.slots.get(&manifest.id) {
+                if existing.source_path.as_ref() != Some(&resolved) {
+                    report
+                        .rejected
+                        .push((resolved, HostInitError::DuplicatePluginId(manifest.id)));
+                    continue;
+                }
+            }
+
+            let digest = sha256_bytes(&bytes);
+            let id = manifest.id.clone();
+            seen_ids.insert(id.clone());
+            self.upsert_slot(manifest, digest, None, Some(resolved));
+            report.discovered.push(id);
+        }
+
+        self.remove_stale_dir_slots(dir, &seen_ids);
+        report.discovered.sort();
+        Ok(report)
+    }
+
+    /// Registers in-memory `.wasm` bytes using `wasmparser` discovery only (zero Wasmtime work).
+    ///
+    /// Rejects duplicate plugin IDs owned by another source or with different binary contents.
+    pub fn register_wasm_bytes(&mut self, bytes: Vec<u8>) -> Result<PluginManifest, HostInitError> {
+        let manifest = extract_manifest_from_wasm(&bytes)?;
+        let digest = sha256_bytes(&bytes);
+        if let Some(existing) = self.slots.get(&manifest.id) {
+            if existing.source_path.is_none() && existing.sha256 == digest {
+                return Ok(existing.manifest.clone());
+            }
+            return Err(HostInitError::DuplicatePluginId(manifest.id));
+        }
+        let out = manifest.clone();
+        self.upsert_slot(manifest, digest, Some(bytes), None);
+        Ok(out)
+    }
+
+    /// Activates a discovered plugin, lazily creating the Pulley64 `Engine` on first enable.
+    pub fn enable_plugin(&mut self, id: &str) -> Result<(), HostInitError> {
+        let (is_active, tripped_reason, was_needs_restart) = {
+            let slot = self
+                .slots
+                .get(id)
+                .ok_or_else(|| HostInitError::PluginNotFound(id.to_owned()))?;
+            let tripped = match slot.breaker.health() {
+                PluginHealth::Tripped { reason } => Some(reason.clone()),
+                _ => None,
+            };
+            (slot.active.is_some(), tripped, slot.breaker.needs_restart())
+        };
+        if is_active {
+            return Ok(());
+        }
+        if let Some(reason) = tripped_reason {
+            return Err(HostInitError::BreakerTripped {
+                id: id.to_owned(),
+                reason,
+            });
+        }
+
+        let runtime = self.ensure_runtime()?;
+        let backend = Arc::clone(&self.backend);
+        let now_ms = backend.now_ms();
+        let slot = self
+            .slots
+            .get_mut(id)
+            .ok_or_else(|| HostInitError::PluginNotFound(id.to_owned()))?;
+
+        let component = match &slot.compiled {
+            Some(existing) => Arc::clone(existing),
+            None => {
+                let loaded_bytes;
+                let wasm_slice = match slot.wasm_bytes.as_deref() {
+                    Some(in_mem) => in_mem,
+                    None => {
+                        let Some(path) = slot.source_path.as_deref() else {
+                            let err = HostInitError::Io(
+                                "missing in-memory bytes and source path for plugin".to_owned(),
+                            );
+                            slot.breaker.record_enable_trap(err.to_string());
+                            return Err(err);
+                        };
+                        match read_verified_wasm_from_disk(path, &slot.sha256) {
+                            Ok(bytes) => {
+                                loaded_bytes = bytes;
+                                loaded_bytes.as_slice()
+                            }
+                            Err(err) => {
+                                slot.breaker.record_enable_trap(err.to_string());
+                                return Err(err);
+                            }
+                        }
+                    }
+                };
+                match compile_and_audit(&runtime.engine, wasm_slice) {
+                    Ok(compiled) => {
+                        slot.compiled = Some(Arc::clone(&compiled));
+                        slot.wasm_bytes = None;
+                        compiled
+                    }
+                    Err(err) => {
+                        slot.breaker.record_enable_trap(err.to_string());
+                        return Err(err);
+                    }
+                }
+            }
+        };
+
+        match instantiate_and_verify(
+            &runtime,
+            &component,
+            &slot.manifest,
+            slot.grants,
+            backend,
+            Arc::clone(&slot.permission_denials),
+        ) {
+            Ok(instance) => {
+                slot.active = Some(instance);
+                slot.breaker.mark_active();
+                Ok(())
+            }
+            Err((err, trip)) => {
+                if trip {
+                    slot.breaker.record_enable_trap(err.to_string());
+                } else if was_needs_restart {
+                    slot.breaker.record_trap(now_ms, err.to_string());
+                } else {
+                    slot.breaker.mark_enable_failed();
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// Gracefully disables an active plugin, drops its `Store`, and revokes all host resources.
+    pub fn disable_plugin(&mut self, id: &str) {
+        let runtime = self.runtime.clone();
+        if let Some(slot) = self.slots.get_mut(id) {
+            if let Some(instance) = slot.active.take() {
+                if let Some(rt) = &runtime {
+                    instance.shutdown(&rt.watchdog);
+                } else {
+                    instance.cleanup_after_trap();
+                }
+            } else {
+                self.backend.revoke_plugin_resources(id);
+            }
+            slot.breaker.mark_disabled();
+        }
+    }
+
+    /// Disables `id` if active, revokes host resources, and clears any tripped circuit breaker.
+    pub fn reset_plugin(&mut self, id: &str) {
+        self.disable_plugin(id);
+        if let Some(slot) = self.slots.get_mut(id) {
+            slot.breaker.reset();
+        }
+    }
+
+    /// Reconciles active plugins against `enabled_ids` without auto-retrying tripped plugins.
+    pub fn sync_enabled(&mut self, enabled_ids: &BTreeSet<String>) {
+        let all_ids: Vec<String> = self.slots.keys().cloned().collect();
+        for id in all_ids {
+            if enabled_ids.contains(&id) {
+                let should_enable = self
+                    .slots
+                    .get(&id)
+                    .is_some_and(|s| s.active.is_none() && !s.breaker.is_tripped());
+                if should_enable {
+                    if let Err(err) = self.enable_plugin(&id) {
+                        log::warn!("failed to enable wasm plugin `{id}`: {err}");
+                    }
+                }
+            } else {
+                let was_active_or_tripped = self.slots.get(&id).is_some_and(|s| {
+                    s.active.is_some()
+                        || !matches!(s.breaker.health(), PluginHealth::Disabled)
+                });
+                if was_active_or_tripped {
+                    self.reset_plugin(&id);
+                }
+            }
+        }
+    }
+
+    /// Returns all discovered plugin manifests sorted by plugin ID.
+    pub fn discovered_manifests(&self) -> Vec<&PluginManifest> {
+        self.slots.values().map(|s| &s.manifest).collect()
+    }
+
+    /// Returns the union of capability grants held by active and auto-restarting plugins.
+    pub fn active_grants(&self) -> GrantSet {
+        let mut combined = GrantSet::EMPTY;
+        for slot in self.slots.values() {
+            if slot.active.is_some() || slot.breaker.needs_restart() {
+                combined |= slot.grants;
+            }
+        }
+        combined
+    }
+
+    /// Returns `true` if `id` currently holds a live instantiated WASM store.
+    pub fn is_active(&self, id: &str) -> bool {
+        self.slots.get(id).is_some_and(|s| s.active.is_some())
+    }
+
+    /// Returns `true` if `id` has been discovered by `scan_dir` or `register_wasm_bytes`.
+    pub fn has_discovered(&self, id: &str) -> bool {
+        self.slots.contains_key(id)
+    }
+
+    /// Returns the manifest for `id` if discovered.
+    pub fn manifest(&self, id: &str) -> Option<&PluginManifest> {
+        self.slots.get(id).map(|s| &s.manifest)
+    }
+
+    /// Returns the health status for `id`, or [`PluginHealth::Disabled`] when unknown.
+    pub fn plugin_health(&self, id: &str) -> PluginHealth {
+        self.slots
+            .get(id)
+            .map_or(PluginHealth::Disabled, |s| s.breaker.health().clone())
+    }
+
+    /// Returns the total count of ungranted host-call denials recorded for `id`.
+    pub fn permission_denials(&self, id: &str) -> u64 {
+        self.slots
+            .get(id)
+            .map_or(0, |s| s.permission_denials.load(Ordering::Relaxed))
+    }
+
+    /// Returns `true` only after at least one plugin activation initialized the Pulley64 engine.
+    pub fn has_engine(&self) -> bool {
+        self.runtime.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_retained_wasm_bytes(&self, id: &str) -> bool {
+        self.slots
+            .get(id)
+            .is_some_and(|s| s.wasm_bytes.is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_trap_for_test(&mut self, id: &str, now_ms: u64) {
+        if let Some(slot) = self.slots.get_mut(id) {
+            slot.breaker.record_trap(now_ms, "test trap");
+        }
+    }
+
+    fn ensure_runtime(&mut self) -> Result<Arc<EngineRuntime>, HostInitError> {
+        if let Some(rt) = &self.runtime {
+            return Ok(Arc::clone(rt));
+        }
+        let rt = Arc::new(
+            EngineRuntime::new().map_err(|e| HostInitError::EngineInit(format!("{e:#}")))?,
+        );
+        self.runtime = Some(Arc::clone(&rt));
+        Ok(rt)
+    }
+
+    fn upsert_slot(
+        &mut self,
+        manifest: PluginManifest,
+        sha256: [u8; 32],
+        wasm_bytes: Option<Vec<u8>>,
+        path: Option<PathBuf>,
+    ) {
+        let id = manifest.id.clone();
+        if let Some(existing) = self.slots.get(&id) {
+            if existing.sha256 == sha256 && existing.source_path == path {
+                return;
+            }
+        }
+        self.disable_plugin(&id);
+        let grants = GrantSet::from_grants(&manifest.needs);
+        self.slots.insert(
+            id,
+            PluginSlot {
+                manifest,
+                grants,
+                sha256,
+                wasm_bytes,
+                compiled: None,
+                source_path: path,
+                active: None,
+                breaker: CircuitBreaker::new(),
+                permission_denials: Arc::new(AtomicU64::new(0)),
+            },
+        );
+    }
+
+    fn remove_stale_dir_slots(&mut self, dir: &Path, kept_ids: &BTreeSet<String>) {
+        let canon_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let stale: Vec<String> = self
+            .slots
+            .iter()
+            .filter(|(id, slot)| {
+                !kept_ids.contains(*id)
+                    && slot
+                        .source_path
+                        .as_ref()
+                        .is_some_and(|p| p.starts_with(&canon_dir) || p.starts_with(dir))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.disable_plugin(&id);
+            self.slots.remove(&id);
+        }
+    }
+}
+
+impl Drop for WasmPluginHost {
+    fn drop(&mut self) {
+        let ids: Vec<String> = self.slots.keys().cloned().collect();
+        for id in ids {
+            self.disable_plugin(&id);
+        }
+    }
+}

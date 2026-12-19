@@ -29,7 +29,8 @@ pub struct ClientActionSigs {
     pub remote_volume_rva: Option<u64>,
     /// `select_channel(this, channel_id, join, window, app)`, `join` is set by a channel row click.
     pub select_channel_rva: Option<u64>,
-    /// `check_voice_sounds(app)` runs on the UI thread after every voice event.
+    /// `check_voice_sounds(sret, account, callbacks, app) -> sret` runs on the UI thread after
+    /// every voice event.
     pub voice_tick_rva: Option<u64>,
     /// `set_streamer_mode(enabled, automatic, app)`.
     pub streamer_set_rva: Option<u64>,

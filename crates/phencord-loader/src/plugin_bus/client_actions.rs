@@ -60,10 +60,13 @@ type AfkFn = unsafe extern "C" fn(usize, usize, usize, usize, usize, usize);
 /// Runs the AFK move or AFK disconnect body unless `DisableCallIdle` is active. Both return nothing
 /// and take at most four arguments; the two extra words only pass through whatever the caller had.
 unsafe fn afk_body(slot: &std::sync::atomic::AtomicUsize, args: [usize; 6]) {
-    if ACTIVE_CALL_IDLE.load(Ordering::Relaxed)
-        && crate::plugins::voice_audio::call_idle_policy().suppress_afk_move
-    {
-        return;
+    if ACTIVE_CALL_IDLE.load(Ordering::Relaxed) {
+        let suppress_afk = crate::wasm_bridge::voice_hooks::call_idle_policy()
+            .is_some_and(|(_, afk)| afk)
+            || crate::plugins::voice_audio::call_idle_policy().suppress_afk_move;
+        if suppress_afk {
+            return;
+        }
     }
     let tramp = slot.load(Ordering::Acquire);
     // SAFETY: `slot` holds the trampoline published by `attach_into` for this AFK body.
@@ -119,24 +122,37 @@ pub(super) unsafe extern "C" fn detour_select_channel(
     ROW_CLICK_JOIN.with(|c| c.set(outer));
 }
 
-/// `check_voice_sounds(app)` runs on the UI thread inside an app update after every voice event,
-/// which is where a pending streamer mode change can call Discord's own setter.
-pub(super) unsafe extern "C" fn detour_voice_tick(app: *mut c_void) {
+type VoiceTickFn =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
+
+/// `check_voice_sounds(sret, account, callbacks, app) -> sret` runs on the UI thread inside an
+/// app update after every voice event, returning a 26-byte struct via ARM64 `x8` (`sret`) or
+/// hidden arg 0 on x86-64 SysV/Win64. All four ABI slots are forwarded untouched, and `app`
+/// (the fourth slot) is passed to Discord's streamer-mode getter and setter.
+pub(super) unsafe extern "C" fn detour_voice_tick(
+    sret: *mut c_void,
+    account: *mut c_void,
+    callbacks: *mut c_void,
+    app: *mut c_void,
+) -> *mut c_void {
     let tramp = ORIG_VOICE_TICK.load(Ordering::Acquire);
-    // SAFETY: `ORIG_VOICE_TICK` was published by `attach_into` for `check_voice_sounds`.
-    let orig: unsafe extern "C" fn(*mut c_void) = unsafe { std::mem::transmute(tramp) };
-    // SAFETY: Forwarding the original host argument to the trampoline.
-    unsafe { orig(app) };
+    if tramp == 0 {
+        return sret;
+    }
+    // SAFETY: `ORIG_VOICE_TICK` was published by `attach_sret_into` for `check_voice_sounds`.
+    let orig: VoiceTickFn = unsafe { std::mem::transmute(tramp) };
+    // SAFETY: Forwarding all four original host ABI slots to the trampoline.
+    unsafe { orig(sret, account, callbacks, app) };
     if !ACTIVE_STREAMER_MODE.load(Ordering::Relaxed) || app.is_null() {
-        return;
+        return sret;
     }
     let set = STREAMER_SET_FN.load(Ordering::Acquire);
     let get = STREAMER_GET_FN.load(Ordering::Acquire);
     if set == 0 || get == 0 {
-        return;
+        return sret;
     }
     let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-        crate::plugins::voice_audio::apply_streamer_mode_request(|enable| {
+        let apply = |enable: bool| -> bool {
             // SAFETY: `get`/`set` are Discord's `streamer_mode_enabled(app) -> bool` and
             // `set_streamer_mode(enabled, automatic, app)`, called with the `&mut App` this UI
             // callback received while its update is still running.
@@ -149,6 +165,10 @@ pub(super) unsafe extern "C" fn detour_voice_tick(app: *mut c_void) {
                 }
                 was_on
             }
-        });
+        };
+        if !crate::wasm_bridge::voice_hooks::apply_streamer_mode_request(apply) {
+            crate::plugins::voice_audio::apply_streamer_mode_request(apply);
+        }
     }));
+    sret
 }

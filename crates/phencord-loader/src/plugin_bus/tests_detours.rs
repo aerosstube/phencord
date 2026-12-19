@@ -27,6 +27,9 @@ thread_local! {
     static AFK_RAN: Cell<bool> = const { Cell::new(false) };
     static STREAMER_ON: Cell<bool> = const { Cell::new(false) };
     static STREAMER_SETS: Cell<u32> = const { Cell::new(0) };
+    static TICK_ARGS: Cell<Option<(usize, usize, usize, usize)>> = const { Cell::new(None) };
+    static STREAMER_GET_APP: Cell<Option<usize>> = const { Cell::new(None) };
+    static STREAMER_SET_APP: Cell<Option<usize>> = const { Cell::new(None) };
     /// `(muted, volume)` the fake voice engine command builder received.
     static ENGINE_VOLUME: Cell<Option<(u8, f32)>> = const { Cell::new(None) };
 }
@@ -85,13 +88,30 @@ unsafe extern "C" fn fake_afk(_: usize, _: usize, _: usize, _: usize, _: usize, 
     AFK_RAN.with(|r| r.set(true));
 }
 
-unsafe extern "C" fn fake_tick(_app: *mut c_void) {}
+unsafe extern "C" fn fake_tick(
+    sret: *mut c_void,
+    account: *mut c_void,
+    callbacks: *mut c_void,
+    app: *mut c_void,
+) -> *mut c_void {
+    TICK_ARGS.with(|t| {
+        t.set(Some((
+            sret as usize,
+            account as usize,
+            callbacks as usize,
+            app as usize,
+        )));
+    });
+    sret
+}
 
-unsafe extern "C" fn fake_streamer_get(_app: *mut c_void) -> u8 {
+unsafe extern "C" fn fake_streamer_get(app: *mut c_void) -> u8 {
+    STREAMER_GET_APP.with(|a| a.set(Some(app as usize)));
     u8::from(STREAMER_ON.with(Cell::get))
 }
 
-unsafe extern "C" fn fake_streamer_set(enabled: u8, _automatic: u8, _app: *mut c_void) {
+unsafe extern "C" fn fake_streamer_set(enabled: u8, _automatic: u8, app: *mut c_void) {
+    STREAMER_SET_APP.with(|a| a.set(Some(app as usize)));
     STREAMER_ON.with(|s| s.set(enabled != 0));
     STREAMER_SETS.with(|n| n.set(n.get() + 1));
 }
@@ -354,10 +374,29 @@ fn streamer_mode_follows_own_stream_and_restores_only_its_own_change() {
     publish(&STREAMER_GET_FN, fake_streamer_get as *const () as usize);
     publish(&STREAMER_SET_FN, fake_streamer_set as *const () as usize);
     let mut app_mem = [0u8; 8];
+    let mut account_mem = [0u8; 48];
+    let mut callbacks_mem = [0u8; 16];
+    let mut sret_mem = [0u8; 32];
     let app = app_mem.as_mut_ptr().cast::<c_void>();
+    let account = account_mem.as_mut_ptr().cast::<c_void>();
+    let callbacks = callbacks_mem.as_mut_ptr().cast::<c_void>();
+    let sret = sret_mem.as_mut_ptr().cast::<c_void>();
     let tick = || {
+        TICK_ARGS.with(|t| t.set(None));
+        STREAMER_GET_APP.with(|a| a.set(None));
+        STREAMER_SET_APP.with(|a| a.set(None));
         // SAFETY: `ORIG_VOICE_TICK` and the streamer functions hold the fakes above.
-        unsafe { detour_voice_tick(app) };
+        unsafe { detour_voice_tick(sret, account, callbacks, app) };
+        assert_eq!(
+            TICK_ARGS.with(Cell::get),
+            Some((
+                sret as usize,
+                account as usize,
+                callbacks as usize,
+                app as usize,
+            )),
+            "all four ABI slots must be forwarded to check_voice_sounds"
+        );
         STREAMER_ON.with(Cell::get)
     };
     STREAMER_ON.with(|s| s.set(false));
@@ -373,8 +412,12 @@ fn streamer_mode_follows_own_stream_and_restores_only_its_own_change() {
     assert!(!tick());
     stream("STREAM_CREATE", "guild:1:2:42");
     assert!(tick());
+    assert_eq!(STREAMER_GET_APP.with(Cell::get), Some(app as usize));
+    assert_eq!(STREAMER_SET_APP.with(Cell::get), Some(app as usize));
     stream("STREAM_DELETE", "guild:1:2:42");
     assert!(!tick());
+    assert_eq!(STREAMER_GET_APP.with(Cell::get), Some(app as usize));
+    assert_eq!(STREAMER_SET_APP.with(Cell::get), Some(app as usize));
     assert_eq!(STREAMER_SETS.with(Cell::get), 2);
 
     // Already on before the stream: stays on after it.

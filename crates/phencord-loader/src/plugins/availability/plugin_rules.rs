@@ -2,52 +2,57 @@
 
 #![forbid(unsafe_code)]
 
-use super::rules::push_unique;
-use super::{ScanAvailability, TargetOs, TargetPlatform};
+use super::{
+   ScanAvailability,
+   TargetOs,
+   TargetPlatform,
+   rules::push_unique,
+};
 
 pub(super) fn uses_discord_actions(id: &str) -> bool {
-    matches!(
-        id,
-        "viewRaw"
-            | "keepCurrentChannel"
-            | "newGuildSettings"
-            | "betterSessions"
-            | "autoDndWhilePlaying.discordDesktop"
-            | "characterCounter"
-            | "gifPaste"
-            | "stickerPaste"
-            | "quickMention"
-            | "unsuppressEmbeds"
-            | "whoReacted"
-            | "copyFileContents"
-    )
+   matches!(
+      id,
+      "viewRaw"
+         | "keepCurrentChannel"
+         | "newGuildSettings"
+         | "betterSessions"
+         | "autoDndWhilePlaying.discordDesktop"
+         | "characterCounter"
+         | "gifPaste"
+         | "stickerPaste"
+         | "quickMention"
+         | "unsuppressEmbeds"
+         | "whoReacted"
+         | "copyFileContents"
+   )
 }
 
 pub(super) fn actions_platform_supported(platform: TargetPlatform) -> bool {
-    platform.has_desktop_os_hooks()
-        && platform.has_actions_layout()
-        && (platform.os != TargetOs::MacOs || crate::actions::ACTIONS_ENABLED_ON_MACOS)
+   platform.has_desktop_os_hooks()
+      && platform.has_actions_layout()
+      && (platform.os != TargetOs::MacOs || crate::actions::ACTIONS_ENABLED_ON_MACOS)
 }
 
 pub(super) fn actions_platform_unavailable_label(platform: TargetPlatform) -> &'static str {
-    if !platform.has_desktop_os_hooks()
-        || (platform.os == TargetOs::MacOs && !crate::actions::ACTIONS_ENABLED_ON_MACOS)
-    {
-        platform.os.label()
-    } else {
-        platform.arch_label()
-    }
+   if !platform.has_desktop_os_hooks()
+      || (platform.os == TargetOs::MacOs && !crate::actions::ACTIONS_ENABLED_ON_MACOS)
+   {
+      platform.os.label()
+   } else {
+      platform.arch_label()
+   }
 }
 
-/// Evaluates dedicated per-plugin scan availability rules and partial-availability notes.
+/// Evaluates dedicated per-plugin scan availability rules and
+/// partial-availability notes.
 pub(super) fn apply_plugin_scan_rules(
-    id: &str,
-    platform: TargetPlatform,
-    s: &ScanAvailability,
-    scan_missing: &mut Vec<&'static str>,
-    partial_notes: &mut Vec<String>,
+   id: &str,
+   platform: TargetPlatform,
+   s: &ScanAvailability,
+   scan_missing: &mut Vec<&'static str>,
+   partial_notes: &mut Vec<String>,
 ) {
-    match id {
+   match id {
         "clientTheme" if !s.mana_theme => push_unique(scan_missing, "the ManaTheme hook"),
         "customIdle" if !s.idle_task_poll => push_unique(scan_missing, "the idle task poll hook"),
         "messageLogger" | "messageLatency" if !s.gateway_dispatch => {

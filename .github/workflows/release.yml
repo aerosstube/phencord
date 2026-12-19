@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Check source file line limit (<= 500 lines)
+      - name: Check source file size limits (500 code / 2000 test lines)
         run: ./scripts/check-file-lines.sh
       - name: Install WebKitGTK dev libraries
         run: sudo rm -f /etc/apt/sources.list.d/microsoft*.list && sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev

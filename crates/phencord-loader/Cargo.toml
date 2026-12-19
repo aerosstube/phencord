@@ -15,7 +15,6 @@ notify.workspace = true
 phencord-backdrop.workspace = true
 phencord-common.workspace = true
 phencord-hook.workspace = true
-phencord-runtime.workspace = true
 phencord-sigscan.workspace = true
 phencord-themes.workspace = true
 phencord-updater.workspace = true

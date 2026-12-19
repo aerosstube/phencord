@@ -1,21 +1,32 @@
 //! Unified Native Plugin Registry & Strictly Lazy Lifecycle Manager.
 //!
 //! Every built-in native plugin lives in the top-level `plugins/` directory:
-//! - `plugins/api.rs` — shared `NativePlugin` trait, `PluginSpec`, `SettingDef`, `HookCaps`, helpers
-//! - `plugins/fakenitro/mod.rs` — native FakeNitro (emoji/sticker/GoLive/client themes)
-//! - `plugins/core_api/mod.rs` — required core plugins & lazy `_api/*` dependency modules
-//! - `plugins/message_pipeline/mod.rs` — message logging, filtering, formatting & embeds
-//! - `plugins/chat_input/mod.rs` — chat composer, commands, attachments, reactions & shortcuts
-//! - `plugins/network_urls/mod.rs` — URL sanitizers, embed fixers, translation & external tools
-//! - `plugins/css_theming/mod.rs` — live CSS & `ManaTheme` `SemanticColors` customization plugins
+//! - `plugins/api.rs` — shared `NativePlugin` trait, `PluginSpec`,
+//!   `SettingDef`, `HookCaps`, helpers
+//! - `plugins/fakenitro/mod.rs` — native FakeNitro (emoji/sticker/GoLive/client
+//!   themes)
+//! - `plugins/core_api/mod.rs` — required core plugins & lazy `_api/*`
+//!   dependency modules
+//! - `plugins/message_pipeline/mod.rs` — message logging, filtering, formatting
+//!   & embeds
+//! - `plugins/chat_input/mod.rs` — chat composer, commands, attachments,
+//!   reactions & shortcuts
+//! - `plugins/network_urls/mod.rs` — URL sanitizers, embed fixers, translation
+//!   & external tools
+//! - `plugins/css_theming/mod.rs` — live CSS & `ManaTheme` `SemanticColors`
+//!   customization plugins
 //! - `plugins/ui_rendering_a/mod.rs` — UI/UX enhancements (A–M)
 //! - `plugins/ui_rendering_b/mod.rs` — UI/UX enhancements (M–V)
-//! - `plugins/voice_audio/mod.rs` — voice channels, call UX, audio & stream helpers
-//! - `plugins/notifications_state/mod.rs` — notifications, state tracking, typing & telemetry hygiene
-//! - `plugins/permissions_rpc_dev/mod.rs` — roles/permissions, rich presence, devtools & menus
+//! - `plugins/voice_audio/mod.rs` — voice channels, call UX, audio & stream
+//!   helpers
+//! - `plugins/notifications_state/mod.rs` — notifications, state tracking,
+//!   typing & telemetry hygiene
+//! - `plugins/permissions_rpc_dev/mod.rs` — roles/permissions, rich presence,
+//!   devtools & menus
 //!
-//! **Lazy loading guarantee:** disabled plugins NEVER invoke `on_enable()`, NEVER attach native
-//! hooks, NEVER register CSS/theme tokens, and NEVER execute on message/UI hot paths.
+//! **Lazy loading guarantee:** disabled plugins NEVER invoke `on_enable()`,
+//! NEVER attach native hooks, NEVER register CSS/theme tokens, and NEVER
+//! execute on message/UI hot paths.
 
 #[forbid(unsafe_code)]
 #[path = "../../../../plugins/api.rs"]
@@ -64,18 +75,11 @@ pub mod notifications_state;
 #[path = "../../../../plugins/permissions_rpc_dev/mod.rs"]
 pub mod permissions_rpc_dev;
 
-#[forbid(unsafe_code)]
-mod availability;
-#[forbid(unsafe_code)]
-mod dispatch;
-#[forbid(unsafe_code)]
-mod lifecycle;
-#[forbid(unsafe_code)]
-mod registry;
-#[forbid(unsafe_code)]
-mod support;
-#[forbid(unsafe_code)]
-mod ui_dispatch;
+#[forbid(unsafe_code)] mod availability;
+#[forbid(unsafe_code)] mod dispatch;
+#[forbid(unsafe_code)] mod lifecycle;
+#[forbid(unsafe_code)] mod registry;
+#[forbid(unsafe_code)] mod support;
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod tests_accounts;
@@ -106,34 +110,70 @@ mod tests_pipeline;
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod tests_support_marks;
+#[forbid(unsafe_code)] mod ui_dispatch;
 
 pub use availability::set_runtime_scan;
 #[cfg(test)]
-pub(crate) use availability::{set_platform_for_tests, TargetPlatform};
+pub(crate) use availability::{
+   TargetPlatform,
+   set_platform_for_tests,
+};
 #[allow(unused_imports)]
 pub use dispatch::{
-    dispatch_edit_message, dispatch_gateway_event, dispatch_gateway_event_from,
-    dispatch_incoming_message, dispatch_outgoing_message, note_ready_account, signed_in_accounts,
+   dispatch_edit_message,
+   dispatch_gateway_event,
+   dispatch_gateway_event_from,
+   dispatch_incoming_message,
+   dispatch_outgoing_message,
+   note_ready_account,
+   signed_in_accounts,
 };
-#[cfg(test)]
-pub use lifecycle::{init_at_boot, reset_for_tests};
 #[allow(unused_imports)]
-pub use lifecycle::{active_count, is_active, BootSummary};
 pub use lifecycle::{
-    active_caps, apply_config, fakenitro_should_install, has_active_cap,
-    init_at_boot_with_fakenitro,
-    needs_restart,
+   BootSummary,
+   active_count,
+   is_active,
 };
-#[allow(unused_imports)]
-pub use registry::all_native_specs;
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(unused_imports))]
-pub use registry::{is_no_f1_active, is_no_middle_click_paste_active};
-pub use registry::{
-    all_specs_including_fakenitro, canonical_plugin_id, find_spec, is_enabled, FAKENITRO_SPEC,
+pub use lifecycle::{
+   active_caps,
+   apply_config,
+   fakenitro_should_install,
+   has_active_cap,
+   init_at_boot_with_fakenitro,
+   needs_restart,
 };
 #[cfg(test)]
-pub use support::plugin_partial_notice;
-pub use support::{plugin_modal_notice, plugin_support, PluginSupport};
+pub use lifecycle::{
+   init_at_boot,
+   reset_for_tests,
+};
+#[allow(unused_imports)] pub use registry::all_native_specs;
+pub use registry::{
+   FAKENITRO_SPEC,
+   all_specs_including_fakenitro,
+   canonical_plugin_id,
+   find_spec,
+   is_enabled,
+};
+#[cfg_attr(
+   not(any(target_os = "macos", target_os = "windows")),
+   allow(unused_imports)
+)]
+pub use registry::{
+   is_no_f1_active,
+   is_no_middle_click_paste_active,
+};
+#[cfg(test)] pub use support::plugin_partial_notice;
+pub use support::{
+   PluginSupport,
+   plugin_modal_notice,
+   plugin_support,
+};
 pub use ui_dispatch::{
-    call_on_ui, call_on_ui_action, call_on_ui_text, is_ui_plugin_active, ui_plugins, UiPlugin,
+   UiPlugin,
+   call_on_ui,
+   call_on_ui_action,
+   call_on_ui_text,
+   is_ui_plugin_active,
+   ui_plugins,
 };

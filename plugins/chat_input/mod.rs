@@ -1,8 +1,10 @@
-//! Native Phencord implementations of Vencord's `chat_input` plugin batch (22 plugins).
+//! Native Phencord implementations of Vencord's `chat_input` plugin batch (22
+//! plugins).
 //!
-//! Covers chat composer enhancements, custom slash commands/tags, attachment filename
-//! anonymisation, reply mention suppression, masked URL unmasking, emoji/sticker helpers,
-//! quick reactions, super reaction tweaks, and keyboard/input hygiene.
+//! Covers chat composer enhancements, custom slash commands/tags, attachment
+//! filename anonymisation, reply mention suppression, masked URL unmasking,
+//! emoji/sticker helpers, quick reactions, super reaction tweaks, and
+//! keyboard/input hygiene.
 
 mod attachments;
 mod commands;
@@ -14,68 +16,111 @@ mod input_and_mentions;
 mod social_commands;
 mod stickers_and_reactions;
 mod super_reactions;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod tests_attachments_live;
-#[cfg(test)]
-mod tests_composer;
+#[cfg(test)] mod tests;
+#[cfg(test)] mod tests_attachments_live;
+#[cfg(test)] mod tests_composer;
 
-use crate::plugins::api::NativePlugin;
-
-use self::attachments::{AddAttachments, AnonymiseFileNames, BetterUploadButton};
-use self::commands::CustomCommands;
-use self::composer_and_links::{CharacterCounter, GifPaste, NoMaskedUrlPaste};
-use self::copy_file_contents::CopyFileContents;
-use self::emojis::{CopyEmojiMarkdown, ExpressionManager, FavoriteEmojiFirst, NoServerEmojis};
-use self::input_and_mentions::{NoF1, NoMiddleClickPaste, NoReplyMention};
-use self::social_commands::{FriendInvites, Petpet, QuickMention};
-use self::stickers_and_reactions::{GreetStickerPicker, MoreQuickReactions, StickerPaste};
-use self::super_reactions::SuperReactionTweaks;
-
-pub use self::attachments::{anonymise_upload_filename, is_anonymise_file_names_active};
 #[allow(unused_imports)]
 pub use self::composer_and_links::{
-    CharCountDiag, handle_gif_picker_url, is_gif_paste_active, is_no_masked_url_paste_active,
+   CharCountDiag,
+   handle_gif_picker_url,
+   is_gif_paste_active,
+   is_no_masked_url_paste_active,
 };
 #[cfg(test)]
-pub use self::composer_and_links::{evaluate_char_count, last_observed_char_count};
+pub use self::composer_and_links::{
+   evaluate_char_count,
+   last_observed_char_count,
+};
 #[allow(unused_imports)]
-pub use self::emojis::{format_emoji_markdown, should_show_autocomplete_emoji};
-pub use self::input_and_mentions::{is_no_f1_active, is_no_middle_click_paste_active};
+pub use self::emojis::{
+   format_emoji_markdown,
+   should_show_autocomplete_emoji,
+};
 #[allow(unused_imports)]
 pub use self::stickers_and_reactions::{
-    format_sticker_marker, handle_sticker_picker_id, is_sticker_paste_active,
-    quick_reaction_count_override,
+   format_sticker_marker,
+   handle_sticker_picker_id,
+   is_sticker_paste_active,
+   quick_reaction_count_override,
 };
 #[allow(unused_imports)]
 pub use self::super_reactions::{
-    SuperReactionConfig, effective_burst_playing_count, super_reaction_config,
+   SuperReactionConfig,
+   effective_burst_playing_count,
+   super_reaction_config,
 };
+use self::{
+   attachments::{
+      AddAttachments,
+      AnonymiseFileNames,
+      BetterUploadButton,
+   },
+   commands::CustomCommands,
+   composer_and_links::{
+      CharacterCounter,
+      GifPaste,
+      NoMaskedUrlPaste,
+   },
+   copy_file_contents::CopyFileContents,
+   emojis::{
+      CopyEmojiMarkdown,
+      ExpressionManager,
+      FavoriteEmojiFirst,
+      NoServerEmojis,
+   },
+   input_and_mentions::{
+      NoF1,
+      NoMiddleClickPaste,
+      NoReplyMention,
+   },
+   social_commands::{
+      FriendInvites,
+      Petpet,
+      QuickMention,
+   },
+   stickers_and_reactions::{
+      GreetStickerPicker,
+      MoreQuickReactions,
+      StickerPaste,
+   },
+   super_reactions::SuperReactionTweaks,
+};
+pub use self::{
+   attachments::{
+      anonymise_upload_filename,
+      is_anonymise_file_names_active,
+   },
+   input_and_mentions::{
+      is_no_f1_active,
+      is_no_middle_click_paste_active,
+   },
+};
+use crate::plugins::api::NativePlugin;
 
 pub fn plugins() -> Vec<Box<dyn NativePlugin>> {
-    vec![
-        Box::new(AddAttachments),
-        Box::new(AnonymiseFileNames),
-        Box::new(BetterUploadButton),
-        Box::new(CharacterCounter),
-        Box::new(CopyEmojiMarkdown),
-        Box::new(CopyFileContents::new()),
-        Box::new(CustomCommands),
-        Box::new(ExpressionManager),
-        Box::new(FavoriteEmojiFirst),
-        Box::new(FriendInvites),
-        Box::new(GifPaste),
-        Box::new(GreetStickerPicker),
-        Box::new(MoreQuickReactions),
-        Box::new(NoF1),
-        Box::new(NoMaskedUrlPaste),
-        Box::new(NoMiddleClickPaste),
-        Box::new(NoReplyMention),
-        Box::new(NoServerEmojis),
-        Box::new(Petpet),
-        Box::new(QuickMention),
-        Box::new(StickerPaste),
-        Box::new(SuperReactionTweaks),
-    ]
+   vec![
+      Box::new(AddAttachments),
+      Box::new(AnonymiseFileNames),
+      Box::new(BetterUploadButton),
+      Box::new(CharacterCounter),
+      Box::new(CopyEmojiMarkdown),
+      Box::new(CopyFileContents::new()),
+      Box::new(CustomCommands),
+      Box::new(ExpressionManager),
+      Box::new(FavoriteEmojiFirst),
+      Box::new(FriendInvites),
+      Box::new(GifPaste),
+      Box::new(GreetStickerPicker),
+      Box::new(MoreQuickReactions),
+      Box::new(NoF1),
+      Box::new(NoMaskedUrlPaste),
+      Box::new(NoMiddleClickPaste),
+      Box::new(NoReplyMention),
+      Box::new(NoServerEmojis),
+      Box::new(Petpet),
+      Box::new(QuickMention),
+      Box::new(StickerPaste),
+      Box::new(SuperReactionTweaks),
+   ]
 }

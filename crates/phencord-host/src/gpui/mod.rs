@@ -110,6 +110,11 @@ pub(crate) use ui_kit::{
    push_child,
    ui_color,
 };
+#[cfg(test)]
+pub(crate) use ui_kit::{
+   dispatch_ui_click as dispatch_ui_click_for_tests,
+   ui_button_element_id as ui_button_element_id_for_tests,
+};
 
 /// Renders the currently selected Phencord settings tab natively into Discord's
 /// `sret: *mut RawAnyElement`.

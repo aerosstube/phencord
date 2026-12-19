@@ -501,3 +501,87 @@ fn strip_icon_interactivity_drops_mouse_listeners_and_clears_occlude() {
    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
    assert_eq!(alloc_guard.stats(), (3, 3, 0, 0));
 }
+
+#[test]
+fn middle_click_uses_aux_listener_and_dynamic_stop_propagation_clears_app_flag() {
+   let alloc_guard = AllocGuard::install();
+   let rt = test_rt::Guard::install(true, Some(0x5F0), true);
+   let syms = test_syms();
+   let mut inter = make_interactivity(true);
+   let mut app = vec![1u8; 0x620];
+   let mut dummy_win = 0u8;
+   let dummy_hb = 0u8;
+
+   let mid_act = UiAction::new(77, 123);
+   let md = UiMouseAction::new(
+      MouseButton::Left,
+      DispatchPhase::Bubble,
+      UiAction::new(88, 456),
+   );
+
+   // SAFETY: `inter` is a valid fake `Interactivity`; `app` covers `+0x5F0`.
+   unsafe {
+      assert!(push_middle_click(inter.as_mut_ptr(), &syms, 5, mid_act));
+      let (_, aux_ptr, aux_len) = read_vec(inter.as_ptr().add(0x300)).unwrap();
+      assert_eq!(aux_len, 1);
+      assert_eq!(read_vec(inter.as_ptr().add(0x2E8)).unwrap().2, 0);
+
+      let [rc, vt_addr] = aux_ptr.read_unaligned();
+      let vt = &*(vt_addr as *const ListenerVtbl);
+      let call: unsafe extern "C" fn(*const c_void, *const c_void, *mut c_void, *mut c_void) =
+         std::mem::transmute(vt.call);
+      let right_ev = make_click_event(1, MouseButton::Right, false, false, false, false);
+      call(
+         (rc as *const u8).add(CLICK_RC_OFFSET).cast(),
+         right_ev.as_ptr().cast(),
+         ptr::null_mut(),
+         ptr::null_mut(),
+      );
+      assert!(rt.take_dispatched().is_empty(), "Right click must be ignored by middle listener");
+
+      let mid_ev = make_click_event(1, MouseButton::Middle, false, false, false, false);
+      call(
+         (rc as *const u8).add(CLICK_RC_OFFSET).cast(),
+         mid_ev.as_ptr().cast(),
+         ptr::null_mut(),
+         ptr::null_mut(),
+      );
+      assert_eq!(rt.take_dispatched(), vec![(5, UiAction {
+         key:       77,
+         arg:       123,
+         clicks:    1,
+         modifiers: 0,
+      })]);
+
+      // Dynamic stop_propagation clears App+0x5F0 even when static flag is 0.
+      rt.set_stop_propagation(true);
+      assert!(push_mouse(inter.as_mut_ptr(), &syms, 5, md, false));
+      let (_, md_ptr, md_len) = read_vec(inter.as_ptr().add(0x198)).unwrap();
+      assert_eq!(md_len, 1);
+      let [md_box, md_vt_addr] = md_ptr.read_unaligned();
+      let md_vt = &*(md_vt_addr as *const ListenerVtbl);
+      let md_call: unsafe extern "C" fn(
+         *const c_void,
+         *const c_void,
+         u8,
+         *const c_void,
+         *mut c_void,
+         *mut c_void,
+      ) = std::mem::transmute(md_vt.call);
+      let left_ev = make_mouse_event(1, MouseButton::Left, false, false, false, false);
+      md_call(
+         md_box as *const c_void,
+         left_ev.as_ptr().cast(),
+         DispatchPhase::Bubble as u8,
+         (&raw const dummy_hb).cast(),
+         (&raw mut dummy_win).cast(),
+         app.as_mut_ptr().cast(),
+      );
+      assert_eq!(app[0x5F0], 0, "dynamic stop_propagation must clear App+0x5F0");
+
+      drop_rc_vec(inter.as_mut_ptr().add(0x300));
+      drop_box_vec(inter.as_mut_ptr().add(0x198));
+   }
+   let (allocs, deallocs, live, mismatches) = alloc_guard.stats();
+   assert!(allocs >= 4 && allocs == deallocs && live == 0 && mismatches == 0);
+}

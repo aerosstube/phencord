@@ -75,6 +75,10 @@ pub fn is_ui_plugin_active(index: usize) -> bool {
 /// the plugin is no longer active, as the element may still be on screen until
 /// the next frame.
 pub fn call_on_ui_action(index: usize, action: UiAction) {
+   if index == crate::wasm_v2_io::WASM_UI_PLUGIN_SLOT {
+      let _ = crate::wasm_v2_io::dispatch_ui_action(action);
+      return;
+   }
    let cfg = {
       let Ok(st) = STATE.read() else {
          return;

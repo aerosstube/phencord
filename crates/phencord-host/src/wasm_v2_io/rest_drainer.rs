@@ -130,6 +130,7 @@ pub(crate) fn sync_drainer_active(active: bool) {
          ctrl.thread = Some(handle.thread().clone());
       },
       Err(err) => {
+         DRAINER_ACTIVE.store(false, Ordering::Release);
          log::warn!("wasm_v2_io: failed to spawn rest drainer thread: {err}");
       },
    }
@@ -140,14 +141,19 @@ fn drainer_loop() {
    loop {
       let _ = drain_once();
       if !DRAINER_ACTIVE.load(Ordering::Acquire) {
-         let mut ctrl = CONTROL.lock().unwrap_or_else(PoisonError::into_inner);
-         if !DRAINER_ACTIVE.load(Ordering::Acquire) {
-            let _ = drain_once();
-            ctrl.running = false;
-            ctrl.thread = None;
+         let should_break = {
+            let mut ctrl = CONTROL.lock().unwrap_or_else(PoisonError::into_inner);
+            if !DRAINER_ACTIVE.load(Ordering::Acquire) {
+               ctrl.running = false;
+               ctrl.thread = None;
+               true
+            } else {
+               false
+            }
+         };
+         if should_break {
             break;
          }
-         drop(ctrl);
          continue;
       }
       let cur_seq = NOTIFY_SEQ.load(Ordering::Acquire);
@@ -157,6 +163,8 @@ fn drainer_loop() {
       }
       std::thread::park_timeout(DRAIN_POLL_INTERVAL);
    }
+   // Final lock-free drain strictly outside `CONTROL`.
+   let _ = drain_once();
 }
 
 #[cfg(test)]

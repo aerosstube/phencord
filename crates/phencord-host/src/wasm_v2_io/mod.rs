@@ -9,10 +9,12 @@
 
 pub(crate) mod attachment_fetch;
 pub(crate) mod backend;
+pub(crate) mod dispatch;
 pub(crate) mod rest_drainer;
 pub(crate) mod rest_store_bridge;
 pub(crate) mod state;
 pub(crate) mod ui_bridge;
+pub(crate) mod ui_table;
 
 #[cfg(test)] mod tests;
 
@@ -32,20 +34,12 @@ pub(crate) use attachment_fetch::{
 #[allow(unused_imports)]
 pub(crate) use backend::{
    cancel_request,
-   collect_menu_items,
    composer_insert,
    composer_mention,
-   dispatch_on_ui,
-   dispatch_on_ui_text,
-   dispatch_ui_action,
-   eval_picker_send,
-   match_ui_targets,
-   match_ui_text_scopes,
    register_menu_contributor,
    request_composer_text,
    request_visible_channel,
    rest_send,
-   rewrite_upload_filename,
    set_picker_send_policy,
    set_ui_targets,
    set_ui_text_scopes,
@@ -54,6 +48,16 @@ pub(crate) use backend::{
    store_read,
    subscribe_rest_responses,
    unregister_menu_contributors,
+};
+#[allow(unused_imports)]
+pub(crate) use dispatch::{
+   collect_menu_items,
+   dispatch_on_ui,
+   dispatch_on_ui_text,
+   dispatch_ui_action,
+   eval_picker_send,
+   match_ui_targets,
+   rewrite_upload_filename,
 };
 #[allow(unused_imports)]
 pub(crate) use rest_drainer::{
@@ -80,4 +84,11 @@ pub(crate) use state::{
    update_callbacks,
    wants_gif_picker,
    wants_sticker_picker,
+};
+#[allow(unused_imports)]
+pub(crate) use ui_table::{
+   WasmUiHit,
+   WasmUiTable,
+   generation as ui_table_generation,
+   table as ui_table,
 };

@@ -294,21 +294,26 @@ unsafe extern "C" fn detour_gif_picker_send(
                   PickerSendEvent,
                   PickerVerdict,
                };
-               match crate::wasm_v2_io::eval_picker_send(&PickerSendEvent::GifUrl(url.clone())) {
-                  PickerVerdict::InsertIntoComposer(text)
-                     if crate::actions::composer_insert(&text, true) =>
-                  {
+               let intercepted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                  match crate::wasm_v2_io::eval_picker_send(&PickerSendEvent::GifUrl(url.clone())) {
+                     PickerVerdict::InsertIntoComposer(text) => {
+                        crate::actions::composer_insert(&text, true)
+                     },
+                     PickerVerdict::Block => true,
+                     PickerVerdict::Pass => false,
+                  }
+               }));
+               match intercepted {
+                  Ok(true) => {
                      // SAFETY: `out` holds `Poll<Result<..>>`; leave state `0`
                      // so Discord drops captured fields cleanly.
                      unsafe { out.write(POLL_READY_OK) };
                      return out;
                   },
-                  PickerVerdict::Block => {
-                     // SAFETY: same as above.
-                     unsafe { out.write(POLL_READY_OK) };
-                     return out;
+                  Ok(false) => {},
+                  Err(_) => {
+                     log::warn!("plugin_bus: WASM GIF picker callback panicked, failing open");
                   },
-                  PickerVerdict::Pass | PickerVerdict::InsertIntoComposer(_) => {},
                }
             }
             if is_gif_paste_active() {
@@ -356,23 +361,28 @@ unsafe extern "C" fn detour_sticker_picker_send(
                PickerSendEvent,
                PickerVerdict,
             };
-            match crate::wasm_v2_io::eval_picker_send(&PickerSendEvent::StickerId(
-               sticker_id.to_string(),
-            )) {
-               PickerVerdict::InsertIntoComposer(text)
-                  if crate::actions::composer_insert(&text, true) =>
-               {
+            let intercepted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+               match crate::wasm_v2_io::eval_picker_send(&PickerSendEvent::StickerId(
+                  sticker_id.to_string(),
+               )) {
+                  PickerVerdict::InsertIntoComposer(text) => {
+                     crate::actions::composer_insert(&text, true)
+                  },
+                  PickerVerdict::Block => true,
+                  PickerVerdict::Pass => false,
+               }
+            }));
+            match intercepted {
+               Ok(true) => {
                   // SAFETY: `out` holds `Poll<Result<..>>`; leaving state `0`
                   // drops `Arc<Client>`.
                   unsafe { out.write(POLL_READY_OK) };
                   return out;
                },
-               PickerVerdict::Block => {
-                  // SAFETY: same as above.
-                  unsafe { out.write(POLL_READY_OK) };
-                  return out;
+               Ok(false) => {},
+               Err(_) => {
+                  log::warn!("plugin_bus: WASM sticker picker callback panicked, failing open");
                },
-               PickerVerdict::Pass | PickerVerdict::InsertIntoComposer(_) => {},
             }
          }
          if is_sticker_paste_active() {

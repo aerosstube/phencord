@@ -319,7 +319,8 @@ impl<'a> UiNode<'a> {
       self.ancestors.number(id_name)
    }
 
-   /// Nearest enclosing `ElementId` name (or own id name when present).
+   /// Nearest enclosing `ElementId` name (excludes own id when `own_path` is
+   /// `Some`).
    pub(super) fn nearest_id(&self) -> Option<&'a str> {
       self.ancestors.nearest_id()
    }
@@ -444,6 +445,13 @@ impl<'a> UiNode<'a> {
    pub fn on_right_click(&mut self, action: UiAction) -> bool {
       // SAFETY: `inter` belongs to `div`, which has not been laid out yet.
       unsafe { listen::push_click(self.inter, self.syms, self.plugin, action, true) }
+   }
+
+   /// Attaches a middle-click listener to this existing element (requires an
+   /// element id).
+   pub(crate) fn on_middle_click(&mut self, action: UiAction) -> bool {
+      // SAFETY: `inter` belongs to `div`, which has not been laid out yet.
+      unsafe { listen::push_middle_click(self.inter, self.syms, self.plugin, action) }
    }
 
    /// Attaches a raw mouse-down listener to this existing element (works

@@ -1,6 +1,6 @@
-//! Bridge connecting `ui_tap` layout/text detours to `wasm_v2_io` with a
-//! single relaxed atomic fast-path check (zero overhead when no WASM plugin
-//! registers UI targets or text scopes).
+//! Bridge connecting `ui_tap` layout/text detours to `wasm_v2_io` via a
+//! thread-local cached immutable [`WasmUiTable`] (zero `STATE.lock()` and zero
+//! heap allocations on non-matching `Div` and text nodes).
 
 use std::{
    cell::Cell,
@@ -8,91 +8,285 @@ use std::{
       AssertUnwindSafe,
       catch_unwind,
    },
+   sync::Arc,
+   time::{
+      Duration,
+      Instant,
+   },
 };
 
 use phencord_sdk::types_v2_ui::{
-   TextContext as WitTextContext,
-   TextRunSpan,
    UiAncestorInfo,
    UiNodeSnapshot,
    UiOp,
-   UiTextOp,
-   UiTextSnapshot,
 };
 use phencord_wasm_host::security_v2_ops::MAX_UI_ANCESTORS;
 
+use super::{
+   LOCAL,
+   Local,
+   frames::wrapper_depths,
+};
 use super::super::{
    TapSyms,
    node::UiNode,
    raw::IdPath,
-   text::{
-      TextContext,
-      UiText,
+   table::{
+      Hit,
+      Learned,
+      MAX_PARENT_LEVELS,
+      Names,
    },
 };
 use crate::{
-   plugins::api::{
-      MouseButton as HostMouseButton,
-      UiColor as HostUiColor,
-   },
+   plugins::api::MouseButton as HostMouseButton,
    wasm_v2_io::{
       self,
       WASM_UI_PLUGIN_SLOT,
+      WasmUiHit,
+      WasmUiTable,
       ui_bridge::{
          MAX_SNAPSHOT_STR_BYTES,
          bind_action_slot,
          clamp_utf8,
          convert_mouse_binding,
-         convert_ui_color,
          convert_ui_element,
       },
    },
 };
 
-const MAX_ID_PATH_LEN: usize = 32;
-const MAX_TEXT_SNAPSHOT_BYTES: usize = 4 * 1024;
-const MAX_TEXT_RUN_SNAPSHOTS: usize = 256;
+const MAX_MATCH_ANCESTORS: usize = 64;
+/// Virtualized GPUI list rows run back-to-back within one frame as
+/// independent `stack_len == 0` roots; only reset `WASM_FRAME_OPS` on the
+/// `workspace` root or after an inter-frame gap.
+const FRAME_RESET_GAP: Duration = Duration::from_millis(8);
 
 thread_local! {
    static WASM_FRAME_OPS: Cell<usize> = const { Cell::new(0) };
+   static WASM_FRAME_RESET_AT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-pub(super) fn reset_frame_ops_if_root(stack_len: usize) {
-   if stack_len == 0 && wasm_v2_io::has_ui_targets() {
+pub(super) fn reset_frame_ops_if_root(stack_len: usize, is_workspace_root: bool) {
+   if !wasm_v2_io::has_ui_targets() {
+      return;
+   }
+   if is_workspace_root {
       WASM_FRAME_OPS.with(|c| c.set(0));
+      WASM_FRAME_RESET_AT.with(|c| c.set(Some(Instant::now())));
+      return;
+   }
+   if stack_len == 0 {
+      let now = Instant::now();
+      let should_reset = WASM_FRAME_RESET_AT.with(|last| {
+         match last.get() {
+            None => true,
+            Some(prev) => now.saturating_duration_since(prev) >= FRAME_RESET_GAP,
+         }
+      });
+      if should_reset {
+         WASM_FRAME_OPS.with(|c| c.set(0));
+         WASM_FRAME_RESET_AT.with(|c| c.set(Some(now)));
+      }
    }
 }
 
-fn infer_text_context(
-   ctx: TextContext,
-   ancestors: &[(Option<&str>, Option<&str>, Option<&str>)],
-) -> WitTextContext {
-   if ctx.is_reply_author {
-      return WitTextContext::ReplyAuthor;
-   }
-   for &(id_name, auto, _) in ancestors {
-      for s in [id_name, auto].into_iter().flatten() {
-         if s == "author" || s.starts_with("message-author-") {
-            return WitTextContext::MessageAuthor;
-         }
-         if s == "member" || s == "member-row" || s.starts_with("member-row-") {
-            return WitTextContext::MemberList;
-         }
-         if s.contains("typing") {
-            return WitTextContext::TypingBar;
-         }
-         if s.contains("role") {
-            return WitTextContext::RolePill;
-         }
-         if s.contains("channel") {
-            return WitTextContext::ChannelName;
-         }
-         if s.contains("profile") {
-            return WitTextContext::ProfileHeader;
+/// Returns the thread-local cached [`WasmUiTable`], refreshing only when
+/// `wasm_v2_io::ui_table_generation()` advances (single atomic load on steady
+/// frames).
+pub(super) fn wasm_table() -> Option<Arc<WasmUiTable>> {
+   let gen = wasm_v2_io::ui_table_generation();
+   LOCAL.with_borrow_mut(|l| {
+      if l.wasm_gen != gen {
+         l.wasm_table = wasm_v2_io::ui_table();
+         l.wasm_learned.clear();
+         l.wasm_gen = gen;
+      }
+      l.wasm_table.clone()
+   })
+}
+
+fn each_div_and_wrapper_name(
+   names: Names<'_>,
+   path: Option<IdPath>,
+   live_stack: Option<IdPath>,
+   outer_depth: Option<usize>,
+   f: &mut impl FnMut(Names<'_>),
+) {
+   f(names);
+   let (src, range) = match (path, live_stack, outer_depth) {
+      (Some(p), _, o) => (Some(p), wrapper_depths(p.len(), o)),
+      (None, Some(sp), Some(from)) if from < sp.len() => (Some(sp), from..sp.len()),
+      _ => (None, 0..0),
+   };
+   if let Some(p) = src {
+      for i in range {
+         // SAFETY: `p` is live for the layout of this `Div` and `i < p.len()`.
+         if let Some(w) = unsafe { p.get(i) } {
+            f(Names {
+               id: Some(w.name),
+               ..Names::default()
+            });
          }
       }
    }
-   WitTextContext::Unknown
+}
+
+fn learn_wasm(
+   learned: &mut Learned,
+   table: &WasmUiTable,
+   up: &[Option<u64>; MAX_PARENT_LEVELS],
+   inner_hits: &[WasmUiHit],
+) -> bool {
+   let mut new = false;
+   for (level, key) in up.iter().enumerate() {
+      let Some(key) = *key else {
+         break;
+      };
+      let mut at: Vec<Hit> = Vec::new();
+      for &ih in inner_hits {
+         if let Some(parent) = table.parent_hits.get(usize::from(ih.target_idx)) {
+            if parent.depth == level + 1 {
+               let h = Hit {
+                  slot:   parent.hit.plugin_idx,
+                  target: usize::from(parent.hit.target_idx),
+               };
+               if !at.contains(&h) {
+                  at.push(h);
+               }
+            }
+         }
+      }
+      if !at.is_empty() {
+         new |= learned.learn(key, &at);
+      }
+   }
+   new
+}
+
+/// Evaluates `WasmUiTable` against one laid-out `Div` using thread-local
+/// scratch buffers (zero `STATE.lock()` and zero heap allocations when no
+/// target matches).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn eval_wasm_div(
+   local: &mut Local,
+   wtable: &WasmUiTable,
+   names: Names<'_>,
+   path: Option<IdPath>,
+   live_stack: Option<IdPath>,
+   outer_depth: Option<usize>,
+   key: u64,
+   up: &[Option<u64>; MAX_PARENT_LEVELS],
+   parent_wasm_scopes: Option<u64>,
+   parent_wasm_within: Option<u64>,
+) -> (u64, u64, Vec<WasmUiHit>, bool) {
+   local.wasm_hits.clear();
+   local.wasm_scratch.clear();
+
+   each_div_and_wrapper_name(names, path, live_stack, outer_depth, &mut |n| {
+      wtable
+         .direct
+         .find(n.id, n.automation, n.label, &mut local.wasm_hits);
+   });
+
+   if let Some(learned) = local.wasm_learned.get(key) {
+      for &h in learned {
+         local.wasm_hits.push(WasmUiHit {
+            plugin_idx: h.slot,
+            target_idx: u16::try_from(h.target).unwrap_or(u16::MAX),
+         });
+      }
+   }
+
+   if !wtable.inner.is_empty() {
+      each_div_and_wrapper_name(names, path, live_stack, outer_depth, &mut |n| {
+         wtable
+            .inner
+            .find(n.id, n.automation, n.label, &mut local.wasm_scratch);
+      });
+      if !local.wasm_scratch.is_empty()
+         && learn_wasm(&mut local.wasm_learned, wtable, up, &local.wasm_scratch)
+      {
+         super::super::refresh::learned(Instant::now());
+      }
+   }
+
+   let wasm_scopes = if wtable.scopes.is_empty() || wtable.scopes_overflow {
+      0
+   } else {
+      let mut own = 0u64;
+      each_div_and_wrapper_name(names, path, live_stack, outer_depth, &mut |n| {
+         own |= wtable.scope_mask(n.id, n.automation, n.label, &mut local.wasm_scratch);
+      });
+      let inherited = match parent_wasm_scopes {
+         Some(mask) => mask,
+         None => {
+            path
+               .or(live_stack)
+               .into_iter()
+               .flat_map(|p| {
+                  let end = if path.is_some() {
+                     p.len().saturating_sub(1)
+                  } else {
+                     p.len()
+                  };
+                  // SAFETY: `p` is live for this layout pass and `i < end <= len`.
+                  (0..end).filter_map(move |i| unsafe { p.get(i) })
+               })
+               .fold(0u64, |mask, a| {
+                  mask | wtable.scope_mask(Some(a.name), None, None, &mut local.wasm_scratch)
+               })
+         },
+      };
+      inherited | own
+   };
+
+   let wasm_within = if wtable.within.is_empty() || wtable.within_overflow {
+      0
+   } else {
+      let mut own_within = 0u64;
+      each_div_and_wrapper_name(names, path, live_stack, outer_depth, &mut |n| {
+         own_within |= wtable.within_mask(n.id, n.automation, n.label, &mut local.wasm_scratch);
+      });
+      let inherited_within = match parent_wasm_within {
+         Some(mask) => mask,
+         None => {
+            path
+               .or(live_stack)
+               .into_iter()
+               .flat_map(|p| {
+                  let end = if path.is_some() {
+                     p.len().saturating_sub(1)
+                  } else {
+                     p.len()
+                  };
+                  // SAFETY: `p` is live for this layout pass and `i < end <= len`.
+                  (0..end).filter_map(move |i| unsafe { p.get(i) })
+               })
+               .fold(0u64, |mask, a| {
+                  mask | wtable.within_mask(Some(a.name), None, None, &mut local.wasm_scratch)
+               })
+         },
+      };
+      inherited_within | own_within
+   };
+
+   let mut wm = wasm_within;
+   while wm != 0 {
+      let bit = wm.trailing_zeros() as usize;
+      if let Some(&hit) = wtable.within_hits.get(bit) {
+         local.wasm_hits.push(hit);
+      }
+      wm &= wm - 1;
+   }
+
+   let out_hits = if local.wasm_hits.is_empty() {
+      Vec::new()
+   } else {
+      local.wasm_hits.sort_unstable();
+      local.wasm_hits.dedup();
+      local.wasm_hits.clone()
+   };
+   (wasm_scopes, wasm_within, out_hits, wtable.within_overflow)
 }
 
 fn build_node_snapshot(node: &UiNode<'_>, matched_target_idx: u16) -> UiNodeSnapshot {
@@ -156,30 +350,21 @@ fn apply_ui_ops(plugin_id: &str, node: &mut UiNode<'_>, ops: Vec<UiOp>) {
                b.phase,
             );
             let host_btn = wasm_v2_io::ui_bridge::convert_mouse_button(b.button);
-            if matches!(host_btn, HostMouseButton::Right) {
-               let _ = node.on_right_click(action);
-            } else {
-               let _ = node.on_click(action);
+            match host_btn {
+               HostMouseButton::Right => {
+                  let _ = node.on_right_click(action);
+               },
+               HostMouseButton::Middle => {
+                  let _ = node.on_middle_click(action);
+               },
+               _ => {
+                  let _ = node.on_click(action);
+               },
             }
          },
          UiOp::AttachMouseDown(b) => {
             let mouse_action = convert_mouse_binding(plugin_id, &b);
             let _ = node.on_mouse_down(mouse_action);
-         },
-      }
-   }
-}
-
-fn apply_text_ops(text: &mut UiText<'_>, ops: Vec<UiTextOp>) {
-   for op in ops {
-      match op {
-         UiTextOp::SetColor(color) => {
-            let host_color: HostUiColor = convert_ui_color(&color);
-            let _ = text.set_color(host_color);
-         },
-         UiTextOp::SetRunColor(run) => {
-            let host_color: HostUiColor = convert_ui_color(&run.color);
-            let _ = text.set_run_color(run.run_index as usize, host_color);
          },
       }
    }
@@ -200,7 +385,7 @@ pub(super) unsafe fn call_native_ui_plugins(
    stack_path: Option<IdPath>,
    ancestors: &[*mut u8],
    outer: Option<IdPath>,
-   hits: &[super::super::table::Hit],
+   hits: &[Hit],
 ) {
    let around = path.map(IdPath::without_last).or(stack_path).or(outer);
    for &hit in hits {
@@ -227,12 +412,15 @@ pub(super) unsafe fn call_native_ui_plugins(
    }
 }
 
-/// Evaluates declarative WASM v0.2 `ui_targets` on a laid-out `Div`.
+/// Dispatches matched WASM v0.2 `WasmUiHit`s on a laid-out `Div` (only called
+/// when at least one hit matched or `within_overflow` requires ancestor scan).
 ///
 /// # Safety
-/// Matches `ui_tap::hook::call_plugins`: `div`, `inter`, `ancestors`, `path`,
-/// and `stack_path` must stay live for the duration of this call.
-pub(super) unsafe fn call_wasm_ui_plugins(
+/// `div`, `inter`, `ancestors`, `path`, and `stack_path` must stay live for the
+/// duration of this call.
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn call_wasm_ui_hits(
+   wtable: &WasmUiTable,
    syms: &'static TapSyms,
    div: *mut u8,
    inter: *mut u8,
@@ -240,39 +428,57 @@ pub(super) unsafe fn call_wasm_ui_plugins(
    stack_path: Option<IdPath>,
    ancestors: &[*mut u8],
    outer: Option<IdPath>,
+   mut hits: Vec<WasmUiHit>,
+   check_within_overflow: bool,
 ) {
-   if !wasm_v2_io::has_ui_targets() {
-      return;
-   }
    let around = path.map(IdPath::without_last).or(stack_path).or(outer);
-   // SAFETY: `div` and `inter` are live for this call.
-   let probe = unsafe {
-      UiNode::new(
-         div,
-         inter,
-         crate::plugins::api::UiTarget::Id(""),
-         WASM_UI_PLUGIN_SLOT,
-         syms,
-         ancestors,
-         path,
-         around,
-      )
-   };
-   let ancestor_tuples: Vec<(Option<&str>, Option<&str>, Option<&str>)> = probe
-      .ancestor_infos()
-      .take(MAX_UI_ANCESTORS)
-      .map(|a| (a.id_name, a.automation_id, a.label))
-      .collect();
-   let matches = wasm_v2_io::match_ui_targets(
-      probe.id_name(),
-      probe.automation_id(),
-      probe.label(),
-      &ancestor_tuples,
-   );
-   if matches.is_empty() {
-      return;
+   if check_within_overflow {
+      // SAFETY: `div` and `inter` are live for this call.
+      let probe = unsafe {
+         UiNode::new(
+            div,
+            inter,
+            crate::plugins::api::UiTarget::Id(""),
+            WASM_UI_PLUGIN_SLOT,
+            syms,
+            ancestors,
+            path,
+            around,
+         )
+      };
+      let mut scratch = Vec::new();
+      wtable.within.find(
+         probe.id_name(),
+         probe.automation_id(),
+         probe.label(),
+         &mut scratch,
+      );
+      for a in probe.ancestor_infos().take(MAX_MATCH_ANCESTORS) {
+         wtable
+            .within
+            .find(a.id_name, a.automation_id, a.label, &mut scratch);
+      }
+      if let Some(p) = path.or(stack_path).or(outer) {
+         for i in 0..p.len() {
+            // SAFETY: `p` is live for this layout pass and `i < p.len()`.
+            if let Some(id) = unsafe { p.get(i) } {
+               wtable.within.find(Some(id.name), None, None, &mut scratch);
+            }
+         }
+      }
+      for h in scratch {
+         if let Some(&real) = wtable.within_hits.get(usize::from(h.target_idx)) {
+            hits.push(real);
+         }
+      }
+      hits.sort_unstable();
+      hits.dedup();
    }
-   for (plugin_id, target_idx) in matches {
+
+   for hit in hits {
+      let Some(plugin_id) = wtable.plugin_id(hit.plugin_idx) else {
+         continue;
+      };
       // SAFETY: `div`/`inter` stay live and unborrowed until `orig` runs.
       let mut node = unsafe {
          UiNode::new(
@@ -286,13 +492,13 @@ pub(super) unsafe fn call_wasm_ui_plugins(
             around,
          )
       };
-      let snap = build_node_snapshot(&node, target_idx);
+      let snap = build_node_snapshot(&node, hit.target_idx);
       let mut frame_ops = WASM_FRAME_OPS.with(Cell::get);
       let res = catch_unwind(AssertUnwindSafe(|| {
-         let ops = wasm_v2_io::dispatch_on_ui(&plugin_id, &snap, &mut frame_ops);
+         let ops = wasm_v2_io::dispatch_on_ui(plugin_id, &snap, &mut frame_ops);
          WASM_FRAME_OPS.with(|c| c.set(frame_ops));
          if !ops.is_empty() {
-            apply_ui_ops(&plugin_id, &mut node, ops);
+            apply_ui_ops(plugin_id, &mut node, ops);
          }
       }));
       if res.is_err() {
@@ -300,110 +506,3 @@ pub(super) unsafe fn call_wasm_ui_plugins(
       }
    }
 }
-
-/// Runs native and WASM v0.2 `on_ui_text` callbacks for a just-built text
-/// model.
-///
-/// # Safety
-/// `model` and `ancestors` must be live for the duration of this call.
-pub(super) unsafe fn dispatch_after_text(
-   model: *mut u8,
-   syms: &'static TapSyms,
-   ancestors: &[*mut u8],
-   path: Option<IdPath>,
-   text_ctx: TextContext,
-   mask: u64,
-   table: Option<std::sync::Arc<super::super::table::Table>>,
-) {
-   if mask != 0 {
-      if let Some(table) = table {
-         for (slot, plugin) in table.plugins.iter().enumerate() {
-            if slot >= u64::BITS as usize || mask & (1 << slot) == 0 {
-               continue;
-            }
-            // SAFETY: `model` is the text model the original just built.
-            let mut text = unsafe { UiText::new(model, syms, ancestors, path, text_ctx) };
-            let result = catch_unwind(AssertUnwindSafe(|| {
-               crate::plugins::call_on_ui_text(plugin.index, &mut text, &table.config);
-            }));
-            if result.is_err() {
-               log::warn!("ui_tap: plugin #{} panicked in on_ui_text", plugin.index);
-            }
-         }
-      }
-   }
-   // SAFETY: forwarded contract.
-   unsafe { call_wasm_ui_text_plugins(model, syms, ancestors, path, text_ctx) };
-}
-
-/// Evaluates declarative WASM v0.2 `ui_text_scopes` on a just-built text model.
-///
-/// # Safety
-/// Matches `ui_tap::hook::after_text`: `model` and `ancestors` must be live for
-/// the duration of this call.
-pub(super) unsafe fn call_wasm_ui_text_plugins(
-   model: *mut u8,
-   syms: &'static TapSyms,
-   ancestors: &[*mut u8],
-   path: Option<IdPath>,
-   text_ctx: TextContext,
-) {
-   if !wasm_v2_io::has_ui_text_scopes() {
-      return;
-   }
-   // SAFETY: `model` and `ancestors` are live for this call.
-   let mut text = unsafe { UiText::new(model, syms, ancestors, path, text_ctx) };
-   let ancestor_tuples: Vec<(Option<&str>, Option<&str>, Option<&str>)> = text
-      .ancestor_infos()
-      .take(MAX_UI_ANCESTORS)
-      .map(|a| (a.id_name, a.automation_id, a.label))
-      .collect();
-   let matches = wasm_v2_io::match_ui_text_scopes(&ancestor_tuples);
-   if matches.is_empty() {
-      return;
-   }
-   let context = infer_text_context(text_ctx, &ancestor_tuples);
-   let id_path: Vec<String> = text
-      .id_path()
-      .flatten()
-      .take(MAX_ID_PATH_LEN)
-      .map(|s| clamp_utf8(s, MAX_SNAPSHOT_STR_BYTES))
-      .collect();
-   let ancestor_divs = u32::try_from(ancestors.len()).unwrap_or(u32::MAX);
-   let runs: Vec<TextRunSpan> = text
-      .run_spans(MAX_TEXT_RUN_SNAPSHOTS)
-      .into_iter()
-      .map(|(run_index, start_byte, end_byte, color_rgba)| {
-         TextRunSpan {
-            run_index,
-            start_byte,
-            end_byte,
-            color_rgba,
-         }
-      })
-      .collect();
-   let clamped_text = clamp_utf8(text.text(), MAX_TEXT_SNAPSHOT_BYTES);
-   let has_plain_color = text.has_plain_color();
-
-   for (plugin_id, matched_scope_idx) in matches {
-      let snap = UiTextSnapshot {
-         matched_scope_idx,
-         text: clamped_text.clone(),
-         context,
-         has_plain_color,
-         id_path: id_path.clone(),
-         ancestor_divs,
-         runs: runs.clone(),
-      };
-      let res = catch_unwind(AssertUnwindSafe(|| {
-         let ops = wasm_v2_io::dispatch_on_ui_text(&plugin_id, &snap);
-         if !ops.is_empty() {
-            apply_text_ops(&mut text, ops);
-         }
-      }));
-      if res.is_err() {
-         log::warn!("ui_tap: WASM plugin `{plugin_id}` panicked in on_ui_text");
-      }
-   }
-}
-

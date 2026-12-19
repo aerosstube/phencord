@@ -9,6 +9,8 @@ use std::sync::atomic::{
    Ordering,
 };
 
+#[cfg(test)]
+use phencord_sdk::types_v2_ui::ParentTarget;
 use phencord_sdk::{
    types_v2::UiColor as WitUiColor,
    types_v2_rest::{
@@ -28,6 +30,8 @@ use phencord_sdk::{
       UiTarget as WitUiTarget,
    },
 };
+#[cfg(test)]
+use phencord_wasm_host::security_v2_ops::MAX_UI_PARENT_DEPTH;
 use phencord_wasm_host::security_v2_ops::{
    MAX_UPLOAD_FILENAME_BYTES,
    sanitize_upload_filename,
@@ -275,8 +279,23 @@ pub(crate) fn matches_leaf_target(
    }
 }
 
+/// Matches a `ParentOf` child selector at a given descendant depth
+/// (`1..=MAX_UI_PARENT_DEPTH`).
+#[cfg(test)]
+pub(crate) fn matches_parent_of_child(
+   parent: &ParentTarget,
+   child_id: Option<&str>,
+   child_automation: Option<&str>,
+   child_label: Option<&str>,
+   child_depth: usize,
+) -> bool {
+   child_depth == usize::from(parent.depth.clamp(1, MAX_UI_PARENT_DEPTH))
+      && matches_leaf_target(&parent.child, child_id, child_automation, child_label)
+}
+
 /// Evaluates a `UiTarget` against a node and its enclosing ancestor chain
-/// (nearest first).
+/// (nearest first). Note: live layout `ParentOf` matching learns container
+/// keys via `WasmUiTable::inner` + `Learned` in `ui_tap::hook`.
 pub(crate) fn matches_ui_target(
    target: &WitUiTarget,
    id_name: Option<&str>,
@@ -349,7 +368,8 @@ pub(crate) fn sanitize_upload_filename_strict(raw: &str) -> Option<String> {
 }
 
 /// Applies a push-based `UploadFilenamePolicy` and sanitizes the result via
-/// [`sanitize_upload_filename_strict`].
+/// [`sanitize_upload_filename_strict`], preserving the original `.ext` within
+/// `MAX_UPLOAD_FILENAME_BYTES`.
 pub(crate) fn apply_upload_filename_policy(
    policy: &UploadFilenamePolicy,
    original: &str,
@@ -358,42 +378,54 @@ pub(crate) fn apply_upload_filename_policy(
       Some((stem, e)) if !stem.is_empty() && !e.is_empty() && e.len() <= 16 => format!(".{e}"),
       _ => String::new(),
    };
-   let len = usize::from(policy.name_length).clamp(1, MAX_UPLOAD_FILENAME_BYTES);
-   let base = match policy.mode {
+   let max_base_len = MAX_UPLOAD_FILENAME_BYTES.saturating_sub(ext.len()).max(1);
+   let len = usize::from(policy.name_length).clamp(1, max_base_len);
+   match policy.mode {
       FilenameAnonymiseMode::Consistent => {
-         if policy.consistent_name.is_empty() {
-            "attachment".to_owned()
+         let raw_base = if policy.consistent_name.is_empty() {
+            "attachment"
          } else {
-            policy.consistent_name.clone()
-         }
+            &policy.consistent_name
+         };
+         let base = clamp_utf8(raw_base, max_base_len);
+         let candidate = format!("{base}{ext}");
+         sanitize_upload_filename_strict(&candidate)
       },
       FilenameAnonymiseMode::Timestamp => {
          let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-         format!("{ms}")
+         let base = clamp_utf8(&format!("{ms}"), max_base_len);
+         let candidate = format!("{base}{ext}");
+         sanitize_upload_filename_strict(&candidate)
       },
       FilenameAnonymiseMode::RandomAlnum => {
-         let mut seed = FILENAME_SEQ
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ (std::time::SystemTime::now()
-               .duration_since(std::time::UNIX_EPOCH)
-               .unwrap_or_default()
-               .as_nanos() as u64);
-         let mut out = String::with_capacity(len);
          const ALPH: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-         for _ in 0..len {
-            seed = seed
-               .wrapping_mul(6_364_136_223_846_793_005)
-               .wrapping_add(1_442_695_040_888_963_407);
-            let idx = ((seed >> 33) as usize) % ALPH.len();
-            out.push(ALPH[idx] as char);
+         // Retry up to 8 times if a short random stem (e.g. len == 3) collides
+         // with a Windows reserved DOS device name like `CON` or `NUL`.
+         for _ in 0..8 {
+            let mut seed = FILENAME_SEQ
+               .fetch_add(1, Ordering::Relaxed)
+               .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+               ^ (std::time::SystemTime::now()
+                  .duration_since(std::time::UNIX_EPOCH)
+                  .unwrap_or_default()
+                  .as_nanos() as u64);
+            let mut base = String::with_capacity(len);
+            for _ in 0..len {
+               seed = seed
+                  .wrapping_mul(6_364_136_223_846_793_005)
+                  .wrapping_add(1_442_695_040_888_963_407);
+               let idx = ((seed >> 33) as usize) % ALPH.len();
+               base.push(ALPH[idx] as char);
+            }
+            let candidate = format!("{base}{ext}");
+            if let Some(sanitized) = sanitize_upload_filename_strict(&candidate) {
+               return Some(sanitized);
+            }
          }
-         out
+         None
       },
-   };
-   let candidate = format!("{base}{ext}");
-   sanitize_upload_filename_strict(&candidate)
+   }
 }

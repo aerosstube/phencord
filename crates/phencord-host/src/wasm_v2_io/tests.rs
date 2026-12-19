@@ -81,6 +81,7 @@ use super::{
    IoCallbacks,
    attachment_fetch,
    backend,
+   dispatch,
    rest_drainer,
    rest_store_bridge,
    state,
@@ -117,15 +118,13 @@ use crate::{
    },
 };
 
-static TEST_LOCK: Mutex<()> = Mutex::new(());
-
 struct ResetGuard {
    _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl ResetGuard {
    fn new() -> Self {
-      let lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+      let lock = state::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
       state::reset_for_tests();
       Self { _lock: lock }
    }
@@ -299,13 +298,13 @@ fn attachment_fetch_validates_ssrf_and_bounds_loopback_stream() {
    for ok in [
       "https://cdn.discordapp.com/attachments/1/2/a.png",
       "https://media.discordapp.net/attachments/1/2/b.png",
-      "https://cdn.discord.com/icons/1/hash.png",
       "https://cdn.discordapp.com:443/a.png",
    ] {
       assert!(backend::is_valid_attachment_url(ok), "expected valid: {ok}");
    }
    for bad in [
       "http://cdn.discordapp.com/a.png",
+      "https://cdn.discord.com/icons/1/hash.png",
       "https://cdn.discordapp.com:8443/a.png",
       "https://user@cdn.discordapp.com/a.png",
       "https://cdn.discordapp.com.evil.com/a.png",
@@ -441,7 +440,7 @@ fn ui_tap_matching_op_bounds_and_action_slot_roundtrip() {
       Err(HostError::LimitExceeded)
    );
 
-   let hits = backend::match_ui_targets(
+   let hits = dispatch::match_ui_targets(
       None,
       Some("message-row-12345"),
       None,
@@ -508,7 +507,7 @@ fn ui_tap_matching_op_bounds_and_action_slot_roundtrip() {
       ancestors:          Vec::new(),
    };
    let mut used = 0usize;
-   assert!(backend::dispatch_on_ui("p1", &dummy_node, &mut used).is_empty());
+   assert!(dispatch::dispatch_on_ui("p1", &dummy_node, &mut used).is_empty());
 
    let dummy_text = UiTextSnapshot {
       matched_scope_idx: 0,
@@ -519,7 +518,7 @@ fn ui_tap_matching_op_bounds_and_action_slot_roundtrip() {
       ancestor_divs:     1,
       runs:              Vec::new(),
    };
-   assert!(backend::dispatch_on_ui_text("p1", &dummy_text).is_empty());
+   assert!(dispatch::dispatch_on_ui_text("p1", &dummy_text).is_empty());
 
    let binding = UiMouseBinding {
       action_id:    "open-raw".into(),
@@ -530,7 +529,7 @@ fn ui_tap_matching_op_bounds_and_action_slot_roundtrip() {
    };
    let mut host_mouse = ui_bridge::convert_mouse_binding("p1", &binding);
    host_mouse.action.modifiers = MOD_SHIFT;
-   backend::dispatch_ui_action(host_mouse.action);
+   dispatch::dispatch_ui_action(host_mouse.action);
    let got = mouse_seen.lock().unwrap();
    assert_eq!(got.len(), 1);
    assert_eq!(got[0].0, "p1");
@@ -594,7 +593,7 @@ fn menus_composer_picker_and_upload_filename_adapters() {
    );
    backend::register_menu_contributor("m1", &[MenuKind::Message]).unwrap();
    let target = HostMenuTarget::new(HostMenuKind::Message);
-   let items = backend::collect_menu_items(&target);
+   let items = dispatch::collect_menu_items(&target);
    assert_eq!(items.len(), 1);
    assert!(items[0].danger);
    (items[0].on_click)(target.clone());
@@ -625,11 +624,11 @@ fn menus_composer_picker_and_upload_filename_adapters() {
    // Picker send verdicts.
    backend::set_picker_send_policy("c1", true, true).unwrap();
    assert_eq!(
-      backend::eval_picker_send(&PickerSendEvent::GifUrl("https://tenor.com/x.gif".into())),
+      dispatch::eval_picker_send(&PickerSendEvent::GifUrl("https://tenor.com/x.gif".into())),
       PickerVerdict::InsertIntoComposer("https://tenor.com/x.gif".into())
    );
    assert_eq!(
-      backend::eval_picker_send(&PickerSendEvent::StickerId("99".into())),
+      dispatch::eval_picker_send(&PickerSendEvent::StickerId("99".into())),
       PickerVerdict::Block
    );
 
@@ -647,7 +646,7 @@ fn menus_composer_picker_and_upload_filename_adapters() {
    )
    .unwrap();
    assert_eq!(
-      backend::rewrite_upload_filename("secret.png").as_deref(),
+      dispatch::rewrite_upload_filename("secret.png").as_deref(),
       Some("redacted.png")
    );
 }
@@ -834,4 +833,454 @@ fn rest_send_store_read_and_scan_availability_rest_intercept() {
    assert!(entries[..10].iter().all(|e| e.found && e.snapshot_json.is_some()));
    assert!(!entries[10].found && entries[10].snapshot_json.is_none());
    assert!(entries[0].snapshot_json.as_deref().unwrap().contains("\"alice\""));
+}
+
+#[test]
+fn rest_drainer_no_deadlock_with_bridge_lock_and_reentrant_subscribe() {
+   let _g = ResetGuard::new();
+   let bridge_lock: Arc<Mutex<()>> = Arc::default();
+   let seen: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+
+   let bl_cb = Arc::clone(&bridge_lock);
+   let seen_cb = Arc::clone(&seen);
+   state::set_callbacks(IoCallbacks {
+      on_rest_intercept: Some(Arc::new(move |_pid, _ev| {
+         let _bg = bl_cb.lock().unwrap_or_else(|e| e.into_inner());
+         let n = seen_cb.fetch_add(1, Ordering::AcqRel);
+         if n == 0 {
+            let _ = backend::subscribe_rest_responses("reentrant", &[
+               RestInterceptClass::ChannelMessages,
+            ]);
+         }
+      })),
+      ..IoCallbacks::default()
+   });
+
+   let done = Arc::new(AtomicBool::new(false));
+   let done_bg = Arc::clone(&done);
+   let bl_bg = Arc::clone(&bridge_lock);
+   let handle = std::thread::spawn(move || {
+      for i in 0..40 {
+         let _bg = bl_bg.lock().unwrap_or_else(|e| e.into_inner());
+         let classes = if i % 2 == 0 {
+            &[RestInterceptClass::ChannelMessages][..]
+         } else {
+            &[]
+         };
+         backend::subscribe_rest_responses("p-race", classes).unwrap();
+         if i % 2 == 0 {
+            push_observed_for_tests(ObservedRestEvent {
+               class:          HostInterceptClass::ChannelMessages,
+               status_code:    200,
+               channel_id:     Some(123_456_789_012_345_678),
+               guild_id:       None,
+               sanitized_path: "/channels/123456789012345678/messages".into(),
+               body_json:      "[]".into(),
+            });
+            rest_drainer::notify_rest_observed();
+         }
+         std::thread::yield_now();
+      }
+      done_bg.store(true, Ordering::Release);
+   });
+
+   assert!(wait_until(Duration::from_secs(5), || done.load(Ordering::Acquire)));
+   handle.join().unwrap();
+   state::revoke_plugin("p-race");
+   state::revoke_plugin("reentrant");
+   assert!(wait_until(Duration::from_secs(2), || {
+      !rest_drainer::is_drainer_running()
+   }));
+}
+
+#[test]
+fn resync_desired_caps_preserves_fakenitro_and_picker_tracks_independently() {
+   use crate::plugins::api::HookCaps;
+   let _g = ResetGuard::new();
+
+   // Simulate FakeNitro enabling OUTGOING | EDIT | INCOMING (not in native
+   // REGISTRY).
+   let fn_caps = HookCaps::OUTGOING_MESSAGE
+      .union(HookCaps::EDIT_MESSAGE)
+      .union(HookCaps::INCOMING_MESSAGE);
+   crate::plugin_bus::ensure_caps(fn_caps);
+   assert!(crate::plugin_bus::is_outgoing_active_for_tests());
+
+   // Enable GIF then Sticker independently and verify sync predicate.
+   assert!(backend::should_sync_picker_hooks(false, false, true, false));
+   assert!(backend::should_sync_picker_hooks(true, false, true, true));
+   assert!(backend::should_sync_picker_hooks(false, true, true, true));
+   assert!(!backend::should_sync_picker_hooks(true, false, true, false));
+
+   backend::set_picker_send_policy("gif", true, false).unwrap();
+   assert!(state::wants_gif_picker() && !state::wants_sticker_picker());
+   backend::set_picker_send_policy("st", false, true).unwrap();
+   assert!(state::wants_gif_picker() && state::wants_sticker_picker());
+   backend::set_upload_filename_callback("up", true).unwrap();
+
+   crate::plugin_bus::resync_desired_caps();
+   assert!(
+      crate::plugin_bus::is_outgoing_active_for_tests(),
+      "FakeNitro OUTGOING_MESSAGE must remain active after resync_desired_caps"
+   );
+
+   // Oversized InsertIntoComposer fails open to Pass.
+   state::set_callbacks(IoCallbacks {
+      on_picker_send: Some(Arc::new(|_, _| {
+         PickerVerdict::InsertIntoComposer("x".repeat(5000))
+      })),
+      ..IoCallbacks::default()
+   });
+   assert_eq!(
+      dispatch::eval_picker_send(&PickerSendEvent::GifUrl("https://tenor.com/a.gif".into())),
+      PickerVerdict::Pass
+   );
+
+   crate::plugin_bus::ensure_caps(HookCaps::NONE);
+}
+
+#[test]
+fn mouse_slots_content_addressed_and_per_plugin_isolated() {
+   let _g = ResetGuard::new();
+   let binding = UiMouseBinding {
+      action_id:    "copy".into(),
+      button:       MouseButton::Left,
+      phase:        DispatchPhase::Bubble,
+      target_id:    Some("msg-1".into()),
+      payload_json: Some(r#"{"k":1}"#.into()),
+   };
+   let first = ui_bridge::convert_mouse_binding("stable", &binding).action.arg;
+   for _ in 0..500 {
+      let again = ui_bridge::convert_mouse_binding("stable", &binding).action.arg;
+      assert_eq!(again, first, "identical binding must reuse slot_id");
+   }
+   assert_eq!(state::mouse_slot_count_for_plugin("stable"), 1);
+
+   // Spamming 300 distinct buttons from plugin "noisy" caps at 256 and never
+   // evicts plugin "stable"'s live slot.
+   for i in 0..300 {
+      let b = UiMouseBinding {
+         action_id:    format!("act-{i}"),
+         button:       MouseButton::Left,
+         phase:        DispatchPhase::Bubble,
+         target_id:    Some(format!("row-{i}")),
+         payload_json: None,
+      };
+      let _ = ui_bridge::convert_mouse_binding("noisy", &b);
+   }
+   assert_eq!(state::mouse_slot_count_for_plugin("noisy"), 256);
+   assert!(state::lookup_mouse_action(first).is_some());
+}
+
+#[test]
+fn wasm_ui_button_dispatch_unique_ids_grant_gate_and_stop_propagation() {
+   let _g = ResetGuard::new();
+   let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+   let seen_cb = Arc::clone(&seen);
+   state::set_callbacks(IoCallbacks {
+      has_ui_mouse_grant: Some(Arc::new(|pid| pid == "granted")),
+      on_ui_mouse_action: Some(Arc::new(move |pid, ev| {
+         seen_cb
+            .lock()
+            .unwrap()
+            .push((pid.to_owned(), ev.action_id.clone()));
+         UiMouseVerdict {
+            stop_propagation: ev.action_id == "stop",
+         }
+      })),
+      ..IoCallbacks::default()
+   });
+
+   let a1 = ui_bridge::bind_action_slot(
+      "granted",
+      "stop",
+      Some("t1"),
+      None,
+      MouseButton::Left,
+      DispatchPhase::Bubble,
+   );
+   let a2 = ui_bridge::bind_action_slot(
+      "granted",
+      "pass",
+      Some("t2"),
+      None,
+      MouseButton::Left,
+      DispatchPhase::Bubble,
+   );
+   let id1 = crate::gpui::ui_button_element_id_for_tests(super::WASM_UI_PLUGIN_SLOT, a1);
+   let id2 = crate::gpui::ui_button_element_id_for_tests(super::WASM_UI_PLUGIN_SLOT, a2);
+   assert_ne!(id1, id2);
+   assert_eq!(
+      id1,
+      crate::gpui::ui_button_element_id_for_tests(super::WASM_UI_PLUGIN_SLOT, a1)
+   );
+
+   // Dispatch via GPUI button callback AND via plugins::call_on_ui_action.
+   crate::gpui::dispatch_ui_click_for_tests(super::WASM_UI_PLUGIN_SLOT as u32, a1);
+   crate::plugins::call_on_ui_action(super::WASM_UI_PLUGIN_SLOT, a2);
+   assert_eq!(*seen.lock().unwrap(), vec![
+      ("granted".into(), "stop".into()),
+      ("granted".into(), "pass".into()),
+   ]);
+   assert!(dispatch::dispatch_ui_action(a1));
+   assert!(!dispatch::dispatch_ui_action(a2));
+
+   // Denied grant rejects AttachClick ops AND blocks dispatch_ui_action.
+   let denied = ui_bridge::bind_action_slot(
+      "denied",
+      "stop",
+      None,
+      None,
+      MouseButton::Left,
+      DispatchPhase::Bubble,
+   );
+   assert!(!dispatch::dispatch_ui_action(denied));
+   state::update_callbacks(|cb| {
+      cb.on_ui = Some(Arc::new(|_, _| {
+         vec![UiOp::AttachClick(UiMouseBinding {
+            action_id:    "x".into(),
+            button:       MouseButton::Left,
+            phase:        DispatchPhase::Bubble,
+            target_id:    None,
+            payload_json: None,
+         })]
+      }));
+   });
+   let snap = UiNodeSnapshot {
+      node_handle:        0,
+      matched_target_idx: 0,
+      id_name:            None,
+      id_number:          None,
+      automation_id:      None,
+      label:              None,
+      child_count:        0,
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          Vec::new(),
+   };
+   let mut used = 0;
+   assert!(dispatch::dispatch_on_ui("denied", &snap, &mut used).is_empty());
+   assert_eq!(dispatch::dispatch_on_ui("granted", &snap, &mut used).len(), 1);
+}
+
+#[test]
+fn attachment_fetch_enforces_overall_deadline_and_https_only() {
+   let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+   let addr = listener.local_addr().unwrap();
+   let server = std::thread::spawn(move || {
+      if let Ok((mut stream, _)) = listener.accept() {
+         let mut req = [0u8; 512];
+         let _ = stream.read(&mut req);
+         let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n",
+         );
+         for _ in 0..20 {
+            if stream.write_all(b"x").is_err() {
+               break;
+            }
+            let _ = stream.flush();
+            std::thread::sleep(Duration::from_millis(60));
+         }
+      }
+   });
+   let url = format!("http://{addr}/slow.bin");
+   let start = Instant::now();
+   let res = attachment_fetch::fetch_loopback_with_timeout_for_tests(
+      &url,
+      Duration::from_millis(200),
+      MAX_ATTACHMENT_BYTES,
+      &AtomicBool::new(false),
+   );
+   assert_eq!(res, Err(HostError::Internal));
+   assert!(start.elapsed() < Duration::from_secs(2));
+   let _ = server.join();
+
+   assert_eq!(
+      attachment_fetch::cdn_agent_rejects_http_for_tests("http://127.0.0.1:9/x"),
+      Err(HostError::Internal)
+   );
+}
+
+#[test]
+fn store_read_caps_lists_and_enforces_entry_and_batch_byte_limits() {
+   let _g = ResetGuard::new();
+   let gid = 111_111_111_111_111_111u64;
+   let mock = MockStore {
+      roles: [(
+         gid,
+         (1..=1000u64)
+            .map(|i| {
+               StoreRole {
+                  id: i,
+                  name: format!("r{i}"),
+                  ..StoreRole::default()
+               }
+            })
+            .collect(),
+      )]
+      .into_iter()
+      .collect(),
+      guilds: (1..=700u64)
+         .map(|g| {
+            let id = if g == 1 { gid } else { g };
+            (id, StoreGuild {
+               id,
+               name: "g".into(),
+               channel_ids: (1..=700).collect(),
+               ..StoreGuild::default()
+            })
+         })
+         .collect(),
+      members: [((gid, 555), StoreMember {
+         user_id: 555,
+         roles: (1..=400).collect(),
+         ..StoreMember::default()
+      })]
+      .into_iter()
+      .collect(),
+      ..MockStore::default()
+   };
+   let view =
+      crate::plugins::api::actions::StoreView::new(crate::actions::StoreBackend::Mock(&mock));
+   let raw = rest_store_bridge::snapshot_store_queries(&view, &[
+      StoreQuery::GuildRoles(gid.to_string()),
+      StoreQuery::Role(gid.to_string(), "999".into()),
+      StoreQuery::Guild(gid.to_string()),
+      StoreQuery::GuildList,
+      StoreQuery::Member(gid.to_string(), "555".into()),
+   ]);
+   let serialized = rest_store_bridge::serialize_store_snapshots(raw).unwrap();
+   let roles_json: Vec<serde_json::Value> =
+      serde_json::from_str(serialized[0].snapshot_json.as_deref().unwrap()).unwrap();
+   assert_eq!(roles_json.len(), rest_store_bridge::MAX_GUILD_ROLES);
+   assert!(serialized[1].found, "single Role lookup must still find role 999");
+   let guild_json: serde_json::Value =
+      serde_json::from_str(serialized[2].snapshot_json.as_deref().unwrap()).unwrap();
+   assert_eq!(
+      guild_json["channel_ids"].as_array().unwrap().len(),
+      rest_store_bridge::MAX_GUILD_CHANNELS
+   );
+   let guild_list: Vec<String> =
+      serde_json::from_str(serialized[3].snapshot_json.as_deref().unwrap()).unwrap();
+   assert_eq!(guild_list.len(), rest_store_bridge::MAX_GUILD_LIST);
+   let member_json: serde_json::Value =
+      serde_json::from_str(serialized[4].snapshot_json.as_deref().unwrap()).unwrap();
+   assert_eq!(
+      member_json["roles"].as_array().unwrap().len(),
+      rest_store_bridge::MAX_MEMBER_ROLES
+   );
+
+   // Oversized single entry (> 256 KiB) rejected.
+   let huge_role = StoreRole {
+      id: 1,
+      name: "a".repeat(2000),
+      ..StoreRole::default()
+   };
+   let oversized = vec![rest_store_bridge::RawStoreResult::GuildRoles(vec![huge_role; 200])];
+   assert_eq!(
+      rest_store_bridge::serialize_store_snapshots(oversized),
+      Err(HostError::LimitExceeded)
+   );
+
+   // Oversized batch total (> 1 MiB) rejected.
+   let big_200k = StoreRole {
+      id: 1,
+      name: "b".repeat(200_000),
+      ..StoreRole::default()
+   };
+   let huge_batch = vec![rest_store_bridge::RawStoreResult::Role(Some(big_200k)); 6];
+   assert_eq!(
+      rest_store_bridge::serialize_store_snapshots(huge_batch),
+      Err(HostError::LimitExceeded)
+   );
+}
+
+#[test]
+fn upload_filename_policy_strict_lazy_and_preserves_extension() {
+   let _g = ResetGuard::new();
+   assert_eq!(
+      backend::set_upload_filename_policy(
+         "p1",
+         Some(&UploadFilenamePolicy {
+            mode:                 FilenameAnonymiseMode::Consistent,
+            name_length:          8,
+            consistent_name:      "..CON".into(),
+            anonymise_by_default: true,
+         }),
+      ),
+      Err(HostError::InvalidArgument)
+   );
+
+   // anonymise_by_default == false leaves hook flag false.
+   backend::set_upload_filename_policy(
+      "p1",
+      Some(&UploadFilenamePolicy {
+         mode:                 FilenameAnonymiseMode::Consistent,
+         name_length:          8,
+         consistent_name:      "safe".into(),
+         anonymise_by_default: false,
+      }),
+   )
+   .unwrap();
+   assert!(!state::has_upload_filename_policy());
+   assert!(!state::has_upload_filename_hook());
+
+   // name_length == 128 preserves `.png` extension within 128 bytes.
+   let long_pol = UploadFilenamePolicy {
+      mode:                 FilenameAnonymiseMode::RandomAlnum,
+      name_length:          128,
+      consistent_name:      String::new(),
+      anonymise_by_default: true,
+   };
+   let renamed = ui_bridge::apply_upload_filename_policy(&long_pol, "secret.png").unwrap();
+   assert!(renamed.ends_with(".png"), "expected .png preserved: {renamed}");
+   assert!(renamed.len() <= 128);
+
+   // name_length == 3 always yields a valid sanitized filename.
+   let short_pol = UploadFilenamePolicy {
+      mode:                 FilenameAnonymiseMode::RandomAlnum,
+      name_length:          3,
+      consistent_name:      String::new(),
+      anonymise_by_default: true,
+   };
+   for _ in 0..50 {
+      assert!(ui_bridge::apply_upload_filename_policy(&short_pol, "a.jpg").is_some());
+   }
+}
+
+#[test]
+fn parent_of_child_helper_and_wasm_ui_table_indexing() {
+   let _g = ResetGuard::new();
+   let parent = ParentTarget {
+      child: UiLeafTarget::Label("Reply".into()),
+      depth: 2,
+   };
+   assert!(ui_bridge::matches_parent_of_child(&parent, None, None, Some("Reply"), 2));
+   assert!(!ui_bridge::matches_parent_of_child(&parent, None, None, Some("Reply"), 1));
+   assert!(!ui_bridge::matches_parent_of_child(&parent, None, None, Some("Other"), 2));
+
+   let before = super::ui_table_generation();
+   backend::set_ui_targets("p1", &[
+      UiTarget::Leaf(UiLeafTarget::Id("tb-pins".into())),
+      UiTarget::ParentOf(ParentTarget {
+         child: UiLeafTarget::Label("Reply".into()),
+         depth: 9,
+      }),
+      UiTarget::Within(UiLeafTarget::Id("Hosted<RolesMsg>".into())),
+   ])
+   .unwrap();
+   backend::set_ui_text_scopes("p1", &[UiTarget::Leaf(UiLeafTarget::Id("msg".into()))]).unwrap();
+   assert!(super::ui_table_generation() > before);
+   let table = super::ui_table().unwrap();
+   assert_eq!(table.parent_hits.len(), 1);
+   assert_eq!(table.parent_hits[0].depth, 4);
+   let mut scratch = Vec::new();
+   table.direct.find(Some("tb-pins"), None, None, &mut scratch);
+   assert_eq!(scratch.len(), 1);
+   assert_eq!(
+      table.within_mask(Some("Hosted<RolesMsg>"), None, None, &mut scratch),
+      1
+   );
+   assert_eq!(table.scope_mask(Some("msg"), None, None, &mut scratch), 1);
 }

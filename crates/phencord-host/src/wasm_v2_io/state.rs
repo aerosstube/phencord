@@ -9,6 +9,7 @@ use std::{
    collections::{
       BTreeMap,
       BTreeSet,
+      HashMap,
       VecDeque,
    },
    sync::{
@@ -52,13 +53,14 @@ use phencord_sdk::{
 };
 use phencord_wasm_host::security_v2::MAX_IN_FLIGHT_REQUESTS;
 
-const MAX_MOUSE_ACTION_SLOTS: usize = 4096;
+const MAX_MOUSE_SLOTS_PER_PLUGIN: usize = 256;
 
 pub(crate) type OnUiCallback = Arc<dyn Fn(&str, &UiNodeSnapshot) -> Vec<UiOp> + Send + Sync>;
 pub(crate) type OnUiTextCallback =
    Arc<dyn Fn(&str, &UiTextSnapshot) -> Vec<UiTextOp> + Send + Sync>;
 pub(crate) type OnUiMouseCallback =
    Arc<dyn Fn(&str, &UiMouseEvent) -> UiMouseVerdict + Send + Sync>;
+pub(crate) type HasUiMouseGrantCallback = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 pub(crate) type BuildMenuCallback =
    Arc<dyn Fn(&str, &MenuTarget) -> Vec<DynamicMenuItem> + Send + Sync>;
 pub(crate) type OnMenuClickCallback = Arc<dyn Fn(&str, &str, &MenuTarget) + Send + Sync>;
@@ -82,6 +84,7 @@ pub(crate) struct IoCallbacks {
    pub(crate) on_ui:                  Option<OnUiCallback>,
    pub(crate) on_ui_text:             Option<OnUiTextCallback>,
    pub(crate) on_ui_mouse_action:     Option<OnUiMouseCallback>,
+   pub(crate) has_ui_mouse_grant:     Option<HasUiMouseGrantCallback>,
    pub(crate) build_menu_items:       Option<BuildMenuCallback>,
    pub(crate) on_menu_click:          Option<OnMenuClickCallback>,
    pub(crate) on_picker_send:         Option<OnPickerSendCallback>,
@@ -122,6 +125,46 @@ pub(crate) struct BoundMouseAction {
    pub(crate) phase:        phencord_sdk::types_v2_ui::DispatchPhase,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct MouseSlotKey {
+   action_id:    String,
+   target_id:    Option<String>,
+   payload_json: Option<String>,
+   button:       u8,
+   phase:        u8,
+}
+
+#[derive(Default)]
+struct PluginMouseSlots {
+   key_to_slot: HashMap<MouseSlotKey, u64>,
+   lru_order:   VecDeque<u64>,
+}
+
+fn wit_button_tag(button: phencord_sdk::types_v2_ui::MouseButton) -> u8 {
+   match button {
+      phencord_sdk::types_v2_ui::MouseButton::Left => 0,
+      phencord_sdk::types_v2_ui::MouseButton::Right => 1,
+      phencord_sdk::types_v2_ui::MouseButton::Middle => 2,
+   }
+}
+
+fn wit_phase_tag(phase: phencord_sdk::types_v2_ui::DispatchPhase) -> u8 {
+   match phase {
+      phencord_sdk::types_v2_ui::DispatchPhase::Capture => 0,
+      phencord_sdk::types_v2_ui::DispatchPhase::Bubble => 1,
+   }
+}
+
+fn mouse_slot_key(action: &BoundMouseAction) -> MouseSlotKey {
+   MouseSlotKey {
+      action_id:    action.action_id.clone(),
+      target_id:    action.target_id.clone(),
+      payload_json: action.payload_json.clone(),
+      button:       wit_button_tag(action.button),
+      phase:        wit_phase_tag(action.phase),
+   }
+}
+
 #[derive(Default)]
 pub(crate) struct IoState {
    pub(crate) ui_targets:         BTreeMap<String, Vec<UiTarget>>,
@@ -132,8 +175,8 @@ pub(crate) struct IoState {
    pub(crate) upload_callbacks:   BTreeSet<String>,
    pub(crate) rest_subscriptions: BTreeMap<String, u32>,
    pub(crate) in_flight:          BTreeMap<u64, InFlightRequest>,
-   mouse_slots:                   BTreeMap<u64, BoundMouseAction>,
-   mouse_slot_order:              VecDeque<u64>,
+   mouse_slots:                   HashMap<u64, BoundMouseAction>,
+   mouse_by_plugin:               BTreeMap<String, PluginMouseSlots>,
 }
 
 static STATE: LazyLock<Mutex<IoState>> = LazyLock::new(|| Mutex::new(IoState::default()));
@@ -229,6 +272,16 @@ pub(crate) fn callbacks() -> IoCallbacks {
       .clone()
 }
 
+/// Returns whether `plugin_id` is allowed to attach or receive UI mouse
+/// listeners. Delegates to `has_ui_mouse_grant` when registered; otherwise
+/// leaves enforcement to Stage 0C-1's `GrantV2::UiTapMouse` callback gate.
+pub(crate) fn plugin_allows_ui_mouse(plugin_id: &str) -> bool {
+   match callbacks().has_ui_mouse_grant {
+      Some(f) => f(plugin_id),
+      None => true,
+   }
+}
+
 /// Replaces all pluggable dispatch callbacks (called once by `wasm_bridge`
 /// after Stage 0C-1 merges, or by tests).
 #[allow(dead_code)]
@@ -254,6 +307,10 @@ pub(super) fn menu_kind_is_pipeline2(kind: MenuKind) -> bool {
    matches!(kind, MenuKind::User)
 }
 
+pub(super) fn publish_ui_table(st: &IoState) {
+   super::ui_table::publish(&st.ui_targets, &st.ui_text_scopes);
+}
+
 pub(super) fn publish_flags(st: &IoState) -> u32 {
    HAS_UI_TARGETS.store(!st.ui_targets.is_empty(), Ordering::Release);
    HAS_UI_TEXT_SCOPES.store(!st.ui_text_scopes.is_empty(), Ordering::Release);
@@ -273,18 +330,29 @@ pub(super) fn publish_flags(st: &IoState) -> u32 {
    let want_sticker = st.picker_policies.values().any(|&(_, s)| s);
    HAS_PICKER_GIF.store(want_gif, Ordering::Release);
    HAS_PICKER_STICKER.store(want_sticker, Ordering::Release);
-   HAS_UPLOAD_FILENAME_POLICY.store(!st.upload_policies.is_empty(), Ordering::Release);
+   HAS_UPLOAD_FILENAME_POLICY.store(
+      st.upload_policies.values().any(|p| p.anonymise_by_default),
+      Ordering::Release,
+   );
    HAS_UPLOAD_FILENAME_CALLBACK.store(!st.upload_callbacks.is_empty(), Ordering::Release);
    let combined = st.rest_subscriptions.values().fold(0u32, |acc, &m| acc | m);
    SUBSCRIBED_REST_CLASSES.store(combined, Ordering::Release);
    combined
 }
 
-/// Syncs the combined REST response intercept bitmask into `rest_intercept`
-/// and starts or stops the lazy cross-OS drainer thread.
+/// Syncs the combined REST response intercept bitmask into `rest_intercept`,
+/// starts or stops the lazy cross-OS drainer thread, and lazily requests
+/// `rest_intercept` hook attachment when subscribers are active.
 pub(super) fn sync_rest_mask(combined: u32) {
    crate::rest_intercept::set_subscribed_classes(combined);
    super::rest_drainer::sync_drainer_active(combined != 0);
+   #[cfg(not(test))]
+   if combined != 0
+      && crate::rest_intercept::is_available()
+      && !crate::rest_intercept::is_attached()
+   {
+      crate::plugin_bus::resync_desired_caps();
+   }
 }
 
 /// Allocates a new plugin-owned in-flight request handle, enforcing
@@ -344,23 +412,54 @@ pub(crate) fn abort_request(req_id: u64) {
    }
 }
 
+/// Registers or reuses a content-addressed per-plugin mouse/button action slot
+/// (bounded LRU per plugin so one plugin cannot evict another's live slots,
+/// and repeated layout frames reuse the exact same `slot_id`).
 pub(crate) fn register_mouse_action(action: BoundMouseAction) -> u64 {
    let mut st = lock_state();
-   let slot_id = NEXT_MOUSE_SLOT.fetch_add(1, Ordering::Relaxed);
-   st.mouse_slots.insert(slot_id, action);
-   st.mouse_slot_order.push_back(slot_id);
-   while st.mouse_slots.len() > MAX_MOUSE_ACTION_SLOTS {
-      if let Some(oldest) = st.mouse_slot_order.pop_front() {
-         st.mouse_slots.remove(&oldest);
-      } else {
+   let IoState {
+      mouse_slots,
+      mouse_by_plugin,
+      ..
+   } = &mut *st;
+   let key = mouse_slot_key(&action);
+   let ps = mouse_by_plugin
+      .entry(action.plugin_id.clone())
+      .or_default();
+   if let Some(&slot_id) = ps.key_to_slot.get(&key) {
+      if ps.lru_order.back() != Some(&slot_id) {
+         if let Some(pos) = ps.lru_order.iter().position(|&id| id == slot_id) {
+            ps.lru_order.remove(pos);
+         }
+         ps.lru_order.push_back(slot_id);
+      }
+      return slot_id;
+   }
+   while ps.lru_order.len() >= MAX_MOUSE_SLOTS_PER_PLUGIN {
+      let Some(oldest) = ps.lru_order.pop_front() else {
          break;
+      };
+      if let Some(old_action) = mouse_slots.remove(&oldest) {
+         ps.key_to_slot.remove(&mouse_slot_key(&old_action));
       }
    }
+   let slot_id = NEXT_MOUSE_SLOT.fetch_add(1, Ordering::Relaxed);
+   ps.key_to_slot.insert(key, slot_id);
+   ps.lru_order.push_back(slot_id);
+   mouse_slots.insert(slot_id, action);
    slot_id
 }
 
 pub(crate) fn lookup_mouse_action(slot_id: u64) -> Option<BoundMouseAction> {
    lock_state().mouse_slots.get(&slot_id).cloned()
+}
+
+#[cfg(test)]
+pub(crate) fn mouse_slot_count_for_plugin(plugin_id: &str) -> usize {
+   lock_state()
+      .mouse_by_plugin
+      .get(plugin_id)
+      .map_or(0, |ps| ps.lru_order.len())
 }
 
 pub(crate) fn subscribed_plugins_for_bit(bit: u32) -> Vec<String> {
@@ -400,19 +499,26 @@ pub(crate) fn revoke_plugin(plugin_id: &str) {
             true
          }
       });
-      st.mouse_slots.retain(|_, slot| slot.plugin_id != plugin_id);
-      let s = &mut *st;
-      s.mouse_slot_order
-         .retain(|id| s.mouse_slots.contains_key(id));
+      if let Some(ps) = st.mouse_by_plugin.remove(plugin_id) {
+         for slot_id in ps.lru_order {
+            st.mouse_slots.remove(&slot_id);
+         }
+      }
+      if had_ui {
+         publish_ui_table(&st);
+      }
       let combined = publish_flags(&st);
       (combined, had_ui)
    };
    sync_rest_mask(combined);
    if had_ui {
       #[cfg(not(test))]
-      crate::ui_tap::sync(crate::plugins::has_active_cap(
-         crate::plugins::api::HookCaps::UI,
-      ));
+      {
+         crate::ui_tap::sync(crate::plugins::has_active_cap(
+            crate::plugins::api::HookCaps::UI,
+         ));
+         crate::ui_tap::request_refresh();
+      }
    }
 }
 
@@ -465,6 +571,9 @@ pub(crate) fn dispatch_visible_channel(plugin_id: &str, req_id: u64, channel_id:
 }
 
 #[cfg(test)]
+pub(crate) static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+#[cfg(test)]
 pub(super) fn reset_for_tests() {
    {
       let mut st = lock_state();
@@ -472,6 +581,7 @@ pub(super) fn reset_for_tests() {
          req.cancelled.store(true, Ordering::Release);
       }
       *st = IoState::default();
+      publish_ui_table(&st);
       let combined = publish_flags(&st);
       drop(st);
       sync_rest_mask(combined);

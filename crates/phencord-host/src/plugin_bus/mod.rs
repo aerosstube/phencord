@@ -49,6 +49,7 @@ pub use audio_voice::{
    process_sound_play,
 };
 pub use install::ensure_caps;
+pub(crate) use install::resync_desired_caps;
 use phencord_sigscan::{
    FakeNitroSigs,
    PluginHookSigs,
@@ -256,6 +257,11 @@ pub fn set_active_caps(caps: HookCaps) {
    ACTIVE_STREAMER_MODE.store(caps.contains(HookCaps::STREAMER_MODE), Ordering::Release);
    message_gates::ACTIVE_CLIENT_GATES
       .store(caps.contains(HookCaps::CLIENT_GATES), Ordering::Release);
+}
+
+#[cfg(test)]
+pub(crate) fn is_outgoing_active_for_tests() -> bool {
+   ACTIVE_OUTGOING.load(Ordering::Acquire)
 }
 
 #[cfg(test)]

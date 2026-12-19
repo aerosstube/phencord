@@ -21,7 +21,16 @@ use std::{
 mod frames;
 mod reply;
 mod slots;
+mod text_detour;
 mod wasm_tap;
+mod wasm_tap_text;
+
+pub(super) use text_detour::text_model_detour;
+#[cfg(test)]
+use text_detour::{
+   after_text,
+   text_ancestors,
+};
 
 use frames::{
    FrameMeta,
@@ -52,7 +61,6 @@ use super::{
       Names,
       Table,
    },
-   text::TextContext,
    theme_rules::{
       self,
       FrameSnap,
@@ -105,12 +113,17 @@ impl HasMeta for Frame {
 /// learned with the table.
 #[derive(Default)]
 struct Local {
-   generation:  u64,
-   table:       Option<Arc<Table>>,
-   theme_gen:   u64,
-   theme_rules: Option<Arc<ElementRules>>,
-   learned:     Learned,
-   scratch:     Vec<Hit>,
+   generation:   u64,
+   table:        Option<Arc<Table>>,
+   theme_gen:    u64,
+   theme_rules:  Option<Arc<ElementRules>>,
+   learned:      Learned,
+   scratch:      Vec<Hit>,
+   wasm_gen:     u64,
+   wasm_table:   Option<Arc<crate::wasm_v2_io::WasmUiTable>>,
+   wasm_learned: Learned,
+   wasm_hits:    Vec<crate::wasm_v2_io::WasmUiHit>,
+   wasm_scratch: Vec<crate::wasm_v2_io::WasmUiHit>,
 }
 
 thread_local! {
@@ -250,13 +263,15 @@ unsafe fn before_div_with(
    }
    let table = table();
    let has_wasm_ui = crate::wasm_v2_io::has_any_ui_hook();
+   let wasm_table = has_wasm_ui.then(wasm_tap::wasm_table).flatten();
    let rules = (!super::element_rules_poisoned())
       .then(theme_rules)
       .flatten();
-   if table.is_none() && rules.is_none() && !has_wasm_ui {
+   if table.is_none() && rules.is_none() && wasm_table.is_none() {
       return false;
    }
-   STACK.with_borrow(|s| wasm_tap::reset_frame_ops_if_root(s.len()));
+   let is_workspace_root = id.is_some_and(|i| i.name == "workspace");
+   STACK.with_borrow(|s| wasm_tap::reset_frame_ops_if_root(s.len(), is_workspace_root));
    let names = Names {
       id: id.map(|i| i.name),
       automation,
@@ -266,6 +281,8 @@ unsafe fn before_div_with(
       parent_key,
       parent_scopes,
       parent_within,
+      parent_wasm_scopes,
+      parent_wasm_within,
       parent_child_count,
       parent_text_color,
       mut meta,
@@ -303,6 +320,8 @@ unsafe fn before_div_with(
       let parent_key = s.last().map(|p| p.key);
       let parent_scopes = s.last().map(|p| p.meta.scopes);
       let parent_within = s.last().map(|p| p.meta.within);
+      let parent_wasm_scopes = s.last().map(|p| p.meta.wasm_scopes);
+      let parent_wasm_within = s.last().map(|p| p.meta.wasm_within);
       let parent_child_count = s.last().map_or(0, |p| p.meta.child_count);
       let parent_text_color = s.last().and_then(|p| p.meta.theme_text_color);
       let frame_snaps: Vec<FrameSnap> = if rules.is_some() {
@@ -348,6 +367,8 @@ unsafe fn before_div_with(
          parent_key,
          parent_scopes,
          parent_within,
+         parent_wasm_scopes,
+         parent_wasm_within,
          parent_child_count,
          parent_text_color,
          meta,
@@ -511,12 +532,41 @@ unsafe fn before_div_with(
          }
       }
    }
-   if crate::wasm_v2_io::has_ui_targets() {
-      let (ancestors, outer) = ancestors();
-      // SAFETY: `div`, `inter`, `ancestors`, `path`, and `live_stack` remain
-      // live until `orig` runs.
-      unsafe {
-         wasm_tap::call_wasm_ui_plugins(syms, div, inter, path, live_stack, &ancestors, outer);
+   if let Some(ref wtable) = wasm_table {
+      let (wasm_scopes, wasm_within, hits, check_within_overflow) = LOCAL.with_borrow_mut(|l| {
+         wasm_tap::eval_wasm_div(
+            l,
+            wtable,
+            names,
+            path,
+            live_stack,
+            outer_depth,
+            key,
+            &up,
+            parent_wasm_scopes,
+            parent_wasm_within,
+         )
+      });
+      meta.wasm_scopes = wasm_scopes;
+      meta.wasm_within = wasm_within;
+      if !hits.is_empty() || check_within_overflow {
+         let (ancestors, outer) = ancestors();
+         // SAFETY: `div`, `inter`, `ancestors`, `path`, and `live_stack` remain
+         // live until `orig` runs.
+         unsafe {
+            wasm_tap::call_wasm_ui_hits(
+               wtable,
+               syms,
+               div,
+               inter,
+               path,
+               live_stack,
+               &ancestors,
+               outer,
+               hits,
+               check_within_overflow,
+            );
+         }
       }
    }
    STACK.with_borrow_mut(|s| {
@@ -588,73 +638,6 @@ fn ancestors() -> (Vec<*mut u8>, Option<IdPath>) {
          s.iter().rev().find_map(|f| f.path),
       )
    })
-}
-
-pub(super) unsafe extern "C-unwind" fn text_model_detour(
-   model: *mut u8,
-   layout: *const c_void,
-   text: *mut u8,
-   runs: *mut c_void,
-   window: *mut c_void,
-) -> usize {
-   // SAFETY: `ORIG_TEXT_MODEL` holds the trampoline, published before the hook
-   // went live.
-   let orig: TextModelFn = unsafe { std::mem::transmute(ORIG_TEXT_MODEL.load(Ordering::Acquire)) };
-   // SAFETY: unchanged call of the original.
-   let ret = unsafe { orig(model, layout, text, runs, window) };
-   if ACTIVE.load(Ordering::Relaxed) && !model.is_null() {
-      // SAFETY: the original just built `model`; nothing else uses it before
-      // this returns.
-      let _ = catch_unwind(AssertUnwindSafe(|| unsafe { after_text(model) }));
-   }
-   ret
-}
-
-/// Enclosing `Div`s for a text being laid out, its id path, and the layout
-/// context captured from the top frame (advancing its direct text count once
-/// per text).
-fn text_ancestors() -> (Vec<*mut u8>, Option<IdPath>, TextContext) {
-   STACK.with_borrow_mut(|s| {
-      let ctx = frames::next_text_context(s);
-      (
-         s.iter().rev().map(|f| f.inter).collect(),
-         s.iter().rev().find_map(|f| f.path),
-         ctx,
-      )
-   })
-}
-
-unsafe fn after_text(model: *mut u8) {
-   let (mask, theme_color) = STACK.with_borrow(|s| {
-      s.last()
-         .map_or((0, None), |f| (f.meta.scopes, f.meta.theme_text_color))
-   });
-   if let Some(color) = theme_color
-      .filter(|_| !super::element_rules_poisoned() && !crate::theme_paint::paint_glyph_handled())
-   {
-      // SAFETY: `model` is the text model the original just built.
-      unsafe { super::text::apply_text_color(model, color.to_hsla_f32()) };
-   }
-   let has_wasm_text = crate::wasm_v2_io::has_ui_text_scopes();
-   if mask == 0 && !has_wasm_text {
-      return;
-   }
-   let Some(syms) = SYMS.get() else {
-      return;
-   };
-   let (ancestors, path, text_ctx) = text_ancestors();
-   // SAFETY: `model` and `ancestors` remain live until this detour returns.
-   unsafe {
-      wasm_tap::dispatch_after_text(
-         model,
-         syms,
-         &ancestors,
-         path,
-         text_ctx,
-         mask,
-         (mask != 0).then(table).flatten(),
-      );
-   }
 }
 
 #[cfg(test)] mod tests;

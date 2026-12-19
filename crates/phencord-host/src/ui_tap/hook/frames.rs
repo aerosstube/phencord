@@ -53,6 +53,10 @@ pub(super) struct FrameMeta {
    /// `Table::within_hits` bits active on this `Div` and inherited by its
    /// descendants.
    pub(super) within:                  u64,
+   /// WASM `WasmUiTable::scope_hits` bits active on this `Div`.
+   pub(super) wasm_scopes:             u64,
+   /// WASM `WasmUiTable::within_hits` bits active on this `Div`.
+   pub(super) wasm_within:             u64,
    /// Original non-pseudo child count of this `Div` captured before injecting
    /// `::before` / `::after`, for `:last-child` / `:nth-last-child`.
    pub(super) child_count:             u32,
@@ -147,6 +151,8 @@ pub(super) fn enter_div<F: HasMeta>(
       is_member,
       scopes: 0,
       within: 0,
+      wasm_scopes: 0,
+      wasm_within: 0,
       child_count: 0,
       theme_text_color: None,
       counted: true,

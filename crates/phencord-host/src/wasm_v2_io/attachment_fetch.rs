@@ -33,24 +33,16 @@ use phencord_sdk::{
 };
 use phencord_wasm_host::security_v2::{
    MAX_ATTACHMENT_BYTES,
-   MAX_URL_BYTES,
    is_blocked_ipv4,
    is_blocked_ipv6,
-   is_public_hostname,
-   parse_safe_url,
 };
+pub(crate) use phencord_wasm_host::security_v2::ALLOWED_ATTACHMENT_HOSTS as ALLOWED_CDN_HOSTS;
 
 use super::state::{
    self,
    RequestKind,
 };
 
-/// Exact Discord CDN hosts accepted by `wasm_v2_io::attachment_fetch`.
-pub(crate) const ALLOWED_CDN_HOSTS: &[&str] = &[
-   "cdn.discordapp.com",
-   "media.discordapp.net",
-   "cdn.discord.com",
-];
 pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const MAX_FETCH_WORKERS: usize = 4;
 const CHUNK_BYTES: usize = 16 * 1024;
@@ -89,20 +81,7 @@ impl Drop for WorkerPermit {
 /// Validates that `url` is `https://` on port `443` (or default), has no
 /// userinfo, and targets an exact Discord CDN hostname in [`ALLOWED_CDN_HOSTS`].
 pub(crate) fn is_valid_attachment_url(raw: &str) -> bool {
-   let Ok(parsed) = parse_safe_url(raw, MAX_URL_BYTES) else {
-      return false;
-   };
-   if parsed.scheme != "https" || parsed.has_userinfo {
-      return false;
-   }
-   if matches!(parsed.port, Some(p) if p != 443) {
-      return false;
-   }
-   let Some(host) = parsed.host else {
-      return false;
-   };
-   let lower = host.to_ascii_lowercase();
-   ALLOWED_CDN_HOSTS.contains(&lower.as_str()) && is_public_hostname(&lower)
+   phencord_wasm_host::security_v2::is_valid_attachment_url(raw)
 }
 
 pub(crate) fn is_blocked_ip(ip: IpAddr) -> bool {
@@ -141,6 +120,9 @@ fn resolve_public_socket_addrs(netloc: &str) -> io::Result<Vec<SocketAddr>> {
 fn build_cdn_agent(timeout: Duration) -> ureq::Agent {
    ureq::AgentBuilder::new()
       .resolver(resolve_public_socket_addrs)
+      .https_only(true)
+      .try_proxy_from_env(false)
+      .timeout(timeout)
       .timeout_connect(timeout)
       .timeout_read(timeout)
       .timeout_write(timeout)
@@ -267,6 +249,29 @@ pub(crate) fn fetch_loopback_for_tests(
       .redirects(0)
       .build();
    execute_fetch(&agent, url, max_bytes, cancelled)
+}
+
+#[cfg(test)]
+pub(crate) fn fetch_loopback_with_timeout_for_tests(
+   url: &str,
+   timeout: Duration,
+   max_bytes: usize,
+   cancelled: &AtomicBool,
+) -> Result<AttachmentPayload, HostError> {
+   let agent = ureq::AgentBuilder::new()
+      .timeout(timeout)
+      .timeout_connect(timeout)
+      .timeout_read(timeout)
+      .timeout_write(timeout)
+      .redirects(0)
+      .build();
+   execute_fetch(&agent, url, max_bytes, cancelled)
+}
+
+#[cfg(test)]
+pub(crate) fn cdn_agent_rejects_http_for_tests(url: &str) -> Result<AttachmentPayload, HostError> {
+   let agent = build_cdn_agent(Duration::from_secs(2));
+   execute_fetch(&agent, url, MAX_ATTACHMENT_BYTES, &AtomicBool::new(false))
 }
 
 #[cfg(test)]

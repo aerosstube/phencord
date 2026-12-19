@@ -158,6 +158,19 @@ pub fn ensure_caps(needed: HookCaps) {
    }
 }
 
+/// Re-synchronizes hooks for the currently stored `DESIRED_CAPS` without
+/// overwriting them (preserves `FakeNitro`'s message caps when lazy WASM v2
+/// subscribers enable picker, upload, or REST-intercept hooks).
+pub(crate) fn resync_desired_caps() {
+   let _attach_guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+   let desired = HookCaps(DESIRED_CAPS.load(Ordering::Acquire));
+   if sync_caps_locked(desired, false) == RetryOutcome::Busy {
+      schedule_caps_retry();
+   } else {
+      clear_caps_retry();
+   }
+}
+
 /// Re-applies the latest desired capabilities from the bounded background retry
 /// worker.
 pub(super) fn retry_desired_caps(is_final: bool) -> RetryOutcome {
@@ -184,7 +197,8 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
       is_final_retry,
    );
    let (rest_busy, rest_failed) = crate::rest_intercept::sync_active(
-      effective_needed.contains(HookCaps::REST_INTERCEPT),
+      effective_needed.contains(HookCaps::REST_INTERCEPT)
+         || crate::wasm_v2_io::subscribed_rest_classes() != 0,
       is_final_retry,
    );
    crate::open_in_app::sync_active(effective_needed.contains(HookCaps::OPEN_URL));

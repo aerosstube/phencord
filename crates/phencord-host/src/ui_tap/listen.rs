@@ -258,7 +258,14 @@ unsafe extern "C" fn mouse_trampoline(
       clicks,
       modifiers,
    };
-   let _ = catch_unwind(|| dispatch_action(d.plugin as usize, action));
+   let dynamic_stop = catch_unwind(|| dispatch_action(d.plugin as usize, action)).unwrap_or(false);
+   if dynamic_stop && !app.is_null() {
+      if let Some(off) = app_propagate_off() {
+         // SAFETY: `app` is the live `&mut App` argument and `off` is the
+         // verified `App::propagate_event` byte offset.
+         unsafe { *app.cast::<u8>().add(off) = 0 };
+      }
+   }
 }
 
 unsafe fn is_hitbox_hovered(hitbox: *const c_void, window: *mut c_void) -> bool {
@@ -293,16 +300,16 @@ fn is_plugin_active(plugin: usize) -> bool {
    crate::plugins::is_ui_plugin_active(plugin)
 }
 
-fn dispatch_action(plugin: usize, action: UiAction) {
+fn dispatch_action(plugin: usize, action: UiAction) -> bool {
    #[cfg(test)]
-   if test_rt::try_dispatch(plugin, action) {
-      return;
+   if let Some(stop) = test_rt::try_dispatch(plugin, action) {
+      return stop;
    }
    if plugin == crate::wasm_v2_io::WASM_UI_PLUGIN_SLOT {
-      crate::wasm_v2_io::dispatch_ui_action(action);
-      return;
+      return crate::wasm_v2_io::dispatch_ui_action(action);
    }
    crate::plugins::call_on_ui_action(plugin, action);
+   false
 }
 
 /// Attaches a click (`right_click == false`) or right-click (`right_click ==
@@ -319,11 +326,48 @@ pub(super) unsafe fn push_click(
    action: UiAction,
    right_click: bool,
 ) -> bool {
-   let Some(vec_off) = (if right_click {
-      syms.aux_click_vec_off
+   let (vec_off, filter_button) = if right_click {
+      (syms.aux_click_vec_off, MouseButton::Right as u8)
    } else {
-      syms.click_vec_off
-   }) else {
+      (syms.click_vec_off, NO_FILTER)
+   };
+   // SAFETY: forwarded contract.
+   unsafe { push_click_inner(inter, syms, plugin, action, vec_off, filter_button) }
+}
+
+/// Attaches a middle-click `Rc` listener onto `inter`'s `aux_click_listeners`.
+///
+/// # Safety
+/// `inter` must be a live `Interactivity` of a `Div` not yet laid out; `syms`
+/// must match it.
+pub(super) unsafe fn push_middle_click(
+   inter: *mut u8,
+   syms: &TapSyms,
+   plugin: usize,
+   action: UiAction,
+) -> bool {
+   // SAFETY: forwarded contract.
+   unsafe {
+      push_click_inner(
+         inter,
+         syms,
+         plugin,
+         action,
+         syms.aux_click_vec_off,
+         MouseButton::Middle as u8,
+      )
+   }
+}
+
+unsafe fn push_click_inner(
+   inter: *mut u8,
+   syms: &TapSyms,
+   plugin: usize,
+   action: UiAction,
+   vec_off: Option<usize>,
+   filter_button: u8,
+) -> bool {
+   let Some(vec_off) = vec_off else {
       return false;
    };
    let Ok(plugin_u32) = u32::try_from(plugin) else {
@@ -336,15 +380,11 @@ pub(super) unsafe fn push_click(
       return false;
    }
    let payload = ClickData {
-      plugin:        plugin_u32,
-      key:           action.key,
-      arg:           action.arg,
-      filter_button: if right_click {
-         MouseButton::Right as u8
-      } else {
-         NO_FILTER
-      },
-      _pad:          [0; 7],
+      plugin: plugin_u32,
+      key: action.key,
+      arg: action.arg,
+      filter_button,
+      _pad: [0; 7],
    };
    let vtbl = (&raw const CLICK_LISTENER_VTBL) as usize;
    // SAFETY: `inter + vec_off` is a valid `Vec<Rc<dyn Fn>>` inside `inter`.

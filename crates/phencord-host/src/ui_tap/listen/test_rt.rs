@@ -11,11 +11,12 @@ use crate::plugins::api::UiAction;
 
 #[derive(Default)]
 struct State {
-   enabled:       bool,
-   hovered:       bool,
-   propagate_off: Option<usize>,
-   plugin_active: bool,
-   dispatched:    Vec<(usize, UiAction)>,
+   enabled:          bool,
+   hovered:          bool,
+   propagate_off:    Option<usize>,
+   plugin_active:    bool,
+   stop_propagation: bool,
+   dispatched:       Vec<(usize, UiAction)>,
 }
 
 thread_local! {
@@ -43,6 +44,10 @@ impl Guard {
 
    pub(super) fn set_active(&self, active: bool) {
       RT.with(|r| r.borrow_mut().plugin_active = active);
+   }
+
+   pub(super) fn set_stop_propagation(&self, stop: bool) {
+      RT.with(|r| r.borrow_mut().stop_propagation = stop);
    }
 
    pub(super) fn take_dispatched(&self) -> Vec<(usize, UiAction)> {
@@ -77,15 +82,17 @@ pub(super) fn try_is_active(_plugin: usize) -> Option<bool> {
    })
 }
 
-pub(super) fn try_dispatch(plugin: usize, action: UiAction) -> bool {
+pub(super) fn try_dispatch(plugin: usize, action: UiAction) -> Option<bool> {
    RT.with(|r| {
       let mut s = r.borrow_mut();
       if !s.enabled {
-         return false;
+         return None;
       }
       if s.plugin_active {
          s.dispatched.push((plugin, action));
+         Some(s.stop_propagation)
+      } else {
+         Some(false)
       }
-      true
    })
 }

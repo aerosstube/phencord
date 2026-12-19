@@ -5,6 +5,8 @@
 // Glue entrypoints consumed by `wasm_bridge` after Stage 0C-1 merges.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::collections::HashMap;
+
 use phencord_sdk::{
    types::HostError,
    types_v2_rest::{
@@ -27,13 +29,44 @@ use serde_json::{
 use crate::{
    plugins::api::actions::{
       Method,
+      StoreChannel,
+      StoreGuild,
+      StoreMember,
+      StoreReadState,
+      StoreRelationship,
+      StoreRole,
+      StoreUser,
       StoreView,
+      StoreVoiceState,
    },
    rest_intercept::RestInterceptClass as HostInterceptClass,
 };
 
 const MSG_FLAG_SUPPRESS_EMBEDS: u64 = 1 << 2;
 const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+pub(crate) const MAX_STORE_ENTRY_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_STORE_BATCH_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_GUILD_ROLES: usize = 256;
+pub(crate) const MAX_GUILD_CHANNELS: usize = 512;
+pub(crate) const MAX_GUILD_LIST: usize = 512;
+pub(crate) const MAX_MEMBER_ROLES: usize = 256;
+pub(crate) const MAX_CHANNEL_RECIPIENTS: usize = 128;
+
+/// Minimal owned raw snapshot copied under Discord's `StoreReadGuard` before
+/// releasing the lock and serializing JSON.
+#[cfg_attr(test, derive(Clone))]
+pub(crate) enum RawStoreResult {
+   User(Option<StoreUser>),
+   Member(Option<StoreMember>),
+   Role(Option<StoreRole>),
+   Guild(Option<StoreGuild>),
+   GuildRoles(Vec<StoreRole>),
+   Channel(Option<StoreChannel>),
+   Relationship(Option<StoreRelationship>),
+   ReadState(Option<StoreReadState>),
+   VoiceState(Option<StoreVoiceState>),
+   GuildList(Vec<u64>),
+}
 
 pub(crate) fn encode_reaction_emoji_segment(emoji: &str) -> String {
    let mut out = String::with_capacity(emoji.len());
@@ -144,18 +177,106 @@ pub(crate) fn build_rest_request(
    }
 }
 
-/// Executes declarative `StoreQuery` items under Discord's read guard and
-/// serializes bounded JSON snapshots.
-pub(crate) fn execute_store_queries(
+/// Copies minimal bounded raw snapshots while `StoreReadGuard` is held,
+/// caching repeated guild/relationship/voice-state table reads across the
+/// batch and performing ZERO JSON serialization under the lock.
+pub(crate) fn snapshot_store_queries(
    view: &StoreView<'_>,
    queries: &[StoreQuery],
-) -> Vec<StoreSnapshotEntry> {
+) -> Vec<RawStoreResult> {
    let mut out = Vec::with_capacity(queries.len().min(MAX_STORE_READ_BATCH));
-   for (idx, query) in queries.iter().take(MAX_STORE_READ_BATCH).enumerate() {
-      let val = match query {
+   let mut roles_cache: HashMap<u64, Vec<StoreRole>> = HashMap::new();
+   let mut voice_cache: HashMap<u64, Vec<StoreVoiceState>> = HashMap::new();
+   let mut rel_cache: Option<Vec<StoreRelationship>> = None;
+
+   for query in queries.iter().take(MAX_STORE_READ_BATCH) {
+      let item = match query {
          StoreQuery::User(id) => {
-            let uid = id.parse::<u64>().ok().unwrap_or(0);
-            view.user(uid).map(|u| {
+            let uid = id.parse::<u64>().unwrap_or(0);
+            RawStoreResult::User(view.user(uid))
+         },
+         StoreQuery::Member(gid, uid) => {
+            let (g, u) = (gid.parse().unwrap_or(0), uid.parse().unwrap_or(0));
+            RawStoreResult::Member(view.member(g, u).map(|mut m| {
+               m.roles.truncate(MAX_MEMBER_ROLES);
+               m
+            }))
+         },
+         StoreQuery::Role(gid, rid) => {
+            let (g, r) = (gid.parse().unwrap_or(0), rid.parse().unwrap_or(0));
+            let roles = roles_cache.entry(g).or_insert_with(|| view.roles(g));
+            RawStoreResult::Role(roles.iter().find(|role| role.id == r).cloned())
+         },
+         StoreQuery::Guild(gid) => {
+            let g = gid.parse().unwrap_or(0);
+            RawStoreResult::Guild(view.guild(g).map(|mut guild| {
+               guild.channel_ids.truncate(MAX_GUILD_CHANNELS);
+               guild
+            }))
+         },
+         StoreQuery::GuildRoles(gid) => {
+            let g = gid.parse().unwrap_or(0);
+            let roles = roles_cache.entry(g).or_insert_with(|| view.roles(g));
+            RawStoreResult::GuildRoles(roles.iter().take(MAX_GUILD_ROLES).cloned().collect())
+         },
+         StoreQuery::Channel(cid) => {
+            let c = cid.parse().unwrap_or(0);
+            RawStoreResult::Channel(view.channel(c).map(|mut ch| {
+               ch.recipients.truncate(MAX_CHANNEL_RECIPIENTS);
+               ch
+            }))
+         },
+         StoreQuery::Relationship(uid) => {
+            let u = uid.parse().unwrap_or(0);
+            let rels = rel_cache.get_or_insert_with(|| view.relationships());
+            RawStoreResult::Relationship(rels.iter().find(|r| r.user_id == u).cloned())
+         },
+         StoreQuery::ReadState(cid) => {
+            let c = cid.parse().unwrap_or(0);
+            RawStoreResult::ReadState(view.read_state(c))
+         },
+         StoreQuery::VoiceState(gid, uid) => {
+            let (g, u) = (gid.parse().unwrap_or(0), uid.parse().unwrap_or(0));
+            let states = voice_cache
+               .entry(g)
+               .or_insert_with(|| view.voice_states(g));
+            RawStoreResult::VoiceState(states.iter().find(|vs| vs.user_id == u).cloned())
+         },
+         StoreQuery::GuildList => {
+            let mut ids = view.guild_ids();
+            ids.truncate(MAX_GUILD_LIST);
+            RawStoreResult::GuildList(ids)
+         },
+      };
+      out.push(item);
+   }
+   out
+}
+
+fn role_to_json(role: &StoreRole) -> Value {
+   json!({
+      "id": role.id.to_string(),
+      "name": role.name,
+      "permissions": role.permissions.to_string(),
+      "color": role.color,
+      "primary_color": role.primary_color,
+      "position": role.position,
+      "hoist": role.hoist,
+   })
+}
+
+/// Serializes raw store snapshots strictly AFTER `StoreReadGuard` is released,
+/// enforcing per-entry (`256 KiB`) and total-batch (`1 MiB`) JSON byte caps.
+pub(crate) fn serialize_store_snapshots(
+   raw: Vec<RawStoreResult>,
+) -> Result<Vec<StoreSnapshotEntry>, HostError> {
+   let mut out = Vec::with_capacity(raw.len());
+   let mut total_bytes = 0usize;
+
+   for (idx, item) in raw.into_iter().enumerate() {
+      let val = match item {
+         RawStoreResult::User(u) => {
+            u.map(|u| {
                json!({
                   "id": u.id.to_string(),
                   "username": u.username,
@@ -167,9 +288,8 @@ pub(crate) fn execute_store_queries(
                })
             })
          },
-         StoreQuery::Member(gid, uid) => {
-            let (g, u) = (gid.parse().unwrap_or(0), uid.parse().unwrap_or(0));
-            view.member(g, u).map(|m| {
+         RawStoreResult::Member(m) => {
+            m.map(|m| {
                json!({
                   "user_id": m.user_id.to_string(),
                   "nick": m.nick,
@@ -179,27 +299,9 @@ pub(crate) fn execute_store_queries(
                })
             })
          },
-         StoreQuery::Role(gid, rid) => {
-            let (g, r) = (gid.parse().unwrap_or(0), rid.parse().unwrap_or(0));
-            view
-               .roles(g)
-               .into_iter()
-               .find(|role| role.id == r)
-               .map(|role| {
-                  json!({
-                     "id": role.id.to_string(),
-                     "name": role.name,
-                     "permissions": role.permissions.to_string(),
-                     "color": role.color,
-                     "primary_color": role.primary_color,
-                     "position": role.position,
-                     "hoist": role.hoist,
-                  })
-               })
-         },
-         StoreQuery::Guild(gid) => {
-            let g = gid.parse().unwrap_or(0);
-            view.guild(g).map(|guild| {
+         RawStoreResult::Role(r) => r.as_ref().map(role_to_json),
+         RawStoreResult::Guild(g) => {
+            g.map(|guild| {
                json!({
                   "id": guild.id.to_string(),
                   "name": guild.name,
@@ -214,28 +316,11 @@ pub(crate) fn execute_store_queries(
                })
             })
          },
-         StoreQuery::GuildRoles(gid) => {
-            let g = gid.parse().unwrap_or(0);
-            let roles: Vec<Value> = view
-               .roles(g)
-               .into_iter()
-               .map(|role| {
-                  json!({
-                     "id": role.id.to_string(),
-                     "name": role.name,
-                     "permissions": role.permissions.to_string(),
-                     "color": role.color,
-                     "primary_color": role.primary_color,
-                     "position": role.position,
-                     "hoist": role.hoist,
-                  })
-               })
-               .collect();
-            Some(Value::Array(roles))
+         RawStoreResult::GuildRoles(roles) => {
+            Some(Value::Array(roles.iter().map(role_to_json).collect()))
          },
-         StoreQuery::Channel(cid) => {
-            let c = cid.parse().unwrap_or(0);
-            view.channel(c).map(|ch| {
+         RawStoreResult::Channel(c) => {
+            c.map(|ch| {
                json!({
                   "id": ch.id.to_string(),
                   "guild_id": ch.guild_id.map(|id| id.to_string()),
@@ -250,24 +335,18 @@ pub(crate) fn execute_store_queries(
                })
             })
          },
-         StoreQuery::Relationship(uid) => {
-            let u = uid.parse().unwrap_or(0);
-            view
-               .relationships()
-               .into_iter()
-               .find(|r| r.user_id == u)
-               .map(|r| {
-                  json!({
-                     "user_id": r.user_id.to_string(),
-                     "kind": r.kind,
-                     "nickname": r.nickname,
-                     "since": r.since,
-                  })
+         RawStoreResult::Relationship(r) => {
+            r.map(|r| {
+               json!({
+                  "user_id": r.user_id.to_string(),
+                  "kind": r.kind,
+                  "nickname": r.nickname,
+                  "since": r.since,
                })
+            })
          },
-         StoreQuery::ReadState(cid) => {
-            let c = cid.parse().unwrap_or(0);
-            view.read_state(c).map(|rs| {
+         RawStoreResult::ReadState(rs) => {
+            rs.map(|rs| {
                json!({
                   "channel_id": rs.channel_id.to_string(),
                   "last_message_id": rs.last_message_id.map(|id| id.to_string()),
@@ -276,32 +355,33 @@ pub(crate) fn execute_store_queries(
                })
             })
          },
-         StoreQuery::VoiceState(gid, uid) => {
-            let (g, u) = (gid.parse().unwrap_or(0), uid.parse().unwrap_or(0));
-            view
-               .voice_states(g)
-               .into_iter()
-               .find(|vs| vs.user_id == u)
-               .map(|vs| {
-                  json!({
-                     "user_id": vs.user_id.to_string(),
-                     "channel_id": vs.channel_id.to_string(),
-                     "self_mute": vs.self_mute,
-                     "self_stream": vs.self_stream,
-                  })
+         RawStoreResult::VoiceState(vs) => {
+            vs.map(|vs| {
+               json!({
+                  "user_id": vs.user_id.to_string(),
+                  "channel_id": vs.channel_id.to_string(),
+                  "self_mute": vs.self_mute,
+                  "self_stream": vs.self_stream,
                })
+            })
          },
-         StoreQuery::GuildList => {
-            let ids: Vec<String> = view
-               .guild_ids()
-               .into_iter()
-               .map(|id| id.to_string())
-               .collect();
-            Some(json!(ids))
+         RawStoreResult::GuildList(ids) => {
+            let strs: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+            Some(json!(strs))
          },
       };
       let (found, snapshot_json) = match val {
-         Some(v) => (true, serde_json::to_string(&v).ok()),
+         Some(v) => {
+            let json_str = serde_json::to_string(&v).map_err(|_| HostError::Internal)?;
+            if json_str.len() > MAX_STORE_ENTRY_BYTES {
+               return Err(HostError::LimitExceeded);
+            }
+            total_bytes = total_bytes.saturating_add(json_str.len());
+            if total_bytes > MAX_STORE_BATCH_BYTES {
+               return Err(HostError::LimitExceeded);
+            }
+            (true, Some(json_str))
+         },
          None => (false, None),
       };
       out.push(StoreSnapshotEntry {
@@ -310,5 +390,5 @@ pub(crate) fn execute_store_queries(
          snapshot_json,
       });
    }
-   out
+   Ok(out)
 }

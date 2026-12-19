@@ -3,6 +3,7 @@
 mod apply_update;
 mod check;
 mod check_actions;
+mod download_phoenix;
 mod platform;
 
 use std::env;
@@ -13,9 +14,8 @@ use anyhow::{bail, Result};
 use phencord_common::{PhencordConfig, PhencordPaths};
 use phencord_sigscan::patcher;
 use phencord_updater::{
-    check_release, current_discord_arch, current_discord_platform, download_and_extract_phoenix,
-    download_and_install_phoenix, fetch_phoenix_manifest, is_update_available, UpdateChannel,
-    BUILD_CHANNEL, BUILD_COMMIT, CURRENT_VERSION,
+    check_release, is_update_available, UpdateChannel, BUILD_CHANNEL, BUILD_COMMIT,
+    CURRENT_VERSION,
 };
 
 const SAMPLE_GLASS_THEME: &str = include_str!("../../../themes/phencord-glass.theme.css");
@@ -30,14 +30,14 @@ fn print_usage() {
            phencord run [--app <path>] [--safe] [--dylib <path>]\n\
            phencord safe [--app <path>] [--dylib <path>]\n\
            phencord check [--app <path>] [--json]\n\
-           phencord download-phoenix [--out <dir>]\n\
+           phencord download-phoenix [--out <dir>] [--platform <osx|win|linux>] [--arch <arm64|x64>] [--channel <development|canary|ptb|stable> | --url <https://...> --sha256 <64-hex> --size <bytes>]\n\
            phencord update [--channel <beta|nightly>]\n\
            phencord apply-update --pid <pid> --src <lib> --dst <lib> --relaunch <target>\n\
            phencord init"
     );
 }
 
-fn ensure_starter_assets(paths: &PhencordPaths) -> Result<()> {
+pub(crate) fn ensure_starter_assets(paths: &PhencordPaths) -> Result<()> {
     paths.ensure_dirs()?;
     if !paths.config_file.exists() {
         PhencordConfig::default().save(&paths.config_file)?;
@@ -86,38 +86,6 @@ fn cmd_run(app_arg: Option<PathBuf>, dylib_arg: Option<PathBuf>, safe_mode: bool
     }
 
     platform::launch_with_loader(&paths, &app_path, &loader_lib, safe_mode)
-}
-
-fn cmd_download_phoenix(out_arg: Option<PathBuf>) -> Result<()> {
-    let paths = PhencordPaths::resolve()?;
-    ensure_starter_assets(&paths)?;
-    let plat = current_discord_platform();
-    let arch = current_discord_arch();
-    println!("Checking official Discord Phoenix manifest ({plat}/{arch})...");
-    let manifest = fetch_phoenix_manifest(plat, arch)?;
-    println!(
-        "Found Discord Phoenix v{} ({:.1} MiB, sha256={}...)",
-        manifest.version,
-        manifest.size as f64 / (1024.0 * 1024.0),
-        &manifest.sha256[..12]
-    );
-    let installed = if let Some(dest) = out_arg {
-        println!(
-            "Downloading, verifying SHA-256, and extracting into {}...",
-            dest.display()
-        );
-        download_and_extract_phoenix(&manifest, &dest)?
-    } else {
-        let managed = paths.root.join("phoenix");
-        println!("Downloading, verifying SHA-256, and installing Discord Phoenix...");
-        download_and_install_phoenix(&manifest, &managed)?
-    };
-    println!(
-        "Discord Phoenix v{} ready at {}",
-        manifest.version,
-        installed.display()
-    );
-    Ok(())
 }
 
 fn cmd_update(channel_override: Option<&str>) -> Result<()> {
@@ -175,10 +143,12 @@ fn main() -> Result<()> {
     if cmd == "apply-update" {
         return apply_update::cmd_apply_update(&args[1..]);
     }
+    if cmd == "download-phoenix" {
+        return download_phoenix::cmd_download_phoenix(&args[1..]);
+    }
 
     let mut app_arg: Option<PathBuf> = None;
     let mut dylib_arg: Option<PathBuf> = None;
-    let mut out_arg: Option<PathBuf> = None;
     let mut channel_arg: Option<String> = None;
     let mut safe_mode = cmd == "safe";
     let mut json_out = false;
@@ -192,10 +162,6 @@ fn main() -> Result<()> {
             }
             "--dylib" | "--loader" if i + 1 < args.len() => {
                 dylib_arg = Some(PathBuf::from(&args[i + 1]));
-                i += 2;
-            }
-            "--out" if i + 1 < args.len() => {
-                out_arg = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--channel" if i + 1 < args.len() => {
@@ -225,7 +191,6 @@ fn main() -> Result<()> {
         }
         "check" => check::cmd_check(app_arg, json_out),
         "run" | "safe" => cmd_run(app_arg, dylib_arg, safe_mode),
-        "download-phoenix" => cmd_download_phoenix(out_arg),
         "update" => cmd_update(channel_arg.as_deref()),
         "install" | "install-app" => {
             let paths = PhencordPaths::resolve()?;

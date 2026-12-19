@@ -73,6 +73,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-linux
@@ -236,9 +237,45 @@ jobs:
             dist/PhencordInstaller-linux-${{ matrix.arch }}
             dist/phencord-linux-${{ matrix.arch }}.tar.gz
 
+  build-wasm-plugins:
+    needs: [meta]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Skip when phencord-wasm-build is not present yet
+        if: hashFiles('crates/phencord-wasm-build/Cargo.toml') == ''
+        run: |
+          echo "Skipping build-wasm-plugins: crates/phencord-wasm-build not present yet." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: dtolnay/rust-toolchain@stable
+        if: hashFiles('crates/phencord-wasm-build/Cargo.toml') != ''
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        if: hashFiles('crates/phencord-wasm-build/Cargo.toml') != ''
+        with:
+          shared-key: dist-wasm-plugins
+      - name: Build and package WASM components
+        if: hashFiles('crates/phencord-wasm-build/Cargo.toml') != ''
+        run: |
+          set -euo pipefail
+          rm -rf target/wasm-plugins dist/wasm-release
+          cargo run --release -p phencord-wasm-build -- --out target/wasm-plugins --target-dir target
+          test -n "$(find target/wasm-plugins -maxdepth 1 -name '*.wasm' -print -quit)"
+          mkdir -p dist/wasm-release
+          if [ -f target/wasm-plugins/plugins-manifest.json ]; then
+            cp target/wasm-plugins/plugins-manifest.json dist/wasm-release/
+          fi
+          tar -czf dist/wasm-release/phencord-plugins-wasm.tar.gz -C target/wasm-plugins .
+          ls -lh dist/wasm-release
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('crates/phencord-wasm-build/Cargo.toml') != ''
+        with:
+          name: wasm-plugins
+          path: dist/wasm-release/*
+
   publish:
     if: github.repository == 'aerosstube/phencord' && github.actor == 'aerosstube'
-    needs: [meta, test, build-macos, build-windows, build-linux]
+    needs: [meta, test, build-wasm-plugins, build-macos, build-windows, build-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -289,6 +326,9 @@ jobs:
             echo "| Windows (ARM64) | \`PhencordInstaller-windows-aarch64.exe\` | \`phencord-windows-aarch64.zip\` |"
             echo "| Linux (x86_64) | \`PhencordInstaller-linux-x86_64\` | \`phencord-linux-x86_64.tar.gz\` |"
             echo "| Linux (ARM64) | \`PhencordInstaller-linux-aarch64\` | \`phencord-linux-aarch64.tar.gz\` |"
+            if [ -f release-files/phencord-plugins-wasm.tar.gz ]; then
+              echo "| WASM Plugins (All Platforms) | \`-\` | \`phencord-plugins-wasm.tar.gz\` |"
+            fi
             echo ""
             printf '%s\n' \
               '### macOS Quick Install (No Gatekeeper Warning)' \

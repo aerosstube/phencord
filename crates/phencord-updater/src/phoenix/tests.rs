@@ -100,11 +100,35 @@ fn validates_discord_cdn_urls_and_platform_arch() {
         "https://updates.discord.com@evil.com/full.distro",
         "https://dl.discordapp.net:8443/full.distro",
         "https://.discordapp.net/full.distro",
+        "https://-.discordapp.net/full.distro",
+        "https://dl-.discordapp.net/full.distro",
+        "https://dl-bad-.discordapp.net/full.distro",
+        "https://dl-a.b.discordapp.net/full.distro",
+        "https://media.discordapp.net/attachments/1/2/full.distro",
+        "https://images-ext-1.discordapp.net/external/x/full.distro",
+        "https://cdn.discordapp.net/full.distro",
+        "https://foo.discord.com/full.distro",
+        "https://dl.discordapp.net/caf\u{00e9}/full.distro",
         "https://dl.discordapp.net",
         "https://dl.discordapp.net/a b",
     ] {
         assert!(validate_discord_cdn_url(bad).is_err(), "should reject {bad}");
     }
+    for bad in [
+        "https://updates.discord.com/distro/full.distro",
+        "https://dl.discordapp.net/a/full.distro#frag",
+        "https://dl.discordapp.net/a#b/full.distro",
+    ] {
+        assert!(
+            validate_discord_distro_cdn_url(bad).is_err(),
+            "should reject {bad}"
+        );
+    }
+    assert!(validate_discord_distro_cdn_url("https://dl-canary.discordapp.net/full.distro").is_ok());
+    assert!(
+        validate_discord_distro_cdn_url("https://ptb.dl2.discordapp.net/distro/full.distro")
+            .is_ok()
+    );
 }
 
 #[test]
@@ -404,4 +428,62 @@ fn rejects_dangling_chained_symlink_escape_and_allows_contained_dangling() {
         .file_type()
         .is_symlink());
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn validates_pinned_manifest_and_discord_channel() {
+    for (raw, expected) in [
+        ("development", "development"),
+        ("DEV", "development"),
+        ("canary", "canary"),
+        ("ptb", "ptb"),
+        ("stable", "stable"),
+    ] {
+        assert_eq!(validate_discord_channel(raw).unwrap(), expected);
+    }
+    assert!(validate_discord_channel("nightly").is_err());
+
+    let url = "https://development.dl2.discordapp.net/distro/phoenix/development/osx/arm64/123/full.distro";
+    let upper_sha = "AB".repeat(32);
+    let m = build_pinned_manifest("2.0.101686", "osx", "arm64", url, &upper_sha, 1024).unwrap();
+    assert_eq!(m.version, "2.0.101686");
+    assert_eq!(m.sha256, "ab".repeat(32));
+    assert_eq!(m.size, 1024);
+
+    let fallback_ver = build_pinned_manifest("", "linux", "x64", url, &upper_sha, 1).unwrap();
+    assert_eq!(fallback_ver.version, "pinned");
+
+    let long_ver = "1".repeat(65);
+    let cases: &[(&str, &str, &str, &str, &str, u64)] = &[
+        ("2.0.101686", "freebsd", "x64", url, &upper_sha, 10),
+        ("2.0.101686", "win", "x86", url, &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "http://dl.discordapp.net/a/full.distro", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://evil.example/a/full.distro", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://media.discordapp.net/attachments/1/2/full.distro", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://images-ext-1.discordapp.net/external/x/full.distro", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://updates.discord.com/a/full.distro", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://dl.discordapp.net/a/other.bin", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://dl.discordapp.net/a?x=/full.distro", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://dl.discordapp.net/a#/full.distro", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", "https://dl.discordapp.net/a/full.distro#frag", &upper_sha, 10),
+        ("2.0.101686", "osx", "arm64", url, "deadbeef", 10),
+        ("2.0.101686", "osx", "arm64", url, &"z".repeat(64), 10),
+        ("2.0.101686", "osx", "arm64", url, &upper_sha, 0),
+        ("2.0.101686", "osx", "arm64", url, &upper_sha, MAX_COMPRESSED_BYTES + 1),
+        ("bad ver", "osx", "arm64", url, &upper_sha, 10),
+        ("2.0\n1", "osx", "arm64", url, &upper_sha, 10),
+        ("\t", "osx", "arm64", url, &upper_sha, 10),
+        ("2.0\x001", "osx", "arm64", url, &upper_sha, 10),
+        ("2.0\x7f1", "osx", "arm64", url, &upper_sha, 10),
+        ("2.0\u{009b}1", "osx", "arm64", url, &upper_sha, 10),
+        ("2.0\u{202e}1", "osx", "arm64", url, &upper_sha, 10),
+        ("2.0/1", "osx", "arm64", url, &upper_sha, 10),
+        (&long_ver, "osx", "arm64", url, &upper_sha, 10),
+    ];
+    for (ver, plat, arch, u, sha, sz) in cases {
+        assert!(
+            build_pinned_manifest(ver, plat, arch, u, sha, *sz).is_err(),
+            "expected error for ({ver}, {plat}, {arch}, {u}, {sz})"
+        );
+    }
 }

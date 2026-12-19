@@ -5,6 +5,8 @@ mod macos_install;
 #[cfg(feature = "phoenix-download")]
 mod paths;
 #[cfg(all(test, feature = "phoenix-download"))]
+mod extract_tests;
+#[cfg(all(test, feature = "phoenix-download"))]
 mod tests;
 
 use std::io::Read;
@@ -31,7 +33,7 @@ const MAX_REDIRECT_HOPS: usize = 5;
 #[cfg(feature = "phoenix-download")]
 static UNIQUE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoenixManifest {
     pub version: String,
     pub platform: String,
@@ -101,10 +103,35 @@ pub fn validate_discord_channel(channel: &str) -> Result<&'static str> {
     }
 }
 
-/// Validates that `url` is an `https://` URL on an expected Discord CDN host.
-pub fn validate_discord_cdn_url(url: &str) -> Result<()> {
-    if url.is_empty() || url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
-        bail!("invalid Discord download URL: contains whitespace or control characters");
+fn is_valid_rfc_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 63
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn is_discord_distro_host(host: &str) -> bool {
+    if host == "dl.discordapp.net" {
+        return true;
+    }
+    if let Some(sub) = host.strip_suffix(".discordapp.net") {
+        if let Some(suffix) = sub.strip_prefix("dl-") {
+            return is_valid_rfc_label(suffix);
+        }
+        if let Some(channel) = sub.strip_suffix(".dl2") {
+            return is_valid_rfc_label(channel);
+        }
+    }
+    false
+}
+
+fn validate_discord_url_with_policy(url: &str, allow_updates_host: bool) -> Result<()> {
+    if url.is_empty() || url.bytes().any(|b| !(0x21..=0x7e).contains(&b)) {
+        bail!("invalid Discord download URL: contains whitespace, control, or non-ASCII bytes");
     }
     let Some(rest) = url.strip_prefix("https://") else {
         bail!("Discord download URL must use https://: {url}");
@@ -118,33 +145,81 @@ pub fn validate_discord_cdn_url(url: &str) -> Result<()> {
     if !tail.starts_with('/') {
         bail!("Discord download URL must include a path: {url}");
     }
+    if tail.contains('#') {
+        bail!("Discord download URL must not contain a fragment: {url}");
+    }
     let host = authority.to_ascii_lowercase();
-    if host.starts_with('.')
-        || host.ends_with('.')
-        || host.contains("..")
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
-    {
+    if host.len() > 253 || !host.split('.').all(is_valid_rfc_label) {
         bail!("malformed host in Discord download URL: {url}");
     }
-    let valid_host = matches!(
-        host.as_str(),
-        "dl-development.discordapp.net" | "dl.discordapp.net" | "updates.discord.com"
-    ) || host.ends_with(".discordapp.net")
-        || host.ends_with(".discord.com");
+    let valid_host =
+        is_discord_distro_host(&host) || (allow_updates_host && host == "updates.discord.com");
     if !valid_host {
         bail!("unexpected Discord CDN host '{host}' in URL: {url}");
     }
     Ok(())
 }
 
-pub(super) fn validate_sha256_hex(hex: &str) -> Result<String> {
+/// Validates that `url` is an `https://` URL on Discord's manifest or official distribution CDNs.
+pub fn validate_discord_cdn_url(url: &str) -> Result<()> {
+    validate_discord_url_with_policy(url, true)
+}
+
+/// Validates that `url` is an `https://` URL strictly on Discord's official distribution CDNs
+/// (`dl.discordapp.net`, `dl-*.discordapp.net`, or `<channel>.dl2.discordapp.net`).
+pub fn validate_discord_distro_cdn_url(url: &str) -> Result<()> {
+    validate_discord_url_with_policy(url, false)
+}
+
+/// Validates that `hex` is a 64-character ASCII hex SHA-256 digest and returns it lowercased.
+pub fn validate_sha256_hex(hex: &str) -> Result<String> {
     let trimmed = hex.trim();
     if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("malformed SHA-256 hex digest in manifest");
     }
     Ok(trimmed.to_ascii_lowercase())
+}
+
+/// Validates explicit pinned-archive parameters and constructs a `PhoenixManifest` without
+/// querying the `latest` endpoint. Enforces Discord CDN host allowlist, `.../full.distro` path
+/// with no query/fragment, 64-hex SHA-256, and `1..=MAX_COMPRESSED_BYTES` archive size.
+pub fn build_pinned_manifest(
+    version: &str,
+    platform: &str,
+    arch: &str,
+    url: &str,
+    sha256: &str,
+    size: u64,
+) -> Result<PhoenixManifest> {
+    validate_platform_arch(platform, arch)?;
+    validate_discord_distro_cdn_url(url)?;
+    if url.contains(['?', '#']) || !url.ends_with("/full.distro") {
+        bail!("unexpected pinned Discord download URL path (expected .../full.distro): {url}");
+    }
+    let norm_sha = validate_sha256_hex(sha256)?;
+    if size == 0 || size > MAX_COMPRESSED_BYTES {
+        bail!("pinned archive size {size} must be between 1 and {MAX_COMPRESSED_BYTES} bytes");
+    }
+    let norm_ver = if version.is_empty() {
+        "pinned".to_owned()
+    } else if version.len() > 64
+        || !version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+    {
+        bail!("invalid pinned version string: {version:?}");
+    } else {
+        version.to_owned()
+    };
+
+    Ok(PhoenixManifest {
+        version: norm_ver,
+        platform: platform.to_owned(),
+        arch: arch.to_owned(),
+        url: url.to_owned(),
+        sha256: norm_sha,
+        size,
+    })
 }
 
 #[cfg(feature = "phoenix-download")]
@@ -153,10 +228,14 @@ pub(super) fn unique_tag() -> String {
     format!("{}-{seq}", std::process::id())
 }
 
-fn fetch_with_verified_redirects(agent: &ureq::Agent, initial_url: &str) -> Result<ureq::Response> {
+fn fetch_with_verified_redirects(
+    agent: &ureq::Agent,
+    initial_url: &str,
+    allow_updates_host: bool,
+) -> Result<ureq::Response> {
     let mut current_url = initial_url.to_owned();
     for _ in 0..=MAX_REDIRECT_HOPS {
-        validate_discord_cdn_url(&current_url)?;
+        validate_discord_url_with_policy(&current_url, allow_updates_host)?;
         let resp = agent
             .get(&current_url)
             .call()
@@ -169,7 +248,7 @@ fn fetch_with_verified_redirects(agent: &ureq::Agent, initial_url: &str) -> Resu
             let location = resp
                 .header("Location")
                 .context("redirect response missing Location header")?;
-            validate_discord_cdn_url(location)?;
+            validate_discord_url_with_policy(location, allow_updates_host)?;
             current_url = location.to_owned();
             continue;
         }
@@ -197,7 +276,7 @@ pub fn fetch_phoenix_manifest_for_channel(
         .user_agent(concat!("Phencord/", env!("CARGO_PKG_VERSION")))
         .build();
 
-    let resp = fetch_with_verified_redirects(&agent, &url)
+    let resp = fetch_with_verified_redirects(&agent, &url, true)
         .context("failed to fetch Discord Phoenix manifest")?;
 
     let limited = resp.into_reader().take(MAX_MANIFEST_JSON_BYTES);
@@ -212,7 +291,7 @@ pub fn fetch_phoenix_manifest_for_channel(
         bail!("malformed full package metadata in Discord Phoenix manifest");
     }
     let sha256 = validate_sha256_hex(&full.package_sha256)?;
-    validate_discord_cdn_url(&full.url)?;
+    validate_discord_distro_cdn_url(&full.url)?;
     if !full.url.ends_with("/full.distro") {
         bail!("unexpected Discord download URL path: {}", full.url);
     }
@@ -247,7 +326,7 @@ pub fn download_and_extract_phoenix(
     dest_dir: &Path,
 ) -> Result<PathBuf> {
     validate_platform_arch(&manifest.platform, &manifest.arch)?;
-    validate_discord_cdn_url(&manifest.url)?;
+    validate_discord_distro_cdn_url(&manifest.url)?;
     let expected_sha = validate_sha256_hex(&manifest.sha256)?;
     if manifest.size > MAX_COMPRESSED_BYTES {
         bail!(
@@ -264,7 +343,7 @@ pub fn download_and_extract_phoenix(
         .user_agent(concat!("Phencord/", env!("CARGO_PKG_VERSION")))
         .build();
 
-    let resp = fetch_with_verified_redirects(&agent, &manifest.url)
+    let resp = fetch_with_verified_redirects(&agent, &manifest.url, false)
         .with_context(|| format!("failed to download {}", manifest.url))?;
 
     verify_extract_and_swap_from_reader(

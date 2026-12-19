@@ -1,6 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use brotli::Decompressor;
@@ -230,26 +230,81 @@ fn extract_verified_brotli_tar(
     Ok(())
 }
 
+fn normalize_dest_path(dest_dir: &Path) -> Result<(PathBuf, PathBuf)> {
+    if dest_dir.as_os_str().is_empty() {
+        bail!("dest_dir must not be empty");
+    }
+    let raw = dest_dir.to_string_lossy();
+    let is_sep = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+    let trimmed = raw.trim_end_matches(is_sep);
+    if trimmed.is_empty() {
+        bail!("dest_dir must not be a filesystem root");
+    }
+    let last_seg = trimmed.rsplit(is_sep).next().unwrap_or(trimmed);
+    if matches!(last_seg, "." | "..") {
+        bail!("dest_dir must not end with '.' or '..'");
+    }
+    // Rebuilding from components strips trailing slashes so POSIX rename() cannot follow a symlink.
+    let mut clean = PathBuf::new();
+    for comp in dest_dir.components() {
+        clean.push(comp.as_os_str());
+    }
+    if !matches!(clean.components().next_back(), Some(Component::Normal(_))) {
+        bail!("dest_dir must refer to a directory path, not a root");
+    }
+    let parent = match clean.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        Some(_) => PathBuf::from("."),
+        None => bail!("dest_dir must have a parent directory"),
+    };
+    Ok((clean, parent))
+}
+
+fn ensure_dest_replaceable(dest_dir: &Path) -> Result<bool> {
+    match fs::symlink_metadata(dest_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                bail!(
+                    "refusing to replace symlink destination {}",
+                    dest_dir.display()
+                );
+            }
+            if !meta.is_dir() {
+                bail!(
+                    "refusing to replace non-directory destination {}",
+                    dest_dir.display()
+                );
+            }
+            Ok(true)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err).with_context(|| {
+            format!("failed to inspect destination {}", dest_dir.display())
+        }),
+    }
+}
+
 pub(super) fn swap_staged_into_dest(staging: &Path, dest_dir: &Path, backup: &Path) -> Result<()> {
-    let had_existing = dest_dir.exists();
+    let (clean_dest, _) = normalize_dest_path(dest_dir)?;
+    let had_existing = ensure_dest_replaceable(&clean_dest)?;
     if had_existing {
-        fs::rename(dest_dir, backup).with_context(|| {
+        fs::rename(&clean_dest, backup).with_context(|| {
             format!(
                 "failed to move existing {} to backup {}",
-                dest_dir.display(),
+                clean_dest.display(),
                 backup.display()
             )
         })?;
     }
 
-    if let Err(err) = fs::rename(staging, dest_dir) {
+    if let Err(err) = fs::rename(staging, &clean_dest) {
         if had_existing {
-            let _ = fs::rename(backup, dest_dir);
+            let _ = fs::rename(backup, &clean_dest);
         }
         return Err(err).with_context(|| {
             format!(
                 "failed to replace {} with staged build {}",
-                dest_dir.display(),
+                clean_dest.display(),
                 staging.display()
             )
         });
@@ -270,10 +325,9 @@ pub(super) fn verify_extract_and_swap_from_reader<R: Read>(
     max_decompressed_bytes: u64,
     max_entries: usize,
 ) -> Result<PathBuf> {
-    let parent = dest_dir
-        .parent()
-        .context("dest_dir must have a parent directory")?;
-    fs::create_dir_all(parent)?;
+    let (clean_dest, parent) = normalize_dest_path(dest_dir)?;
+    let _ = ensure_dest_replaceable(&clean_dest)?;
+    fs::create_dir_all(&parent)?;
 
     let tag = unique_tag();
     let archive_tmp = parent.join(format!(".phencord-phoenix-download-{tag}.tmp"));
@@ -299,8 +353,8 @@ pub(super) fn verify_extract_and_swap_from_reader<R: Read>(
     extract_verified_brotli_tar(&archive_tmp, &staging, max_decompressed_bytes, max_entries)?;
 
     // Step 3: Safe backup swap with rollback on failure.
-    swap_staged_into_dest(&staging, dest_dir, &backup)?;
+    swap_staged_into_dest(&staging, &clean_dest, &backup)?;
     staging_guard.disarm();
 
-    Ok(dest_dir.to_path_buf())
+    Ok(clean_dest)
 }

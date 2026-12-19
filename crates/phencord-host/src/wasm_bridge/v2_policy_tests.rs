@@ -662,9 +662,27 @@ fn v2_timers_enforce_bounds_fire_oneshot_and_repeating_and_cancel_on_revoke() {
    v2_timers::cancel_timer("other", repeating).unwrap();
    assert_eq!(v2_timers::active_timer_count("p1"), 4);
 
-   std::thread::sleep(Duration::from_millis(110));
+   let deadline = std::time::Instant::now() + Duration::from_secs(2);
+   loop {
+      let (oneshot_hits, repeat_hits) = {
+         let guard = fired.lock().unwrap();
+         (
+            guard.iter().filter(|(_, id)| *id == one_shot).count(),
+            guard.iter().filter(|(_, id)| *id == repeating).count(),
+         )
+      };
+      if oneshot_hits >= 1 && repeat_hits >= 2 {
+         break;
+      }
+      if std::time::Instant::now() >= deadline {
+         break;
+      }
+      std::thread::sleep(Duration::from_millis(10));
+   }
    v2_timers::cancel_all_for_plugin("p1");
    assert_eq!(v2_timers::active_timer_count("p1"), 0);
+   // Allow any callback already popped before cancellation to finish recording.
+   std::thread::sleep(Duration::from_millis(25));
 
    let snapshot_after_cancel = fired.lock().unwrap().clone();
    let oneshot_hits = snapshot_after_cancel.iter().filter(|(_, id)| *id == one_shot).count();

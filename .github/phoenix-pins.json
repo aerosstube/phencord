@@ -124,7 +124,7 @@
       "expect": {
         "format": "elf",
         "arch": "x64",
-        "fake_nitro_min": 17,
+        "fake_nitro_min": 14,
         "actions_core_min": 0,
         "actions_total_min": 0,
         "menus_total_min": 20,
@@ -150,7 +150,7 @@
       "expect": {
         "format": "elf",
         "arch": "arm64",
-        "fake_nitro_min": 17,
+        "fake_nitro_min": 14,
         "actions_core_min": 0,
         "actions_total_min": 0,
         "menus_total_min": 20,

@@ -31,7 +31,7 @@ def _fill(fields: tuple[str, ...], start: int = 100) -> dict[str, int]:
     return {name: start + idx for idx, name in enumerate(fields)}
 
 
-def make_report(fmt: str = "macho", arch: str = "arm64", schema: int = 40) -> dict[str, Any]:
+def make_report(fmt: str = "macho", arch: str = "arm64", schema: int = 41) -> dict[str, Any]:
     gpui: dict[str, Any] = _fill(cpr.GPUI_REQUIRED_INTS, 1000)
     gpui["style"] = {"bytes": 648, "display": 631, "flex_direction": 632, "align_self": 634}
     ui_tap = _fill(cpr.UI_TAP_FIELDS, 2000)
@@ -72,7 +72,9 @@ def make_report(fmt: str = "macho", arch: str = "arm64", schema: int = 40) -> di
     ph["message_gates"] = mg
     actions: dict[str, Any] = _fill(cpr.ACTIONS_CORE_FIELDS + cpr.ACTIONS_LAYOUT_FIELDS, 7000)
     rest = _fill(cpr.ACTIONS_REST_FIELDS, 7100)
+    rest.update(_fill(cpr.ACTIONS_REST_INTERCEPT_FIELDS, 7150))
     rest["options_default_rva"] = None
+    rest["inner_attempt_poll_rva"] = None
     actions["rest"] = rest
     actions["store"] = _fill(cpr.ACTIONS_STORE_FIELDS, 7200)
     actions["ops"] = _fill(cpr.ACTIONS_OPS_FIELDS, 7300)
@@ -194,15 +196,22 @@ class CheckPhoenixReportTests(unittest.TestCase):
 
     def test_valid_linux_elf_and_base_va_rules(self) -> None:
         def make_elf(arch: str) -> dict[str, Any]:
-            rep = make_report("elf", arch, schema=40)
+            rep = make_report("elf", arch, schema=41)
             rep["base_va"] = 0
+            fn = rep["fake_nitro"]["Ok"]
+            for missing in ("has_premium_feature_rva", "from_str_message_rva", "channel_perms_rva"):
+                fn[missing] = None
             ph = rep["plugin_hooks"]["Ok"]
+            for opt in cpr.PLUGIN_HOOKS_ELF_OPTIONAL_INTS | cpr.PLUGIN_HOOKS_ELF_OPTIONAL_PATCHES:
+                ph[opt] = None
             ph["client"] = {k: None for k in cpr.PH_CLIENT_FIELDS}
             comp: dict[str, Any] = {k: None for k in cpr.PH_COMPOSER_FIELDS + cpr.PH_COMPOSER_SITES}
             comp["toggle_burst_takes_picker"] = False
             ph["composer"] = comp
             act: dict[str, Any] = {k: None for k in cpr.ACTIONS_CORE_FIELDS + cpr.ACTIONS_LAYOUT_FIELDS}
-            act["rest"] = {k: None for k in cpr.ACTIONS_REST_FIELDS}
+            rest = {k: None for k in cpr.ACTIONS_REST_FIELDS}
+            rest.update(_fill(cpr.ACTIONS_REST_INTERCEPT_FIELDS, 7150))
+            act["rest"] = rest
             act["store"] = {k: None for k in cpr.ACTIONS_STORE_FIELDS}
             act["ops"] = {k: None for k in cpr.ACTIONS_OPS_FIELDS}
             rep["actions"]["Ok"] = act
@@ -213,7 +222,12 @@ class CheckPhoenixReportTests(unittest.TestCase):
             errors, summary = cpr.validate_report(rep, target, cpr.load_expect(PINS_PATH, target))
             self.assertEqual(errors, [], f"{target} pins failed: {errors}")
             self.assertIn("theme_p2=ok", summary)
+            self.assertIn("rest_intercept=7/7", summary)
             self.assertEqual(self._validate(rep, target, cpr.default_expect(target)), [])
+
+        missing_ic = make_elf("x64")
+        missing_ic["actions"]["Ok"]["rest"]["request_future_poll_rva"] = None
+        self.assertTrue(self._validate(missing_ic, "linux-x64"))
 
         missing_tp2 = make_elf("x64")
         del missing_tp2["gpui"]["Ok"]["theme_p2"]

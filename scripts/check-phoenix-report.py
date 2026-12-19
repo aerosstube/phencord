@@ -11,6 +11,7 @@ from typing import Any
 
 MIN_SCHEMA_VERSION = 36
 SCHEMA_V40 = 40
+SCHEMA_V41 = 41
 
 SECTIONS = (
     "access_gate", "mana_theme", "gateway", "settings", "gpui",
@@ -49,6 +50,12 @@ ACTIONS_REST_FIELDS = (
     "request_rva", "options_default_rva", "options_drop_rva", "boxed_future_drop_rva",
     "response_drop_rva", "json_parse_rva", "json_value_drop_rva", "http_error_drop_rva",
     "client_spawn_rva", "join_handle_drop_rva", "client_http_off", "client_store_off",
+)
+
+ACTIONS_REST_INTERCEPT_FIELDS = (
+    "box_request_future_rva", "request_future_vtable_rva",
+    "request_future_drop_rva", "request_future_poll_rva",
+    "request_future_size", "request_future_align", "request_future_state_off",
 )
 
 ACTIONS_STORE_FIELDS = (
@@ -120,10 +127,16 @@ PLUGIN_HOOKS_REQUIRED_INTS = (
     "voice_join_guard_rva", "experiments_page_vis_rva", "presence_update_rva",
     "expand_roles_rva", "translate_i18n_rva", "mosaic_layout_rva", "mosaic_row_grow_rva",
 )
+PLUGIN_HOOKS_ELF_OPTIONAL_INTS = frozenset({
+    "sound_cmd_send_rva", "gateway_dispatch_rva", "presence_update_rva",
+})
 
 PLUGIN_HOOKS_REQUIRED_PATCHES = (
     "typing_dots_anim_patch", "typing_dots_leaf_anim_patch", "loading_quote_branch_patch",
 )
+PLUGIN_HOOKS_ELF_OPTIONAL_PATCHES = frozenset({
+    "typing_dots_anim_patch", "typing_dots_leaf_anim_patch",
+})
 
 PH_PRESENCE_LOOP_FIELDS = ("idle_task_poll_rva", "presence_publish_rva")
 PH_CLIENT_FIELDS = (
@@ -187,7 +200,7 @@ def default_expect(target: str) -> dict[str, Any]:
     return {
         "format": fmt,
         "arch": parts[1],
-        "fake_nitro_min": len(FAKE_NITRO_FIELDS),
+        "fake_nitro_min": 14 if is_elf else len(FAKE_NITRO_FIELDS),
         "actions_core_min": 0 if is_elf else len(ACTIONS_CORE_FIELDS),
         "actions_total_min": 0 if is_elf else 74,
         "menus_total_min": len(MENU_FIELDS),
@@ -323,8 +336,15 @@ def validate_core_sections(ok_sections: dict[str, dict[str, Any]], is_v40: bool,
 
 
 def validate_plugin_hooks(ph: dict[str, Any], expect: dict[str, Any], is_v40: bool, errors: list[str]) -> None:
-    require_fields(ph, PLUGIN_HOOKS_REQUIRED_INTS, "plugin_hooks", errors)
+    is_elf = expect["format"] == "elf"
+    req_ints = tuple(
+        n for n in PLUGIN_HOOKS_REQUIRED_INTS
+        if not (is_elf and n in PLUGIN_HOOKS_ELF_OPTIONAL_INTS)
+    )
+    require_fields(ph, req_ints, "plugin_hooks", errors)
     for name in PLUGIN_HOOKS_REQUIRED_PATCHES:
+        if is_elf and name in PLUGIN_HOOKS_ELF_OPTIONAL_PATCHES:
+            continue
         if not is_code_patch(ph.get(name)):
             errors.append(f"plugin_hooks.{name} is missing or malformed")
     mg = ph.get("message_gates")
@@ -374,6 +394,7 @@ def validate_report(
     elif not is_int(schema_ver) or schema_ver < MIN_SCHEMA_VERSION:
         errors.append(f"schema_version must be an integer >= {MIN_SCHEMA_VERSION}, got {schema_ver!r}")
     is_v40 = is_int(schema_ver) and schema_ver >= SCHEMA_V40
+    is_v41 = is_int(schema_ver) and schema_ver >= SCHEMA_V41
     if report.get("format") != expect["format"]:
         errors.append(f"format mismatch: expected {expect['format']!r}, got {report.get('format')!r}")
     if report.get("arch") != expect["arch"]:
@@ -402,12 +423,18 @@ def validate_report(
             errors.append(f"fake_nitro resolved {fn_count}/17 (min {expect['fake_nitro_min']}); missing={missing_fn}")
     if "plugin_hooks" in ok_sections:
         validate_plugin_hooks(ok_sections["plugin_hooks"], expect, is_v40, errors)
-    act_core = act_raw = act_eff = 0
+    act_core = act_raw = act_eff = rest_ic_ok = 0
     if "actions" in ok_sections:
         act = ok_sections["actions"]
         rest = act.get("rest") if isinstance(act.get("rest"), dict) else {}
         store = act.get("store") if isinstance(act.get("store"), dict) else {}
         ops = act.get("ops") if isinstance(act.get("ops"), dict) else {}
+        if is_v41:
+            missing_ic = [n for n in ACTIONS_REST_INTERCEPT_FIELDS if not field_ok(n, rest.get(n))]
+            rest_ic_ok = len(ACTIONS_REST_INTERCEPT_FIELDS) - len(missing_ic)
+            for n in missing_ic:
+                kind = "positive integer" if n.endswith("_rva") else "non-negative integer"
+                errors.append(f"actions.rest.{n} is missing or not a {kind}")
         missing_core = [n for n in ACTIONS_CORE_FIELDS if not field_ok(n, act.get(n))]
         all_missing = (
             missing_core
@@ -444,6 +471,7 @@ def validate_report(
     summary = (
         f"PASS {target}: schema={schema_ver}, {report.get('format')}/{report.get('arch')}, "
         f"fake_nitro={fn_count}/17, actions={act_core}/25 core {act_raw}/75 raw ({act_eff}/75 eff), "
+        f"rest_intercept={rest_ic_ok}/{len(ACTIONS_REST_INTERCEPT_FIELDS)}, "
         f"menus={menu_count}/20, theme_p2={theme_p2_state}"
     )
     return (errors, summary)

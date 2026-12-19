@@ -179,10 +179,10 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
    // plugins need accounts.
    let incoming_plugins = crate::plugins::has_active_cap(HookCaps::INCOMING_MESSAGE);
    ACTIVE_ACCOUNTS.store(incoming_plugins, Ordering::Release);
-   let (badge_busy, badge_failed) = crate::system_badge::sync_active(
-      effective_needed.contains(HookCaps::SYSTEM_BADGE),
-      is_final_retry,
-   );
+   let want_system_badge = crate::plugins::notifications_state::should_suppress_system_badge()
+      || crate::wasm_bridge::should_suppress_system_badge();
+   let (badge_busy, badge_failed) =
+      crate::system_badge::sync_active(want_system_badge, is_final_retry);
    let (rest_busy, rest_failed) = crate::rest_intercept::sync_active(
       effective_needed.contains(HookCaps::REST_INTERCEPT),
       is_final_retry,

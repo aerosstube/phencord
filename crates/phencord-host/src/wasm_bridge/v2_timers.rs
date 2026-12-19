@@ -22,6 +22,7 @@ use std::{
 
 use phencord_sdk::types::HostError;
 use phencord_wasm_host::security_v2_ops::{
+   MAX_TIMER_INTERVAL_MS,
    MAX_TIMERS_PER_PLUGIN,
    MIN_TIMER_INTERVAL_MS,
 };
@@ -51,6 +52,7 @@ impl Default for TimerState {
 }
 
 static TIMERS: OnceLock<(Mutex<TimerState>, Condvar)> = OnceLock::new();
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 type TestDispatchFn = Box<dyn Fn(&str, u64, u64) + Send + Sync>;
@@ -75,6 +77,24 @@ fn dispatch_due(plugin_id: &str, timer_id: u64) {
    super::dispatch_timer(plugin_id, timer_id, now_ms);
 }
 
+fn checked_deadline(now: Instant, interval: Duration) -> Result<Instant, HostError> {
+   now.checked_add(interval).ok_or(HostError::InvalidArgument)
+}
+
+fn ensure_worker_started() -> std::io::Result<()> {
+   // Lock ordering invariant: SPAWN_LOCK -> TIMERS.0 (never reversed).
+   let _spawn_guard = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+   let (lock, _) = timer_cell();
+   if lock.lock().unwrap_or_else(PoisonError::into_inner).started {
+      return Ok(());
+   }
+   std::thread::Builder::new()
+      .name("phencord-wasm-timers".to_owned())
+      .spawn(timer_loop)?;
+   lock.lock().unwrap_or_else(PoisonError::into_inner).started = true;
+   Ok(())
+}
+
 fn timer_loop() {
    let (lock, cv) = timer_cell();
    loop {
@@ -89,7 +109,7 @@ fn timer_loop() {
             let now = Instant::now();
             if next_at > now {
                let (guard, _) = cv
-                  .wait_timeout(st, next_at - now)
+                  .wait_timeout(st, next_at.saturating_duration_since(now))
                   .unwrap_or_else(PoisonError::into_inner);
                st = guard;
                continue;
@@ -100,7 +120,17 @@ fn timer_loop() {
                if entry.next_fire <= now {
                   ready.push((entry.plugin_id.clone(), entry.timer_id));
                   if entry.repeating {
-                     entry.next_fire = now + entry.interval;
+                     match checked_deadline(now, entry.interval) {
+                        Ok(next) => entry.next_fire = next,
+                        Err(_) => {
+                           log::warn!(
+                              "wasm_timers: stopping repeating timer `{}` id={} after Instant overflow",
+                              entry.plugin_id,
+                              entry.timer_id
+                           );
+                           remove_ids.push(id);
+                        },
+                     }
                   } else {
                      remove_ids.push(id);
                   }
@@ -129,11 +159,13 @@ fn timer_loop() {
 }
 
 fn set_timer_inner(plugin_id: &str, interval_ms: u64, repeating: bool, min_ms: u64) -> Result<u64, HostError> {
-   if interval_ms < min_ms {
+   if !(min_ms..=MAX_TIMER_INTERVAL_MS).contains(&interval_ms) {
       return Err(HostError::InvalidArgument);
    }
+   let interval = Duration::from_millis(interval_ms);
+   let next_fire = checked_deadline(Instant::now(), interval)?;
    let (lock, cv) = timer_cell();
-   let (timer_id, need_spawn) = {
+   let timer_id = {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
       let owned = st
          .entries
@@ -145,7 +177,6 @@ fn set_timer_inner(plugin_id: &str, interval_ms: u64, repeating: bool, min_ms: u
       }
       let timer_id = st.next_id;
       st.next_id = st.next_id.wrapping_add(1).max(1);
-      let interval = Duration::from_millis(interval_ms);
       st.entries.insert(
          timer_id,
          TimerEntry {
@@ -153,27 +184,17 @@ fn set_timer_inner(plugin_id: &str, interval_ms: u64, repeating: bool, min_ms: u
             timer_id,
             interval,
             repeating,
-            next_fire: Instant::now() + interval,
+            next_fire,
          },
       );
-      let spawn_now = !st.started;
-      if spawn_now {
-         st.started = true;
-      }
-      (timer_id, spawn_now)
+      timer_id
    };
 
-   if need_spawn {
-      if let Err(err) = std::thread::Builder::new()
-         .name("phencord-wasm-timers".to_owned())
-         .spawn(timer_loop)
-      {
-         let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
-         st.started = false;
-         st.entries.remove(&timer_id);
-         log::warn!("wasm_timers: failed to spawn timer thread: {err}");
-         return Err(HostError::Unavailable);
-      }
+   if let Err(err) = ensure_worker_started() {
+      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      st.entries.remove(&timer_id);
+      log::warn!("wasm_timers: failed to spawn timer thread: {err}");
+      return Err(HostError::Unavailable);
    }
    cv.notify_one();
    Ok(timer_id)
@@ -234,6 +255,11 @@ pub(super) fn active_timer_count(plugin_id: &str) -> usize {
       .values()
       .filter(|e| e.plugin_id == plugin_id)
       .count()
+}
+
+#[cfg(test)]
+pub(super) fn checked_deadline_for_tests(now: Instant, interval: Duration) -> Result<Instant, HostError> {
+   checked_deadline(now, interval)
 }
 
 #[cfg(test)]

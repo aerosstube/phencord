@@ -633,9 +633,17 @@ fn v2_timers_enforce_bounds_fire_oneshot_and_repeating_and_cancel_on_revoke() {
       fired_cb.lock().unwrap().push((pid.to_owned(), tid));
    })));
 
-   // Production API enforces >= 1000 ms minimum without spawning a thread.
+   // Production API enforces 1000 ms..=MAX_TIMER_INTERVAL_MS without spawning a thread.
    assert_eq!(
       v2_timers::set_timer("p1", 999, false),
+      Err(HostError::InvalidArgument)
+   );
+   assert_eq!(
+      v2_timers::set_timer("p1", phencord_wasm_host::security_v2_ops::MAX_TIMER_INTERVAL_MS + 1, false),
+      Err(HostError::InvalidArgument)
+   );
+   assert_eq!(
+      v2_timers::set_timer("p1", u64::MAX, false),
       Err(HostError::InvalidArgument)
    );
    assert!(!v2_timers::has_started_for_tests());
@@ -765,4 +773,214 @@ fn dual_dir_discovery_supports_user_override_fallback_and_forbidden_shadow_rejec
       .expect("fallback builtin plugin");
    assert_eq!(shared.source, PluginSource::Builtin);
    assert_eq!(shared.manifest.name, "Builtin Shared");
+}
+
+#[test]
+fn v2_timers_reject_intervals_above_cap_and_instant_overflow() {
+   let _g = TestGuard::acquire();
+   let max_ms = phencord_wasm_host::security_v2_ops::MAX_TIMER_INTERVAL_MS;
+   assert_eq!(
+      v2_timers::set_timer("p1", max_ms + 1, false),
+      Err(HostError::InvalidArgument)
+   );
+   assert_eq!(
+      v2_timers::set_timer("p1", u64::MAX, false),
+      Err(HostError::InvalidArgument)
+   );
+   assert_eq!(v2_timers::active_timer_count("p1"), 0);
+   assert_eq!(
+      v2_timers::checked_deadline_for_tests(std::time::Instant::now(), Duration::MAX),
+      Err(HostError::InvalidArgument)
+   );
+}
+
+#[test]
+fn setting_json_serialization_is_bounded_on_load_and_live_diff() {
+   let _g = TestGuard::acquire();
+   let big_val = "x".repeat(super::settings_diff::MAX_SETTING_JSON_BYTES + 128);
+
+   let mut prev = PhencordConfig::default();
+   prev.set_plugin_setting("customCommands", "tagsList", json!({ "a": "1" }));
+   let mut next = PhencordConfig::default();
+   next.set_plugin_setting("customCommands", "tagsList", json!({ "gm": "good morning" }));
+   next.set_plugin_setting("customCommands", "aliases", json!(["x", "y"]));
+   next.set_plugin_setting("customCommands", "hugeObj", json!({ "blob": big_val }));
+   next.set_plugin_setting("customCommands", "hugeArr", json!([big_val]));
+
+   let changes = super::settings_diff::diff_plugin_settings(&prev, &next, "customCommands", &[]);
+   assert_eq!(
+      changes,
+      vec![
+         (
+            "aliases".to_owned(),
+            phencord_sdk::types::SettingValue::String(r#"["x","y"]"#.to_owned()),
+         ),
+         (
+            "tagsList".to_owned(),
+            phencord_sdk::types::SettingValue::String(r#"{"gm":"good morning"}"#.to_owned()),
+         ),
+      ]
+   );
+
+   let backend = LoaderHostBackend::new(Arc::new(RwLock::new(Arc::new(next))));
+   assert_eq!(
+      backend.get_setting_string("customCommands", "tagsList").as_deref(),
+      Some(r#"{"gm":"good morning"}"#)
+   );
+   assert_eq!(backend.get_setting_string("customCommands", "hugeObj"), None);
+   assert_eq!(backend.get_setting_string("customCommands", "hugeArr"), None);
+}
+
+#[test]
+fn intern_quote_returns_none_when_pool_is_full() {
+   let _g = TestGuard::acquire();
+   let mut st = v2_policy_state::V2PolicyStore::default();
+   for i in 0..32 {
+      let q = format!("quote-{i}");
+      assert_eq!(st.intern_quote(&q), Some(q.as_str()));
+   }
+   // Existing entries remain retrievable.
+   assert_eq!(st.intern_quote("quote-0"), Some("quote-0"));
+   // Pool full must return None rather than leaking quote-0.
+   assert_eq!(st.intern_quote("quote-overflow"), None);
+}
+
+#[test]
+fn policy_sync_atomics_marks_dirty_for_all_flags_and_flushes_outside_bridge_lock() {
+   let _g = TestGuard::acquire();
+   let backend = LoaderHostBackend::new(Arc::new(RwLock::new(Arc::new(PhencordConfig::default()))));
+
+   type PolicyApply = fn(&LoaderHostBackend);
+   let cases: &[(&str, PolicyApply)] = &[
+      ("url", |b| b.set_url_intercept_enabled("p_url", true).unwrap()),
+      ("typing", |b| b.set_typing_suppression("p_typ", true, &[]).unwrap()),
+      ("alert", |b| {
+         b.set_message_alert_mute(
+            "p_alrt",
+            Some(&MessageAlertPolicy {
+               enabled:           true,
+               channel_to_affect: String::new(),
+               allow_mentions:    true,
+               allow_everyone:    false,
+            }),
+         )
+         .unwrap();
+      }),
+      ("presence", |b| {
+         b.set_presence_filter("p_pres", Some(&PresenceFilterPolicy::default()))
+            .unwrap();
+      }),
+      ("auto_dnd", |b| {
+         b.set_auto_dnd_policy(
+            "p_dnd",
+            Some(&AutoDndPolicy {
+               enabled:           true,
+               exclude_invisible: false,
+               target_status:     UserStatus::Dnd,
+            }),
+         )
+         .unwrap();
+      }),
+      ("custom_idle", |b| {
+         b.set_custom_idle_policy(
+            "p_idle",
+            Some(&CustomIdlePolicy {
+               disable_auto_idle: false,
+               timeout_ms:        120_000,
+            }),
+         )
+         .unwrap();
+      }),
+      ("exp", |b| b.set_experiments_enabled("p_exp", true).unwrap()),
+      ("badge", |b| b.set_system_badge_suppressed("p_badge", true).unwrap()),
+      ("ui_mosaic", |b| {
+         b.set_client_ui_policy("p_ui", &ClientUiPolicyPatch::NoMosaic(true))
+            .unwrap();
+      }),
+      ("ui_buttons", |b| {
+         b.set_client_ui_policy(
+            "p_ui",
+            &ClientUiPolicyPatch::ShowAllMessageButtons(Some(ShowAllButtonsConfig {
+               no_delete_safety: false,
+               hide_reactions:   false,
+            })),
+         )
+         .unwrap();
+      }),
+      ("ui_jump_same_cap", |b| {
+         b.set_client_ui_policy("p_ui", &ClientUiPolicyPatch::NoUnblockToJump(true))
+            .unwrap();
+      }),
+   ];
+
+   for (label, apply) in cases {
+      v2_backend_policy::reset_for_tests();
+      apply(&backend);
+      assert!(
+         v2_backend_policy::dirty_flags_for_tests().0,
+         "expected POLICY_BUS_SYNC_DIRTY after enabling {label}"
+      );
+      if *label == "alert" {
+         assert!(
+            v2_backend_policy::dirty_flags_for_tests().1,
+            "expected POLICY_NOTIF_SYNC_DIRTY after enabling alert"
+         );
+      }
+   }
+
+   // Holding BRIDGE while flushing must not deadlock and must drain all dirty flags.
+   backend.set_input_policy("p_inp", Some(true), None).unwrap();
+   assert_eq!(v2_backend_policy::dirty_flags_for_tests(), (true, false, true));
+   {
+      let _bridge_guard = super::bridge_lock()
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      v2_backend_policy::flush_deferred_policy_side_effects();
+   }
+   assert_eq!(v2_backend_policy::dirty_flags_for_tests(), (false, false, false));
+
+   // Revoking clears every policy atomic and marks all dirty flags again.
+   for id in [
+      "p_url", "p_typ", "p_alrt", "p_pres", "p_dnd", "p_idle", "p_exp", "p_badge", "p_ui", "p_inp",
+   ] {
+      backend.revoke_plugin_v2_resources(id);
+   }
+   assert_eq!(v2_backend_policy::dirty_flags_for_tests(), (true, true, true));
+   assert_eq!(v2_policy_state::active_policy_hook_caps(), HookCaps::NONE);
+   assert!(!v2_policy_state::is_experiments_enabled());
+   assert!(!v2_policy_state::is_no_mosaic_active());
+   assert!(!v2_policy_state::is_always_expand_roles_active());
+   assert!(!v2_policy_state::is_no_unblock_to_jump_active());
+   assert!(!v2_policy_state::should_suppress_system_badge());
+   v2_backend_policy::flush_deferred_policy_side_effects();
+   assert_eq!(v2_backend_policy::dirty_flags_for_tests(), (false, false, false));
+}
+
+#[test]
+fn revoking_wasm_system_badge_preserves_native_no_system_badge() {
+   let _g = TestGuard::acquire();
+   crate::system_badge::reset_sync_active_for_tests();
+
+   let mut cfg = PhencordConfig::default();
+   cfg.fake_nitro.enabled = false;
+   cfg.plugins.insert("noSystemBadge.discordDesktop".to_owned(), true);
+   crate::plugins::apply_config(&cfg);
+   assert_eq!(crate::system_badge::last_sync_active_for_tests(), Some(true));
+   assert!(!crate::system_badge::saw_sync_false_for_tests());
+
+   let backend = LoaderHostBackend::new(Arc::new(RwLock::new(Arc::new(cfg.clone()))));
+   backend.set_system_badge_suppressed("wasmBadge", true).unwrap();
+   backend.revoke_plugin_v2_resources("wasmBadge");
+   v2_backend_policy::flush_deferred_policy_side_effects();
+   crate::plugin_bus::ensure_caps(crate::plugins::active_caps());
+   assert!(
+      !crate::system_badge::saw_sync_false_for_tests(),
+      "revoking WASM badge plugin must never unpatch active native NoSystemBadge"
+   );
+   assert_eq!(crate::system_badge::last_sync_active_for_tests(), Some(true));
+
+   // Disabling native NoSystemBadge restores the badge cleanly.
+   cfg.plugins.insert("noSystemBadge.discordDesktop".to_owned(), false);
+   crate::plugins::apply_config(&cfg);
+   assert_eq!(crate::system_badge::last_sync_active_for_tests(), Some(false));
 }

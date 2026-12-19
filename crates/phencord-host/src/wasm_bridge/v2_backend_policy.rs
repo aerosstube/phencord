@@ -6,6 +6,7 @@
 use std::sync::{
    OnceLock,
    atomic::{
+      AtomicBool,
       AtomicU64,
       Ordering,
    },
@@ -49,10 +50,11 @@ use phencord_wasm_host::{
       validate_presence_filter_policy,
    },
 };
-use serde_json::{
-   Map,
-   Value,
-   json,
+#[path = "v2_backend_rpc.rs"]
+mod rpc;
+use rpc::{
+   push_custom_rpc,
+   push_music_rpc,
 };
 
 use super::{
@@ -68,6 +70,16 @@ use crate::plugins::api::actions::{
 
 static LOCAL_ZONE: OnceLock<Option<LocalZone>> = OnceLock::new();
 static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
+// Dirty flags recorded while `BRIDGE` is locked and drained strictly after
+// `BRIDGE` is released so OS hooks, swizzles, and clipboard writes never run
+// under the bridge mutex.
+static POLICY_BUS_SYNC_DIRTY: AtomicBool = AtomicBool::new(false);
+static POLICY_NOTIF_SYNC_DIRTY: AtomicBool = AtomicBool::new(false);
+static POLICY_INPUT_SYNC_DIRTY: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
+static FAKENITRO_MSG_CAPS_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
+static PENDING_CLIPBOARD_COPY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 #[cfg(test)]
 static TEST_RESTORED_STATUSES: std::sync::Mutex<Vec<(String, UserStatus)>> =
@@ -90,132 +102,72 @@ fn map_toast_kind(kind: ToastKind) -> HostToastKind {
    }
 }
 
-fn to_ipc_custom_rpc(snap: &CustomRpcSnapshot) -> crate::rpc_ipc::CustomRpcSnapshot {
-   let mut activity = Map::new();
-   activity.insert("application_id".to_owned(), Value::String(snap.app_id.clone()));
-   if !snap.app_name.is_empty() {
-      activity.insert("name".to_owned(), Value::String(snap.app_name.clone()));
-   }
-   activity.insert("type".to_owned(), Value::from(snap.activity_type));
-   if let Some(ref d) = snap.details {
-      activity.insert("details".to_owned(), Value::String(d.clone()));
-   }
-   if let Some(ref s) = snap.state {
-      activity.insert("state".to_owned(), Value::String(s.clone()));
-   }
-   let mut ts = Map::new();
-   if let Some(start) = snap.start_timestamp_ms {
-      ts.insert("start".to_owned(), Value::from(start));
-   }
-   if let Some(end) = snap.end_timestamp_ms {
-      ts.insert("end".to_owned(), Value::from(end));
-   }
-   if !ts.is_empty() {
-      activity.insert("timestamps".to_owned(), Value::Object(ts));
-   }
-   let mut assets = Map::new();
-   if let Some(ref k) = snap.large_image_key {
-      assets.insert("large_image".to_owned(), Value::String(k.clone()));
-   }
-   if let Some(ref t) = snap.large_image_text {
-      assets.insert("large_text".to_owned(), Value::String(t.clone()));
-   }
-   if let Some(ref k) = snap.small_image_key {
-      assets.insert("small_image".to_owned(), Value::String(k.clone()));
-   }
-   if let Some(ref t) = snap.small_image_text {
-      assets.insert("small_text".to_owned(), Value::String(t.clone()));
-   }
-   if !assets.is_empty() {
-      activity.insert("assets".to_owned(), Value::Object(assets));
-   }
-   if !snap.buttons.is_empty() {
-      let labels: Vec<Value> = snap
-         .buttons
-         .iter()
-         .map(|b| Value::String(b.label.clone()))
-         .collect();
-      let urls: Vec<Value> = snap
-         .buttons
-         .iter()
-         .map(|b| Value::String(b.url.clone()))
-         .collect();
-      activity.insert("buttons".to_owned(), Value::Array(labels));
-      activity.insert("metadata".to_owned(), json!({ "button_urls": urls }));
-   }
-   crate::rpc_ipc::CustomRpcSnapshot {
-      active:   true,
-      app_id:   snap.app_id.clone(),
-      activity: Some(Value::Object(activity)),
-   }
-}
-
-fn to_ipc_music_rpc(
-   snap: &MusicRpcSnapshot,
-) -> (crate::rpc_ipc::MusicRpcSnapshot, crate::rpc_ipc::MusicTypedConfig) {
-   let ipc = crate::rpc_ipc::MusicRpcSnapshot {
-      active:           !snap.username.trim().is_empty(),
-      backend:          snap.provider.clone(),
-      username:         snap.username.clone(),
-      api_key:          snap.api_key.clone().unwrap_or_default(),
-      custom_endpoint:  snap.api_base.clone().unwrap_or_default(),
-      app_id:           "1108588077900898414".to_owned(),
-      hide_when_paused: snap.hide_when_paused,
-      settings:         None,
-   };
-   let typed = crate::rpc_ipc::MusicTypedConfig {
-      provider:             snap.provider.clone(),
-      username:             snap.username.clone(),
-      api_base:             snap.api_base.clone(),
-      share_username:       snap.share_username,
-      clickable_links:      snap.clickable_links,
-      status_display_type:  snap.status_display_type,
-      name_format:          snap.name_format,
-      missing_art:          snap.missing_art,
-      show_logo:            snap.show_logo,
-      show_album_cover:     snap.show_album_cover,
-      app_name:             snap.app_name.clone(),
-      activity_type:        snap.activity_type,
-      hide_when_paused:     snap.hide_when_paused,
-      show_timestamps:      snap.show_timestamps,
-      use_listening_status: snap.use_listening_status,
-   };
-   (ipc, typed)
-}
-
-fn push_custom_rpc(next: Option<&CustomRpcSnapshot>) {
+pub(super) fn set_fakenitro_msg_caps(enabled: bool) {
    #[cfg(not(test))]
-   crate::rpc_ipc::update_custom_rpc(
-      next.map_or_else(crate::rpc_ipc::CustomRpcSnapshot::default, to_ipc_custom_rpc),
-   );
+   FAKENITRO_MSG_CAPS_ACTIVE.store(enabled, Ordering::Release);
    #[cfg(test)]
-   let _ = next.map(to_ipc_custom_rpc);
+   let _ = enabled;
 }
 
-fn push_music_rpc(next: Option<&MusicRpcSnapshot>) {
-   #[cfg(not(test))]
-   match next {
-      Some(s) => {
-         let (ipc, typed) = to_ipc_music_rpc(s);
-         crate::rpc_ipc::update_music_rpc_typed(ipc, typed);
-      },
-      None => crate::rpc_ipc::update_music_rpc(crate::rpc_ipc::MusicRpcSnapshot::default()),
-   }
-   #[cfg(test)]
-   let _ = next.map(to_ipc_music_rpc);
+pub(super) fn mark_bus_sync_dirty() {
+   POLICY_BUS_SYNC_DIRTY.store(true, Ordering::Release);
 }
 
+fn mark_notif_sync_dirty() {
+   POLICY_NOTIF_SYNC_DIRTY.store(true, Ordering::Release);
+}
+
+fn mark_input_sync_dirty() {
+   POLICY_INPUT_SYNC_DIRTY.store(true, Ordering::Release);
+}
+
+#[cfg(not(test))]
 pub(super) fn refresh_bus_caps_if_live() {
+   let mut caps = crate::plugins::active_caps();
+   if FAKENITRO_MSG_CAPS_ACTIVE.load(Ordering::Acquire) {
+      caps = caps.union(
+         crate::plugins::api::HookCaps::OUTGOING_MESSAGE
+            .union(crate::plugins::api::HookCaps::EDIT_MESSAGE)
+            .union(crate::plugins::api::HookCaps::INCOMING_MESSAGE),
+      );
+   }
+   crate::plugin_bus::ensure_caps(caps);
+}
+
+/// Executes deferred policy hook, notification, input, and clipboard side
+/// effects. Callers must NOT hold `BRIDGE`.
+pub(super) fn flush_deferred_policy_side_effects() {
    #[cfg(not(test))]
-   {
-      let caps = crate::plugins::active_caps();
-      crate::plugin_bus::ensure_caps(caps);
+   let pending_copy = PENDING_CLIPBOARD_COPY
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .take();
+   let sync_input = POLICY_INPUT_SYNC_DIRTY.swap(false, Ordering::AcqRel);
+   let sync_notif = POLICY_NOTIF_SYNC_DIRTY.swap(false, Ordering::AcqRel);
+   let sync_bus = POLICY_BUS_SYNC_DIRTY.swap(false, Ordering::AcqRel);
+
+   #[cfg(not(test))]
+   if let Some(text) = pending_copy {
+      let _ = crate::native_input::copy_text(&text);
+   }
+   if sync_input {
+      #[cfg(not(test))]
+      crate::native_input::sync_no_f1();
+   }
+   if sync_notif {
+      #[cfg(not(test))]
+      crate::plugin_bus::sync_mac_notifications();
+   }
+   if sync_bus {
+      #[cfg(not(test))]
+      refresh_bus_caps_if_live();
    }
 }
 
 pub(super) fn set_url_intercept_enabled(plugin_id: &str, enabled: bool) -> Result<(), HostError> {
-   v2_policy_state::set_url_intercept_enabled(plugin_id, enabled);
-   refresh_bus_caps_if_live();
+   if v2_policy_state::set_url_intercept_enabled(plugin_id, enabled) {
+      mark_bus_sync_dirty();
+   }
    Ok(())
 }
 
@@ -248,8 +200,9 @@ pub(super) fn set_typing_suppression(
    enabled: bool,
    excluded: &[String],
 ) -> Result<(), HostError> {
-   v2_policy_state::set_typing_suppression(plugin_id, enabled, excluded);
-   refresh_bus_caps_if_live();
+   if v2_policy_state::set_typing_suppression(plugin_id, enabled, excluded) {
+      mark_bus_sync_dirty();
+   }
    Ok(())
 }
 
@@ -260,10 +213,12 @@ pub(super) fn set_message_alert_mute(
    if let Some(p) = policy {
       validate_message_alert_policy(p)?;
    }
-   if v2_policy_state::set_message_alert_mute(plugin_id, policy) {
-      #[cfg(not(test))]
-      crate::plugin_bus::sync_mac_notifications();
-      refresh_bus_caps_if_live();
+   let (caps_changed, notif_changed) = v2_policy_state::set_message_alert_mute(plugin_id, policy);
+   if notif_changed {
+      mark_notif_sync_dirty();
+   }
+   if caps_changed {
+      mark_bus_sync_dirty();
    }
    Ok(())
 }
@@ -272,8 +227,9 @@ pub(super) fn set_custom_idle_policy(
    plugin_id: &str,
    policy: Option<&CustomIdlePolicy>,
 ) -> Result<(), HostError> {
-   v2_policy_state::set_custom_idle_policy(plugin_id, policy);
-   refresh_bus_caps_if_live();
+   if v2_policy_state::set_custom_idle_policy(plugin_id, policy) {
+      mark_bus_sync_dirty();
+   }
    Ok(())
 }
 
@@ -284,8 +240,9 @@ pub(super) fn set_presence_filter(
    if let Some(p) = policy {
       validate_presence_filter_policy(p)?;
    }
-   v2_policy_state::set_presence_filter(plugin_id, policy);
-   refresh_bus_caps_if_live();
+   if v2_policy_state::set_presence_filter(plugin_id, policy) {
+      mark_bus_sync_dirty();
+   }
    Ok(())
 }
 
@@ -293,8 +250,9 @@ pub(super) fn set_auto_dnd_policy(
    plugin_id: &str,
    policy: Option<&AutoDndPolicy>,
 ) -> Result<(), HostError> {
-   v2_policy_state::set_auto_dnd_policy(plugin_id, policy);
-   refresh_bus_caps_if_live();
+   if v2_policy_state::set_auto_dnd_policy(plugin_id, policy) {
+      mark_bus_sync_dirty();
+   }
    Ok(())
 }
 
@@ -342,14 +300,15 @@ pub(super) fn set_client_ui_policy(
 ) -> Result<(), HostError> {
    let normalized = validate_client_ui_policy_patch(patch.clone())?;
    if v2_policy_state::set_client_ui_policy(plugin_id, &normalized) {
-      refresh_bus_caps_if_live();
+      mark_bus_sync_dirty();
    }
    Ok(())
 }
 
 pub(super) fn set_experiments_enabled(plugin_id: &str, enabled: bool) -> Result<(), HostError> {
-   v2_policy_state::set_experiments_enabled(plugin_id, enabled);
-   refresh_bus_caps_if_live();
+   if v2_policy_state::set_experiments_enabled(plugin_id, enabled) {
+      mark_bus_sync_dirty();
+   }
    Ok(())
 }
 
@@ -358,9 +317,9 @@ pub(super) fn set_input_policy(
    no_f1: Option<bool>,
    no_middle_click_paste: Option<bool>,
 ) -> Result<(), HostError> {
-   v2_policy_state::set_input_policy(plugin_id, no_f1, no_middle_click_paste);
-   #[cfg(not(test))]
-   crate::native_input::sync_no_f1();
+   if v2_policy_state::set_input_policy(plugin_id, no_f1, no_middle_click_paste) {
+      mark_input_sync_dirty();
+   }
    Ok(())
 }
 
@@ -369,9 +328,7 @@ pub(super) fn set_system_badge_suppressed(
    suppressed: bool,
 ) -> Result<(), HostError> {
    if v2_policy_state::set_system_badge_suppressed(plugin_id, suppressed) {
-      #[cfg(not(test))]
-      let _ = crate::system_badge::sync_active(v2_policy_state::should_suppress_system_badge(), false);
-      refresh_bus_caps_if_live();
+      mark_bus_sync_dirty();
    }
    Ok(())
 }
@@ -401,7 +358,13 @@ pub(super) fn copy_text(_plugin_id: &str, text: &str) -> Result<bool, HostError>
       if crate::actions::copy_text(text) {
          return Ok(true);
       }
-      Ok(crate::native_input::copy_text(text))
+      let supported = cfg!(any(target_os = "macos", target_os = "windows"));
+      if supported {
+         *PENDING_CLIPBOARD_COPY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text.to_owned());
+      }
+      Ok(supported)
    }
 }
 
@@ -554,21 +517,31 @@ pub(super) fn revoke_plugin_v2_resources(plugin_id: &str) {
    if let Some(next) = effects.next_music_rpc {
       push_music_rpc(next.as_ref());
    }
-   if effects.badge_changed {
-      #[cfg(not(test))]
-      let _ = crate::system_badge::sync_active(v2_policy_state::should_suppress_system_badge(), false);
-   }
    if effects.input_changed {
-      #[cfg(not(test))]
-      crate::native_input::sync_no_f1();
+      mark_input_sync_dirty();
    }
    if effects.notif_changed {
-      #[cfg(not(test))]
-      crate::plugin_bus::sync_mac_notifications();
+      mark_notif_sync_dirty();
    }
    if effects.policy_caps_changed {
-      refresh_bus_caps_if_live();
+      mark_bus_sync_dirty();
    }
+}
+
+#[cfg(test)]
+pub(super) fn dirty_flags_for_tests() -> (bool, bool, bool) {
+   (
+      POLICY_BUS_SYNC_DIRTY.load(Ordering::Acquire),
+      POLICY_NOTIF_SYNC_DIRTY.load(Ordering::Acquire),
+      POLICY_INPUT_SYNC_DIRTY.load(Ordering::Acquire),
+   )
+}
+
+#[cfg(test)]
+pub(super) fn reset_for_tests() {
+   POLICY_BUS_SYNC_DIRTY.store(false, Ordering::Release);
+   POLICY_NOTIF_SYNC_DIRTY.store(false, Ordering::Release);
+   POLICY_INPUT_SYNC_DIRTY.store(false, Ordering::Release);
 }
 
 #[cfg(test)]

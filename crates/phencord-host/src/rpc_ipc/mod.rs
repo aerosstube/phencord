@@ -52,7 +52,7 @@ pub struct CustomRpcSnapshot {
    pub activity: Option<Value>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct MusicRpcSnapshot {
    pub active:           bool,
    pub backend:          String,
@@ -64,6 +64,28 @@ pub struct MusicRpcSnapshot {
    /// The configuration the activity is built from (`MusicRichPresence`
    /// settings).
    pub settings:         Option<Arc<phencord_common::PhencordConfig>>,
+}
+
+impl std::fmt::Debug for MusicRpcSnapshot {
+   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      f.debug_struct("MusicRpcSnapshot")
+         .field("active", &self.active)
+         .field("backend", &self.backend)
+         .field("username", &self.username)
+         .field(
+            "api_key",
+            &if self.api_key.is_empty() {
+               ""
+            } else {
+               "<redacted>"
+            },
+         )
+         .field("custom_endpoint", &self.custom_endpoint)
+         .field("app_id", &self.app_id)
+         .field("hide_when_paused", &self.hide_when_paused)
+         .field("settings", &self.settings.as_ref().map(|_| "<config>"))
+         .finish()
+   }
 }
 
 /// Typed `MusicRichPresence` configuration sent by ABI v2 WASM plugins

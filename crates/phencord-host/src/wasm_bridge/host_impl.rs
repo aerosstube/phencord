@@ -240,7 +240,7 @@ impl HostBackend for LoaderHostBackend {
          match val {
             serde_json::Value::String(s) => Some(s.clone()),
             serde_json::Value::Object(_) | serde_json::Value::Array(_) => {
-               serde_json::to_string(val).ok()
+               super::settings_diff::serialize_setting_json_bounded(val)
             },
             _ => None,
          }

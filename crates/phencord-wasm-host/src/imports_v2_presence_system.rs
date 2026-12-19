@@ -20,7 +20,8 @@ use crate::limits::{truncate_utf8, MAX_TEXT_BYTES};
 use crate::security_v2::{validate_listenbrainz_base as host_validate_lb, MAX_CLIPBOARD_BYTES};
 use crate::security_v2_ops::{
     is_valid_snowflake, validate_local_overlay_request, MAX_IDLE_TIMEOUT_MS, MAX_TIMERS_PER_PLUGIN,
-    MAX_TYPING_EXCLUDED_CHANNELS, MIN_IDLE_TIMEOUT_MS, MIN_TIMER_INTERVAL_MS,
+    MAX_TIMER_INTERVAL_MS, MAX_TYPING_EXCLUDED_CHANNELS, MIN_IDLE_TIMEOUT_MS,
+    MIN_TIMER_INTERVAL_MS,
 };
 use crate::security_v2_validate::{
     validate_client_ui_policy_patch, validate_custom_rpc_snapshot, validate_message_alert_policy,
@@ -335,7 +336,7 @@ impl host_system::Host for PluginStoreState {
     fn set_timer(&mut self, interval_ms: u64, repeating: bool) -> Result<u64, wt::HostError> {
         self.require_grant_v2(GrantV2::Timers, "host-system::set-timer")
             .map_err(host_error_to_wit)?;
-        if interval_ms < MIN_TIMER_INTERVAL_MS {
+        if !(MIN_TIMER_INTERVAL_MS..=MAX_TIMER_INTERVAL_MS).contains(&interval_ms) {
             return Err(wt::HostError::InvalidArgument);
         }
         if self.owned_v2.active_timers.len() >= MAX_TIMERS_PER_PLUGIN {

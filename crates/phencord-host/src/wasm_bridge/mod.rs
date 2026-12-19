@@ -187,6 +187,9 @@ impl WasmBridgeState {
    }
 
    fn swap_config(&self, cfg: &PhencordConfig) -> Arc<PhencordConfig> {
+      v2_backend_policy::set_fakenitro_msg_caps(
+         cfg.fake_nitro.enabled && crate::fakenitro::was_hooked_at_boot(),
+      );
       let next = Arc::new(cfg.clone());
       match self.config.write() {
          Ok(mut guard) => std::mem::replace(&mut *guard, next),
@@ -494,6 +497,7 @@ pub(super) fn rescan_disk_no_apply(paths: &PhencordPaths) -> (bool, bool, bool) 
       }
    };
 
+   v2_backend_policy::flush_deferred_policy_side_effects();
    if let Some(err) = scan_err {
       health::set_subsystem("wasm_plugins", HookState::Failed, err);
       return (false, dt_changed, false);
@@ -623,12 +627,17 @@ pub(super) fn sync_config_inner(
          }
       }
       let shadowed_set = shadowed_ids_snapshot();
+      let prev_caps = active_hook_caps();
       st.publish_atomics();
+      if active_hook_caps() != prev_caps {
+         v2_backend_policy::mark_bus_sync_dirty();
+      }
       let (snap_changed, dt_changed) = st.refresh_ui_snapshot(&shadowed_set);
       let (d, sh, a, r, e, hs, hd) = st.summary_and_health();
       (d, sh, a, r, e, hs, hd, snap_changed, dt_changed)
    };
 
+   v2_backend_policy::flush_deferred_policy_side_effects();
    health::set_subsystem("wasm_plugins", health_state, health_detail);
    log::info!(
       "wasm_plugins: sync complete (discovered={discovered}, shadowed={shadowed}, active={active}, rejected={rejected}, engine_initialized={engine_up})"
@@ -682,6 +691,7 @@ pub(crate) fn reset_for_tests() {
    voice_hooks::reset_for_tests();
    v2_timers::reset_for_tests();
    v2_policy_state::reset_for_tests();
+   v2_backend_policy::reset_for_tests();
 }
 
 #[cfg(test)]

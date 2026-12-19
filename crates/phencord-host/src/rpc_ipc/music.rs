@@ -209,7 +209,7 @@ pub fn music_activity_from_typed(
       button_urls.push(Value::String(format!(
          "{}/user/{}",
          base.trim_end_matches('/'),
-         typed.username.trim()
+         percent_encode(typed.username.trim())
       )));
    }
    if typed.clickable_links {
@@ -306,7 +306,6 @@ fn fetch_json_bounded(agent: &ureq::Agent, url: &str) -> Option<Value> {
    serde_json::from_slice(&buf).ok()
 }
 
-#[cfg(not(test))]
 fn percent_encode(input: &str) -> String {
    let mut out = String::with_capacity(input.len());
    for b in input.bytes() {

@@ -373,9 +373,17 @@ fn v2_host_imports_enforce_grants_timer_caps_and_deterministic_cleanup() {
     );
     assert!(host_system::Host::show_typed_toast(&mut state, "ok".to_owned(), wt2::ToastKind::Success).is_ok());
 
-    // Timer interval >= 1000ms and max 4 active timers per plugin.
+    // Timer interval in 1000ms..=86_400_000ms and max 4 active timers per plugin.
     assert_eq!(
         host_system::Host::set_timer(&mut state, 999, true),
+        Err(wt::HostError::InvalidArgument)
+    );
+    assert_eq!(
+        host_system::Host::set_timer(&mut state, crate::security_v2_ops::MAX_TIMER_INTERVAL_MS + 1, false),
+        Err(wt::HostError::InvalidArgument)
+    );
+    assert_eq!(
+        host_system::Host::set_timer(&mut state, u64::MAX, false),
         Err(wt::HostError::InvalidArgument)
     );
     for _ in 0..4 {

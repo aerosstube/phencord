@@ -3,7 +3,13 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::{
+   collections::BTreeSet,
+   io::{
+      self,
+      Write,
+   },
+};
 
 use phencord_common::PhencordConfig;
 use phencord_sdk::types::{
@@ -13,6 +19,52 @@ use phencord_sdk::types::{
 };
 use serde_json::Value;
 
+/// Maximum serialized byte size allowed for JSON object/array plugin settings.
+pub(super) const MAX_SETTING_JSON_BYTES: usize = 64 * 1024;
+
+struct BoundedWriter {
+   buf:      Vec<u8>,
+   limit:    usize,
+   exceeded: bool,
+}
+
+impl Write for BoundedWriter {
+   fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+      if self.buf.len().saturating_add(data.len()) > self.limit {
+         self.exceeded = true;
+         return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "setting JSON exceeded byte cap",
+         ));
+      }
+      self.buf.extend_from_slice(data);
+      Ok(data.len())
+   }
+
+   fn flush(&mut self) -> io::Result<()> {
+      Ok(())
+   }
+}
+
+/// Serializes a JSON value without unbounded allocation, returning `None` if
+/// the output exceeds [`MAX_SETTING_JSON_BYTES`].
+pub(super) fn serialize_setting_json_bounded(val: &Value) -> Option<String> {
+   let mut writer = BoundedWriter {
+      buf:      Vec::new(),
+      limit:    MAX_SETTING_JSON_BYTES,
+      exceeded: false,
+   };
+   if let Err(err) = serde_json::to_writer(&mut writer, val) {
+      if writer.exceeded {
+         log::warn!("wasm_plugins: JSON setting exceeded {MAX_SETTING_JSON_BYTES} bytes, omitting");
+      } else {
+         log::warn!("wasm_plugins: failed to serialize JSON setting: {err}");
+      }
+      return None;
+   }
+   String::from_utf8(writer.buf).ok()
+}
+
 fn json_to_setting_value(val: &Value) -> Option<SettingValue> {
    match val {
       Value::Bool(b) => Some(SettingValue::Bool(*b)),
@@ -21,6 +73,9 @@ fn json_to_setting_value(val: &Value) -> Option<SettingValue> {
          n.as_f64()
             .filter(|v| v.is_finite())
             .map(SettingValue::Number)
+      },
+      Value::Object(_) | Value::Array(_) => {
+         serialize_setting_json_bounded(val).map(SettingValue::String)
       },
       _ => None,
    }

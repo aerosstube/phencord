@@ -26,19 +26,26 @@ use phencord_wasm_host::security_v2::{
 
 use super::{
    WasmBridgeState,
+   active_hook_caps,
    bridge_get,
    has_active_grant,
+   v2_backend_policy,
    v2_policy_state,
 };
 
 /// Publishes updated hook atomics and returns deferred UI/health notifications
 /// only when a slot's health or active state actually flipped.
 fn publish_after_dispatch(st: &mut WasmBridgeState) -> Option<(health::HookState, String, bool)> {
+   let prev_caps = active_hook_caps();
    st.publish_atomics();
+   if active_hook_caps() != prev_caps {
+      v2_backend_policy::mark_bus_sync_dirty();
+   }
    st.refresh_snapshot_on_health_change()
 }
 
 fn flush_dispatch_transition(transition: Option<(health::HookState, String, bool)>) {
+   v2_backend_policy::flush_deferred_policy_side_effects();
    let Some((state, detail, dt_changed)) = transition else {
       return;
    };

@@ -19,11 +19,18 @@ pub(crate) enum OpenUrlAction {
 
 #[cfg_attr(all(not(any(target_os = "macos", target_os = "windows")), not(test)), allow(dead_code))]
 pub(crate) fn evaluate_external_url(raw: &str) -> OpenUrlAction {
-   match crate::wasm_bridge::evaluate_open_url(raw) {
+   let verdict = crate::wasm_bridge::evaluate_open_url(raw);
+   match verdict {
       phencord_sdk::types_v2::UrlVerdict::Block => OpenUrlAction::Block,
       phencord_sdk::types_v2::UrlVerdict::Rewrite(next) => OpenUrlAction::Rewrite(next),
-      phencord_sdk::types_v2::UrlVerdict::Confirm(_) => OpenUrlAction::Pass,
-      phencord_sdk::types_v2::UrlVerdict::Pass => {
+      // Confirmation UI is not yet wired on the host; fall through to native
+      // rewrites instead of skipping them (blocked schemes and private IPs are
+      // already rejected by `validate_url_verdict`).
+      phencord_sdk::types_v2::UrlVerdict::Confirm(_)
+      | phencord_sdk::types_v2::UrlVerdict::Pass => {
+         if matches!(verdict, phencord_sdk::types_v2::UrlVerdict::Confirm(_)) {
+            log::debug!("open_in_app: UrlVerdict::Confirm has no host confirmation UI yet");
+         }
          match crate::plugins::network_urls::rewrite_external_url_if_active(raw) {
             Some(next) => OpenUrlAction::Rewrite(next),
             None => OpenUrlAction::Pass,

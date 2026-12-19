@@ -47,24 +47,44 @@ const MAX_HANDSHAKE_BYTES: usize = 4096;
 
 #[cfg(not(test))]
 struct OverlayWorkerState {
-   queue:   VecDeque<LocalOverlayRequest>,
-   started: bool,
+   next_seq: u64,
+   queue:    VecDeque<(u64, LocalOverlayRequest)>,
+   started:  bool,
 }
 
 #[cfg(not(test))]
 static WORKER: OnceLock<(Mutex<OverlayWorkerState>, Condvar)> = OnceLock::new();
 
 #[cfg(not(test))]
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(not(test))]
 fn worker_cell() -> &'static (Mutex<OverlayWorkerState>, Condvar) {
    WORKER.get_or_init(|| {
       (
          Mutex::new(OverlayWorkerState {
-            queue:   VecDeque::new(),
-            started: false,
+            next_seq: 1,
+            queue:    VecDeque::new(),
+            started:  false,
          }),
          Condvar::new(),
       )
    })
+}
+
+#[cfg(not(test))]
+fn ensure_worker_started() -> io::Result<()> {
+   // Lock ordering invariant: SPAWN_LOCK -> WORKER.0 (never reversed).
+   let _spawn_guard = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+   let (lock, _) = worker_cell();
+   if lock.lock().unwrap_or_else(PoisonError::into_inner).started {
+      return Ok(());
+   }
+   std::thread::Builder::new()
+      .name("phencord-wasm-overlay".to_owned())
+      .spawn(worker_loop)?;
+   lock.lock().unwrap_or_else(PoisonError::into_inner).started = true;
+   Ok(())
 }
 
 /// Wraps a raw XSOverlay payload into the `SendNotification` envelope exactly
@@ -174,7 +194,7 @@ fn worker_loop() {
          while st.queue.is_empty() {
             st = cv.wait(st).unwrap_or_else(PoisonError::into_inner);
          }
-         st.queue.pop_front()
+         st.queue.pop_front().map(|(_, r)| r)
       };
       let Some(req) = req else { continue };
       match req.transport {
@@ -210,28 +230,21 @@ pub(super) fn enqueue(req: &LocalOverlayRequest) -> Result<(), HostError> {
    #[cfg(not(test))]
    {
       let (lock, cv) = worker_cell();
-      let need_spawn = {
+      let seq = {
          let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
          if st.queue.len() >= QUEUE_CAP {
             st.queue.pop_front();
          }
-         st.queue.push_back(req.clone());
-         let spawn_now = !st.started;
-         if spawn_now {
-            st.started = true;
-         }
-         spawn_now
+         let seq = st.next_seq;
+         st.next_seq = st.next_seq.wrapping_add(1).max(1);
+         st.queue.push_back((seq, req.clone()));
+         seq
       };
-      if need_spawn {
-         if let Err(err) = std::thread::Builder::new()
-            .name("phencord-wasm-overlay".to_owned())
-            .spawn(worker_loop)
-         {
-            let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            st.started = false;
-            log::warn!("wasm_overlay: failed to spawn loopback worker: {err}");
-            return Err(HostError::Unavailable);
-         }
+      if let Err(err) = ensure_worker_started() {
+         let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+         st.queue.retain(|(s, _)| *s != seq);
+         log::warn!("wasm_overlay: failed to spawn loopback worker: {err}");
+         return Err(HostError::Unavailable);
       }
       cv.notify_one();
       Ok(())

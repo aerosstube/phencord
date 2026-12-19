@@ -151,7 +151,6 @@ pub(super) struct RevokeEffects {
    pub(super) restore_status:      Option<UserStatus>,
    pub(super) next_custom_rpc:     Option<Option<CustomRpcSnapshot>>,
    pub(super) next_music_rpc:      Option<Option<MusicRpcSnapshot>>,
-   pub(super) badge_changed:       bool,
    pub(super) input_changed:       bool,
    pub(super) notif_changed:       bool,
    pub(super) policy_caps_changed: bool,
@@ -184,27 +183,51 @@ impl V2PolicyStore {
    }
 
    fn sync_atomics(&self) -> bool {
-      let prev_caps = ui_bits_to_hook_caps(UI_POLICY_BITS.load(Ordering::Acquire));
+      let prev_ui_bits = UI_POLICY_BITS.load(Ordering::Acquire);
+      let prev_url = URL_INTERCEPT_ACTIVE.load(Ordering::Acquire);
+      let prev_typing = TYPING_POLICY_ACTIVE.load(Ordering::Acquire);
+      let prev_alert = MESSAGE_ALERT_ACTIVE.load(Ordering::Acquire);
+      let prev_presence = PRESENCE_FILTER_ACTIVE.load(Ordering::Acquire);
+      let prev_auto_dnd = AUTO_DND_ACTIVE.load(Ordering::Acquire);
+      let prev_idle = CUSTOM_IDLE_ACTIVE.load(Ordering::Acquire);
+      let prev_exp = EXPERIMENTS_ACTIVE.load(Ordering::Acquire);
+      let prev_badge = SYSTEM_BADGE_SUPPRESSED.load(Ordering::Acquire);
+
       let next_ui_bits = self.recompute_ui_bits();
+      let next_url = !self.url_intercept.is_empty();
+      let next_typing = self.typing_policies.values().any(|p| p.enabled);
+      let next_alert = self.message_alert_policies.values().any(|p| p.enabled);
+      let next_presence = !self.presence_filters.is_empty();
+      let next_auto_dnd = self.auto_dnd_policies.values().any(|p| p.enabled);
+      let next_idle = !self.custom_idle_policies.is_empty();
+      let next_exp = !self.experiments_owners.is_empty();
+      let next_badge = !self.system_badge_owners.is_empty();
+
       UI_POLICY_BITS.store(next_ui_bits, Ordering::Release);
-      URL_INTERCEPT_ACTIVE.store(!self.url_intercept.is_empty(), Ordering::Release);
+      URL_INTERCEPT_ACTIVE.store(next_url, Ordering::Release);
       URL_CONFIRM_POLICY_ACTIVE.store(!self.url_confirm_policies.is_empty(), Ordering::Release);
-      TYPING_POLICY_ACTIVE.store(self.typing_policies.values().any(|p| p.enabled), Ordering::Release);
-      MESSAGE_ALERT_ACTIVE.store(
-         self.message_alert_policies.values().any(|p| p.enabled),
-         Ordering::Release,
-      );
-      PRESENCE_FILTER_ACTIVE.store(!self.presence_filters.is_empty(), Ordering::Release);
-      AUTO_DND_ACTIVE.store(self.auto_dnd_policies.values().any(|p| p.enabled), Ordering::Release);
-      CUSTOM_IDLE_ACTIVE.store(!self.custom_idle_policies.is_empty(), Ordering::Release);
-      EXPERIMENTS_ACTIVE.store(!self.experiments_owners.is_empty(), Ordering::Release);
+      TYPING_POLICY_ACTIVE.store(next_typing, Ordering::Release);
+      MESSAGE_ALERT_ACTIVE.store(next_alert, Ordering::Release);
+      PRESENCE_FILTER_ACTIVE.store(next_presence, Ordering::Release);
+      AUTO_DND_ACTIVE.store(next_auto_dnd, Ordering::Release);
+      CUSTOM_IDLE_ACTIVE.store(next_idle, Ordering::Release);
+      EXPERIMENTS_ACTIVE.store(next_exp, Ordering::Release);
       INPUT_NO_F1.store(self.input_no_f1.values().copied().any(|v| v), Ordering::Release);
       INPUT_NO_MIDDLE_CLICK.store(
          self.input_no_middle_click.values().copied().any(|v| v),
          Ordering::Release,
       );
-      SYSTEM_BADGE_SUPPRESSED.store(!self.system_badge_owners.is_empty(), Ordering::Release);
-      prev_caps != ui_bits_to_hook_caps(next_ui_bits)
+      SYSTEM_BADGE_SUPPRESSED.store(next_badge, Ordering::Release);
+
+      prev_ui_bits != next_ui_bits
+         || prev_url != next_url
+         || prev_typing != next_typing
+         || prev_alert != next_alert
+         || prev_presence != next_presence
+         || prev_auto_dnd != next_auto_dnd
+         || prev_idle != next_idle
+         || prev_exp != next_exp
+         || prev_badge != next_badge
    }
 
    pub(super) fn find_ui_patch(&self, key: &'static str) -> Option<&ClientUiPolicyPatch> {
@@ -220,7 +243,7 @@ impl V2PolicyStore {
          return Some(existing);
       }
       if self.interned_loading_quotes.len() >= MAX_INTERNED_QUOTES {
-         return self.interned_loading_quotes.first().copied();
+         return None;
       }
       let leaked: &'static str = Box::leak(trimmed.to_owned().into_boxed_str());
       self.interned_loading_quotes.push(leaked);
@@ -335,10 +358,10 @@ fn upsert_opt<T: Clone>(map: &mut BTreeMap<String, T>, plugin_id: &str, val: Opt
    }
 }
 
-pub(super) fn set_url_intercept_enabled(plugin_id: &str, enabled: bool) {
+pub(super) fn set_url_intercept_enabled(plugin_id: &str, enabled: bool) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
    toggle_set(&mut st.url_intercept, plugin_id, enabled);
-   st.sync_atomics();
+   st.sync_atomics()
 }
 
 pub(super) fn set_url_confirm_policy(plugin_id: &str, policy: Option<&UrlConfirmPolicy>) {
@@ -347,7 +370,7 @@ pub(super) fn set_url_confirm_policy(plugin_id: &str, policy: Option<&UrlConfirm
    st.sync_atomics();
 }
 
-pub(super) fn set_typing_suppression(plugin_id: &str, enabled: bool, excluded: &[String]) {
+pub(super) fn set_typing_suppression(plugin_id: &str, enabled: bool, excluded: &[String]) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
    if enabled || !excluded.is_empty() {
       st.typing_policies.insert(
@@ -357,37 +380,40 @@ pub(super) fn set_typing_suppression(plugin_id: &str, enabled: bool, excluded: &
    } else {
       st.typing_policies.remove(plugin_id);
    }
-   st.sync_atomics();
+   st.sync_atomics()
 }
 
-pub(super) fn set_message_alert_mute(plugin_id: &str, policy: Option<&MessageAlertPolicy>) -> bool {
+pub(super) fn set_message_alert_mute(
+   plugin_id: &str,
+   policy: Option<&MessageAlertPolicy>,
+) -> (bool, bool) {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
    let prev = MESSAGE_ALERT_ACTIVE.load(Ordering::Acquire);
    upsert_opt(&mut st.message_alert_policies, plugin_id, policy);
-   st.sync_atomics();
-   prev != MESSAGE_ALERT_ACTIVE.load(Ordering::Acquire)
+   let caps_changed = st.sync_atomics();
+   (caps_changed, prev != MESSAGE_ALERT_ACTIVE.load(Ordering::Acquire))
 }
 
-pub(super) fn set_custom_idle_policy(plugin_id: &str, policy: Option<&CustomIdlePolicy>) {
+pub(super) fn set_custom_idle_policy(plugin_id: &str, policy: Option<&CustomIdlePolicy>) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
    st.custom_idle_policies.retain(|(id, _)| id != plugin_id);
    if let Some(p) = policy { st.custom_idle_policies.push((plugin_id.to_owned(), *p)); }
-   st.sync_atomics();
+   st.sync_atomics()
 }
 
-pub(super) fn set_presence_filter(plugin_id: &str, policy: Option<&PresenceFilterPolicy>) {
+pub(super) fn set_presence_filter(plugin_id: &str, policy: Option<&PresenceFilterPolicy>) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
    upsert_opt(&mut st.presence_filters, plugin_id, policy);
-   st.sync_atomics();
+   st.sync_atomics()
 }
 
-pub(super) fn set_auto_dnd_policy(plugin_id: &str, policy: Option<&AutoDndPolicy>) {
+pub(super) fn set_auto_dnd_policy(plugin_id: &str, policy: Option<&AutoDndPolicy>) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
    upsert_opt(&mut st.auto_dnd_policies, plugin_id, policy);
    if !st.auto_dnd_policies.values().any(|p| p.enabled) {
       st.auto_dnd_runtime = AutoDndRuntime::default();
    }
-   st.sync_atomics();
+   st.sync_atomics()
 }
 
 pub(super) fn set_restore_status_on_disable(plugin_id: &str, status: Option<UserStatus>) {
@@ -426,18 +452,20 @@ pub(super) fn set_client_ui_policy(plugin_id: &str, patch: &ClientUiPolicyPatch)
    st.sync_atomics()
 }
 
-pub(super) fn set_experiments_enabled(plugin_id: &str, enabled: bool) {
+pub(super) fn set_experiments_enabled(plugin_id: &str, enabled: bool) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
    toggle_set(&mut st.experiments_owners, plugin_id, enabled);
-   st.sync_atomics();
+   st.sync_atomics()
 }
 
 pub(super) fn set_input_policy(
    plugin_id: &str,
    no_f1: Option<bool>,
    no_middle_click_paste: Option<bool>,
-) {
+) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
+   let prev_f1 = INPUT_NO_F1.load(Ordering::Acquire);
+   let prev_mid = INPUT_NO_MIDDLE_CLICK.load(Ordering::Acquire);
    let st_ref = &mut *st;
    for (flag, map) in [
       (no_f1, &mut st_ref.input_no_f1),
@@ -450,14 +478,14 @@ pub(super) fn set_input_policy(
       }
    }
    st.sync_atomics();
+   prev_f1 != INPUT_NO_F1.load(Ordering::Acquire)
+      || prev_mid != INPUT_NO_MIDDLE_CLICK.load(Ordering::Acquire)
 }
 
 pub(super) fn set_system_badge_suppressed(plugin_id: &str, suppressed: bool) -> bool {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
-   let prev = SYSTEM_BADGE_SUPPRESSED.load(Ordering::Acquire);
    toggle_set(&mut st.system_badge_owners, plugin_id, suppressed);
-   st.sync_atomics();
-   prev != SYSTEM_BADGE_SUPPRESSED.load(Ordering::Acquire)
+   st.sync_atomics()
 }
 
 pub(super) fn publish_panel_snapshot(
@@ -515,7 +543,6 @@ pub(super) fn set_music_rpc_snapshot(
 
 pub(super) fn revoke_plugin(plugin_id: &str) -> RevokeEffects {
    let mut st = STORE.write().unwrap_or_else(PoisonError::into_inner);
-   let prev_badge = SYSTEM_BADGE_SUPPRESSED.load(Ordering::Acquire);
    let prev_f1 = INPUT_NO_F1.load(Ordering::Acquire);
    let prev_mid = INPUT_NO_MIDDLE_CLICK.load(Ordering::Acquire);
    let prev_notif = MESSAGE_ALERT_ACTIVE.load(Ordering::Acquire);
@@ -552,7 +579,6 @@ pub(super) fn revoke_plugin(plugin_id: &str) -> RevokeEffects {
       restore_status,
       next_custom_rpc,
       next_music_rpc,
-      badge_changed: prev_badge != SYSTEM_BADGE_SUPPRESSED.load(Ordering::Acquire),
       input_changed: prev_f1 != INPUT_NO_F1.load(Ordering::Acquire)
          || prev_mid != INPUT_NO_MIDDLE_CLICK.load(Ordering::Acquire),
       notif_changed: prev_notif != MESSAGE_ALERT_ACTIVE.load(Ordering::Acquire),

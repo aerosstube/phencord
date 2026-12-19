@@ -23,7 +23,7 @@ use phencord_sdk::{
     deserialize_opt_id, Cx, CxV2, DynamicMenuItem, HostError, MenuKind, MenuTarget, Plugin,
     PluginError, PluginManifest, PluginManifestV2, PluginV2, SettingValue, StoreQuery,
     StoreSnapshotEntry, ToastKind, UiActionEvent, UiElement, UiIconButtonSpec, UiInsert,
-    UiLeafElement, UiMouseEvent, UiMouseVerdict, UiNodeSnapshot, UiOp, Verdict,
+    UiLeafElement, UiNodeSnapshot, UiOp, Verdict,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -283,19 +283,6 @@ impl PluginV2 for ViewRaw {
                 active: false,
             })),
         })]
-    }
-
-    fn on_ui_mouse_action(
-        &mut self,
-        cx: &mut CxV2<'_, Self::Settings>,
-        ev: &UiMouseEvent,
-    ) -> UiMouseVerdict {
-        if ev.action_id == ACTION_COPY_RAW {
-            if let Some(id) = ev.target_id.as_deref() {
-                self.copy_cached_message(cx, id);
-            }
-        }
-        UiMouseVerdict::default()
     }
 
     fn build_menu_items(

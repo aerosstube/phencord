@@ -846,7 +846,7 @@ fn accepts_discord_desktop_dotted_plugin_ids_and_rejects_malformed_dots() {
          "expected valid id {good:?}"
       );
    }
-   for bad in [".evil", "evil.", "a..b", "../x"] {
+   for bad in [".evil", "evil.", "a..b", "a.b.c", "../x"] {
       let m = build_manifest_json(&[(bad, "desktop.wasm", &comp)]);
       assert!(
          parse_and_validate_manifest(&m).is_err(),

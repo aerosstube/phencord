@@ -81,6 +81,7 @@ fn is_safe_bundle_id(id: &str) -> bool {
       && !id.starts_with(['.', '-'])
       && !id.ends_with('.')
       && !id.contains("..")
+      && id.bytes().filter(|&b| b == b'.').count() <= 1
       && id
          .bytes()
          .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
@@ -488,7 +489,7 @@ mod tests {
             "expected valid id {good:?}"
          );
       }
-      for bad in [".evil", "evil.", "a..b", "../x"] {
+      for bad in [".evil", "evil.", "a..b", "a.b.c", "../x"] {
          let m = mk_manifest(bad, "1.0.0", Vec::new());
          assert!(
             build_bundle_manifest(

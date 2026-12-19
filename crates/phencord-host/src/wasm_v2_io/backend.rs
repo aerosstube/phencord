@@ -93,17 +93,11 @@ pub(crate) fn set_ui_targets(plugin_id: &str, targets: &[UiTarget]) -> Result<()
       state::publish_flags(&st);
       (!st.ui_targets.is_empty() || !st.ui_text_scopes.is_empty(), had_ui)
    };
-   #[cfg(not(test))]
-   {
-      crate::ui_tap::sync(crate::plugins::has_active_cap(
-         crate::plugins::api::HookCaps::UI,
-      ));
-      if any_ui || had_ui {
-         crate::ui_tap::request_refresh();
-      }
+   let mut dirty = state::IO_DIRTY_UI_SYNC;
+   if any_ui || had_ui {
+      dirty |= state::IO_DIRTY_UI_REFRESH;
    }
-   #[cfg(test)]
-   let _ = (any_ui, had_ui);
+   state::mark_io_dirty(dirty);
    Ok(())
 }
 
@@ -126,17 +120,11 @@ pub(crate) fn set_ui_text_scopes(plugin_id: &str, scopes: &[UiTarget]) -> Result
       state::publish_flags(&st);
       (!st.ui_targets.is_empty() || !st.ui_text_scopes.is_empty(), had_ui)
    };
-   #[cfg(not(test))]
-   {
-      crate::ui_tap::sync(crate::plugins::has_active_cap(
-         crate::plugins::api::HookCaps::UI,
-      ));
-      if any_ui || had_ui {
-         crate::ui_tap::request_refresh();
-      }
+   let mut dirty = state::IO_DIRTY_UI_SYNC;
+   if any_ui || had_ui {
+      dirty |= state::IO_DIRTY_UI_REFRESH;
    }
-   #[cfg(test)]
-   let _ = (any_ui, had_ui);
+   state::mark_io_dirty(dirty);
    Ok(())
 }
 
@@ -167,12 +155,14 @@ pub(crate) fn register_menu_contributor(
          dedup.iter().any(|&k| state::menu_kind_is_pipeline2(k)),
       )
    };
-   #[cfg(not(test))]
-   if needs_p1 || needs_p2 {
-      crate::menus::ensure_wasm_hooks(needs_p1, needs_p2);
+   let mut dirty = 0u8;
+   if needs_p1 {
+      dirty |= state::IO_DIRTY_MENUS_P1;
    }
-   #[cfg(test)]
-   let _ = (needs_p1, needs_p2);
+   if needs_p2 {
+      dirty |= state::IO_DIRTY_MENUS_P2;
+   }
+   state::mark_io_dirty(dirty);
    Ok(())
 }
 
@@ -283,12 +273,9 @@ pub(crate) fn set_picker_send_policy(
          state::wants_sticker_picker(),
       )
    };
-   #[cfg(not(test))]
    if newly_enabled {
-      crate::plugin_bus::resync_desired_caps();
+      state::mark_io_dirty(state::IO_DIRTY_BUS_RESYNC);
    }
-   #[cfg(test)]
-   let _ = newly_enabled;
    Ok(())
 }
 
@@ -326,12 +313,9 @@ pub(crate) fn set_upload_filename_policy(
       state::publish_flags(&st);
       !was && state::has_upload_filename_hook()
    };
-   #[cfg(not(test))]
    if newly_enabled {
-      crate::plugin_bus::resync_desired_caps();
+      state::mark_io_dirty(state::IO_DIRTY_BUS_RESYNC);
    }
-   #[cfg(test)]
-   let _ = newly_enabled;
    Ok(())
 }
 
@@ -352,12 +336,9 @@ pub(crate) fn set_upload_filename_callback(
       state::publish_flags(&st);
       !was && state::has_upload_filename_hook()
    };
-   #[cfg(not(test))]
    if newly_enabled {
-      crate::plugin_bus::resync_desired_caps();
+      state::mark_io_dirty(state::IO_DIRTY_BUS_RESYNC);
    }
-   #[cfg(test)]
-   let _ = newly_enabled;
    Ok(())
 }
 
@@ -414,16 +395,20 @@ pub(crate) fn subscribe_rest_responses(
    let mask = classes
       .iter()
       .fold(0u32, |acc, &c| acc | rest_store_bridge::rest_intercept_class_bit(c));
-   let combined = {
+   let (prev_combined, combined) = {
       let mut st = state::lock_state();
       if mask == 0 {
          st.rest_subscriptions.remove(plugin_id);
       } else {
          st.rest_subscriptions.insert(plugin_id.to_owned(), mask);
       }
-      state::publish_flags(&st)
+      let prev_combined = state::subscribed_rest_classes();
+      let combined = state::publish_flags(&st);
+      (prev_combined, combined)
    };
-   state::sync_rest_mask(combined);
+   if combined != prev_combined {
+      state::mark_io_dirty(state::IO_DIRTY_REST_SYNC);
+   }
    Ok(())
 }
 

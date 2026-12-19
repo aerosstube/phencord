@@ -10,7 +10,11 @@ use std::sync::{
 };
 
 use phencord_sdk::{
-   types::HostError,
+   types::{
+      Grant,
+      HostError,
+      UiActionEvent,
+   },
    types_v2::GrantV2,
    types_v2_rest::{
       AttachmentPayload,
@@ -39,6 +43,7 @@ use super::{
       publish_after_dispatch,
    },
    registry::{
+      has_active_grant,
       has_active_grant_v2,
       plugin_has_ui_mouse_grant,
    },
@@ -77,6 +82,15 @@ fn dispatch_ui_text(plugin_id: &str, snap: &UiTextSnapshot) -> Vec<UiTextOp> {
       return Vec::new();
    }
    with_host(Vec::new(), |host| host.dispatch_ui_text(plugin_id, snap))
+}
+
+fn dispatch_ui_action(plugin_id: &str, ev: &UiActionEvent) {
+   if !has_active_grant(Grant::UiSurface) {
+      return;
+   }
+   with_host((), |host| {
+      let _ = host.dispatch_ui_action_for(plugin_id, ev);
+   });
 }
 
 fn dispatch_ui_mouse_action(plugin_id: &str, ev: &UiMouseEvent) -> UiMouseVerdict {
@@ -176,6 +190,7 @@ pub(super) fn register_io_callbacks() {
    wasm_v2_io::set_callbacks(IoCallbacks {
       on_ui:                  Some(Arc::new(dispatch_ui_node)),
       on_ui_text:             Some(Arc::new(dispatch_ui_text)),
+      on_ui_action:           Some(Arc::new(dispatch_ui_action)),
       on_ui_mouse_action:     Some(Arc::new(dispatch_ui_mouse_action)),
       has_ui_mouse_grant:     Some(Arc::new(plugin_has_ui_mouse_grant)),
       build_menu_items:       Some(Arc::new(dispatch_build_menu_items)),

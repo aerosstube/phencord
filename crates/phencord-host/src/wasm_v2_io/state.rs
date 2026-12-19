@@ -28,7 +28,10 @@ use std::{
 };
 
 use phencord_sdk::{
-   types::HostError,
+   types::{
+      HostError,
+      UiActionEvent,
+   },
    types_v2_rest::{
       AttachmentPayload,
       PickerSendEvent,
@@ -58,6 +61,7 @@ const MAX_MOUSE_SLOTS_PER_PLUGIN: usize = 256;
 pub(crate) type OnUiCallback = Arc<dyn Fn(&str, &UiNodeSnapshot) -> Vec<UiOp> + Send + Sync>;
 pub(crate) type OnUiTextCallback =
    Arc<dyn Fn(&str, &UiTextSnapshot) -> Vec<UiTextOp> + Send + Sync>;
+pub(crate) type OnUiActionCallback = Arc<dyn Fn(&str, &UiActionEvent) + Send + Sync>;
 pub(crate) type OnUiMouseCallback =
    Arc<dyn Fn(&str, &UiMouseEvent) -> UiMouseVerdict + Send + Sync>;
 pub(crate) type HasUiMouseGrantCallback = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -83,6 +87,7 @@ pub(crate) type OnVisibleChannelCallback = Arc<dyn Fn(&str, u64, Option<String>)
 pub(crate) struct IoCallbacks {
    pub(crate) on_ui:                  Option<OnUiCallback>,
    pub(crate) on_ui_text:             Option<OnUiTextCallback>,
+   pub(crate) on_ui_action:           Option<OnUiActionCallback>,
    pub(crate) on_ui_mouse_action:     Option<OnUiMouseCallback>,
    pub(crate) has_ui_mouse_grant:     Option<HasUiMouseGrantCallback>,
    pub(crate) build_menu_items:       Option<BuildMenuCallback>,
@@ -115,8 +120,15 @@ pub(crate) struct InFlightRequest {
    pub(crate) kind:      RequestKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ActionKind {
+   UiAction,
+   UiMouse,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct BoundMouseAction {
+   pub(crate) kind:         ActionKind,
    pub(crate) plugin_id:    String,
    pub(crate) action_id:    String,
    pub(crate) target_id:    Option<String>,
@@ -127,6 +139,7 @@ pub(crate) struct BoundMouseAction {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MouseSlotKey {
+   kind:         ActionKind,
    action_id:    String,
    target_id:    Option<String>,
    payload_json: Option<String>,
@@ -157,6 +170,7 @@ fn wit_phase_tag(phase: phencord_sdk::types_v2_ui::DispatchPhase) -> u8 {
 
 fn mouse_slot_key(action: &BoundMouseAction) -> MouseSlotKey {
    MouseSlotKey {
+      kind:         action.kind,
       action_id:    action.action_id.clone(),
       target_id:    action.target_id.clone(),
       payload_json: action.payload_json.clone(),
@@ -195,6 +209,19 @@ static HAS_PICKER_STICKER: AtomicBool = AtomicBool::new(false);
 static HAS_UPLOAD_FILENAME_POLICY: AtomicBool = AtomicBool::new(false);
 static HAS_UPLOAD_FILENAME_CALLBACK: AtomicBool = AtomicBool::new(false);
 static SUBSCRIBED_REST_CLASSES: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(test)]
+pub(crate) use super::deferred::dirty_io_flags_for_tests;
+pub(crate) use super::deferred::{
+   IO_DIRTY_BUS_RESYNC,
+   IO_DIRTY_MENUS_P1,
+   IO_DIRTY_MENUS_P2,
+   IO_DIRTY_REST_SYNC,
+   IO_DIRTY_UI_REFRESH,
+   IO_DIRTY_UI_SYNC,
+   flush_deferred_io_side_effects,
+   mark_io_dirty,
+};
 
 #[inline]
 pub(crate) fn has_ui_targets() -> bool {
@@ -340,21 +367,6 @@ pub(super) fn publish_flags(st: &IoState) -> u32 {
    combined
 }
 
-/// Syncs the combined REST response intercept bitmask into `rest_intercept`,
-/// starts or stops the lazy cross-OS drainer thread, and lazily requests
-/// `rest_intercept` hook attachment when subscribers are active.
-pub(super) fn sync_rest_mask(combined: u32) {
-   crate::rest_intercept::set_subscribed_classes(combined);
-   super::rest_drainer::sync_drainer_active(combined != 0);
-   #[cfg(not(test))]
-   if combined != 0
-      && crate::rest_intercept::is_available()
-      && !crate::rest_intercept::is_attached()
-   {
-      crate::plugin_bus::resync_desired_caps();
-   }
-}
-
 /// Allocates a new plugin-owned in-flight request handle, enforcing
 /// `MAX_IN_FLIGHT_REQUESTS` per plugin.
 pub(crate) fn alloc_request(
@@ -481,7 +493,7 @@ pub(crate) fn is_menu_contributor_active(plugin_id: &str, kind: MenuKind) -> boo
 /// Deterministically revokes every v0.2 UI/menu/composer/REST registration and
 /// cancels all in-flight requests owned by `plugin_id`.
 pub(crate) fn revoke_plugin(plugin_id: &str) {
-   let (combined, had_ui) = {
+   let (prev_combined, combined, had_ui) = {
       let mut st = lock_state();
       let had_targets = st.ui_targets.remove(plugin_id).is_some();
       let had_scopes = st.ui_text_scopes.remove(plugin_id).is_some();
@@ -507,19 +519,18 @@ pub(crate) fn revoke_plugin(plugin_id: &str) {
       if had_ui {
          publish_ui_table(&st);
       }
+      let prev_combined = subscribed_rest_classes();
       let combined = publish_flags(&st);
-      (combined, had_ui)
+      (prev_combined, combined, had_ui)
    };
-   sync_rest_mask(combined);
-   if had_ui {
-      #[cfg(not(test))]
-      {
-         crate::ui_tap::sync(crate::plugins::has_active_cap(
-            crate::plugins::api::HookCaps::UI,
-         ));
-         crate::ui_tap::request_refresh();
-      }
+   let mut dirty = 0u8;
+   if combined != prev_combined {
+      dirty |= IO_DIRTY_REST_SYNC;
    }
+   if had_ui {
+      dirty |= IO_DIRTY_UI_SYNC | IO_DIRTY_UI_REFRESH;
+   }
+   mark_io_dirty(dirty);
 }
 
 /// Dispatches an async REST response to the registered callback sink.
@@ -575,6 +586,7 @@ pub(crate) static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new((
 
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
+   super::deferred::clear_dirty_for_tests();
    {
       let mut st = lock_state();
       for req in st.in_flight.values() {
@@ -584,7 +596,7 @@ pub(crate) fn reset_for_tests() {
       publish_ui_table(&st);
       let combined = publish_flags(&st);
       drop(st);
-      sync_rest_mask(combined);
+      super::deferred::sync_rest_mask(combined);
    }
    *CALLBACKS.write().unwrap_or_else(PoisonError::into_inner) = IoCallbacks::default();
 }

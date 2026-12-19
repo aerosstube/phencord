@@ -32,7 +32,10 @@ use std::{
 };
 
 use phencord_sdk::{
-   types::HostError,
+   types::{
+      HostError,
+      UiActionEvent,
+   },
    types_v2::UiColor as WitUiColor,
    types_v2_rest::{
       AttachmentPayload,
@@ -62,6 +65,7 @@ use phencord_sdk::{
       TextContext,
       UiButtonSpec,
       UiElement,
+      UiIconButtonSpec,
       UiIconSpec,
       UiLeafElement,
       UiLeafTarget,
@@ -247,6 +251,7 @@ fn rest_subscriptions_union_and_drainer_delivers_then_stops() {
    ])
    .unwrap();
    backend::subscribe_rest_responses("beta", &[RestInterceptClass::GuildProfile]).unwrap();
+   state::flush_deferred_io_side_effects();
 
    let expected_union =
       HostInterceptClass::ChannelMessages.bit() | HostInterceptClass::GuildProfile.bit();
@@ -277,6 +282,7 @@ fn rest_subscriptions_union_and_drainer_delivers_then_stops() {
 
    // Revoking alpha leaves beta subscribed, so drainer stays active.
    state::revoke_plugin("alpha");
+   state::flush_deferred_io_side_effects();
    assert_eq!(
       state::subscribed_rest_classes(),
       HostInterceptClass::GuildProfile.bit()
@@ -285,6 +291,7 @@ fn rest_subscriptions_union_and_drainer_delivers_then_stops() {
 
    // Revoking beta drops union to 0 and stops drainer cleanly.
    state::revoke_plugin("beta");
+   state::flush_deferred_io_side_effects();
    assert_eq!(state::subscribed_rest_classes(), 0);
    assert!(wait_until(Duration::from_secs(2), || {
       !rest_drainer::is_drainer_running()
@@ -845,12 +852,18 @@ fn rest_drainer_no_deadlock_with_bridge_lock_and_reentrant_subscribe() {
    let seen_cb = Arc::clone(&seen);
    state::set_callbacks(IoCallbacks {
       on_rest_intercept: Some(Arc::new(move |_pid, _ev| {
-         let _bg = bl_cb.lock().unwrap_or_else(|e| e.into_inner());
-         let n = seen_cb.fetch_add(1, Ordering::AcqRel);
+         let n = {
+            let _bg = bl_cb.lock().unwrap_or_else(|e| e.into_inner());
+            let n = seen_cb.fetch_add(1, Ordering::AcqRel);
+            if n == 0 {
+               let _ = backend::subscribe_rest_responses("reentrant", &[
+                  RestInterceptClass::ChannelMessages,
+               ]);
+            }
+            n
+         };
          if n == 0 {
-            let _ = backend::subscribe_rest_responses("reentrant", &[
-               RestInterceptClass::ChannelMessages,
-            ]);
+            state::flush_deferred_io_side_effects();
          }
       })),
       ..IoCallbacks::default()
@@ -861,24 +874,27 @@ fn rest_drainer_no_deadlock_with_bridge_lock_and_reentrant_subscribe() {
    let bl_bg = Arc::clone(&bridge_lock);
    let handle = std::thread::spawn(move || {
       for i in 0..40 {
-         let _bg = bl_bg.lock().unwrap_or_else(|e| e.into_inner());
-         let classes = if i % 2 == 0 {
-            &[RestInterceptClass::ChannelMessages][..]
-         } else {
-            &[]
-         };
-         backend::subscribe_rest_responses("p-race", classes).unwrap();
-         if i % 2 == 0 {
-            push_observed_for_tests(ObservedRestEvent {
-               class:          HostInterceptClass::ChannelMessages,
-               status_code:    200,
-               channel_id:     Some(123_456_789_012_345_678),
-               guild_id:       None,
-               sanitized_path: "/channels/123456789012345678/messages".into(),
-               body_json:      "[]".into(),
-            });
-            rest_drainer::notify_rest_observed();
+         {
+            let _bg = bl_bg.lock().unwrap_or_else(|e| e.into_inner());
+            let classes = if i % 2 == 0 {
+               &[RestInterceptClass::ChannelMessages][..]
+            } else {
+               &[]
+            };
+            backend::subscribe_rest_responses("p-race", classes).unwrap();
+            if i % 2 == 0 {
+               push_observed_for_tests(ObservedRestEvent {
+                  class:          HostInterceptClass::ChannelMessages,
+                  status_code:    200,
+                  channel_id:     Some(123_456_789_012_345_678),
+                  guild_id:       None,
+                  sanitized_path: "/channels/123456789012345678/messages".into(),
+                  body_json:      "[]".into(),
+               });
+               rest_drainer::notify_rest_observed();
+            }
          }
+         state::flush_deferred_io_side_effects();
          std::thread::yield_now();
       }
       done_bg.store(true, Ordering::Release);
@@ -888,6 +904,7 @@ fn rest_drainer_no_deadlock_with_bridge_lock_and_reentrant_subscribe() {
    handle.join().unwrap();
    state::revoke_plugin("p-race");
    state::revoke_plugin("reentrant");
+   state::flush_deferred_io_side_effects();
    assert!(wait_until(Duration::from_secs(2), || {
       !rest_drainer::is_drainer_running()
    }));
@@ -992,6 +1009,7 @@ fn wasm_ui_button_dispatch_unique_ids_grant_gate_and_stop_propagation() {
    });
 
    let a1 = ui_bridge::bind_action_slot(
+      state::ActionKind::UiMouse,
       "granted",
       "stop",
       Some("t1"),
@@ -1000,6 +1018,7 @@ fn wasm_ui_button_dispatch_unique_ids_grant_gate_and_stop_propagation() {
       DispatchPhase::Bubble,
    );
    let a2 = ui_bridge::bind_action_slot(
+      state::ActionKind::UiMouse,
       "granted",
       "pass",
       Some("t2"),
@@ -1027,6 +1046,7 @@ fn wasm_ui_button_dispatch_unique_ids_grant_gate_and_stop_propagation() {
 
    // Denied grant rejects AttachClick ops AND blocks dispatch_ui_action.
    let denied = ui_bridge::bind_action_slot(
+      state::ActionKind::UiMouse,
       "denied",
       "stop",
       None,
@@ -1283,4 +1303,200 @@ fn parent_of_child_helper_and_wasm_ui_table_indexing() {
       1
    );
    assert_eq!(table.scope_mask(Some("msg"), None, None, &mut scratch), 1);
+}
+
+#[test]
+fn button_and_icon_button_route_to_ui_action_without_ui_mouse_grant() {
+   let _g = ResetGuard::new();
+   let actions_seen: Arc<Mutex<Vec<(String, UiActionEvent)>>> = Arc::default();
+   let mouse_seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+   let actions_cb = Arc::clone(&actions_seen);
+   let mouse_cb = Arc::clone(&mouse_seen);
+   state::set_callbacks(IoCallbacks {
+      has_ui_mouse_grant: Some(Arc::new(|pid| pid == "mouse-only")),
+      on_ui_action: Some(Arc::new(move |pid, ev| {
+         actions_cb
+            .lock()
+            .unwrap()
+            .push((pid.to_owned(), ev.clone()));
+      })),
+      on_ui_mouse_action: Some(Arc::new(move |pid, ev| {
+         mouse_cb
+            .lock()
+            .unwrap()
+            .push((pid.to_owned(), ev.action_id.clone()));
+         UiMouseVerdict {
+            stop_propagation: true,
+         }
+      })),
+      ..IoCallbacks::default()
+   });
+
+   let button = ui_bridge::convert_ui_element(
+      "quickMention",
+      &UiElement::Leaf(UiLeafElement::Button(UiButtonSpec {
+         action_id:    "shared".into(),
+         label:        "Mention".into(),
+         tooltip:      None,
+         target_id:    Some("123456789012345678".into()),
+         payload_json: Some(r#"{"from":"button"}"#.into()),
+      })),
+   )
+   .unwrap();
+   let Ui::Button {
+      action: btn_action, ..
+   } = button
+   else {
+      panic!("expected Ui::Button");
+   };
+
+   let icon_button = ui_bridge::convert_ui_element(
+      "quickMention",
+      &UiElement::Leaf(UiLeafElement::IconButton(UiIconButtonSpec {
+         action_id:    "quick_mention".into(),
+         icon_name:    "At".into(),
+         tooltip:      Some("Mention".into()),
+         target_id:    Some("234567890123456789".into()),
+         payload_json: None,
+         color:        None,
+         active:       false,
+      })),
+   )
+   .unwrap();
+   let Ui::IconButton {
+      icon,
+      action: icon_btn_action,
+      ..
+   } = icon_button
+   else {
+      panic!("expected Ui::IconButton");
+   };
+   assert_eq!(icon, "At");
+
+   // Mouse binding with identical tuple must get a distinct slot and still
+   // enforce GrantV2::UiTapMouse.
+   let mouse_denied = ui_bridge::convert_mouse_binding("quickMention", &UiMouseBinding {
+      action_id:    "shared".into(),
+      button:       MouseButton::Left,
+      phase:        DispatchPhase::Bubble,
+      target_id:    Some("123456789012345678".into()),
+      payload_json: Some(r#"{"from":"button"}"#.into()),
+   });
+   assert_ne!(btn_action.arg, mouse_denied.action.arg);
+
+   let mouse_granted = ui_bridge::convert_mouse_binding("mouse-only", &UiMouseBinding {
+      action_id:    "role-dot".into(),
+      button:       MouseButton::Left,
+      phase:        DispatchPhase::Bubble,
+      target_id:    None,
+      payload_json: None,
+   });
+
+   assert!(!dispatch::dispatch_ui_action(btn_action));
+   assert!(!dispatch::dispatch_ui_action(icon_btn_action));
+   assert!(!dispatch::dispatch_ui_action(mouse_denied.action));
+   assert!(dispatch::dispatch_ui_action(mouse_granted.action));
+
+   let got_actions = actions_seen.lock().unwrap();
+   assert_eq!(got_actions.len(), 2);
+   assert_eq!(got_actions[0].0, "quickMention");
+   assert_eq!(got_actions[0].1.action_id, "shared");
+   assert_eq!(
+      got_actions[0].1.target_id.as_deref(),
+      Some("123456789012345678")
+   );
+   assert_eq!(
+      got_actions[0].1.payload_json.as_deref(),
+      Some(r#"{"from":"button"}"#)
+   );
+   assert_eq!(got_actions[1].0, "quickMention");
+   assert_eq!(got_actions[1].1.action_id, "quick_mention");
+   assert_eq!(
+      got_actions[1].1.target_id.as_deref(),
+      Some("234567890123456789")
+   );
+   assert_eq!(got_actions[1].1.payload_json, None);
+
+   assert_eq!(*mouse_seen.lock().unwrap(), vec![(
+      "mouse-only".to_owned(),
+      "role-dot".to_owned(),
+   )]);
+}
+
+#[test]
+fn allowlisted_icons_cover_at_and_all_wasm_plugin_icons() {
+   for icon in ["At", "AngleBrackets", "Copy", "Eye", "EyeSlash", "Folder"] {
+      assert_eq!(
+         ui_bridge::allowlisted_icon_name(icon),
+         Some(icon),
+         "icon {icon:?} emitted by a WASM plugin must be allowlisted"
+      );
+   }
+   assert!(ui_bridge::allowlisted_icon_name("NotARealIcon").is_none());
+}
+
+#[test]
+fn deferred_io_side_effects_mark_dirty_and_flush_cleanly() {
+   let _g = ResetGuard::new();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+   assert!(!rest_drainer::is_drainer_running());
+
+   backend::set_ui_targets("p1", &[UiTarget::Leaf(UiLeafTarget::Id("row".into()))]).unwrap();
+   assert_eq!(
+      state::dirty_io_flags_for_tests(),
+      state::IO_DIRTY_UI_SYNC | state::IO_DIRTY_UI_REFRESH
+   );
+   state::flush_deferred_io_side_effects();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+
+   backend::set_ui_text_scopes("p1", &[UiTarget::Leaf(UiLeafTarget::Id("msg".into()))]).unwrap();
+   assert_eq!(
+      state::dirty_io_flags_for_tests(),
+      state::IO_DIRTY_UI_SYNC | state::IO_DIRTY_UI_REFRESH
+   );
+   state::flush_deferred_io_side_effects();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+
+   backend::register_menu_contributor("p1", &[MenuKind::Message, MenuKind::User]).unwrap();
+   assert_eq!(
+      state::dirty_io_flags_for_tests(),
+      state::IO_DIRTY_MENUS_P1 | state::IO_DIRTY_MENUS_P2
+   );
+   state::flush_deferred_io_side_effects();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+
+   backend::set_picker_send_policy("p1", true, false).unwrap();
+   assert_eq!(state::dirty_io_flags_for_tests(), state::IO_DIRTY_BUS_RESYNC);
+   state::flush_deferred_io_side_effects();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+
+   backend::set_upload_filename_callback("p1", true).unwrap();
+   assert_eq!(state::dirty_io_flags_for_tests(), state::IO_DIRTY_BUS_RESYNC);
+   state::flush_deferred_io_side_effects();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+
+   backend::subscribe_rest_responses("p1", &[RestInterceptClass::ChannelMessages]).unwrap();
+   assert_eq!(state::dirty_io_flags_for_tests(), state::IO_DIRTY_REST_SYNC);
+   assert!(
+      !rest_drainer::is_drainer_running(),
+      "subscribe_rest_responses must not spawn drainer synchronously"
+   );
+   state::flush_deferred_io_side_effects();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+   assert!(wait_until(Duration::from_secs(2), rest_drainer::is_drainer_running));
+
+   state::revoke_plugin("p1");
+   assert_eq!(
+      state::dirty_io_flags_for_tests(),
+      state::IO_DIRTY_REST_SYNC | state::IO_DIRTY_UI_SYNC | state::IO_DIRTY_UI_REFRESH
+   );
+   assert!(
+      rest_drainer::is_drainer_running(),
+      "revoke_plugin must defer drainer stop until flush"
+   );
+   state::flush_deferred_io_side_effects();
+   assert_eq!(state::dirty_io_flags_for_tests(), 0);
+   assert!(wait_until(Duration::from_secs(2), || {
+      !rest_drainer::is_drainer_running()
+   }));
 }

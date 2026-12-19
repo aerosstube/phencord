@@ -39,6 +39,7 @@ use phencord_wasm_host::security_v2_ops::{
 
 use super::state::{
    self,
+   ActionKind,
    BoundMouseAction,
 };
 use crate::plugins::api::{
@@ -78,6 +79,7 @@ pub(crate) fn allowlisted_icon_name(name: &str) -> Option<&'static str> {
       "Copy" => "Copy",
       "Code" => "Code",
       "AngleBrackets" => "AngleBrackets",
+      "At" => "At",
       "ArrowLargeRight" => "ArrowLargeRight",
       "Language" => "Language",
       "Eye" => "Eye",
@@ -149,6 +151,7 @@ pub(crate) fn convert_dispatch_phase(phase: WitDispatchPhase) -> HostDispatchPha
 /// Registers a revocable `BoundMouseAction` slot and produces a host `UiAction`
 /// carrying the slot token.
 pub(crate) fn bind_action_slot(
+   kind: ActionKind,
    plugin_id: &str,
    action_id: &str,
    target_id: Option<&str>,
@@ -157,9 +160,10 @@ pub(crate) fn bind_action_slot(
    phase: WitDispatchPhase,
 ) -> UiAction {
    let slot_id = state::register_mouse_action(BoundMouseAction {
-      plugin_id:    plugin_id.to_owned(),
-      action_id:    action_id.to_owned(),
-      target_id:    target_id.map(str::to_owned),
+      kind,
+      plugin_id: plugin_id.to_owned(),
+      action_id: action_id.to_owned(),
+      target_id: target_id.map(str::to_owned),
       payload_json: payload_json.map(str::to_owned),
       button,
       phase,
@@ -170,6 +174,7 @@ pub(crate) fn bind_action_slot(
 /// Converts a WIT v0.2 `UiMouseBinding` into a host `UiMouseAction`.
 pub(crate) fn convert_mouse_binding(plugin_id: &str, b: &UiMouseBinding) -> UiMouseAction {
    let action = bind_action_slot(
+      ActionKind::UiMouse,
       plugin_id,
       &b.action_id,
       b.target_id.as_deref(),
@@ -206,6 +211,7 @@ fn convert_leaf(plugin_id: &str, leaf: &UiLeafElement) -> Option<Ui> {
       UiLeafElement::IconButton(b) => {
          let icon = allowlisted_icon_name(&b.icon_name)?;
          let action = bind_action_slot(
+            ActionKind::UiAction,
             plugin_id,
             &b.action_id,
             b.target_id.as_deref(),
@@ -217,6 +223,7 @@ fn convert_leaf(plugin_id: &str, leaf: &UiLeafElement) -> Option<Ui> {
       },
       UiLeafElement::Button(b) => {
          let action = bind_action_slot(
+            ActionKind::UiAction,
             plugin_id,
             &b.action_id,
             b.target_id.as_deref(),

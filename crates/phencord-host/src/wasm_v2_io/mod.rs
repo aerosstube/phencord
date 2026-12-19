@@ -9,6 +9,7 @@
 
 pub(crate) mod attachment_fetch;
 pub(crate) mod backend;
+pub(crate) mod deferred;
 pub(crate) mod dispatch;
 pub(crate) mod rest_drainer;
 pub(crate) mod rest_store_bridge;
@@ -67,7 +68,9 @@ pub(crate) use rest_drainer::{
 };
 #[allow(unused_imports)]
 pub(crate) use state::{
+   ActionKind,
    IoCallbacks,
+   flush_deferred_io_side_effects,
    has_any_ui_hook,
    has_menu_contributors,
    has_menu_p1_contributors,

@@ -141,6 +141,24 @@ impl WasmPluginHost {
         }
     }
 
+    /// Dispatches a UI action event strictly to plugin `id` when it holds
+    /// [`Grant::UiSurface`] and implements [`ImplementedHooks::UI_ACTION`].
+    /// Never requires `GrantV2::UiTapMouse` or `ImplementedHooks::UI_MOUSE`.
+    pub fn dispatch_ui_action_for(&mut self, id: &str, action: &UiActionEvent) -> bool {
+        if !self.slots.get(id).is_some_and(|s| {
+            s.grants.contains(Grant::UiSurface)
+                && Self::slot_implements_hook(s, ImplementedHooks::UI_ACTION)
+                && (s.active.is_some() || s.breaker.needs_restart())
+        }) {
+            return false;
+        }
+        if !self.prepare_dispatch(id) {
+            return false;
+        }
+        self.invoke_on_slot(id, |inst, wd| inst.call_on_ui_action(wd, action))
+            .is_some()
+    }
+
     /// Dispatches a periodic timer tick to active plugins holding [`Grant::Time`].
     pub fn dispatch_tick(&mut self, now_ms: u64) {
         let ids = self.eligible_ids_for_hook(Grant::Time, ImplementedHooks::TICK);

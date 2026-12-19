@@ -686,12 +686,15 @@ pub(super) fn reset_breakers_only(ids: &[String]) {
    let Some(lock) = BRIDGE.get() else {
       return;
    };
-   let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
-   if let Some(host) = st.host.as_mut() {
-      for id in ids {
-         host.reset_plugin(id);
+   {
+      let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some(host) = st.host.as_mut() {
+         for id in ids {
+            host.reset_plugin(id);
+         }
       }
    }
+   v2_backend_policy::flush_deferred_policy_side_effects();
 }
 
 /// Clears all WASM host state, shadow markers, UI snapshot, atomics, and voice

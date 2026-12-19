@@ -342,6 +342,7 @@ fn apply_ui_ops(plugin_id: &str, node: &mut UiNode<'_>, ops: Vec<UiOp>) {
          },
          UiOp::AttachClick(b) => {
             let action = bind_action_slot(
+               wasm_v2_io::ActionKind::UiMouse,
                plugin_id,
                &b.action_id,
                b.target_id.as_deref(),

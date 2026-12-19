@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use phencord_sdk::{
+   types::UiActionEvent,
    types_v2_rest::{
       PickerSendEvent,
       PickerVerdict,
@@ -89,31 +90,48 @@ pub(crate) fn dispatch_on_ui_text(plugin_id: &str, snap: &UiTextSnapshot) -> Vec
    validate_and_bound_ui_text_ops(ops).unwrap_or_default()
 }
 
-/// Dispatches a click or mouse listener attached by a WASM plugin. Returns
-/// `true` when the plugin holds mouse grant and requested
+/// Dispatches a button or mouse listener attached by a WASM plugin.
+/// `ActionKind::UiAction` slots (`Button`/`IconButton`) route directly to
+/// `on_ui_action` without requiring `GrantV2::UiTapMouse`; `ActionKind::UiMouse`
+/// slots (`AttachClick`/`AttachMouseDown`) enforce mouse grant and return
 /// `UiMouseVerdict::stop_propagation`.
 pub(crate) fn dispatch_ui_action(action: UiAction) -> bool {
    let Some(slot) = state::lookup_mouse_action(action.arg) else {
       return false;
    };
-   if !state::plugin_allows_ui_mouse(&slot.plugin_id) {
-      return false;
+   match slot.kind {
+      state::ActionKind::UiAction => {
+         if let Some(cb) = state::callbacks().on_ui_action {
+            let ev = UiActionEvent {
+               action_id:    slot.action_id,
+               target_id:    slot.target_id,
+               payload_json: slot.payload_json,
+            };
+            cb(&slot.plugin_id, &ev);
+         }
+         false
+      },
+      state::ActionKind::UiMouse => {
+         if !state::plugin_allows_ui_mouse(&slot.plugin_id) {
+            return false;
+         }
+         let Some(cb) = state::callbacks().on_ui_mouse_action else {
+            return false;
+         };
+         let ev = UiMouseEvent {
+            action_id:    slot.action_id,
+            target_id:    slot.target_id,
+            button:       slot.button,
+            phase:        slot.phase,
+            shift:        (action.modifiers & MOD_SHIFT) != 0,
+            ctrl:         (action.modifiers & MOD_CTRL) != 0,
+            alt:          (action.modifiers & MOD_ALT) != 0,
+            meta:         (action.modifiers & MOD_PLATFORM) != 0,
+            payload_json: slot.payload_json,
+         };
+         cb(&slot.plugin_id, &ev).stop_propagation
+      },
    }
-   let Some(cb) = state::callbacks().on_ui_mouse_action else {
-      return false;
-   };
-   let ev = UiMouseEvent {
-      action_id:    slot.action_id,
-      target_id:    slot.target_id,
-      button:       slot.button,
-      phase:        slot.phase,
-      shift:        (action.modifiers & MOD_SHIFT) != 0,
-      ctrl:         (action.modifiers & MOD_CTRL) != 0,
-      alt:          (action.modifiers & MOD_ALT) != 0,
-      meta:         (action.modifiers & MOD_PLATFORM) != 0,
-      payload_json: slot.payload_json,
-   };
-   cb(&slot.plugin_id, &ev).stop_propagation
 }
 
 /// Collects validated `MenuItemSpec` entries contributed by active WASM plugins

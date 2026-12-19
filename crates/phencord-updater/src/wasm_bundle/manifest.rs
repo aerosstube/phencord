@@ -175,6 +175,7 @@ fn is_safe_plugin_id(id: &str) -> bool {
       && !id.starts_with(['.', '-'])
       && !id.ends_with('.')
       && !id.contains("..")
+      && id.bytes().filter(|&b| b == b'.').count() <= 1
       && id
          .bytes()
          .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))

@@ -4,21 +4,21 @@
 
 use std::time::{Duration, Instant};
 
-use phencord_sdk::types::{GatewayEvent, Verdict};
+use phencord_sdk::types::{GatewayEvent, UiActionEvent, Verdict};
 use phencord_sdk::types_v2::{OpenUrlRequest, PluginManifestV2, UrlVerdict};
 use phencord_sdk::types_v2_rest::{
     AttachmentPayload, PickerSendEvent, PickerVerdict, RestInterceptClass, RestInterceptEvent,
     RestResponse,
 };
 use phencord_sdk::types_v2_system::UserStatus;
-use phencord_sdk::types_v2_ui::{UiNodeSnapshot};
+use phencord_sdk::types_v2_ui::{UiAncestorInfo, UiElement, UiLeafElement, UiNodeSnapshot, UiOp};
 use phencord_wasm_build::{embed_manifest_v2_section, MANIFEST_V2_SECTION_NAME};
 use phencord_wasm_host::{
     extract_discovered_manifest_from_wasm, HostInitError, PluginHealth,
 };
 use wasmparser::{ComponentTypeRef, Parser, Payload, TypeBounds};
 
-use crate::helpers::{fixtures, host_with_faulty_v2, host_with_slim_v2};
+use crate::helpers::{fixtures, host_with_faulty_v2, host_with_pilot, host_with_slim_v2};
 
 fn ev(name: &str) -> GatewayEvent {
     GatewayEvent {
@@ -311,6 +311,84 @@ fn v2_manifest_mismatch_rejected_and_v1_pilot_has_zero_v2_imports() {
         }
     }
     let _ = PluginManifestV2::clone;
+}
+
+#[test]
+fn ui_button_plugins_dispatch_ui_action_for_without_ui_mouse_grant() {
+    let (mut qm_host, qm_backend) = host_with_pilot("quickMention");
+    qm_host.enable_plugin("quickMention").expect("enable quickMention");
+
+    let msg = r#"{"id":"123456789012345678","channel_id":"234567890123456789","author":{"id":"345678901234567890"}}"#;
+    assert_eq!(qm_host.dispatch_incoming_message(msg), Verdict::Pass);
+
+    let mut used = 0usize;
+    let ops = qm_host.dispatch_ui(
+        "quickMention",
+        &UiNodeSnapshot {
+            node_handle: 1,
+            matched_target_idx: 0,
+            id_name: Some("hover-bar".to_owned()),
+            id_number: None,
+            automation_id: None,
+            label: None,
+            child_count: 2,
+            background_rgba: None,
+            view_id: None,
+            nearest_id: None,
+            ancestors: vec![UiAncestorInfo {
+                id_name: Some("message-row-123456789012345678".to_owned()),
+                id_number: None,
+                automation_id: None,
+                label: None,
+            }],
+        },
+        &mut used,
+    );
+    assert_eq!(ops.len(), 1);
+    match &ops[0] {
+        UiOp::InsertElement(ins) => match &ins.element {
+            UiElement::Leaf(UiLeafElement::IconButton(spec)) => {
+                assert_eq!(spec.icon_name, "At");
+                assert_eq!(spec.action_id, "quick_mention");
+            }
+            other => panic!("expected IconButton, got {other:?}"),
+        },
+        other => panic!("expected InsertElement, got {other:?}"),
+    }
+
+    let action = UiActionEvent {
+        action_id: "quick_mention".to_owned(),
+        target_id: Some("123456789012345678".to_owned()),
+        payload_json: None,
+    };
+    assert!(!qm_host.dispatch_ui_action_for("otherPlugin", &action));
+    assert!(qm_host.dispatch_ui_action_for("quickMention", &action));
+    assert_eq!(
+        qm_backend.snapshot().v2.composer_mentions,
+        vec![(
+            "quickMention".to_owned(),
+            "234567890123456789".to_owned(),
+            "345678901234567890".to_owned(),
+        )]
+    );
+
+    // viewRaw has no UiTapMouse grant or duplicate on_ui_mouse_action handler;
+    // clicks route strictly via dispatch_ui_action_for.
+    let (mut vr_host, vr_backend) = host_with_pilot("viewRaw");
+    vr_host.enable_plugin("viewRaw").expect("enable viewRaw");
+    assert_eq!(vr_host.dispatch_incoming_message(msg), Verdict::Pass);
+    assert!(vr_host.dispatch_ui_action_for(
+        "viewRaw",
+        &UiActionEvent {
+            action_id: "view-raw-copy".to_owned(),
+            target_id: Some("123456789012345678".to_owned()),
+            payload_json: None,
+        },
+    ));
+    let copied = vr_backend.snapshot().v2.clipboard_writes;
+    assert_eq!(copied.len(), 1);
+    assert_eq!(copied[0].0, "viewRaw");
+    assert!(copied[0].1.contains("123456789012345678"));
 }
 
 fn replace_manifest_v2_section(component_bytes: &[u8], forged: &PluginManifestV2) -> Vec<u8> {

@@ -166,6 +166,7 @@ pub(crate) fn flush_deferred_policy_side_effects() {
          );
       }
    }
+   crate::wasm_v2_io::flush_deferred_io_side_effects();
 }
 
 pub(super) fn set_url_intercept_enabled(plugin_id: &str, enabled: bool) -> Result<(), HostError> {

@@ -371,7 +371,7 @@ jobs:
               fname = entry.get("file")
               size = entry.get("size")
               sha = entry.get("sha256")
-              if not isinstance(pid, str) or ".." in pid or pid.endswith(".") or not id_re.fullmatch(pid):
+              if not isinstance(pid, str) or ".." in pid or pid.endswith(".") or pid.count(".") > 1 or not id_re.fullmatch(pid):
                   sys.exit(f"invalid plugin id: {pid!r}")
               if pid in seen_ids:
                   sys.exit(f"duplicate plugin id: {pid!r}")

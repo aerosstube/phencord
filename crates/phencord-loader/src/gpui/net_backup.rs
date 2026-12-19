@@ -540,6 +540,7 @@ pub(super) fn apply_settings_json(paths: &PhencordPaths, raw: &str) -> Result<()
          return Err(e.to_string());
       }
       update_cached_config(&sanitized);
+      super::cache::set_cached_config_gen(crate::wasm_bridge::next_config_gen());
       if let Some(qcss) = imported_quickcss {
          if let Err(e) = write_file_atomic_private(&qcss_path, qcss.as_bytes()) {
             log::error!("settings import: failed to write quickcss.css: {e}");

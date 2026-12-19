@@ -541,6 +541,24 @@ pub(crate) fn run_watcher_loop<F>(
    run_watcher_loop_scoped(rx, paths, own_writes, quiet, max_delay, |_| on_reload());
 }
 
+pub(crate) fn handle_plugins_only_reload(paths: &PhencordPaths) {
+   let load_gen = crate::wasm_bridge::next_config_gen();
+   match PhencordConfig::load_or_default(&paths.config_file) {
+      Ok(cfg) => {
+         crate::wasm_bridge::enqueue_rescan(
+            paths.clone(),
+            Some((load_gen, std::sync::Arc::new(cfg))),
+         );
+      },
+      Err(err) => {
+         log::warn!(
+            "watcher: config read failed during plugin rescan, keeping last known good config: {err}"
+         );
+         crate::wasm_bridge::enqueue_rescan(paths.clone(), None);
+      },
+   }
+}
+
 pub(crate) fn spawn_file_watcher(paths: PhencordPaths) {
    let _ = std::thread::Builder::new()
       .name("phencord-watcher".to_owned())
@@ -572,8 +590,7 @@ pub(crate) fn spawn_file_watcher(paths: PhencordPaths) {
                   crate::ui_tap::request_theme_repaint();
                   crate::native_input::schedule_ui_refresh();
                } else if scope.contains(ReloadScope::PLUGINS) {
-                  let cfg = PhencordConfig::load_or_default(&paths.config_file).unwrap_or_default();
-                  crate::wasm_bridge::enqueue_rescan(paths.clone(), std::sync::Arc::new(cfg));
+                  handle_plugins_only_reload(&paths);
                }
             },
          );
@@ -908,5 +925,56 @@ mod scope_tests {
          (1000, ReloadScope::PLUGINS),
          (1500, ReloadScope::PLUGINS)
       ]);
+   }
+
+   #[test]
+   fn plugins_only_reload_preserves_enabled_config_on_corrupt_config_json() {
+      let _lock = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner);
+      crate::plugins::reset_for_tests();
+      crate::wasm_bridge::reset_for_tests();
+
+      let tmp = TempPaths::new("corrupt_cfg_rescan");
+      let mut cfg = PhencordConfig::default();
+      cfg.plugins.insert("disableCallIdle".to_owned(), true);
+      cfg.save(&tmp.paths.config_file).unwrap();
+      fs::write(
+         tmp.paths.plugins_dir.join("disableCallIdle.wasm"),
+         b"\x00asm\x0d\x00\x01\x00",
+      )
+      .unwrap();
+
+      // Seed bridge with valid config containing an enabled plugin.
+      crate::wasm_bridge::enqueue_rescan(
+         tmp.paths.clone(),
+         Some((
+            crate::wasm_bridge::next_config_gen(),
+            std::sync::Arc::new(cfg),
+         )),
+      );
+      crate::wasm_bridge::drain_worker_for_tests();
+      assert_eq!(
+         crate::wasm_bridge::current_config_for_tests()
+            .plugins
+            .get("disableCallIdle"),
+         Some(&true)
+      );
+
+      // Corrupt config.json and trigger a PLUGINS-only watcher flush.
+      fs::write(&tmp.paths.config_file, b"{corrupt json").unwrap();
+      handle_plugins_only_reload(&tmp.paths);
+      crate::wasm_bridge::drain_worker_for_tests();
+
+      assert_eq!(
+         crate::wasm_bridge::current_config_for_tests()
+            .plugins
+            .get("disableCallIdle"),
+         Some(&true),
+         "corrupt config.json must not wipe last known good plugin config"
+      );
+
+      crate::plugins::reset_for_tests();
+      crate::wasm_bridge::reset_for_tests();
    }
 }

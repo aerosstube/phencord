@@ -47,6 +47,31 @@ use crate::native_input::{
    InputField,
 };
 
+pub(super) fn ensure_safe_plugins_dir(paths: &PhencordPaths) -> Result<std::path::PathBuf, String> {
+   let dir = &paths.plugins_dir;
+   match fs::symlink_metadata(dir) {
+      Ok(meta) => {
+         if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err("Plugins path is not a regular directory.".to_owned());
+         }
+      },
+      Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+         paths
+            .ensure_dirs()
+            .map_err(|e| format!("Failed to create plugins folder: {e}"))?;
+         let meta = fs::symlink_metadata(dir)
+            .map_err(|e| format!("Failed to verify plugins folder: {e}"))?;
+         if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err("Plugins path is not a regular directory.".to_owned());
+         }
+      },
+      Err(err) => return Err(format!("Failed to inspect plugins folder: {err}")),
+   }
+   paths
+      .resolve_contained("plugins")
+      .ok_or_else(|| "Plugins folder escapes Phencord data directory.".to_owned())
+}
+
 pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_void) {
    let Ok(paths) = PhencordPaths::resolve() else {
       return;
@@ -172,9 +197,10 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
       },
       Action::ResetPluginSettings(plugin_id) => {
          if crate::wasm_bridge::find_wasm_plugin(&plugin_id).is_some() {
-            if let Some(cfg) = mutate_config_save_only(|cfg| cfg.reset_plugin_settings(&plugin_id))
+            if let Some((cfg_gen, cfg)) =
+               mutate_config_save_only(false, |cfg| cfg.reset_plugin_settings(&plugin_id))
             {
-               crate::wasm_bridge::enqueue_sync_config(cfg);
+               crate::wasm_bridge::enqueue_sync_config(cfg_gen, cfg);
             }
          } else {
             mutate_config_and_reload(|cfg| cfg.reset_plugin_settings(&plugin_id));
@@ -182,7 +208,7 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
          native_input::blur();
       },
       Action::ResetWasmPlugin(plugin_id) => {
-         crate::wasm_bridge::request_reset(plugin_id, cached_config(&paths));
+         crate::wasm_bridge::request_reset(plugin_id);
          set_notice("Resetting WASM plugin...");
       },
       Action::ResetThemeParams(theme_file) => {
@@ -292,8 +318,10 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
          open_path_or_url(&paths.themes_dir.to_string_lossy());
       },
       Action::OpenPluginsDir => {
-         let _ = fs::create_dir_all(&paths.plugins_dir);
-         open_path_or_url(&paths.plugins_dir.to_string_lossy());
+         match ensure_safe_plugins_dir(&paths) {
+            Ok(safe_dir) => open_path_or_url(&safe_dir.to_string_lossy()),
+            Err(msg) => set_notice(msg),
+         }
       },
       Action::OpenBackgroundsDir => {
          open_path_or_url(&paths.backgrounds_dir.to_string_lossy());

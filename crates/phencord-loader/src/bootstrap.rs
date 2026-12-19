@@ -232,6 +232,7 @@ pub(crate) fn apply_all_user_config_scoped(paths: &PhencordPaths, scope: watcher
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
    gpui::invalidate_ui_caches();
+   let load_gen = crate::wasm_bridge::next_config_gen();
    let cfg = match PhencordConfig::load_or_default(&paths.config_file) {
       Ok(c) => c,
       Err(e) => {
@@ -247,9 +248,12 @@ pub(crate) fn apply_all_user_config_scoped(paths: &PhencordPaths, scope: watcher
 
    let cfg_arc = std::sync::Arc::new(cfg);
    if scope.contains(watcher::ReloadScope::PLUGINS) {
-      crate::wasm_bridge::enqueue_rescan(paths.clone(), std::sync::Arc::clone(&cfg_arc));
+      crate::wasm_bridge::enqueue_rescan(
+         paths.clone(),
+         Some((load_gen, std::sync::Arc::clone(&cfg_arc))),
+      );
    } else if scope.contains(watcher::ReloadScope::CONFIG) {
-      crate::wasm_bridge::enqueue_sync_config(std::sync::Arc::clone(&cfg_arc));
+      crate::wasm_bridge::enqueue_sync_config(load_gen, std::sync::Arc::clone(&cfg_arc));
    }
 
    if scope.contains(watcher::ReloadScope::CONFIG) || scope.contains(watcher::ReloadScope::ASSETS) {

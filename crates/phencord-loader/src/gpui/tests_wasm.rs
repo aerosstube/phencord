@@ -40,6 +40,7 @@ use super::{
       register_action_id_for_tests,
    },
    cache::coerce_plugin_setting_value,
+   dispatch::ensure_safe_plugins_dir,
    modal_plugin_settings::{
       SettingControl,
       discrete_step_count,
@@ -67,6 +68,7 @@ use crate::wasm_bridge::{
    reset_for_tests,
    set_ui_snapshot_for_tests,
    truncate_reason,
+   truncate_reason_to,
    ui_snapshot,
 };
 
@@ -418,4 +420,49 @@ fn rejection_truncation_grant_labels_and_actions_are_bounded() {
       lookup_action(reset_id),
       Some(Action::ResetWasmPlugin("demo".to_owned()))
    );
+}
+
+#[test]
+fn open_plugins_dir_and_card_error_normalization_are_hardened() {
+   let home = TempHome::new("safe-plugins-dir");
+   let paths = home.paths();
+
+   // Missing directory is created with 0o700 on Unix and passes containment.
+   fs::remove_dir(&paths.plugins_dir).unwrap();
+   let created = ensure_safe_plugins_dir(&paths).expect("create safe plugins dir");
+   assert!(created.is_dir());
+   #[cfg(unix)]
+   {
+      use std::os::unix::fs::PermissionsExt;
+      let mode = fs::symlink_metadata(&paths.plugins_dir)
+         .unwrap()
+         .permissions()
+         .mode()
+         & 0o777;
+      assert_eq!(mode, 0o700);
+   }
+
+   // Regular file at plugins path is rejected.
+   fs::remove_dir(&paths.plugins_dir).unwrap();
+   fs::write(&paths.plugins_dir, b"not a dir").unwrap();
+   assert!(ensure_safe_plugins_dir(&paths).is_err());
+
+   // Symlink at plugins path is rejected.
+   #[cfg(unix)]
+   {
+      let outside = home.0.join("outside");
+      fs::create_dir_all(&outside).unwrap();
+      fs::remove_file(&paths.plugins_dir).unwrap();
+      std::os::unix::fs::symlink(&outside, &paths.plugins_dir).unwrap();
+      assert!(ensure_safe_plugins_dir(&paths).is_err());
+   }
+
+   // Card error normalization trims, replaces newlines, and appends ellipsis.
+   let msg = format!("  line1\r\nline2 {}  ", "ж".repeat(90));
+   let card_err = truncate_reason_to(&msg, 120);
+   assert!(card_err.len() <= 120);
+   assert!(card_err.ends_with("..."));
+   assert!(!card_err.contains('\n'));
+   assert!(!card_err.contains('\r'));
+   assert!(!card_err.starts_with(' '));
 }

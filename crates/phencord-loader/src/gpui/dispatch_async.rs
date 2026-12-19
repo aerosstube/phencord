@@ -111,7 +111,7 @@ pub(super) fn spawn_sync_online_themes(paths: &PhencordPaths) {
                }
             }
          }
-         crate::apply_all_user_config(&p);
+         crate::apply_all_user_config_scoped(&p, crate::watcher::ReloadScope::ASSETS);
          set_notice(format!(
             "Synced {ok_cnt}/{} online theme(s) into Local Themes.",
             urls.len()

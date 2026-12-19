@@ -98,19 +98,21 @@ pub(crate) use snapshot::{
    find_wasm_plugin,
    is_wasm_enabled,
    truncate_reason,
+   truncate_reason_to,
    ui_snapshot,
 };
 use snapshot::{
    build_ui_snapshot,
    clear_ui_snapshot,
    format_scan_rejections,
-   host_state_fingerprints,
+   host_dynamic_theme_fingerprint,
    publish_ui_snapshot,
 };
 #[cfg(test)] pub(crate) use worker::drain_worker_for_tests;
 pub(crate) use worker::{
    enqueue_rescan,
    enqueue_sync_config,
+   next_config_gen,
    request_reset,
 };
 
@@ -120,10 +122,11 @@ pub(super) struct WasmBridgeState {
    pub(super) host:       Option<WasmPluginHost>,
    backend:               Option<Arc<LoaderHostBackend>>,
    config:                Arc<RwLock<Arc<PhencordConfig>>>,
+   last_config_gen:       u64,
    last_rejected:         usize,
    last_forbidden:        usize,
    last_scan_rejected:    Vec<RejectedWasmFile>,
-   last_health_fp:        u64,
+   last_state_revision:   Option<u64>,
    last_dynamic_theme_fp: u64,
 }
 
@@ -133,10 +136,11 @@ impl WasmBridgeState {
          host:                  None,
          backend:               None,
          config:                Arc::new(RwLock::new(Arc::new(PhencordConfig::default()))),
+         last_config_gen:       0,
          last_rejected:         0,
          last_forbidden:        0,
          last_scan_rejected:    Vec::new(),
-         last_health_fp:        0,
+         last_state_revision:   None,
          last_dynamic_theme_fp: 0,
       }
    }
@@ -192,7 +196,7 @@ impl WasmBridgeState {
    fn refresh_ui_snapshot(&mut self, shadowed: &HashSet<String>) -> (bool, bool) {
       let Some(host) = self.host.as_ref() else {
          let dt_changed = self.last_dynamic_theme_fp != 0;
-         self.last_health_fp = 0;
+         self.last_state_revision = None;
          self.last_dynamic_theme_fp = 0;
          let had_any = !ui_snapshot().plugins.is_empty()
             || !ui_snapshot().rejected.is_empty()
@@ -209,19 +213,21 @@ impl WasmBridgeState {
          };
          return (publish_ui_snapshot(snap), dt_changed);
       };
-      let (health_fp, theme_fp) = host_state_fingerprints(host);
+      let rev = host.state_revision();
+      let theme_fp = host_dynamic_theme_fingerprint(host);
       let dt_changed = theme_fp != self.last_dynamic_theme_fp;
-      self.last_health_fp = health_fp;
+      self.last_state_revision = Some(rev);
       self.last_dynamic_theme_fp = theme_fp;
       let snap = build_ui_snapshot(host, &self.last_scan_rejected, shadowed);
       (publish_ui_snapshot(snap), dt_changed)
    }
 
-   /// Fast check after hook dispatches: rebuilds `WasmUiSnapshot` and reports
-   /// subsystem health only when a plugin's active or breaker state flipped.
+   /// Zero-allocation check after hook dispatches: rebuilds `WasmUiSnapshot`
+   /// and reports subsystem health only when `WasmPluginHost::state_revision`
+   /// changed (slot change, active/breaker flip, or permission denial).
    pub(super) fn refresh_snapshot_on_health_change(&mut self) -> Option<(HookState, String, bool)> {
-      let (health_fp, theme_fp) = self.host.as_ref().map_or((0, 0), host_state_fingerprints);
-      if health_fp == self.last_health_fp && theme_fp == self.last_dynamic_theme_fp {
+      let cur_rev = self.host.as_ref().map(WasmPluginHost::state_revision);
+      if cur_rev == self.last_state_revision {
          return None;
       }
       let shadowed = shadowed_ids_snapshot();
@@ -372,10 +378,7 @@ pub(crate) fn pre_scan_for_boot(paths: &PhencordPaths) {
 /// Performs a disk rescan and updates `shadowed` and `UI_SNAPSHOT` without
 /// calling `plugins::apply_config`. Returns `(shadowed_changed, dt_changed,
 /// ok)`.
-pub(super) fn rescan_disk_no_apply(
-   paths: &PhencordPaths,
-   _cfg: &PhencordConfig,
-) -> (bool, bool, bool) {
+pub(super) fn rescan_disk_no_apply(paths: &PhencordPaths) -> (bool, bool, bool) {
    let has_files = dir_has_wasm_file(&paths.plugins_dir);
    if !has_files && BRIDGE.get().is_none() {
       clear_ui_snapshot();
@@ -448,7 +451,7 @@ pub(super) fn rescan_disk_no_apply(
 /// Returns `true` when `crate::plugins::apply_config(cfg)` was already invoked.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn reload_from_disk(paths: &PhencordPaths, cfg: &PhencordConfig) -> bool {
-   let (_, _, ok) = rescan_disk_no_apply(paths, cfg);
+   let (_, _, ok) = rescan_disk_no_apply(paths);
    if !ok {
       return false;
    }
@@ -462,11 +465,47 @@ pub(crate) fn reload_from_disk(paths: &PhencordPaths, cfg: &PhencordConfig) -> b
 /// Synchronizes enabled state, preloads KV stores off hot hooks, dispatches
 /// `on_setting_changed`, and refreshes `UI_SNAPSHOT` and health.
 pub(crate) fn sync_config(cfg: &PhencordConfig) {
-   let (snap_changed, dt_changed) = sync_config_inner(cfg, true);
+   let (snap_changed, dt_changed) = sync_config_inner(cfg, next_config_gen(), true);
    let _ = (snap_changed, dt_changed);
 }
 
-pub(super) fn sync_config_inner(cfg: &PhencordConfig, allow_ui_refresh: bool) -> (bool, bool) {
+/// Resolves an incoming worker config against `last_config_gen`, returning
+/// `(effective_cfg, should_sync)`. Stale snapshots are rejected in favor of
+/// the currently applied config.
+pub(super) fn resolve_batch_config(
+   incoming: Option<(u64, Arc<PhencordConfig>)>,
+) -> (Option<(u64, Arc<PhencordConfig>)>, bool) {
+   let Some(lock) = BRIDGE.get() else {
+      let has_incoming = incoming.is_some();
+      return (incoming, has_incoming);
+   };
+   let st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+   let current = {
+      let cfg = st
+         .config
+         .read()
+         .unwrap_or_else(PoisonError::into_inner)
+         .clone();
+      (st.last_config_gen, cfg)
+   };
+   match incoming {
+      Some((gen, _)) if st.last_config_gen > 0 && gen < st.last_config_gen => {
+         log::debug!(
+            "wasm_plugins: ignoring stale config snapshot (gen={gen} < {})",
+            st.last_config_gen
+         );
+         (Some(current), false)
+      },
+      Some(stamped) => (Some(stamped), true),
+      None => (Some(current), false),
+   }
+}
+
+pub(super) fn sync_config_inner(
+   cfg: &PhencordConfig,
+   cfg_gen: u64,
+   allow_ui_refresh: bool,
+) -> (bool, bool) {
    let Some(lock) = BRIDGE.get() else {
       return (false, false);
    };
@@ -482,6 +521,12 @@ pub(super) fn sync_config_inner(cfg: &PhencordConfig, allow_ui_refresh: bool) ->
       dt_changed,
    ) = {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
+      if cfg_gen > 0 && st.last_config_gen > 0 && cfg_gen < st.last_config_gen {
+         return (false, false);
+      }
+      if cfg_gen > st.last_config_gen {
+         st.last_config_gen = cfg_gen;
+      }
       let prev_cfg = st.swap_config(cfg);
       let backend = st.backend.clone();
 
@@ -542,55 +587,35 @@ pub(super) fn sync_config_inner(cfg: &PhencordConfig, allow_ui_refresh: bool) ->
    (snap_changed, dt_changed)
 }
 
-/// Resets a plugin's circuit breaker and re-enables it immediately when still
-/// enabled in `cfg`.
-pub(super) fn reset_plugin_now(id: &str, cfg: &PhencordConfig) -> (HookState, String, bool) {
+/// Clears circuit breakers for `ids` without swapping config or re-enabling
+/// plugins; the batch's single trailing `sync_config_inner` decides desired
+/// active state.
+pub(super) fn reset_breakers_only(ids: &[String]) {
    let Some(lock) = BRIDGE.get() else {
-      return (
-         HookState::Skipped,
-         "no .wasm plugins found (0 engine bytes)".to_owned(),
-         false,
-      );
+      return;
    };
    let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
-   st.swap_config(cfg);
-   let backend = st.backend.clone();
    if let Some(host) = st.host.as_mut() {
-      host.reset_plugin(id);
-      if !is_shadow_forbidden(id) && is_wasm_enabled(cfg, id) {
-         if let Some(m) = host.manifest(id) {
-            if m.needs.contains(&Grant::LocalStore) {
-               let mut ids = BTreeSet::new();
-               ids.insert(id.to_owned());
-               if let Some(ref b) = backend {
-                  b.preload_stores(&ids, &BTreeSet::new());
-               }
-            }
-         }
-         if let Err(err) = host.enable_plugin(id) {
-            log::warn!("wasm_plugins: failed to re-enable `{id}` after reset: {err}");
-         }
+      for id in ids {
+         host.reset_plugin(id);
       }
    }
-   let shadowed_set = shadowed_ids_snapshot();
-   st.publish_atomics();
-   let (_, dt_changed) = st.refresh_ui_snapshot(&shadowed_set);
-   let (_, _, _, _, _, state, detail) = st.summary_and_health();
-   (state, detail, dt_changed)
 }
 
 /// Clears all WASM host state, shadow markers, UI snapshot, atomics, and voice
 /// hooks between unit tests.
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
+   drain_worker_for_tests();
    if let Some(lock) = BRIDGE.get() {
       let mut st = lock.lock().unwrap_or_else(PoisonError::into_inner);
       st.host = None;
       st.backend = None;
+      st.last_config_gen = 0;
       st.last_rejected = 0;
       st.last_forbidden = 0;
       st.last_scan_rejected.clear();
-      st.last_health_fp = 0;
+      st.last_state_revision = None;
       st.last_dynamic_theme_fp = 0;
       st.swap_config(&PhencordConfig::default());
    }
@@ -598,6 +623,22 @@ pub(crate) fn reset_for_tests() {
    registry::reset_snapshots_for_tests();
    host_impl::reset_theme_notify_count_for_tests();
    voice_hooks::reset_for_tests();
+}
+
+#[cfg(test)]
+pub(super) fn current_config_for_tests() -> Arc<PhencordConfig> {
+   BRIDGE
+      .get()
+      .map(|lock| {
+         lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .config
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+      })
+      .unwrap_or_else(|| Arc::new(PhencordConfig::default()))
 }
 
 #[cfg(test)]

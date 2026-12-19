@@ -72,16 +72,22 @@ pub(crate) enum SettingValueMeta {
 static UI_SNAPSHOT: LazyLock<RwLock<Arc<WasmUiSnapshot>>> =
    LazyLock::new(|| RwLock::new(Arc::new(WasmUiSnapshot::default())));
 
+/// Truncates `reason` to at most `max_bytes` UTF-8 bytes on a char boundary,
+/// normalizing newlines to spaces and appending `"..."` when truncated.
+pub(crate) fn truncate_reason_to(reason: &str, max_bytes: usize) -> String {
+   let normalized = reason.replace(['\r', '\n'], " ");
+   let trimmed = normalized.trim();
+   if trimmed.len() <= max_bytes {
+      return trimmed.to_owned();
+   }
+   let prefix = truncate_utf8(trimmed, max_bytes.saturating_sub(3));
+   format!("{prefix}...")
+}
+
 /// Truncates `reason` to at most [`MAX_REASON_BYTES`] UTF-8 bytes on a char
 /// boundary, normalizing newlines to spaces for clean single-line rendering.
 pub(crate) fn truncate_reason(reason: &str) -> String {
-   let normalized = reason.replace(['\r', '\n'], " ");
-   let trimmed = normalized.trim();
-   if trimmed.len() <= MAX_REASON_BYTES {
-      return trimmed.to_owned();
-   }
-   let prefix = truncate_utf8(trimmed, MAX_REASON_BYTES.saturating_sub(3));
-   format!("{prefix}...")
+   truncate_reason_to(reason, MAX_REASON_BYTES)
 }
 
 /// Builds a `RejectedWasmFile` list from raw `scan_dir` rejections.
@@ -91,14 +97,13 @@ pub(crate) fn format_scan_rejections(
    rejected
       .iter()
       .map(|(path, err)| {
-         let file_name = path
+         let raw_name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("unknown.wasm")
-            .to_owned();
+            .unwrap_or("unknown.wasm");
          RejectedWasmFile {
-            file_name,
-            reason: truncate_reason(&err.to_string()),
+            file_name: truncate_reason(raw_name),
+            reason:    truncate_reason(&err.to_string()),
          }
       })
       .collect()
@@ -114,16 +119,21 @@ pub(crate) fn build_ui_snapshot(
    let mut plugins = Vec::new();
    let mut rejected = scan_rejected.to_vec();
 
-   for entry in host.discovered_plugins() {
+   for mut entry in host.discovered_plugins() {
       if is_shadow_forbidden(&entry.manifest.id) {
-         let file_name = entry
+         let raw_name = entry
             .file_name
             .unwrap_or_else(|| format!("{}.wasm", entry.manifest.id));
          rejected.push(RejectedWasmFile {
-            file_name,
-            reason: truncate_reason("Cannot override required, core, or FakeNitro built-in plugin"),
+            file_name: truncate_reason(&raw_name),
+            reason:    truncate_reason(
+               "Cannot override required, core, or FakeNitro built-in plugin",
+            ),
          });
          continue;
+      }
+      if let PluginHealth::Tripped { reason } = &mut entry.health {
+         *reason = truncate_reason(reason);
       }
       plugins.push(entry);
    }
@@ -251,37 +261,22 @@ impl Hasher for FnvHasher {
    }
 }
 
-/// Computes `(health_fp, dynamic_theme_fp)` over non-forbidden slots so steady
-/// dispatches refresh `UI_SNAPSHOT` and themes only on actual state flips.
-pub(super) fn host_state_fingerprints(host: &WasmPluginHost) -> (u64, u64) {
-   let mut health = FnvHasher::new();
+/// Computes a fingerprint over non-forbidden `DynamicTheme` slots so theme
+/// repaints fire only when a dynamic-theme plugin changes live status.
+pub(super) fn host_dynamic_theme_fingerprint(host: &WasmPluginHost) -> u64 {
    let mut theme = FnvHasher::new();
 
    for m in host.discovered_manifests() {
-      if is_shadow_forbidden(&m.id) {
+      if is_shadow_forbidden(&m.id) || !m.needs.contains(&Grant::DynamicTheme) {
          continue;
       }
       let active = host.is_active(&m.id);
-      let st = host.plugin_health(&m.id);
-      m.id.hash(&mut health);
-      active.hash(&mut health);
-      match &st {
-         PluginHealth::Disabled => 0u8.hash(&mut health),
-         PluginHealth::Active => 1u8.hash(&mut health),
-         PluginHealth::NeedsRestart => 2u8.hash(&mut health),
-         PluginHealth::Tripped { reason } => {
-            3u8.hash(&mut health);
-            reason.hash(&mut health);
-         },
-      }
-      if m.needs.contains(&Grant::DynamicTheme) {
-         let theme_live = active || matches!(st, PluginHealth::NeedsRestart);
-         m.id.hash(&mut theme);
-         theme_live.hash(&mut theme);
-      }
+      let theme_live = active || matches!(host.plugin_health(&m.id), PluginHealth::NeedsRestart);
+      m.id.hash(&mut theme);
+      theme_live.hash(&mut theme);
    }
 
-   (health.finish(), theme.finish())
+   theme.finish()
 }
 
 #[cfg(test)]

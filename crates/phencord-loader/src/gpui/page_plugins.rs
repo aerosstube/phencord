@@ -7,7 +7,6 @@ use phencord_common::PhencordConfig;
 use phencord_wasm_host::{
    DiscoveredPlugin,
    PluginHealth,
-   truncate_utf8,
 };
 
 use super::{
@@ -43,6 +42,7 @@ use crate::{
       WasmUiSnapshot,
       is_shadow_forbidden,
       is_wasm_enabled,
+      truncate_reason_to,
       ui_snapshot,
    },
 };
@@ -116,7 +116,7 @@ pub(crate) fn wasm_plugin_matches_search(plugin: &DiscoveredPlugin, query_lower:
       PluginHealth::NeedsRestart => contains_ascii_icase("needs restart", query_lower),
       PluginHealth::Tripped { reason } => {
          contains_ascii_icase("tripped", query_lower)
-            || contains_ascii_icase(truncate_utf8(reason, MAX_CARD_ERROR_BYTES), query_lower)
+            || contains_ascii_icase(&truncate_reason_to(reason, MAX_CARD_ERROR_BYTES), query_lower)
       },
       PluginHealth::Disabled | PluginHealth::Active => false,
    }
@@ -406,9 +406,7 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
          continue;
       }
       let card_error = match &plugin.health {
-         PluginHealth::Tripped { reason } => {
-            Some(truncate_utf8(reason, MAX_CARD_ERROR_BYTES).replace(['\r', '\n'], " "))
-         },
+         PluginHealth::Tripped { reason } => Some(truncate_reason_to(reason, MAX_CARD_ERROR_BYTES)),
          _ => None,
       };
       let card = b.vencord_wasm_plugin_card(

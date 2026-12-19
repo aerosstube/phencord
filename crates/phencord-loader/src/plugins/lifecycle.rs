@@ -174,6 +174,14 @@ pub fn init_at_boot_with_fakenitro(cfg: &PhencordConfig, fakenitro_installed: bo
 }
 
 fn init_at_boot_locked(cfg: &PhencordConfig, fakenitro_installed: bool) -> BootSummary {
+   init_at_boot_inner(cfg, fakenitro_installed, true)
+}
+
+fn init_at_boot_inner(
+   cfg: &PhencordConfig,
+   fakenitro_installed: bool,
+   sync_wasm: bool,
+) -> BootSummary {
    let shadowed = crate::wasm_bridge::shadowed_ids_snapshot();
    let mut desired = if shadowed.is_empty() {
       compute_desired_active(cfg)
@@ -232,9 +240,11 @@ fn init_at_boot_locked(cfg: &PhencordConfig, fakenitro_installed: bool) -> BootS
    // live WASM caps.
    ACTIVE_CAPS_MASK.store(buckets.caps.0, Ordering::Release);
 
-   // Activate enabled WASM plugins only after shadowed native plugins have been
-   // excluded.
-   crate::wasm_bridge::sync_config(cfg);
+   if sync_wasm {
+      // Activate enabled WASM plugins only after shadowed native plugins have
+      // been excluded.
+      crate::wasm_bridge::sync_config(cfg);
+   }
 
    // Attach ONLY the native hooks required by enabled plugins (plus FakeNitro
    // if installed).
@@ -301,7 +311,7 @@ fn apply_config_inner(cfg: &PhencordConfig, sync_wasm: bool) {
 
       if !st.boot_initialized {
          drop(st);
-         let _ = init_at_boot_locked(cfg, fakenitro::was_hooked_at_boot());
+         let _ = init_at_boot_inner(cfg, fakenitro::was_hooked_at_boot(), sync_wasm);
          return;
       }
 

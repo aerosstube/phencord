@@ -90,6 +90,7 @@ pub(crate) struct PluginStoreState {
    pub limits:                 StoreLimits,
    pub backend:                Arc<dyn HostBackend>,
    pub permission_denials:     Arc<AtomicU64>,
+   pub state_revision:         Arc<AtomicU64>,
    pub log_limiter:            TokenBucket,
    pub denial_warn_limiter:    TokenBucket,
    pub toast_limiter:          TokenBucket,
@@ -118,6 +119,7 @@ impl PluginStoreState {
          limits: build_store_limits(),
          backend,
          permission_denials,
+         state_revision: Arc::new(AtomicU64::new(0)),
          log_limiter: TokenBucket::new(MAX_LOGS_PER_WINDOW, LOG_WINDOW_MS),
          denial_warn_limiter: TokenBucket::new(MAX_DENIAL_WARNS_PER_WINDOW, DENIAL_WARN_WINDOW_MS),
          toast_limiter: TokenBucket::new(MAX_TOASTS_PER_WINDOW, TOAST_WINDOW_MS),
@@ -161,6 +163,7 @@ impl PluginStoreState {
 
    fn record_denial(&mut self, op: &str) {
       self.permission_denials.fetch_add(1, Ordering::Relaxed);
+      self.state_revision.fetch_add(1, Ordering::Release);
       let now_ms = self.backend.now_ms();
       if self.denial_warn_limiter.try_acquire(now_ms) {
          log::warn!(

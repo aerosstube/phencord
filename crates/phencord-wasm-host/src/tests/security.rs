@@ -106,11 +106,13 @@ fn blocker1_and_blocker2_verification_store_starts_zero_grant_with_caps() {
    let engine = build_pulley_engine().unwrap();
    let backend = Arc::new(MockHostBackend::new());
    let denials = Arc::new(AtomicU64::new(0));
+   let state_revision = Arc::new(AtomicU64::new(0));
    let mut store = new_verification_store(
       &engine,
       "unverified".to_owned(),
       Arc::clone(&backend) as Arc<_>,
       Arc::clone(&denials),
+      Arc::clone(&state_revision),
    );
 
    assert!(store.data().grants.is_empty());
@@ -140,6 +142,7 @@ fn blocker1_and_blocker2_verification_store_starts_zero_grant_with_caps() {
       Err(wt::HostError::PermissionDenied)
    );
    assert_eq!(denials.load(Ordering::Relaxed), 5);
+   assert_eq!(state_revision.load(Ordering::Acquire), 5);
 
    let granted = GrantSet::from_grants(&[Grant::StreamerMode, Grant::Gateway]);
    promote_verified_grants(&mut store, granted);

@@ -30,17 +30,24 @@ use phencord_wasm_host::{
 };
 
 use super::{
+   current_config_for_tests,
    drain_worker_for_tests,
    enqueue_rescan,
    enqueue_sync_config,
    has_engine_for_tests,
+   next_config_gen,
    pre_scan_for_boot,
+   request_reset,
    reset_for_tests,
-   reset_plugin_now,
+   snapshot::{
+      format_scan_rejections,
+      truncate_reason,
+   },
    ui_snapshot,
    worker::{
       WasmCmd,
       coalesce_cmds,
+      execute_batch,
    },
 };
 
@@ -147,35 +154,37 @@ fn worker_coalesces_sync_rescan_and_reset_commands() {
    let mut cfg3 = PhencordConfig::default();
    cfg3.plugins.insert("b".to_owned(), true);
 
+   let g1 = next_config_gen();
+   let g2 = next_config_gen();
+   let g3 = next_config_gen();
    let batch = coalesce_cmds(
       WasmCmd::SyncConfig {
+         gen: g1,
          cfg: Arc::new(cfg1),
       },
       vec![
          WasmCmd::SyncConfig {
-            cfg: Arc::new(cfg2.clone()),
-         },
-         WasmCmd::ResetPlugin {
-            id:  "broken".to_owned(),
+            gen: g2,
             cfg: Arc::new(cfg2),
          },
          WasmCmd::ResetPlugin {
-            id:  "broken".to_owned(),
-            cfg: Arc::new(cfg3.clone()),
+            id: "broken".to_owned(),
+         },
+         WasmCmd::ResetPlugin {
+            id: "broken".to_owned(),
          },
          WasmCmd::RescanDisk {
-            paths: paths.clone(),
-            cfg:   Arc::new(cfg3.clone()),
+            paths: Box::new(paths),
+            cfg:   Some((g3, Arc::new(cfg3))),
          },
       ],
    );
 
-   assert!(batch.sync.is_none(), "rescan supersedes standalone sync");
-   let (_, rescan_cfg) = batch.rescan.expect("rescan preserved");
-   assert_eq!(rescan_cfg.plugins.get("b"), Some(&true));
-   assert_eq!(batch.resets.len(), 1);
-   assert_eq!(batch.resets[0].0, "broken");
-   assert_eq!(batch.resets[0].1.plugins.get("b"), Some(&true));
+   assert!(batch.rescan.is_some(), "rescan preserved");
+   let (eff_gen, eff_cfg) = batch.cfg.expect("single latest config preserved");
+   assert_eq!(eff_gen, g3);
+   assert_eq!(eff_cfg.plugins.get("b"), Some(&true));
+   assert_eq!(batch.resets, vec!["broken".to_owned()]);
 }
 
 #[test]
@@ -228,7 +237,7 @@ fn reset_clears_tripped_breaker_and_worker_updates_snapshot() {
    )
    .unwrap();
    let mut cfg = PhencordConfig::default();
-   enqueue_rescan(paths.clone(), Arc::new(cfg.clone()));
+   enqueue_rescan(paths.clone(), Some((next_config_gen(), Arc::new(cfg.clone()))));
    drain_worker_for_tests();
    assert_eq!(ui_snapshot().plugins.len(), 1);
    assert!(!has_engine_for_tests());
@@ -236,7 +245,7 @@ fn reset_clears_tripped_breaker_and_worker_updates_snapshot() {
    // Enable triggers compilation failure -> breaker transitions to Tripped in
    // UI_SNAPSHOT.
    cfg.plugins.insert("disableCallIdle".to_owned(), true);
-   enqueue_sync_config(Arc::new(cfg.clone()));
+   enqueue_sync_config(next_config_gen(), Arc::new(cfg.clone()));
    drain_worker_for_tests();
    let tripped_snap = ui_snapshot();
    assert!(
@@ -245,10 +254,164 @@ fn reset_clears_tripped_breaker_and_worker_updates_snapshot() {
       tripped_snap.plugins[0].health
    );
 
-   // Disabling in config and calling reset_plugin_now clears Tripped back to
-   // Disabled.
+   // Disabling in config and requesting reset clears Tripped back to Disabled
+   // without re-enabling.
    cfg.plugins.insert("disableCallIdle".to_owned(), false);
-   let _ = reset_plugin_now("disableCallIdle", &cfg);
+   enqueue_sync_config(next_config_gen(), Arc::new(cfg));
+   request_reset("disableCallIdle".to_owned());
+   drain_worker_for_tests();
    let reset_snap = ui_snapshot();
    assert_eq!(reset_snap.plugins[0].health, PluginHealth::Disabled);
+}
+
+#[test]
+fn coalesced_batch_orderings_never_roll_back_config_or_reenable() {
+   let _g = Guard::acquire();
+   let home = TempHome::new("orderings");
+   let paths = home.paths();
+   fs::write(
+      paths.plugins_dir.join("disableCallIdle.wasm"),
+      encode_manifest_wasm(&manifest("disableCallIdle")),
+   )
+   .unwrap();
+
+   let mut cfg_off = PhencordConfig::default();
+   cfg_off.plugins.insert("disableCallIdle".to_owned(), false);
+   let mut cfg_on = PhencordConfig::default();
+   cfg_on.plugins.insert("disableCallIdle".to_owned(), true);
+
+   // Prime host with manifest-only plugin so enable trips the breaker.
+   pre_scan_for_boot(&paths);
+
+   // 1. [SyncConfig(old=off), ResetPlugin] followed by newer SyncConfig(on).
+   let g_old = next_config_gen();
+   let g_new = next_config_gen();
+   let b1 = coalesce_cmds(
+      WasmCmd::SyncConfig {
+         gen: g_old,
+         cfg: Arc::new(cfg_off.clone()),
+      },
+      vec![
+         WasmCmd::ResetPlugin {
+            id: "disableCallIdle".to_owned(),
+         },
+         WasmCmd::SyncConfig {
+            gen: g_new,
+            cfg: Arc::new(cfg_on.clone()),
+         },
+      ],
+   );
+   execute_batch(b1);
+   assert_eq!(
+      current_config_for_tests().plugins.get("disableCallIdle"),
+      Some(&true)
+   );
+   assert!(matches!(
+      ui_snapshot().plugins[0].health,
+      PluginHealth::Tripped { .. }
+   ));
+
+   // 2. [RescanDisk(old=on), ResetPlugin, SyncConfig(off)] -> stays Disabled.
+   let g_rescan = next_config_gen();
+   let g_off = next_config_gen();
+   let b2 = coalesce_cmds(
+      WasmCmd::RescanDisk {
+         paths: Box::new(paths.clone()),
+         cfg:   Some((g_rescan, Arc::new(cfg_on.clone()))),
+      },
+      vec![
+         WasmCmd::ResetPlugin {
+            id: "disableCallIdle".to_owned(),
+         },
+         WasmCmd::SyncConfig {
+            gen: g_off,
+            cfg: Arc::new(cfg_off.clone()),
+         },
+      ],
+   );
+   execute_batch(b2);
+   assert_eq!(
+      current_config_for_tests().plugins.get("disableCallIdle"),
+      Some(&false)
+   );
+   assert_eq!(ui_snapshot().plugins[0].health, PluginHealth::Disabled);
+
+   // 3. [ResetPlugin, RescanDisk(off)] when prior state was ON -> stays Disabled.
+   let g_on2 = next_config_gen();
+   enqueue_sync_config(g_on2, Arc::new(cfg_on.clone()));
+   drain_worker_for_tests();
+   assert!(matches!(
+      ui_snapshot().plugins[0].health,
+      PluginHealth::Tripped { .. }
+   ));
+
+   let g_off2 = next_config_gen();
+   let b3 = coalesce_cmds(
+      WasmCmd::ResetPlugin {
+         id: "disableCallIdle".to_owned(),
+      },
+      vec![WasmCmd::RescanDisk {
+         paths: Box::new(paths.clone()),
+         cfg:   Some((g_off2, Arc::new(cfg_off.clone()))),
+      }],
+   );
+   execute_batch(b3);
+   assert_eq!(
+      current_config_for_tests().plugins.get("disableCallIdle"),
+      Some(&false)
+   );
+   assert_eq!(ui_snapshot().plugins[0].health, PluginHealth::Disabled);
+}
+
+#[test]
+fn stale_config_generation_rejected_across_worker_batches() {
+   let _g = Guard::acquire();
+   let home = TempHome::new("stale-gen");
+   let paths = home.paths();
+   fs::write(
+      paths.plugins_dir.join("disableCallIdle.wasm"),
+      encode_manifest_wasm(&manifest("disableCallIdle")),
+   )
+   .unwrap();
+
+   let mut cfg_old = PhencordConfig::default();
+   cfg_old.plugins.insert("disableCallIdle".to_owned(), false);
+   let mut cfg_new = PhencordConfig::default();
+   cfg_new.plugins.insert("disableCallIdle".to_owned(), true);
+
+   // Watcher captured an older generation before the UI toggle saved `cfg_new`.
+   let stale_gen = next_config_gen();
+   let newer_gen = next_config_gen();
+
+   enqueue_rescan(paths.clone(), Some((newer_gen, Arc::new(cfg_new))));
+   drain_worker_for_tests();
+   assert_eq!(
+      current_config_for_tests().plugins.get("disableCallIdle"),
+      Some(&true)
+   );
+
+   // Delayed watcher rescan and standalone sync carrying `stale_gen` must NOT
+   // revert `current_config_for_tests()` or clear the tripped breaker.
+   enqueue_rescan(paths, Some((stale_gen, Arc::new(cfg_old.clone()))));
+   enqueue_sync_config(stale_gen, Arc::new(cfg_old));
+   drain_worker_for_tests();
+   assert_eq!(
+      current_config_for_tests().plugins.get("disableCallIdle"),
+      Some(&true)
+   );
+   assert!(matches!(
+      ui_snapshot().plugins[0].health,
+      PluginHealth::Tripped { .. }
+   ));
+}
+
+#[test]
+fn snapshot_normalizes_multiline_filenames_and_tripped_reasons() {
+   let rej = format_scan_rejections(&[(
+      PathBuf::from("/tmp/bad\r\nname.wasm"),
+      phencord_wasm_host::HostInitError::Io("line1\nline2".to_owned()),
+   )]);
+   assert_eq!(rej[0].file_name, "bad  name.wasm");
+   assert_eq!(rej[0].reason, truncate_reason("io error: line1\nline2"));
+   assert!(!rej[0].reason.contains('\n'));
 }

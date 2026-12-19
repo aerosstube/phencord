@@ -247,7 +247,7 @@ pub(super) fn build_wasm_plugin_popup_card(
          body,
          b.warning_card(
             Some("Overrides Built-in Plugin"),
-            "Disable or remove this .wasm file to restore the built-in plugin.",
+            "Remove this .wasm file to restore the built-in plugin.",
          ),
       );
    }
@@ -291,7 +291,7 @@ pub(super) fn build_wasm_plugin_popup_card(
    if plugin.permission_denials > 0 {
       body = b.push_div(
          body,
-         b.muted_text(&format!("Blocked requests: {}", plugin.permission_denials)),
+         b.muted_text(&format!("Blocked: {}", plugin.permission_denials)),
       );
    }
 

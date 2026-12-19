@@ -18,6 +18,7 @@ use super::{
       lookup_action,
    },
    cache::{
+      coerce_plugin_setting_value,
       commit_theme_param,
       mutate_config_and_reload,
       mutate_config_save_only,
@@ -124,10 +125,10 @@ unsafe extern "C" fn switch_callback(
          },
          Action::TogglePlugin(plugin_id) => {
             if crate::wasm_bridge::find_wasm_plugin(&plugin_id).is_some() {
-               if let Some(cfg) = mutate_config_save_only(|cfg| {
+               if let Some((cfg_gen, cfg)) = mutate_config_save_only(false, |cfg| {
                   cfg.plugins.insert(plugin_id.clone(), on);
                }) {
-                  crate::wasm_bridge::enqueue_sync_config(cfg);
+                  crate::wasm_bridge::enqueue_sync_config(cfg_gen, cfg);
                }
             } else {
                mutate_config_and_reload(|cfg| {
@@ -137,10 +138,10 @@ unsafe extern "C" fn switch_callback(
          },
          Action::TogglePluginSettingBool(plugin_id, key) => {
             if crate::wasm_bridge::find_wasm_plugin(&plugin_id).is_some() {
-               if let Some(cfg) = mutate_config_save_only(|cfg| {
+               if let Some((cfg_gen, cfg)) = mutate_config_save_only(false, |cfg| {
                   cfg.set_plugin_setting(&plugin_id, &key, serde_json::Value::Bool(on));
                }) {
-                  crate::wasm_bridge::enqueue_sync_config(cfg);
+                  crate::wasm_bridge::enqueue_sync_config(cfg_gen, cfg);
                }
             } else {
                mutate_config_and_reload(|cfg| {
@@ -285,21 +286,14 @@ unsafe extern "C" fn select_callback(
                .unwrap_or_else(PoisonError::into_inner) = val.to_owned();
          },
          Action::SelectPluginSetting(plugin_id, key) => {
-            let json_val = match crate::wasm_bridge::find_setting_meta(&plugin_id, &key) {
-               Some(crate::wasm_bridge::SettingValueMeta::Number { min, max, .. }) => {
-                  val.parse::<f64>()
-                     .ok()
-                     .filter(|n| n.is_finite())
-                     .map(|n| serde_json::json!(n.clamp(min, max)))
-                     .unwrap_or_else(|| serde_json::Value::String(val.to_owned()))
-               },
-               _ => serde_json::Value::String(val.to_owned()),
+            let Some(json_val) = coerce_plugin_setting_value(&plugin_id, &key, val) else {
+               return;
             };
             if crate::wasm_bridge::find_wasm_plugin(&plugin_id).is_some() {
-               if let Some(cfg) = mutate_config_save_only(|cfg| {
+               if let Some((cfg_gen, cfg)) = mutate_config_save_only(false, |cfg| {
                   cfg.set_plugin_setting(&plugin_id, &key, json_val);
                }) {
-                  crate::wasm_bridge::enqueue_sync_config(cfg);
+                  crate::wasm_bridge::enqueue_sync_config(cfg_gen, cfg);
                }
             } else {
                mutate_config_and_reload(|cfg| {

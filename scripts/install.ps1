@@ -108,6 +108,10 @@ try {
     $Dest = Join-Path $env:LOCALAPPDATA "Phencord\bin"
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
     Copy-Item -Path (Join-Path $Stage "*") -Destination $Dest -Recurse -Force
+    if (-not $HasWasmBundle) {
+        Remove-Item -LiteralPath (Join-Path $Dest "phencord-plugins-wasm.tar.gz") -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $Dest "plugins-manifest.json") -Force -ErrorAction SilentlyContinue
+    }
 
     & (Join-Path $Dest "phencord.exe") init
     if ($LASTEXITCODE -ne 0) { throw "phencord.exe init failed ($LASTEXITCODE)" }

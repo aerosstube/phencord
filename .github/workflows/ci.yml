@@ -103,19 +103,33 @@ jobs:
       - name: Run strict clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Verify embedded installer cfg clippy
+        shell: pwsh
         run: |
-          set -euo pipefail
-          EMBED_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/phencord-embed-check.XXXXXX")"
-          trap 'rm -rf "$EMBED_DIR"' EXIT
-          printf 'loader' > "$EMBED_DIR/libphencord.so"
-          printf 'launcher' > "$EMBED_DIR/phencord"
-          printf '{}' | gzip -n > "$EMBED_DIR/phencord-plugins-wasm.tar.gz"
-          printf '{"schema_version":1,"plugins":[]}\n' > "$EMBED_DIR/plugins-manifest.json"
-          PHENCORD_EMBED_LOADER_PATH="$EMBED_DIR/libphencord.so" \
-          PHENCORD_EMBED_LAUNCHER_PATH="$EMBED_DIR/phencord" \
-          PHENCORD_EMBED_WASM_BUNDLE_PATH="$EMBED_DIR/phencord-plugins-wasm.tar.gz" \
-          PHENCORD_EMBED_WASM_MANIFEST_PATH="$EMBED_DIR/plugins-manifest.json" \
+          $ErrorActionPreference = 'Stop'
+          $EmbedDir = Join-Path ([System.IO.Path]::GetTempPath()) ("phencord-embed-check-" + [System.Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Force -Path $EmbedDir | Out-Null
+          try {
+            $LoaderPath = Join-Path $EmbedDir "phencord.dll"
+            $LauncherPath = Join-Path $EmbedDir "phencord.exe"
+            $BundlePath = Join-Path $EmbedDir "phencord-plugins-wasm.tar.gz"
+            $ManifestPath = Join-Path $EmbedDir "plugins-manifest.json"
+            [System.IO.File]::WriteAllBytes($LoaderPath, [System.Text.Encoding]::ASCII.GetBytes("loader"))
+            [System.IO.File]::WriteAllBytes($LauncherPath, [System.Text.Encoding]::ASCII.GetBytes("launcher"))
+            [System.IO.File]::WriteAllBytes($BundlePath, [byte[]](0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00))
+            [System.IO.File]::WriteAllText($ManifestPath, '{"schema_version":1,"plugins":[]}' + "`n", [System.Text.UTF8Encoding]::new($false))
+            $env:PHENCORD_EMBED_LOADER_PATH = $LoaderPath
+            $env:PHENCORD_EMBED_LAUNCHER_PATH = $LauncherPath
+            $env:PHENCORD_EMBED_WASM_BUNDLE_PATH = $BundlePath
+            $env:PHENCORD_EMBED_WASM_MANIFEST_PATH = $ManifestPath
             cargo clippy -p phencord-installer --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item Env:PHENCORD_EMBED_LOADER_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:PHENCORD_EMBED_LAUNCHER_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:PHENCORD_EMBED_WASM_BUNDLE_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:PHENCORD_EMBED_WASM_MANIFEST_PATH -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $EmbedDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
   phoenix-sigscan-check:
     name: phoenix-sigscan-check

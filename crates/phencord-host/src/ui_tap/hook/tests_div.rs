@@ -868,3 +868,132 @@ fn mixed_svg_and_div_children_track_real_slot_ordinals_while_preserving_calls() 
    }
    drop(_g_host2);
 }
+
+#[test]
+fn wasm_parent_of_within_wrapper_and_deep_text_scopes_use_cached_table() {
+   use phencord_sdk::types_v2_ui::{
+      ParentTarget,
+      UiLeafTarget,
+      UiTarget as WitUiTarget,
+   };
+
+   let _wasm_lock = crate::wasm_v2_io::state::TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   crate::wasm_v2_io::backend::set_ui_targets("wp", &[
+      WitUiTarget::Leaf(UiLeafTarget::Id("Hosted<RolesMsg>".into())),
+      WitUiTarget::ParentOf(ParentTarget {
+         child: UiLeafTarget::Label("Reply".into()),
+         depth: 1,
+      }),
+      WitUiTarget::Within(UiLeafTarget::Id("deep-root".into())),
+   ])
+   .unwrap();
+   crate::wasm_v2_io::backend::set_ui_text_scopes("wp", &[WitUiTarget::Leaf(UiLeafTarget::Id(
+      "message-row-1".into(),
+   ))])
+   .unwrap();
+
+   let wtable = super::wasm_tap::wasm_table().expect("wasm table");
+   let mut local = super::Local::default();
+
+   // Frame 1 learns parent key 10 when child label "Reply" is laid out.
+   let up = [Some(10), None, None, None];
+   let (_, _, hits1, overflow1) = super::wasm_tap::eval_wasm_div(
+      &mut local,
+      &wtable,
+      crate::ui_tap::table::Names {
+         id:         None,
+         automation: None,
+         label:      Some("Reply"),
+      },
+      None,
+      None,
+      None,
+      20,
+      &up,
+      Some(0),
+      Some(0),
+   );
+   assert!(hits1.is_empty());
+   assert!(!overflow1);
+
+   // Frame 2 hits learned container key 10!
+   let (_, _, hits2, _) = super::wasm_tap::eval_wasm_div(
+      &mut local,
+      &wtable,
+      crate::ui_tap::table::Names::default(),
+      None,
+      None,
+      None,
+      10,
+      &[None; 4],
+      Some(0),
+      Some(0),
+   );
+   assert_eq!(hits2.len(), 1);
+   assert_eq!(hits2[0].target_idx, 1);
+
+   // Text scope and Within propagate across >16 Divs without truncation.
+   let (mut s_mask, mut w_mask) = (0u64, 0u64);
+   let (s0, w0, _, _) = super::wasm_tap::eval_wasm_div(
+      &mut local,
+      &wtable,
+      crate::ui_tap::table::Names {
+         id:         Some("message-row-1"),
+         automation: None,
+         label:      None,
+      },
+      None,
+      None,
+      None,
+      100,
+      &[None; 4],
+      Some(0),
+      Some(0),
+   );
+   s_mask |= s0;
+   w_mask |= w0;
+   let (s1, w1, _, _) = super::wasm_tap::eval_wasm_div(
+      &mut local,
+      &wtable,
+      crate::ui_tap::table::Names {
+         id:         Some("deep-root"),
+         automation: None,
+         label:      None,
+      },
+      None,
+      None,
+      None,
+      101,
+      &[Some(100), None, None, None],
+      Some(s_mask),
+      Some(w_mask),
+   );
+   s_mask |= s1;
+   w_mask |= w1;
+   let mut last_hits = Vec::new();
+   for depth in 0..24u64 {
+      let (sd, wd, hd, _) = super::wasm_tap::eval_wasm_div(
+         &mut local,
+         &wtable,
+         crate::ui_tap::table::Names::default(),
+         None,
+         None,
+         None,
+         200 + depth,
+         &[None; 4],
+         Some(s_mask),
+         Some(w_mask),
+      );
+      s_mask = sd;
+      w_mask = wd;
+      last_hits = hd;
+   }
+   assert_eq!(s_mask, 1, "ui_text_scopes must survive 24 Div levels");
+   assert_eq!(w_mask, 1, "Within must survive 24 Div levels");
+   assert_eq!(last_hits.len(), 1);
+   assert_eq!(last_hits[0].target_idx, 2);
+
+   crate::wasm_v2_io::state::revoke_plugin("wp");
+}

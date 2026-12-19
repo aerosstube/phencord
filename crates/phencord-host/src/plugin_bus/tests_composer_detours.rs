@@ -613,3 +613,60 @@ fn masked_paste_quick_reactions_hover_shift_and_super_reaction_detours_honor_set
    }
    assert_eq!(TOGGLE_CALLS.load(Ordering::Acquire), 2);
 }
+
+#[test]
+fn wasm_picker_detour_catches_panic_and_fails_open() {
+   let _wasm_lock = crate::wasm_v2_io::state::TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let _det = DETOUR_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let _reset = DetourResetGuard;
+
+   ORIG_GIF_PICKER_SEND.store(fake_picker_poll as *const () as usize, Ordering::Release);
+   GIF_PICKER_STATE_OFF.store(0x60, Ordering::Release);
+   GIF_URL_OFF.store(0x40, Ordering::Release);
+   ORIG_STICKER_PICKER_SEND.store(fake_picker_poll as *const () as usize, Ordering::Release);
+   STICKER_PICKER_STATE_OFF.store(0x40, Ordering::Release);
+
+   crate::wasm_v2_io::state::set_callbacks(crate::wasm_v2_io::IoCallbacks {
+      on_picker_send: Some(std::sync::Arc::new(|_, _| panic!("boom from wasm"))),
+      ..crate::wasm_v2_io::IoCallbacks::default()
+   });
+   crate::wasm_v2_io::backend::set_picker_send_policy("panic-p", true, true).unwrap();
+
+   let url = String::from("https://media.tenor.com/panic.gif");
+   let mut gif_fut = [0u8; 0x80];
+   unsafe {
+      let base = gif_fut.as_mut_ptr().add(0x40);
+      base.cast::<usize>().write_unaligned(url.capacity());
+      base
+         .add(8)
+         .cast::<*const u8>()
+         .write_unaligned(url.as_ptr());
+      base.add(16).cast::<usize>().write_unaligned(url.len());
+      gif_fut[0x60] = 0;
+   }
+   let mut st_fut = [0u8; 0x60];
+   unsafe {
+      st_fut
+         .as_mut_ptr()
+         .add(STICKER_ID_OFF)
+         .cast::<u64>()
+         .write_unaligned(749054660769218631);
+      st_fut[0x40] = 0;
+   }
+
+   ORIG_CALLS.store(0, Ordering::Release);
+   let mut out = 0u64;
+   unsafe { detour_gif_picker_send(&raw mut out, gif_fut.as_ptr(), std::ptr::null_mut()) };
+   assert_eq!(out, 0x1234);
+   out = 0;
+   unsafe { detour_sticker_picker_send(&raw mut out, st_fut.as_ptr(), std::ptr::null_mut()) };
+   assert_eq!(out, 0x1234);
+   assert_eq!(ORIG_CALLS.load(Ordering::Acquire), 2);
+
+   crate::wasm_v2_io::state::revoke_plugin("panic-p");
+   crate::wasm_v2_io::state::set_callbacks(crate::wasm_v2_io::IoCallbacks::default());
+}

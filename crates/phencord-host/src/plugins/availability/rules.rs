@@ -122,6 +122,11 @@ pub(in crate::plugins) const CAP_SCAN_CHECKS: &[CapCheck] = &[
       |s| s.streamer_mode,
       "the streamer mode hooks",
    ),
+   (
+      HookCaps::REST_INTERCEPT,
+      |s| s.rest_intercept,
+      "the REST intercept hooks",
+   ),
 ];
 
 pub(super) fn push_unique<T: PartialEq>(out: &mut Vec<T>, val: T) {

@@ -57,6 +57,7 @@ static IN_FLIGHT: LazyLock<Mutex<HashMap<usize, TrackedRequest>>> =
 static OBSERVED_QUEUE: LazyLock<Mutex<VecDeque<ObservedRestEvent>>> =
    LazyLock::new(|| Mutex::new(VecDeque::new()));
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn set_subscribed_classes(mask: u32) {
    if POISONED.load(Ordering::Acquire) {
       return;
@@ -124,6 +125,11 @@ pub(crate) fn drain_observed_events() -> Vec<ObservedRestEvent> {
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
    queue.drain(..).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn push_observed_for_tests(event: ObservedRestEvent) {
+   push_observed(event);
 }
 
 /// Records a caught panic inside either detour. Three panics trip the circuit

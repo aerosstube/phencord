@@ -72,6 +72,22 @@ static UI_CLICK_VTBL: RcFnVtbl = RcFnVtbl::sized(
    std::mem::align_of::<UiClick>(),
 );
 
+pub(crate) fn ui_button_element_id(plugin: usize, action: UiAction) -> String {
+   if plugin == crate::wasm_v2_io::WASM_UI_PLUGIN_SLOT {
+      format!("phencord-ui-wasm-{}-{:#x}", action.key, action.arg)
+   } else {
+      format!("phencord-ui-{plugin}-{}", action.key)
+   }
+}
+
+pub(crate) fn dispatch_ui_click(plugin: u32, action: UiAction) {
+   if plugin as usize == crate::wasm_v2_io::WASM_UI_PLUGIN_SLOT {
+      let _ = crate::wasm_v2_io::dispatch_ui_action(action);
+   } else {
+      crate::plugins::call_on_ui_action(plugin as usize, action);
+   }
+}
+
 unsafe extern "C" fn ui_click_callback(
    value: *const UiClick,
    event: *const c_void,
@@ -90,7 +106,7 @@ unsafe extern "C" fn ui_click_callback(
       (click, clicks, modifiers)
    };
    let _ = std::panic::catch_unwind(|| {
-      crate::plugins::call_on_ui_action(click.plugin as usize, UiAction {
+      dispatch_ui_click(click.plugin, UiAction {
          key: click.key,
          arg: click.arg,
          clicks,
@@ -276,7 +292,7 @@ impl Builder {
             size,
             action,
          } => {
-            let id = format!("phencord-ui-{plugin}-{}", action.key);
+            let id = ui_button_element_id(plugin, *action);
             let icon = icon_id(icon);
             let mut btn = self.icon_button_styled(
                &id,
@@ -297,7 +313,7 @@ impl Builder {
             self.push_button(self.raw_div(), btn)
          },
          Ui::Button { label, action } => {
-            let id = format!("phencord-ui-{plugin}-{}", action.key);
+            let id = ui_button_element_id(plugin, *action);
             let mut btn = self.button(&id, "", BtnVariant::Secondary, BtnSize::Sm, Action::Noop);
             self.set_owned_label(&mut btn, label);
             self.set_click(&mut btn, plugin, *action)?;

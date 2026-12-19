@@ -188,7 +188,10 @@ unsafe fn observe_response_readonly(out: *mut u8, meta: ClassifiedRequest) {
       body_json,
    });
    #[cfg(not(test))]
-   crate::ui_tap::post_ui_thread();
+   {
+      crate::wasm_v2_io::notify_rest_observed();
+      crate::ui_tap::post_ui_thread();
+   }
 }
 
 /// `RequestFuture::poll` `sret` detour (`(out, fut, cx) -> out`).

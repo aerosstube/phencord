@@ -158,6 +158,19 @@ pub fn ensure_caps(needed: HookCaps) {
    }
 }
 
+/// Re-synchronizes hooks for the currently stored `DESIRED_CAPS` without
+/// overwriting them (preserves `FakeNitro`'s message caps when lazy WASM v2
+/// subscribers enable picker, upload, or REST-intercept hooks).
+pub(crate) fn resync_desired_caps() {
+   let _attach_guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+   let desired = HookCaps(DESIRED_CAPS.load(Ordering::Acquire));
+   if sync_caps_locked(desired, false) == RetryOutcome::Busy {
+      schedule_caps_retry();
+   } else {
+      clear_caps_retry();
+   }
+}
+
 /// Re-applies the latest desired capabilities from the bounded background retry
 /// worker.
 pub(super) fn retry_desired_caps(is_final: bool) -> RetryOutcome {
@@ -184,7 +197,8 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
    let (badge_busy, badge_failed) =
       crate::system_badge::sync_active(want_system_badge, is_final_retry);
    let (rest_busy, rest_failed) = crate::rest_intercept::sync_active(
-      effective_needed.contains(HookCaps::REST_INTERCEPT),
+      effective_needed.contains(HookCaps::REST_INTERCEPT)
+         || crate::wasm_v2_io::subscribed_rest_classes() != 0,
       is_final_retry,
    );
    crate::open_in_app::sync_active(effective_needed.contains(HookCaps::OPEN_URL));
@@ -268,6 +282,7 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
       // plugins share a HookCaps bit).
       if effective_needed.contains(HookCaps::PICKER_SEND)
          || effective_needed.contains(HookCaps::CLIENT_GATES)
+         || crate::wasm_v2_io::has_picker_intercept()
       {
          // SAFETY: `ph.composer` was validated and registered via `unsafe
          // init_plugin_hooks`.
@@ -290,7 +305,8 @@ fn sync_caps_locked(needed: HookCaps, is_final_retry: bool) -> RetryOutcome {
    let want_jump_gate = effective_needed.contains(HookCaps::CLIENT_GATES)
       && (crate::wasm_bridge::is_no_unblock_to_jump_active()
          || crate::plugins::message_pipeline::is_no_unblock_to_jump_active());
-   let want_upload_slot = crate::plugins::chat_input::is_anonymise_file_names_active();
+   let want_upload_slot = crate::plugins::chat_input::is_anonymise_file_names_active()
+      || crate::wasm_v2_io::has_upload_filename_hook();
    let want_forum_post = effective_needed.contains(HookCaps::OUTGOING_MESSAGE);
    if !missing.is_empty() || want_jump_gate || want_upload_slot || want_forum_post {
       let targets = {

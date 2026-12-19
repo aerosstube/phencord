@@ -227,6 +227,46 @@ impl<'a> UiText<'a> {
       self.raw_runs().map_or(0, |(_, n)| n)
    }
 
+   /// Returns bounded `(run_index, start_byte, end_byte, color_rgba)` spans for
+   /// existing runs lying on UTF-8 character boundaries.
+   pub(super) fn run_spans(&self, max_runs: usize) -> Vec<(u32, u32, u32, Option<u32>)> {
+      let Some((ptr, n)) = self.raw_runs() else {
+         return Vec::new();
+      };
+      let text = self.text();
+      let limit = n.min(max_runs);
+      let mut out = Vec::with_capacity(limit);
+      let mut start = 0usize;
+      for i in 0..limit {
+         // SAFETY: `ptr` points at `n` initialized `TextRun`s and `i < limit <= n`.
+         let (len, hsla) = unsafe {
+            let base = ptr.add(i * RUN_SIZE);
+            (
+               base.add(RUN_LEN_OFF).cast::<usize>().read_unaligned(),
+               base.add(RUN_COLOR_OFF).cast::<[f32; 4]>().read_unaligned(),
+            )
+         };
+         let Some(end) = start.checked_add(len) else {
+            break;
+         };
+         if end > text.len() || !text.is_char_boundary(end) {
+            break;
+         }
+         let color_rgba = crate::theme_hook::hsla_to_rgb_u32(hsla).map(|rgb| {
+            let alpha = (hsla[3].clamp(0.0, 1.0) * 255.0).round() as u32;
+            (rgb << 8) | alpha
+         });
+         out.push((
+            u32::try_from(i).unwrap_or(u32::MAX),
+            u32::try_from(start).unwrap_or(u32::MAX),
+            u32::try_from(end).unwrap_or(u32::MAX),
+            color_rgba,
+         ));
+         start = end;
+      }
+      out
+   }
+
    /// Byte range within [`UiText::text`] covered by existing run `index`.
    /// Returns `None` if `index` is out of bounds or run lengths do not lie on
    /// UTF-8 character boundaries.

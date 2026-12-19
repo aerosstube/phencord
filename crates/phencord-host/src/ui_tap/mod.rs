@@ -474,8 +474,9 @@ pub(crate) fn on_theme_mode_changed() {
 
 fn apply_wanted_locked(theme_changed: bool) {
    let wanted_plugins = WANTED_PLUGINS.load(Ordering::Acquire);
+   let wanted_wasm_ui = crate::wasm_v2_io::has_any_ui_hook();
    let wanted_theme = WANTED_THEME.load(Ordering::Acquire) && !element_rules_poisoned();
-   let wanted = wanted_plugins || wanted_theme;
+   let wanted = wanted_plugins || wanted_theme || wanted_wasm_ui;
    let was_live = ACTIVE.load(Ordering::Acquire);
    let live = wanted
       && if attach_waits_for_ui_thread() {

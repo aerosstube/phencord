@@ -2190,7 +2190,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "phencord-backdrop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "image",
@@ -2200,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "log",
@@ -2212,7 +2212,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-hook"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "iced-x86",
  "libc",
@@ -2222,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-installer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2263,7 +2263,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-launcher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2276,21 +2276,21 @@ dependencies = [
 
 [[package]]
 name = "phencord-loader"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-host",
 ]
 
 [[package]]
 name = "phencord-plugin-always-expand-roles"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-anonymise-file-names"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2298,7 +2298,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-auto-dnd-while-playing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-better-gif-alt-text"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2315,7 +2315,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-better-role-context"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2324,21 +2324,21 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-better-role-dot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-better-search"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-better-sessions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2347,21 +2347,21 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-better-settings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-bigger-stream-preview"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-blur-nsfw"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-call-timer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2379,14 +2379,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-character-counter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-clear-urls"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2394,14 +2394,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-client-theme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-copy-file-contents"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2410,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-custom-commands"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2418,7 +2418,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-custom-idle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-custom-rpc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2435,14 +2435,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-disable-call-idle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-experiments"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2450,7 +2450,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-fix-images-quality"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-full-search-context"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-game-activity-toggle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2475,14 +2475,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-gif-paste"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-hide-attachments"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2491,7 +2491,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-i-love-spam"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2499,7 +2499,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-ignore-activities"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-irc-colors"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2516,7 +2516,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-keep-current-channel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2525,14 +2525,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-loading-quotes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-member-count"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2541,7 +2541,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-message-latency"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-message-link-embeds"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2557,7 +2557,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-message-logger"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2565,14 +2565,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-more-quick-reactions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-music-rich-presence"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2581,7 +2581,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-new-guild-settings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2590,28 +2590,28 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-no-f1"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-no-masked-url-paste"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-no-mosaic"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-no-reply-mention"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2620,21 +2620,21 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-no-system-badge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-no-typing-animation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-no-unblock-to-jump"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2642,14 +2642,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-notification-volume"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-one-ping-per-dm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2658,14 +2658,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-open-in-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-plain-folder-icon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-platform-indicators"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-quick-mention"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2692,7 +2692,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-relationship-notifier"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2701,21 +2701,21 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-replace-google-search"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-secret-ring-tone"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-send-timestamps"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2723,7 +2723,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-server-info"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2732,14 +2732,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-show-all-message-buttons"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-show-me-your-name"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2747,14 +2747,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-silent-typing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-spotify-controls"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2763,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-spotify-share-commands"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-sticker-paste"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2779,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-streamer-mode-on-stream"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2788,14 +2788,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-super-reaction-tweaks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-text-replace"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2804,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-typing-indicator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2813,7 +2813,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-typing-tweaks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2822,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-unindent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde_json",
@@ -2830,7 +2830,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-unsuppress-embeds"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2839,7 +2839,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-user-voice-show"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2848,14 +2848,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-vc-double-click"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-vc-narrator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-view-raw"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2873,14 +2873,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-volume-booster"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
 ]
 
 [[package]]
 name = "phencord-plugin-who-reacted"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2889,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-plugin-xs-overlay"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk",
  "serde",
@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "phencord-sdk-abi-v2",
  "phencord-sdk-macros",
@@ -2910,14 +2910,14 @@ dependencies = [
 
 [[package]]
 name = "phencord-sdk-abi-v2"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "wit-bindgen",
 ]
 
 [[package]]
 name = "phencord-sdk-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-sigscan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "iced-x86",
@@ -2938,7 +2938,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-themes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "log",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-updater"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "brotli",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-wasm-build"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "phencord-sdk",
@@ -2982,7 +2982,7 @@ dependencies = [
 
 [[package]]
 name = "phencord-wasm-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",

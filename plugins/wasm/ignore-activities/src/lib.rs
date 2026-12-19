@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use phencord_sdk::{
-    Cx, HostApiV2, Plugin, PluginError, PluginManifest, PluginManifestV2, PluginV2,
+    Cx, CxV2, HostApiV2, Plugin, PluginError, PluginManifest, PluginManifestV2, PluginV2,
     PresenceFilterPolicy, SettingValue, Settings,
 };
 use serde_json::{json, Value};
@@ -246,22 +246,40 @@ pub struct IgnoreActivities {
 }
 
 impl IgnoreActivities {
-    /// Builds the push-based host `PresenceFilterPolicy`.
-    /// Note: WIT `presence-filter-policy` is denylist-only, so whitelist
-    /// `idsList` entries remain evaluated by `should_filter_outbound_activity`
-    /// while type flags and `ignoredActivities` are pushed directly to the host.
+    /// Builds the push-based host `PresenceFilterPolicy` including `whitelist_mode`.
+    /// When `listMode` is Whitelist (`"0"`) and `idsList` (plus imported RPC IDs) is empty,
+    /// `whitelist_mode` stays `false` so `ignoredActivities` entries are not inverted.
     pub fn build_policy(&self) -> PresenceFilterPolicy {
-        let mut combined = self.rt.ignored_set.clone();
-        if self.rt.blacklist_mode {
+        let whitelist_mode = !self.rt.blacklist_mode
+            && (!self.rt.ids_list.is_empty()
+                || (self.rt.import_custom_rpc && !self.rt.own_rpc_ids.is_empty()));
+        let mut combined = BTreeSet::new();
+        if whitelist_mode {
             for id in &self.rt.ids_list {
-                if combined.len() < MAX_FILTER_ENTRIES {
+                if !self.rt.ignored_set.contains(id) && combined.len() < MAX_FILTER_ENTRIES {
                     combined.insert(id.clone());
                 }
             }
             if self.rt.import_custom_rpc {
                 for id in &self.rt.own_rpc_ids {
+                    if !self.rt.ignored_set.contains(id) && combined.len() < MAX_FILTER_ENTRIES {
+                        combined.insert(id.clone());
+                    }
+                }
+            }
+        } else {
+            combined = self.rt.ignored_set.clone();
+            if self.rt.blacklist_mode {
+                for id in &self.rt.ids_list {
                     if combined.len() < MAX_FILTER_ENTRIES {
                         combined.insert(id.clone());
+                    }
+                }
+                if self.rt.import_custom_rpc {
+                    for id in &self.rt.own_rpc_ids {
+                        if combined.len() < MAX_FILTER_ENTRIES {
+                            combined.insert(id.clone());
+                        }
                     }
                 }
             }
@@ -276,6 +294,7 @@ impl IgnoreActivities {
             ignore_competing: self.rt.ignore_competing,
             ignored_app_ids,
             ignored_names,
+            whitelist_mode,
         }
     }
 
@@ -392,53 +411,58 @@ impl Plugin for IgnoreActivities {
         IgnoreActivities::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.sync_with_host(cx.settings(), &mut host);
-            Ok(())
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.update_runtime_state(cx.settings(), BTreeSet::new());
-            Ok(())
-        }
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        _key: &str,
-        _value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.sync_with_host(cx.settings(), &mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.update_runtime_state(cx.settings(), BTreeSet::new());
-        }
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.disable_with_host(&mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.rt = RuntimeState::default();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for IgnoreActivities {
     fn manifest_v2() -> PluginManifestV2 {
         IgnoreActivities::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let settings = cx.settings().clone();
+        let own_rpc_ids = if settings.import_custom_rpc {
+            cx.presence()
+                .own_rpc_app_ids()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|id| id.trim().to_ascii_lowercase())
+                .filter(|id| !id.is_empty())
+                .take(MAX_FILTER_ENTRIES)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        self.update_runtime_state(&settings, own_rpc_ids);
+        let policy = self.build_policy();
+        let _ = cx.presence().set_presence_filter(Some(&policy));
+        let _ = cx.store().set(
+            "state",
+            &json!({
+                "listMode": settings.list_mode.trim(),
+                "importCustomRPC": settings.import_custom_rpc,
+            })
+            .to_string(),
+        );
+        let _ = cx.presence().request_presence_publish();
+        Ok(())
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        _key: &str,
+        _value: &SettingValue,
+    ) {
+        let _ = self.enable_v2(cx);
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.rt = RuntimeState::default();
+        let _ = cx.presence().set_presence_filter(None);
+        let _ = cx.presence().request_presence_publish();
     }
 }
 

@@ -185,8 +185,6 @@ fn find_path_number(path: &[String], name: &str) -> Option<u64> {
 
 const MAX_TYPING_TEXT_OPS: usize = 4;
 
-// Note: `GUILD_ROLE_{CREATE,UPDATE,DELETE}` are not yet in `ALLOWED_GATEWAY_EVENTS`;
-// they are still handled inside `on_gateway_event` for forward compatibility.
 #[phencord_sdk::plugin_v2(
     id = "typingTweaks",
     name = "TypingTweaks",
@@ -197,7 +195,16 @@ const MAX_TYPING_TEXT_OPS: usize = 4;
     requires_restart = false,
     needs = [Gateway, DynamicTheme],
     needs_v2 = [UiTapText],
-    gateway_events = ["READY", "GUILD_CREATE", "GUILD_DELETE", "GUILD_MEMBER_UPDATE", "TYPING_START"],
+    gateway_events = [
+        "READY",
+        "GUILD_CREATE",
+        "GUILD_DELETE",
+        "GUILD_ROLE_CREATE",
+        "GUILD_ROLE_UPDATE",
+        "GUILD_ROLE_DELETE",
+        "GUILD_MEMBER_UPDATE",
+        "TYPING_START",
+    ],
     hooks = [GatewayEvent, UiText],
 )]
 #[derive(Debug, Default)]
@@ -302,42 +309,8 @@ impl Plugin for TypingTweaks {
         TypingTweaks::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_enable(&mut cx2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = true;
-            match build_css(*cx.settings()) {
-                Some(css) => {
-                    let _ = cx.ui().set_css(&css);
-                }
-                None => {
-                    let _ = cx.ui().clear_css();
-                }
-            }
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_disable(&mut cx2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = false;
-            self.cache.clear_all();
-            let _ = cx.ui().clear_css();
-            let _ = cx.ui().clear_semantic_tokens();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 
     fn on_setting_changed(
@@ -370,6 +343,14 @@ impl Plugin for TypingTweaks {
 impl PluginV2 for TypingTweaks {
     fn manifest_v2() -> PluginManifestV2 {
         TypingTweaks::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
     }
 
     fn on_ui_text(

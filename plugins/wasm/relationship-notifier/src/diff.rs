@@ -138,9 +138,12 @@ fn compute_drop_counts(mut lens: [usize; 5], mut drop: usize) -> [usize; 5] {
         if max_len == 0 {
             break;
         }
-        let mut sorted = lens;
-        sorted.sort_unstable();
-        let second_len = sorted[3];
+        let second_len = lens
+            .iter()
+            .copied()
+            .filter(|&l| l < max_len)
+            .max()
+            .unwrap_or(0);
         let tied = lens.iter().filter(|&&l| l == max_len).count();
         let per_map = if max_len > second_len {
             (max_len - second_len).min((drop / tied).max(1))

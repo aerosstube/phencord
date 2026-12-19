@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 pub(crate) fn is_snowflake(s: &str) -> bool {
     let trimmed = s.trim();
-    (17..=20).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_digit())
+    (17..=20).contains(&trimmed.len())
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+        && trimmed.parse::<u64>().is_ok_and(|n| n > 0)
 }
 
 /// Applies `transform` only to segments of `text` outside fenced and inline Markdown code spans.

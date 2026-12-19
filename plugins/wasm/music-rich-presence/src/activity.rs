@@ -366,10 +366,41 @@ pub fn build_music_rpc_snapshot(
         }
     };
 
+    let api_key = {
+        let trimmed = settings.api_key.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    };
+    let status_display_type: u8 = match settings.status_display_type.as_str() {
+        "off" => 0,
+        "track" => 2,
+        _ => 1,
+    };
+    let name_format: u8 = match settings.name_format.as_str() {
+        "service-name" => 1,
+        "artist-first" => 2,
+        "song-first" => 3,
+        "artist" => 4,
+        "song" => 5,
+        "album" => 6,
+        _ => 0,
+    };
+    let missing_art: u8 = match settings.missing_art.as_str() {
+        "placeholder" => 1,
+        _ => 0,
+    };
+
     Some(MusicRpcSnapshot {
         provider,
         username,
         api_base,
+        api_key,
+        share_username: settings.share_username,
+        clickable_links: settings.clickable_links,
+        status_display_type,
+        name_format,
+        missing_art,
+        show_logo: settings.show_logo,
+        show_album_cover: settings.show_album_cover,
         app_name,
         activity_type: if settings.use_listening_status { 2 } else { 0 },
         hide_when_paused: true,

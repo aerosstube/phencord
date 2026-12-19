@@ -2,7 +2,7 @@
 
 use phencord_sdk::testing::MockHost;
 use phencord_sdk::{
-    Cx, GatewayEvent, GrantV2, HostApi, HostApiV2, HostError, ImplementedHooks, LogLevel, Plugin,
+    CxV2, GatewayEvent, GrantV2, HostApi, HostApiV2, HostError, ImplementedHooks, LogLevel,
     PluginV2, SettingReader, SettingValue,
 };
 use serde_json::{json, Value};
@@ -113,16 +113,16 @@ fn manifest_v2_and_css_settings_match_native() {
         .gateway_events
         .contains(&"GUILD_MEMBER_LIST_UPDATE".to_owned()));
 
-    let mut host = MockHost::for_plugin::<MemberCount>();
-    host.set_bool("toolTip", false);
-    host.set_bool("memberList", true);
-    host.set_bool("voiceActivity", false);
+    let mut host = PanelMockHost::new();
+    host.inner.set_bool("toolTip", false);
+    host.inner.set_bool("memberList", true);
+    host.inner.set_bool("voiceActivity", false);
 
     let mut plugin = MemberCount::default();
-    let mut cx = Cx::new(&mut host);
-    plugin.enable(&mut cx).unwrap();
+    let mut cx = CxV2::new(&mut host);
+    plugin.enable_v2(&mut cx).unwrap();
 
-    let css = host.css.as_deref().expect("MemberCount CSS");
+    let css = host.inner.css.as_deref().expect("MemberCount CSS");
     assert!(css.contains(".vc-membercount-tooltip { display: none; }"));
     assert!(css.contains(".vc-membercount-memberlist { display: flex; }"));
     assert!(css.contains(".vc-membercount-voice { display: none; }"));
@@ -131,10 +131,11 @@ fn manifest_v2_and_css_settings_match_native() {
         "1,234 Online \u{2022} 56,789 Members \u{2022} 12 In Voice"
     );
 
-    host.set_bool("toolTip", true);
-    let mut cx2 = Cx::new(&mut host);
-    plugin.on_setting_changed(&mut cx2, "toolTip", &SettingValue::Bool(true));
+    host.inner.set_bool("toolTip", true);
+    let mut cx2 = CxV2::new(&mut host);
+    plugin.on_setting_changed_v2(&mut cx2, "toolTip", &SettingValue::Bool(true));
     assert!(host
+        .inner
         .css
         .as_deref()
         .unwrap()
@@ -143,10 +144,10 @@ fn manifest_v2_and_css_settings_match_native() {
 
 #[test]
 fn member_count_takes_voice_from_supplemental_and_online_from_member_list() {
-    let mut host = MockHost::for_plugin::<MemberCount>();
+    let mut host = PanelMockHost::new();
     let mut plugin = MemberCount::default();
-    let mut cx = Cx::new(&mut host);
-    plugin.enable(&mut cx).unwrap();
+    let mut cx = CxV2::new(&mut host);
+    plugin.enable_v2(&mut cx).unwrap();
 
     let row = |p: &MemberCount| {
         p.live_member_counts_snapshot(true)
@@ -156,14 +157,14 @@ fn member_count_takes_voice_from_supplemental_and_online_from_member_list() {
             .expect("guild row")
     };
 
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &gw(
             "READY",
             json!({ "guilds": [{ "id": "1", "properties": { "name": "Lab" }, "member_count": 100 }] }),
         ),
     );
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &gw(
             "READY_SUPPLEMENTAL",
@@ -175,7 +176,7 @@ fn member_count_takes_voice_from_supplemental_and_online_from_member_list() {
     );
     assert_eq!(row(&plugin), "0 Online \u{2022} 100 Members \u{2022} 2 In Voice");
 
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &gw(
             "GUILD_MEMBER_LIST_UPDATE",
@@ -183,14 +184,14 @@ fn member_count_takes_voice_from_supplemental_and_online_from_member_list() {
         ),
     );
     // A channel's own list sets online, never the guild total.
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &gw(
             "GUILD_MEMBER_LIST_UPDATE",
             json!({ "guild_id": "1", "id": "2441256", "online_count": 30, "member_count": 50 }),
         ),
     );
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &gw(
             "VOICE_STATE_UPDATE_BATCH",
@@ -202,26 +203,26 @@ fn member_count_takes_voice_from_supplemental_and_online_from_member_list() {
         "30 Online \u{2022} 120 Members \u{2022} 1 In Voice"
     );
 
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &gw("GUILD_DELETE", json!({ "id": "1" })),
     );
     assert_eq!(plugin.guild_count(), 0);
     assert_eq!(plugin.total_voice_users(), 0);
 
-    plugin.disable(&mut cx);
-    assert!(host.css.is_none());
+    plugin.disable_v2(&mut cx);
+    assert!(host.inner.css.is_none());
 }
 
 #[test]
 fn streaming_presences_ignores_unrelated_events_and_bounds_caches() {
-    let mut host = MockHost::for_plugin::<MemberCount>();
+    let mut host = PanelMockHost::new();
     let mut plugin = MemberCount::default();
-    let mut cx = Cx::new(&mut host);
-    plugin.enable(&mut cx).unwrap();
+    let mut cx = CxV2::new(&mut host);
+    plugin.enable_v2(&mut cx).unwrap();
 
     // Unrelated event with invalid JSON is filtered before Deserialize.
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &GatewayEvent {
             name: "MESSAGE_CREATE".to_owned(),
@@ -232,7 +233,7 @@ fn streaming_presences_ignores_unrelated_events_and_bounds_caches() {
     assert_eq!(plugin.guild_count(), 0);
 
     // Streaming presence counter counts online/idle/dnd and skips offline.
-    plugin.on_gateway_event(
+    plugin.on_gateway_event_v2(
         &mut cx,
         &gw(
             "GUILD_CREATE",
@@ -256,7 +257,7 @@ fn streaming_presences_ignores_unrelated_events_and_bounds_caches() {
 
     // Guild cache is FIFO-bounded at MAX_GUILDS.
     for i in 0..(MAX_GUILDS + 25) {
-        plugin.on_gateway_event(
+        plugin.on_gateway_event_v2(
             &mut cx,
             &gw("GUILD_CREATE", json!({ "id": i.to_string(), "member_count": 1 })),
         );
@@ -266,7 +267,7 @@ fn streaming_presences_ignores_unrelated_events_and_bounds_caches() {
     // Voice users per guild are bounded at MAX_VOICE_USERS_PER_GUILD.
     let target = (MAX_GUILDS + 24).to_string();
     for u in 0..(MAX_VOICE_USERS_PER_GUILD + 10) {
-        plugin.on_gateway_event(
+        plugin.on_gateway_event_v2(
             &mut cx,
             &gw(
                 "VOICE_STATE_UPDATE",

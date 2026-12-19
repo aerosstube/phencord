@@ -46,19 +46,6 @@ impl GifPastePlugin {
     pub fn is_active(&self) -> bool {
         self.active
     }
-
-    /// Enables GIF-only picker send interception on an ABI v2 context.
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) -> Result<(), PluginError> {
-        cx.composer().set_picker_send_policy(true, false)?;
-        self.active = true;
-        Ok(())
-    }
-
-    /// Disables picker send interception on an ABI v2 context.
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) {
-        self.active = false;
-        let _ = cx.composer().set_picker_send_policy(false, false);
-    }
 }
 
 impl Plugin for GifPastePlugin {
@@ -69,37 +56,24 @@ impl Plugin for GifPastePlugin {
     }
 
     fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        // `Plugin::enable` only receives v0.1 `Cx`; bridge `host-composer` on wasm32 via `WasmHostApiV2`.
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, *_cx.settings());
-            self.enable_v2(&mut cx_v2)?;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = true;
-        }
         Ok(())
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, *_cx.settings());
-            self.disable_v2(&mut cx_v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = false;
-        }
     }
 }
 
 impl PluginV2 for GifPastePlugin {
     fn manifest_v2() -> PluginManifestV2 {
         GifPastePlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        cx.composer().set_picker_send_policy(true, false)?;
+        self.active = true;
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.active = false;
+        let _ = cx.composer().set_picker_send_policy(false, false);
     }
 
     fn on_picker_send(

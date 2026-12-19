@@ -93,16 +93,6 @@ pub fn encode_reaction_emoji_segment(emoji: &str) -> String {
     out
 }
 
-#[cfg(target_arch = "wasm32")]
-fn with_v2_host<S: phencord_sdk::Settings + Copy, R>(
-    cx: &Cx<'_, S>,
-    f: impl FnOnce(&mut CxV2<'_, S>) -> R,
-) -> R {
-    let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-    let mut cx2 = CxV2::with_settings(&mut host, *cx.settings());
-    f(&mut cx2)
-}
-
 #[phencord_sdk::plugin_v2(
     id = "whoReacted",
     name = "WhoReacted",
@@ -113,7 +103,12 @@ fn with_v2_host<S: phencord_sdk::Settings + Copy, R>(
     requires_restart = false,
     needs = [IncomingMessage, Gateway, Time],
     needs_v2 = [UiTapLayout, DiscordRestRead, Navigation],
-    gateway_events = ["MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE"],
+    gateway_events = [
+        "MESSAGE_REACTION_ADD",
+        "MESSAGE_REACTION_REMOVE",
+        "MESSAGE_REACTION_REMOVE_ALL",
+        "MESSAGE_REACTION_REMOVE_EMOJI",
+    ],
     hooks = [GatewayEvent, IncomingMessage, UiLayout, AsyncCallbacks],
 )]
 #[derive(Debug, Default)]
@@ -259,30 +254,8 @@ impl Plugin for WhoReacted {
         WhoReacted::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_enable(cx2))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            self.enabled = true;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_disable(cx2));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            self.enabled = false;
-            self.cache.clear();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 
     fn on_incoming_message(
@@ -376,6 +349,14 @@ impl Plugin for WhoReacted {
 impl PluginV2 for WhoReacted {
     fn manifest_v2() -> PluginManifestV2 {
         WhoReacted::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
     }
 
     fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {

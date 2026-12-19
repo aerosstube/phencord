@@ -201,6 +201,7 @@ fn manifest_v2_and_payload_builder_honor_all_7_settings() {
     assert_eq!(patch.suppress_everyone, Some(true));
     assert_eq!(patch.suppress_roles, Some(false));
     assert_eq!(patch.mute_scheduled_events, Some(true));
+    assert_eq!(patch.notify_highlights, Some(1));
     assert_eq!(patch.flags, Some(USER_GUILD_SETTINGS_SHOW_ALL_CHANNELS_FLAG));
 }
 

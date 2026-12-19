@@ -109,6 +109,14 @@ fn lifecycle_toggles_policy_and_enforces_grant() {
         CachedPluginV2::enable(NoUnblockToJumpPlugin::default(), &mut host).expect("cached enable");
     cached.with_cx(&mut host, |p, _| assert!(p.is_active()));
     cached.disable(&mut host);
+    assert_eq!(
+        host.policy_patches,
+        vec![
+            ClientUiPolicyPatch::NoUnblockToJump(true),
+            ClientUiPolicyPatch::NoUnblockToJump(false),
+        ]
+    );
+    host.policy_patches.clear();
 
     let mut plugin = NoUnblockToJumpPlugin::default();
     {

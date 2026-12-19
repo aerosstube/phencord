@@ -385,66 +385,26 @@ impl Plugin for KeepCurrentChannel {
         KeepCurrentChannel::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_enable(&mut cx2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.persisted = KeepCurrentChannelPersisted::load(cx);
-            let has_saved = self.persisted.has_any();
-            let mono_ms = cx.time().now_ms().unwrap_or(0);
-            let no_user = cx.gateway().current_user_id().ok().flatten().is_none();
-            self.runtime = KeepChannelRuntime {
-                awaiting_ready_since_ms: (has_saved && no_user).then_some(mono_ms),
-                ..KeepChannelRuntime::default()
-            };
-            self.last_header_poll_ms = None;
-            self.pending_visible_req = None;
-            self.enabled = true;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_disable(&mut cx2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            self.enabled = false;
-            self.last_header_poll_ms = None;
-            self.last_restored_user_id = 0;
-            self.pending_visible_req = None;
-            self.persisted = KeepCurrentChannelPersisted::default();
-            self.runtime = KeepChannelRuntime::default();
-        }
-    }
-
-    fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.handle_gateway_event(&mut cx2, event);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, event);
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for KeepCurrentChannel {
     fn manifest_v2() -> PluginManifestV2 {
         KeepCurrentChannel::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        self.handle_gateway_event(cx, event);
     }
 
     fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {

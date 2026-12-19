@@ -159,47 +159,6 @@ impl AnonymiseFileNamesPlugin {
     pub(crate) fn slot_rename_key_count(&self) -> usize {
         self.cache.key_count()
     }
-
-    /// Pushes the active upload filename policy and callback flag on an ABI v2 context.
-    pub fn enable_v2(
-        &mut self,
-        cx: &mut CxV2<'_, AnonymiseFileNamesSettings>,
-    ) -> Result<(), PluginError> {
-        self.cache.clear();
-        let policy = Self::policy_from(cx.settings());
-        cx.composer().set_upload_filename_policy(Some(&policy))?;
-        cx.composer()
-            .set_upload_filename_callback(policy.anonymise_by_default)?;
-        Ok(())
-    }
-
-    /// Clears the slot rename cache and refreshes policy/callback on an ABI v2 context.
-    pub fn on_setting_changed_v2(
-        &mut self,
-        cx: &mut CxV2<'_, AnonymiseFileNamesSettings>,
-        key: &str,
-        _value: &SettingValue,
-    ) {
-        if !matches!(
-            key,
-            "anonymiseByDefault" | "method" | "randomisedLength" | "consistent"
-        ) {
-            return;
-        }
-        self.cache.clear();
-        let policy = Self::policy_from(cx.settings());
-        let _ = cx.composer().set_upload_filename_policy(Some(&policy));
-        let _ = cx
-            .composer()
-            .set_upload_filename_callback(policy.anonymise_by_default);
-    }
-
-    /// Disables upload filename policy/callback and clears cached slot renames.
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, AnonymiseFileNamesSettings>) {
-        self.cache.clear();
-        let _ = cx.composer().set_upload_filename_callback(false);
-        let _ = cx.composer().set_upload_filename_policy(None);
-    }
 }
 
 impl Plugin for AnonymiseFileNamesPlugin {
@@ -211,13 +170,6 @@ impl Plugin for AnonymiseFileNamesPlugin {
 
     fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
         self.cache.clear();
-        // `Plugin::enable` only receives v0.1 `Cx`; bridge `host-composer` on wasm32 via `WasmHostApiV2`.
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.enable_v2(&mut cx_v2)?;
-        }
         Ok(())
     }
 
@@ -225,34 +177,18 @@ impl Plugin for AnonymiseFileNamesPlugin {
         &mut self,
         _cx: &mut Cx<'_, Self::Settings>,
         key: &str,
-        value: &SettingValue,
+        _value: &SettingValue,
     ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.on_setting_changed_v2(&mut cx_v2, key, value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = value;
-            if matches!(
-                key,
-                "anonymiseByDefault" | "method" | "randomisedLength" | "consistent"
-            ) {
-                self.cache.clear();
-            }
+        if matches!(
+            key,
+            "anonymiseByDefault" | "method" | "randomisedLength" | "consistent"
+        ) {
+            self.cache.clear();
         }
     }
 
     fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
         self.cache.clear();
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.disable_v2(&mut cx_v2);
-        }
     }
 
     fn on_outgoing_message(
@@ -322,6 +258,41 @@ impl Plugin for AnonymiseFileNamesPlugin {
 impl PluginV2 for AnonymiseFileNamesPlugin {
     fn manifest_v2() -> PluginManifestV2 {
         AnonymiseFileNamesPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.cache.clear();
+        let policy = Self::policy_from(cx.settings());
+        cx.composer().set_upload_filename_policy(Some(&policy))?;
+        cx.composer()
+            .set_upload_filename_callback(policy.anonymise_by_default)?;
+        Ok(())
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        key: &str,
+        _value: &SettingValue,
+    ) {
+        if !matches!(
+            key,
+            "anonymiseByDefault" | "method" | "randomisedLength" | "consistent"
+        ) {
+            return;
+        }
+        self.cache.clear();
+        let policy = Self::policy_from(cx.settings());
+        let _ = cx.composer().set_upload_filename_policy(Some(&policy));
+        let _ = cx
+            .composer()
+            .set_upload_filename_callback(policy.anonymise_by_default);
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.cache.clear();
+        let _ = cx.composer().set_upload_filename_callback(false);
+        let _ = cx.composer().set_upload_filename_policy(None);
     }
 
     fn rewrite_upload_filename(

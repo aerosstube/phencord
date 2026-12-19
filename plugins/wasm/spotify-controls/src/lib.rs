@@ -9,8 +9,8 @@
 mod state;
 
 use phencord_sdk::{
-    Cx, CxV2, NoSettings, Plugin, PluginError, PluginManifest, PluginManifestV2, PluginV2,
-    UiActionEvent,
+    Cx, CxV2, MediaCommand, NoSettings, Plugin, PluginError, PluginManifest, PluginManifestV2,
+    PluginV2, UiActionEvent,
 };
 pub use state::{
     build_panel_snapshot_json, format_spotify_link, format_status_line, keep_paused_track,
@@ -108,23 +108,6 @@ impl SpotifyControls {
             }
         }
     }
-
-    #[cfg(target_arch = "wasm32")]
-    fn sync_wasm_now(&mut self, cx: &mut Cx<'_, NoSettings>) {
-        let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-        let mut cx_v2 = CxV2::with_settings(&mut host, *cx.settings());
-        self.sync_v2(&mut cx_v2);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn clear_wasm_now(&mut self, cx: &mut Cx<'_, NoSettings>) {
-        let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-        let mut cx_v2 = CxV2::with_settings(&mut host, *cx.settings());
-        if let Some(id) = self.timer_id.take() {
-            let _ = cx_v2.system().cancel_timer(id);
-        }
-        let _ = cx_v2.ui_tap().clear_panel_snapshot(PANEL_ID);
-    }
 }
 
 impl Plugin for SpotifyControls {
@@ -137,15 +120,11 @@ impl Plugin for SpotifyControls {
     fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
         self.enabled = true;
         self.publish_panel_items(cx);
-        #[cfg(target_arch = "wasm32")]
-        self.sync_wasm_now(cx);
         Ok(())
     }
 
     fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
         self.enabled = false;
-        #[cfg(target_arch = "wasm32")]
-        self.clear_wasm_now(cx);
         self.timer_id = None;
         self.track = None;
         self.last_panel_json = None;
@@ -168,8 +147,6 @@ impl Plugin for SpotifyControls {
         match action.action_id.as_str() {
             ACTION_PREV | ACTION_PLAY_PAUSE | ACTION_NEXT | ACTION_REFRESH => {
                 self.last_action = Some(action.action_id.clone());
-                #[cfg(target_arch = "wasm32")]
-                self.sync_wasm_now(_cx);
             }
             _ => {}
         }
@@ -179,6 +156,38 @@ impl Plugin for SpotifyControls {
 impl PluginV2 for SpotifyControls {
     fn manifest_v2() -> PluginManifestV2 {
         SpotifyControls::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        cx.with_v1(|v1| self.enable(v1))?;
+        self.sync_v2(cx);
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        if let Some(id) = self.timer_id.take() {
+            let _ = cx.system().cancel_timer(id);
+        }
+        let _ = cx.ui_tap().clear_panel_snapshot(PANEL_ID);
+        cx.with_v1(|v1| self.disable(v1));
+    }
+
+    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
+        if !self.enabled {
+            return;
+        }
+        let cmd = match action.action_id.as_str() {
+            ACTION_PREV => Some(MediaCommand::Previous),
+            ACTION_PLAY_PAUSE => Some(MediaCommand::PlayPause),
+            ACTION_NEXT => Some(MediaCommand::Next),
+            ACTION_REFRESH => None,
+            _ => return,
+        };
+        self.last_action = Some(action.action_id.clone());
+        if let Some(cmd) = cmd {
+            let _ = cx.system().send_media_command(cmd);
+        }
+        self.sync_v2(cx);
     }
 
     fn on_timer(&mut self, cx: &mut CxV2<'_, Self::Settings>, _timer_id: u64, _now_ms: u64) {

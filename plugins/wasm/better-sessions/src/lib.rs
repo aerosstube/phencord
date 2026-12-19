@@ -40,7 +40,7 @@ struct RestOutcome {
     requires_restart = false,
     needs = [Gateway, Time, LocalStore, Notifications, DynamicTheme],
     needs_v2 = [DiscordRestRead, Timers],
-    gateway_events = ["READY"],
+    gateway_events = ["READY", "SESSIONS_REPLACE"],
     hooks = [GatewayEvent, AsyncCallbacks, TimerCallback],
 )]
 #[derive(Debug, Default)]
@@ -236,8 +236,6 @@ impl BetterSessions {
                 }
                 self.ready_seen = true;
             }
-            // Note: `SESSIONS_REPLACE` is not yet in `ALLOWED_GATEWAY_EVENTS`;
-            // retained here so direct delivery / future host allowlisting works.
             "SESSIONS_REPLACE" => {
                 if !self.active || !self.ready_seen {
                     return;
@@ -371,64 +369,121 @@ impl Plugin for BetterSessions {
         BetterSessions::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.enable_with_host(cx.settings(), &mut phencord_sdk::wit_abi_v2::WasmHostApiV2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = true;
-            self.background_check = cx.settings().background_check;
-            self.check_interval_ms = cx.settings().check_interval_ms();
-            let _ = cx.ui().set_css(BETTER_SESSIONS_CSS);
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = cx;
-            self.disable_with_host(&mut phencord_sdk::wit_abi_v2::WasmHostApiV2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = false;
-            self.next_allowed_poll_ms = 0;
-            self.in_flight_req_id = None;
-            self.timer_id = None;
-            self.data = BetterSessionsPersisted::default();
-            let _ = cx.ui().clear_css();
-            let _ = cx.ui().clear_semantic_tokens();
-        }
-    }
-
-    fn on_setting_changed(&mut self, cx: &mut Cx<'_, Self::Settings>, _k: &str, _v: &SettingValue) {
-        #[cfg(target_arch = "wasm32")]
-        self.on_setting_changed_with_host(
-            cx.settings(),
-            &mut phencord_sdk::wit_abi_v2::WasmHostApiV2,
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.background_check = cx.settings().background_check;
-            self.check_interval_ms = cx.settings().check_interval_ms();
-            let _ = cx.ui().set_css(BETTER_SESSIONS_CSS);
-        }
-    }
-
-    fn on_gateway_event(&mut self, _cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
-        #[cfg(target_arch = "wasm32")]
-        self.on_gateway_event_with_host(event, &mut phencord_sdk::wit_abi_v2::WasmHostApiV2);
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = event;
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for BetterSessions {
     fn manifest_v2() -> PluginManifestV2 {
         BetterSessions::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let settings = *cx.settings();
+        self.active = true;
+        self.background_check = settings.background_check;
+        self.check_interval_ms = settings.check_interval_ms();
+        if let Ok(Some(raw)) = cx.store().get(STORE_KEY) {
+            if let Ok(mut parsed) = serde_json::from_str::<BetterSessionsPersisted>(&raw) {
+                parsed.enforce_caps();
+                self.data = parsed;
+            }
+        }
+        let _ = cx.ui().set_css(BETTER_SESSIONS_CSS);
+        if let Some(old) = self.timer_id.take() {
+            let _ = cx.system().cancel_timer(old);
+        }
+        if self.active && self.background_check {
+            let interval = self.check_interval_ms.max(BETTER_SESSIONS_MIN_POLL_MS);
+            if let Ok(id) = cx.system().set_timer(interval, true) {
+                self.timer_id = Some(id);
+            }
+        }
+        let mono_ms = cx.time().now_ms().unwrap_or(0);
+        let mut warn_out = None;
+        let _ = self.poll_if_due_with(
+            mono_ms,
+            |route| cx.rest().rest_send(route),
+            |msg| warn_out = Some(msg.to_owned()),
+        );
+        if let Some(msg) = warn_out {
+            cx.log().warn(&msg);
+        }
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.active = false;
+        self.next_allowed_poll_ms = 0;
+        if let Some(req_id) = self.in_flight_req_id.take() {
+            let _ = cx.rest().cancel_request(req_id);
+        }
+        if let Some(timer_id) = self.timer_id.take() {
+            let _ = cx.system().cancel_timer(timer_id);
+        }
+        self.data = BetterSessionsPersisted::default();
+        let _ = cx.ui().clear_css();
+        let _ = cx.ui().clear_semantic_tokens();
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        _k: &str,
+        _v: &SettingValue,
+    ) {
+        let settings = *cx.settings();
+        self.active = true;
+        self.background_check = settings.background_check;
+        self.check_interval_ms = settings.check_interval_ms();
+        let _ = cx.ui().set_css(BETTER_SESSIONS_CSS);
+        if let Some(old) = self.timer_id.take() {
+            let _ = cx.system().cancel_timer(old);
+        }
+        if self.active && self.background_check {
+            let interval = self.check_interval_ms.max(BETTER_SESSIONS_MIN_POLL_MS);
+            if let Ok(id) = cx.system().set_timer(interval, true) {
+                self.timer_id = Some(id);
+            }
+        }
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        match event.name.as_str() {
+            "READY" => {
+                if !self.active {
+                    return;
+                }
+                let Ok(data) = serde_json::from_str::<ReadySessionPayload>(&event.payload_json)
+                else {
+                    return;
+                };
+                if let Some(id) = data.auth_session_id_hash.as_deref() {
+                    self.insert_own_session(id);
+                }
+                if let Some(id) = data.session_id.as_deref() {
+                    self.insert_own_session(id);
+                }
+                self.ready_seen = true;
+            }
+            "SESSIONS_REPLACE" => {
+                if !self.active || !self.ready_seen {
+                    return;
+                }
+            }
+            _ => return,
+        }
+        let mono_ms = cx.time().now_ms().unwrap_or(0);
+        let mut warn_out = None;
+        let _ = self.poll_if_due_with(
+            mono_ms,
+            |route| cx.rest().rest_send(route),
+            |msg| warn_out = Some(msg.to_owned()),
+        );
+        if let Some(msg) = warn_out {
+            cx.log().warn(&msg);
+        }
     }
 
     fn on_rest_response(

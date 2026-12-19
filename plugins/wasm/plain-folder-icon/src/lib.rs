@@ -79,13 +79,6 @@ fn find_folder_ancestor(ancestors: &[UiAncestorInfo]) -> Option<Option<u64>> {
     None
 }
 
-#[cfg(target_arch = "wasm32")]
-fn with_v2_host<S: phencord_sdk::Settings + Copy, R>(cx: &Cx<'_, S>, f: impl FnOnce(&mut CxV2<'_, S>) -> R) -> R {
-    let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-    let mut cx2 = CxV2::with_settings(&mut host, *cx.settings());
-    f(&mut cx2)
-}
-
 #[phencord_sdk::plugin_v2(
     id = "plainFolderIcon",
     name = "PlainFolderIcon",
@@ -132,30 +125,8 @@ impl Plugin for PlainFolderIcon {
         PlainFolderIcon::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_enable(cx2))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = true;
-            cx.ui().set_css(DYNAMIC_CSS)?;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_disable(cx2));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = false;
-            self.folder_colors.clear();
-            let _ = cx.ui().clear_css();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 
     fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
@@ -174,6 +145,14 @@ impl Plugin for PlainFolderIcon {
 impl PluginV2 for PlainFolderIcon {
     fn manifest_v2() -> PluginManifestV2 {
         PlainFolderIcon::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
     }
 
     fn on_ui(

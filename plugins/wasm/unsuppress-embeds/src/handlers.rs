@@ -165,7 +165,7 @@ impl UnsuppressEmbeds {
                             .set_channel_perm(channel_id, ChannelPerm::Unavailable);
                         let _ = cx.ui().request_refresh();
                     } else {
-                        self.cache.channel_perms.remove(&channel_id);
+                        self.cache.remove_channel_perm(channel_id);
                         self.cache.defer_perm_retry(channel_id);
                     }
                     return;
@@ -215,7 +215,7 @@ impl UnsuppressEmbeds {
                         let _ = cx.ui().request_refresh();
                     }
                     Err(_) => {
-                        self.cache.channel_perms.remove(&channel_id);
+                        self.cache.remove_channel_perm(channel_id);
                         self.cache.defer_perm_retry(channel_id);
                     }
                 }
@@ -235,7 +235,7 @@ impl UnsuppressEmbeds {
                             .set_channel_perm(channel_id, ChannelPerm::Unavailable);
                         let _ = cx.ui().request_refresh();
                     } else {
-                        self.cache.channel_perms.remove(&channel_id);
+                        self.cache.remove_channel_perm(channel_id);
                         self.cache.defer_perm_retry(channel_id);
                     }
                     return;

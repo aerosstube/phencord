@@ -85,11 +85,26 @@ impl SuperReactionTweaksPlugin {
     pub fn active_policy(&self) -> Option<&SuperReactionConfig> {
         self.active_policy.as_ref()
     }
+}
 
-    pub fn enable_v2(
-        &mut self,
-        cx: &mut CxV2<'_, SuperReactionTweaksSettings>,
-    ) -> Result<(), PluginError> {
+impl Plugin for SuperReactionTweaksPlugin {
+    type Settings = SuperReactionTweaksSettings;
+
+    fn manifest() -> PluginManifest {
+        SuperReactionTweaksPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for SuperReactionTweaksPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        SuperReactionTweaksPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
         let cfg = to_policy_config(cx.settings());
         cx.system()
             .set_client_ui_policy(&ClientUiPolicyPatch::SuperReactionPolicy(Some(cfg.clone())))?;
@@ -97,9 +112,9 @@ impl SuperReactionTweaksPlugin {
         Ok(())
     }
 
-    pub fn on_setting_changed_v2(
+    fn on_setting_changed_v2(
         &mut self,
-        cx: &mut CxV2<'_, SuperReactionTweaksSettings>,
+        cx: &mut CxV2<'_, Self::Settings>,
         _key: &str,
         _value: &SettingValue,
     ) {
@@ -113,70 +128,11 @@ impl SuperReactionTweaksPlugin {
         }
     }
 
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, SuperReactionTweaksSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         self.active_policy = None;
         let _ = cx
             .system()
             .set_client_ui_policy(&ClientUiPolicyPatch::SuperReactionPolicy(None));
-    }
-}
-
-impl Plugin for SuperReactionTweaksPlugin {
-    type Settings = SuperReactionTweaksSettings;
-
-    fn manifest() -> PluginManifest {
-        SuperReactionTweaksPlugin::manifest()
-    }
-
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.enable_v2(&mut v2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            Ok(())
-        }
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.on_setting_changed_v2(&mut v2, key, value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, key, value);
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.disable_v2(&mut v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-        }
-    }
-}
-
-impl PluginV2 for SuperReactionTweaksPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        SuperReactionTweaksPlugin::manifest_v2()
     }
 }
 

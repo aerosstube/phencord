@@ -47,14 +47,17 @@ fn is_disallowed_ipv4([a, b, c, _]: [u8; 4]) -> bool {
         || is_doc
 }
 
-fn parse_ipv6_group_list(part: &str) -> Option<Vec<u16>> {
+fn parse_ipv6_group_list(part: &str, allow_ipv4_tail: bool) -> Option<Vec<u16>> {
     if part.is_empty() {
         return Some(Vec::new());
     }
     let items: Vec<&str> = part.split(':').collect();
     let mut groups = Vec::with_capacity(8);
     for (idx, item) in items.iter().enumerate() {
-        if idx + 1 == items.len() && item.contains('.') {
+        if item.contains('.') {
+            if !allow_ipv4_tail || idx + 1 != items.len() {
+                return None;
+            }
             let [a, b, c, d] = parse_ipv4(item)?;
             groups.push(u16::from_be_bytes([a, b]));
             groups.push(u16::from_be_bytes([c, d]));
@@ -77,8 +80,8 @@ fn parse_ipv6(host: &str) -> Option<[u16; 8]> {
         if right.contains("::") {
             return None;
         }
-        let l = parse_ipv6_group_list(left)?;
-        let r = parse_ipv6_group_list(right)?;
+        let l = parse_ipv6_group_list(left, false)?;
+        let r = parse_ipv6_group_list(right, true)?;
         if l.len() + r.len() >= 8 {
             return None;
         }
@@ -87,7 +90,7 @@ fn parse_ipv6(host: &str) -> Option<[u16; 8]> {
         segs[r_start..].copy_from_slice(&r);
         Some(segs)
     } else {
-        let g = parse_ipv6_group_list(host)?;
+        let g = parse_ipv6_group_list(host, true)?;
         if g.len() != 8 {
             return None;
         }

@@ -168,23 +168,6 @@ impl MusicRichPresence {
             self.dirty = false;
         }
     }
-
-    #[cfg(target_arch = "wasm32")]
-    fn sync_wasm_now(&mut self, cx: &mut Cx<'_, MusicRichPresenceSettings>) {
-        let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-        let mut cx_v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-        self.sync_v2(&mut cx_v2);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn clear_wasm_now(&mut self, cx: &mut Cx<'_, MusicRichPresenceSettings>) {
-        let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-        let mut cx_v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-        if let Some(id) = self.timer_id.take() {
-            let _ = cx_v2.system().cancel_timer(id);
-        }
-        let _ = cx_v2.system().update_music_rpc(None);
-    }
 }
 
 impl Plugin for MusicRichPresence {
@@ -197,15 +180,11 @@ impl Plugin for MusicRichPresence {
     fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
         self.enabled = true;
         self.persist_metadata_and_validate(cx);
-        #[cfg(target_arch = "wasm32")]
-        self.sync_wasm_now(cx);
         Ok(())
     }
 
     fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
         self.enabled = false;
-        #[cfg(target_arch = "wasm32")]
-        self.clear_wasm_now(_cx);
         self.timer_id = None;
         self.last_notice.clear();
         self.spotify_running = false;
@@ -225,8 +204,6 @@ impl Plugin for MusicRichPresence {
             return;
         }
         self.persist_metadata_and_validate(cx);
-        #[cfg(target_arch = "wasm32")]
-        self.sync_wasm_now(cx);
     }
 
     fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
@@ -277,8 +254,6 @@ impl Plugin for MusicRichPresence {
             self.spotify_running = spotify;
             self.other_activity_running = other;
             self.dirty = true;
-            #[cfg(target_arch = "wasm32")]
-            self.sync_wasm_now(cx);
         }
     }
 }
@@ -286,6 +261,40 @@ impl Plugin for MusicRichPresence {
 impl PluginV2 for MusicRichPresence {
     fn manifest_v2() -> PluginManifestV2 {
         MusicRichPresence::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        cx.with_v1(|v1| self.enable(v1))?;
+        self.sync_v2(cx);
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        if let Some(id) = self.timer_id.take() {
+            let _ = cx.system().cancel_timer(id);
+        }
+        let _ = cx.system().update_music_rpc(None);
+        cx.with_v1(|v1| self.disable(v1));
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        key: &str,
+        value: &SettingValue,
+    ) {
+        cx.with_v1(|v1| self.on_setting_changed(v1, key, value));
+        if self.enabled {
+            self.sync_v2(cx);
+        }
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        let prev_dirty = self.dirty;
+        cx.with_v1(|v1| self.on_gateway_event(v1, event));
+        if self.dirty && !prev_dirty {
+            self.sync_v2(cx);
+        }
     }
 
     fn on_timer(&mut self, cx: &mut CxV2<'_, Self::Settings>, _timer_id: u64, _now_ms: u64) {

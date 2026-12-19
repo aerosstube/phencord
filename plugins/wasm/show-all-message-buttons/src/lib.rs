@@ -50,31 +50,45 @@ impl ShowAllMessageButtonsPlugin {
         self.state
     }
 
-    fn policy_patch() -> ClientUiPolicyPatch {
-        // Keep `no_delete_safety: false` because WIT `show-all-buttons-config` does not yet
-        // carry a `no_reactions` field; never conflate hiding quick reactions with delete safety.
+    fn policy_patch(no_reactions: bool) -> ClientUiPolicyPatch {
         ClientUiPolicyPatch::ShowAllMessageButtons(Some(ShowAllButtonsConfig {
             no_delete_safety: false,
+            hide_reactions: no_reactions,
         }))
     }
+}
 
-    /// Enables `ShowAllMessageButtons` policy and records `noReactions` on an ABI v2 context.
-    pub fn enable_v2(
-        &mut self,
-        cx: &mut CxV2<'_, ShowAllMessageButtonsSettings>,
-    ) -> Result<(), PluginError> {
-        cx.system().set_client_ui_policy(&Self::policy_patch())?;
+impl Plugin for ShowAllMessageButtonsPlugin {
+    type Settings = ShowAllMessageButtonsSettings;
+
+    fn manifest() -> PluginManifest {
+        ShowAllMessageButtonsPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for ShowAllMessageButtonsPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        ShowAllMessageButtonsPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let no_reactions = cx.settings().no_reactions;
+        cx.system()
+            .set_client_ui_policy(&Self::policy_patch(no_reactions))?;
         self.state = HoverBarState {
             enabled: true,
-            no_reactions: cx.settings().no_reactions,
+            no_reactions,
         };
         Ok(())
     }
 
-    /// Updates `noReactions` state and refreshes the policy patch on an ABI v2 context.
-    pub fn on_setting_changed_v2(
+    fn on_setting_changed_v2(
         &mut self,
-        cx: &mut CxV2<'_, ShowAllMessageButtonsSettings>,
+        cx: &mut CxV2<'_, Self::Settings>,
         key: &str,
         value: &SettingValue,
     ) {
@@ -89,87 +103,15 @@ impl ShowAllMessageButtonsPlugin {
             enabled: true,
             no_reactions,
         };
-        let _ = cx.system().set_client_ui_policy(&Self::policy_patch());
+        let _ = cx
+            .system()
+            .set_client_ui_policy(&Self::policy_patch(no_reactions));
     }
 
-    /// Clears `ShowAllMessageButtons` policy and resets state on an ABI v2 context.
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, ShowAllMessageButtonsSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         self.state = HoverBarState::default();
         let _ = cx
             .system()
             .set_client_ui_policy(&ClientUiPolicyPatch::ShowAllMessageButtons(None));
-    }
-}
-
-impl Plugin for ShowAllMessageButtonsPlugin {
-    type Settings = ShowAllMessageButtonsSettings;
-
-    fn manifest() -> PluginManifest {
-        ShowAllMessageButtonsPlugin::manifest()
-    }
-
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        // `Plugin::enable` only receives v0.1 `Cx`; bridge `host-system` on wasm32 via `WasmHostApiV2`.
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.enable_v2(&mut cx_v2)?;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.state = HoverBarState {
-                enabled: true,
-                no_reactions: cx.settings().no_reactions,
-            };
-        }
-        Ok(())
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.on_setting_changed_v2(&mut cx_v2, key, value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if key != "noReactions" {
-                return;
-            }
-            let no_reactions = match value {
-                SettingValue::Bool(v) => *v,
-                _ => cx.settings().no_reactions,
-            };
-            self.state = HoverBarState {
-                enabled: true,
-                no_reactions,
-            };
-        }
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.disable_v2(&mut cx_v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.state = HoverBarState::default();
-        }
-    }
-}
-
-impl PluginV2 for ShowAllMessageButtonsPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        ShowAllMessageButtonsPlugin::manifest_v2()
     }
 }

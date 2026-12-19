@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use phencord_sdk::{
     Cx, CxV2, Grant, GrantV2, HostApi, HostApiV2, HostError, ImplementedHooks, LogLevel,
-    MediaTrackSnapshot, NarratorUtterance, Plugin, PluginV2, SettingReader, ThemeToken,
-    UiActionEvent, UiBadge, UiMenuItem, UiPanelItem, ABI_VERSION_V2,
+    MediaCommand, MediaTrackSnapshot, NarratorUtterance, Plugin, PluginV2, SettingReader,
+    ThemeToken, UiActionEvent, UiBadge, UiMenuItem, UiPanelItem, ABI_VERSION_V2,
 };
 use serde_json::Value;
 
@@ -26,6 +26,7 @@ struct MockV2Host {
     panel_publish_count: usize,
     media: Option<MediaTrackSnapshot>,
     media_refreshes: usize,
+    media_commands: Vec<MediaCommand>,
     timers: Vec<(u64, u64, bool)>,
     next_timer_id: u64,
 }
@@ -200,6 +201,14 @@ impl HostApiV2 for MockV2Host {
         self.media_refreshes += 1;
         Ok(())
     }
+
+    fn send_media_command(&mut self, cmd: MediaCommand) -> Result<(), HostError> {
+        if !self.grants_v2.contains(&GrantV2::MediaControl) {
+            return Err(HostError::PermissionDenied);
+        }
+        self.media_commands.push(cmd);
+        Ok(())
+    }
 }
 
 #[test]
@@ -312,11 +321,12 @@ fn spotify_controls_lifecycle_polls_dedups_handles_actions_and_cleans_up() {
     }
     assert_eq!(host.panel_publish_count, 1);
 
-    // Control actions record intent and trigger refresh.
-    let mut cx = Cx::new(&mut host);
+    // Control actions send typed MediaCommand over PluginV2::on_ui_action_v2 and refresh.
+    let refreshes_before = host.media_refreshes;
     for act in [ACTION_PREV, ACTION_PLAY_PAUSE, ACTION_NEXT] {
-        plugin.on_ui_action(
-            &mut cx,
+        let mut cx_v2 = CxV2::new(&mut host);
+        plugin.on_ui_action_v2(
+            &mut cx_v2,
             &UiActionEvent {
                 action_id: act.to_owned(),
                 target_id: None,
@@ -325,10 +335,21 @@ fn spotify_controls_lifecycle_polls_dedups_handles_actions_and_cleans_up() {
         );
         assert_eq!(plugin.last_action(), Some(act));
     }
+    assert_eq!(
+        host.media_commands,
+        vec![
+            MediaCommand::Previous,
+            MediaCommand::PlayPause,
+            MediaCommand::Next
+        ]
+    );
+    assert_eq!(host.media_refreshes, refreshes_before + 3);
 
-    // Disable removes all panel items and resets track state.
-    plugin.disable(&mut cx);
+    // Disable cancels timer, clears panel snapshot, removes panel items, and resets track state.
+    let mut cx_v2 = CxV2::new(&mut host);
+    plugin.disable_v2(&mut cx_v2);
     assert!(host.panel_items.is_empty());
+    assert!(host.panels.is_empty());
     assert!(plugin.track_state().is_none());
 }
 

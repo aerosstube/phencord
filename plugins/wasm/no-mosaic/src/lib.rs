@@ -52,24 +52,6 @@ pub const NO_MOSAIC_CSS: &str = "\
 #[derive(Default)]
 pub struct NoMosaicPlugin;
 
-impl NoMosaicPlugin {
-    /// Enables `NoMosaic` CSS and `ClientUiPolicyPatch::NoMosaic(true)` on an ABI v2 context.
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) -> Result<(), PluginError> {
-        cx.ui().set_css(NO_MOSAIC_CSS)?;
-        cx.system()
-            .set_client_ui_policy(&ClientUiPolicyPatch::NoMosaic(true))?;
-        Ok(())
-    }
-
-    /// Clears `NoMosaic` CSS and sets `ClientUiPolicyPatch::NoMosaic(false)` on an ABI v2 context.
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) {
-        let _ = cx.ui().clear_css();
-        let _ = cx
-            .system()
-            .set_client_ui_policy(&ClientUiPolicyPatch::NoMosaic(false));
-    }
-}
-
 impl Plugin for NoMosaicPlugin {
     type Settings = NoSettings;
 
@@ -77,35 +59,27 @@ impl Plugin for NoMosaicPlugin {
         NoMosaicPlugin::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        cx.ui().set_css(NO_MOSAIC_CSS)?;
-        // `Plugin::enable` only receives v0.1 `Cx`; bridge `host-system` on wasm32 via `WasmHostApiV2`.
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, *cx.settings());
-            cx_v2
-                .system()
-                .set_client_ui_policy(&ClientUiPolicyPatch::NoMosaic(true))?;
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
         Ok(())
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        let _ = cx.ui().clear_css();
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, *cx.settings());
-            let _ = cx_v2
-                .system()
-                .set_client_ui_policy(&ClientUiPolicyPatch::NoMosaic(false));
-        }
     }
 }
 
 impl PluginV2 for NoMosaicPlugin {
     fn manifest_v2() -> PluginManifestV2 {
         NoMosaicPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        cx.ui().set_css(NO_MOSAIC_CSS)?;
+        cx.system()
+            .set_client_ui_policy(&ClientUiPolicyPatch::NoMosaic(true))?;
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        let _ = cx.ui().clear_css();
+        let _ = cx
+            .system()
+            .set_client_ui_policy(&ClientUiPolicyPatch::NoMosaic(false));
     }
 }

@@ -114,12 +114,19 @@ pub fn derive_search_policy(
         "exclude" => Some(false),
         _ => None,
     };
+    let default_sort = match sort {
+        SearchSortMode::Newest => Some(0),
+        SearchSortMode::Relevant => Some(1),
+        SearchSortMode::Default | SearchSortMode::Oldest => None,
+    };
     let policy = if sort == SearchSortMode::Default && include_nsfw.is_none() {
         None
     } else {
         Some(SearchQueryPolicy {
             strip_default_filters: include_nsfw == Some(false),
             preserve_user_filters: true,
+            include_nsfw,
+            default_sort,
         })
     };
     (sort, include_nsfw, policy)
@@ -164,13 +171,6 @@ fn extract_search_msg_id(node: &UiNodeSnapshot) -> Option<u64> {
                 .as_deref()
                 .and_then(|s| parse_prefixed_u64(s, "search-result-row-"))
         })
-}
-
-#[cfg(target_arch = "wasm32")]
-fn with_v2_host<S: Settings + Clone, R>(cx: &Cx<'_, S>, f: impl FnOnce(&mut CxV2<'_, S>) -> R) -> R {
-    let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-    let mut cx2 = CxV2::with_settings(&mut host, cx.settings().clone());
-    f(&mut cx2)
 }
 
 #[phencord_sdk::plugin_v2(
@@ -264,64 +264,35 @@ impl Plugin for BetterSearch {
         BetterSearch::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_enable(cx2))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = true;
-            cx.ui().set_css(&dynamic_css())?;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_disable(cx2));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = false;
-            let _ = cx.ui().clear_css();
-        }
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        _value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_setting_change(cx2, key));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.enabled && key == "showResultActions" {
-                let _ = cx.ui().request_refresh();
-            }
-        }
-    }
-
-    fn on_ui_action(&mut self, cx: &mut Cx<'_, Self::Settings>, action: &UiActionEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.handle_ui_action(cx2, action));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, action);
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for BetterSearch {
     fn manifest_v2() -> PluginManifestV2 {
         BetterSearch::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        key: &str,
+        _value: &SettingValue,
+    ) {
+        self.apply_setting_change(cx, key);
+    }
+
+    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
+        self.handle_ui_action(cx, action);
     }
 
     fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {

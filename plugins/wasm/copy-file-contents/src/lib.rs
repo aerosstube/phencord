@@ -28,16 +28,6 @@ pub fn copy_file_targets() -> Vec<UiTarget> {
     ))]
 }
 
-#[cfg(target_arch = "wasm32")]
-fn with_v2_host<S: phencord_sdk::Settings + Copy, R>(
-    cx: &Cx<'_, S>,
-    f: impl FnOnce(&mut CxV2<'_, S>) -> R,
-) -> R {
-    let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-    let mut cx2 = CxV2::with_settings(&mut host, *cx.settings());
-    f(&mut cx2)
-}
-
 #[phencord_sdk::plugin_v2(
     id = "copyFileContents",
     name = "CopyFileContents",
@@ -162,30 +152,8 @@ impl Plugin for CopyFileContents {
         CopyFileContents::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_enable(cx2))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            self.enabled = true;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_disable(cx2));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            self.enabled = false;
-            self.cache.clear();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 
     fn on_incoming_message(
@@ -200,22 +168,23 @@ impl Plugin for CopyFileContents {
         }
         Verdict::Pass
     }
-
-    fn on_ui_action(&mut self, cx: &mut Cx<'_, Self::Settings>, action: &UiActionEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.handle_ui_action(cx2, action));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, action);
-        }
-    }
 }
 
 impl PluginV2 for CopyFileContents {
     fn manifest_v2() -> PluginManifestV2 {
         CopyFileContents::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
+    }
+
+    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
+        self.handle_ui_action(cx, action);
     }
 
     fn on_ui(&mut self, _cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {

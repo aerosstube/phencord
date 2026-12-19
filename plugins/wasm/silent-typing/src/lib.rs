@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashSet};
 
 use phencord_sdk::{
-    Cx, CxV2, Plugin, PluginError, PluginManifest, PluginManifestV2, PluginV2, SettingValue,
-    Settings,
+    read_bool, read_string, Cx, CxV2, Plugin, PluginError, PluginManifest, PluginManifestV2,
+    PluginV2, SettingDef, SettingKind, SettingReader, SettingValue, Settings, StringSpec,
 };
 
 const MAX_TYPING_EXCLUDED_CHANNELS: usize = 256;
@@ -17,24 +17,49 @@ const SILENT_TYPING_ICON_CSS: &str = "/* Phencord: SilentTyping chatbar toggle i
 /// Typed settings matching native `silentTyping`.
 ///
 /// Legacy `disabledLocations` and unused Vencord `showIcon` / `contextMenu` keys are intentionally
-/// excluded from the UI schema, matching native Phencord parity.
-#[derive(Clone, Debug, PartialEq, Settings)]
+/// excluded from the UI schema, matching native Phencord parity, while still loaded for compat.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SilentTypingSettings {
-    #[setting(
-        key = "isEnabled",
-        label = "Is Enabled",
-        description = "Toggle functionality",
-        default = true
-    )]
     pub is_enabled: bool,
-    #[setting(
-        key = "showTypingIn",
-        label = "Show Typing In",
-        description = "Comma-separated list of channel IDs to always show typing in",
-        default = "",
-        placeholder = "channel_id_1, channel_id_2"
-    )]
     pub show_typing_in: String,
+    legacy_disabled_locations: Option<String>,
+    legacy_show_icon: bool,
+    legacy_context_menu: bool,
+}
+
+impl Settings for SilentTypingSettings {
+    fn schema() -> Vec<SettingDef> {
+        vec![
+            SettingDef {
+                key: "isEnabled".to_owned(),
+                label: "Is Enabled".to_owned(),
+                description: "Toggle functionality".to_owned(),
+                kind: SettingKind::Bool(true),
+                requires_restart: false,
+            },
+            SettingDef {
+                key: "showTypingIn".to_owned(),
+                label: "Show Typing In".to_owned(),
+                description: "Comma-separated list of channel IDs to always show typing in"
+                    .to_owned(),
+                kind: SettingKind::String(StringSpec {
+                    default_val: String::new(),
+                    placeholder: "channel_id_1, channel_id_2".to_owned(),
+                }),
+                requires_restart: false,
+            },
+        ]
+    }
+
+    fn load(reader: &dyn SettingReader) -> Self {
+        Self {
+            is_enabled: read_bool(reader, "isEnabled", true),
+            show_typing_in: read_string(reader, "showTypingIn", ""),
+            legacy_disabled_locations: reader.get_string("disabledLocations"),
+            legacy_show_icon: reader.get_bool("showIcon").unwrap_or(false),
+            legacy_context_menu: reader.get_bool("contextMenu").unwrap_or(false),
+        }
+    }
 }
 
 fn parse_id_list(raw: &str) -> Vec<&str> {
@@ -129,6 +154,7 @@ impl SilentTypingPolicy {
 #[derive(Default)]
 pub struct SilentTypingPlugin {
     policy: SilentTypingPolicy,
+    legacy_disabled_locations: Option<String>,
 }
 
 impl SilentTypingPlugin {
@@ -168,8 +194,10 @@ impl SilentTypingPlugin {
         };
         if let Err(err) = css_result {
             let _ = cx.presence().set_typing_suppression(false, &[]);
+            self.policy.active = false;
             return Err(err.into());
         }
+        self.legacy_disabled_locations = legacy_disabled_locations.map(str::to_owned);
         self.policy = next;
         Ok(())
     }
@@ -182,26 +210,6 @@ impl SilentTypingPlugin {
             .set_typing_suppression(self.policy.active && self.policy.is_enabled, &excluded);
         self.policy.is_enabled
     }
-
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, SilentTypingSettings>) -> Result<(), PluginError> {
-        self.apply_policy_v2(cx, None, false, false)
-    }
-
-    pub fn on_setting_changed_v2(
-        &mut self,
-        cx: &mut CxV2<'_, SilentTypingSettings>,
-        _key: &str,
-        _value: &SettingValue,
-    ) {
-        let _ = self.apply_policy_v2(cx, None, self.policy.show_icon, self.policy.context_menu);
-    }
-
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, SilentTypingSettings>) {
-        self.policy = SilentTypingPolicy::default();
-        let _ = cx.presence().set_typing_suppression(false, &[]);
-        let _ = cx.ui().clear_css();
-        let _ = cx.ui().clear_semantic_tokens();
-    }
 }
 
 impl Plugin for SilentTypingPlugin {
@@ -211,64 +219,45 @@ impl Plugin for SilentTypingPlugin {
         SilentTypingPlugin::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            use phencord_sdk::SettingReader;
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let legacy = host.get_string("disabledLocations");
-            let show_icon = host.get_bool("showIcon").unwrap_or(false);
-            let context_menu = host.get_bool("contextMenu").unwrap_or(false);
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.apply_policy_v2(&mut v2, legacy.as_deref(), show_icon, context_menu)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            Ok(())
-        }
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            use phencord_sdk::SettingReader;
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let legacy = host.get_string("disabledLocations");
-            let show_icon = host.get_bool("showIcon").unwrap_or(false);
-            let context_menu = host.get_bool("contextMenu").unwrap_or(false);
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            let _ = (key, value);
-            let _ = self.apply_policy_v2(&mut v2, legacy.as_deref(), show_icon, context_menu);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, key, value);
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.disable_v2(&mut v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for SilentTypingPlugin {
     fn manifest_v2() -> PluginManifestV2 {
         SilentTypingPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let legacy = cx.settings().legacy_disabled_locations.clone();
+        let show_icon = cx.settings().legacy_show_icon;
+        let context_menu = cx.settings().legacy_context_menu;
+        self.apply_policy_v2(cx, legacy.as_deref(), show_icon, context_menu)
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        _key: &str,
+        _value: &SettingValue,
+    ) {
+        let legacy = cx
+            .settings()
+            .legacy_disabled_locations
+            .clone()
+            .or_else(|| self.legacy_disabled_locations.clone());
+        let show_icon = cx.settings().legacy_show_icon || self.policy.show_icon;
+        let context_menu = cx.settings().legacy_context_menu || self.policy.context_menu;
+        let _ = self.apply_policy_v2(cx, legacy.as_deref(), show_icon, context_menu);
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.policy = SilentTypingPolicy::default();
+        self.legacy_disabled_locations = None;
+        let _ = cx.presence().set_typing_suppression(false, &[]);
+        let _ = cx.ui().clear_css();
+        let _ = cx.ui().clear_semantic_tokens();
     }
 }
 

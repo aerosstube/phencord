@@ -4,7 +4,7 @@
 #![deny(unsafe_code)]
 
 use phencord_sdk::{
-    Cx, HostApiV2, MediaTrackSnapshot, NoSettings, Plugin, PluginError, PluginManifest,
+    Cx, CxV2, HostApiV2, MediaTrackSnapshot, NoSettings, Plugin, PluginError, PluginManifest,
     PluginManifestV2, PluginV2, Verdict,
 };
 use serde_json::Value;
@@ -190,35 +190,61 @@ impl Plugin for SpotifyShareCommands {
     }
 
     fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let _ = host.request_media_refresh();
-        }
         Ok(())
-    }
-
-    fn on_outgoing_message(
-        &mut self,
-        _cx: &mut Cx<'_, Self::Settings>,
-        payload_json: &str,
-    ) -> Verdict {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.on_outgoing_message_with_host(payload_json, &mut host)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = payload_json;
-            Verdict::Pass
-        }
     }
 }
 
 impl PluginV2 for SpotifyShareCommands {
     fn manifest_v2() -> PluginManifestV2 {
         SpotifyShareCommands::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let _ = cx.system().request_media_refresh();
+        Ok(())
+    }
+
+    fn on_outgoing_message_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        payload_json: &str,
+    ) -> Verdict {
+        if !payload_json.contains("/track")
+            && !payload_json.contains("/album")
+            && !payload_json.contains("/artist")
+        {
+            return Verdict::Pass;
+        }
+        let Ok(mut msg) = serde_json::from_str::<Value>(payload_json) else {
+            return Verdict::Pass;
+        };
+        let Some(content) = msg.get("content").and_then(Value::as_str) else {
+            return Verdict::Pass;
+        };
+        let Some((_kind, arg)) = parse_command_prefix(content) else {
+            return Verdict::Pass;
+        };
+        let updated = if arg.is_empty() {
+            let media = cx.system().get_media_snapshot().ok().flatten();
+            let result = expand_spotify_share_command_from_media(content, media.as_ref());
+            let _ = cx.system().request_media_refresh();
+            result
+        } else {
+            expand_spotify_share_command(content, None)
+        };
+        let Some(updated) = updated else {
+            return Verdict::Pass;
+        };
+        if updated == content {
+            return Verdict::Pass;
+        }
+        if let Some(obj) = msg.as_object_mut() {
+            obj.insert("content".to_owned(), Value::String(updated));
+            if let Ok(encoded) = serde_json::to_string(&msg) {
+                return Verdict::Modified(encoded);
+            }
+        }
+        Verdict::Pass
     }
 }
 

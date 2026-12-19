@@ -123,13 +123,6 @@ fn find_chat_pane_label(ancestors: &[UiAncestorInfo]) -> Option<&str> {
     None
 }
 
-#[cfg(target_arch = "wasm32")]
-fn with_v2_host<S: Settings + Clone, R>(cx: &Cx<'_, S>, f: impl FnOnce(&mut CxV2<'_, S>) -> R) -> R {
-    let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-    let mut cx2 = CxV2::with_settings(&mut host, cx.settings().clone());
-    f(&mut cx2)
-}
-
 #[phencord_sdk::plugin_v2(
     id = "characterCounter",
     name = "CharacterCounter",
@@ -210,42 +203,22 @@ impl Plugin for CharacterCounter {
         CharacterCounter::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_enable(cx2))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            self.enabled = true;
-            self.last_poll_ms = None;
-            self.last_pane_hash = 0;
-            self.in_flight_req = None;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            with_v2_host(cx, |cx2| self.apply_disable(cx2));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            self.enabled = false;
-            self.last_char_count = 0;
-            self.in_flight_req = None;
-            self.last_poll_ms = None;
-            self.last_pane_hash = 0;
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for CharacterCounter {
     fn manifest_v2() -> PluginManifestV2 {
         CharacterCounter::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
     }
 
     fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {

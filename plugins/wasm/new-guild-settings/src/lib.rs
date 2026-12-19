@@ -78,7 +78,6 @@ pub struct NewGuildSettingsConfig {
 }
 
 /// Builds the typed ABI v2 `GuildNotificationPatch` sent via `host-rest::rest-send`.
-/// Note: `notify_highlights` is not yet represented in WIT `guild-notification-patch`.
 pub fn build_guild_notification_patch(settings: &NewGuildSettingsConfig) -> GuildNotificationPatch {
     let msg_level = settings.messages.trim().parse::<u8>().unwrap_or(3);
     GuildNotificationPatch {
@@ -88,6 +87,7 @@ pub fn build_guild_notification_patch(settings: &NewGuildSettingsConfig) -> Guil
         message_notifications: (msg_level <= 2).then_some(msg_level),
         mobile_push: None,
         mute_scheduled_events: Some(settings.events),
+        notify_highlights: Some(if settings.highlights { 1u8 } else { 0u8 }),
         flags: settings
             .show_all_channels
             .then_some(USER_GUILD_SETTINGS_SHOW_ALL_CHANNELS_FLAG),
@@ -318,36 +318,100 @@ impl Plugin for NewGuildSettings {
     }
 
     fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.disable_with_host(&mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = false;
-            self.ready_seen = false;
-            self.clear_known();
-            self.in_flight.clear();
-        }
-    }
-
-    fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.on_gateway_event_with_host(cx.settings(), event, &mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, event);
-        }
+        self.active = false;
+        self.ready_seen = false;
+        self.clear_known();
+        self.in_flight.clear();
     }
 }
 
 impl PluginV2 for NewGuildSettings {
     fn manifest_v2() -> PluginManifestV2 {
         NewGuildSettings::manifest_v2()
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.active = false;
+        self.ready_seen = false;
+        self.clear_known();
+        for req_id in std::mem::take(&mut self.in_flight).into_keys() {
+            let _ = cx.rest().cancel_request(req_id);
+        }
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        if !self.active {
+            return;
+        }
+        match event.name.as_str() {
+            "READY" => {
+                let Ok(data) = serde_json::from_str::<ReadyGuildsPayload>(&event.payload_json)
+                else {
+                    return;
+                };
+                self.ready_seen = true;
+                self.clear_known();
+                for g in data.guilds {
+                    if let Some(id) = clean_numeric_guild_id(g.id) {
+                        let _ = self.insert_known_id(id);
+                    }
+                }
+            }
+            "GUILD_CREATE" => {
+                let Ok(data) = serde_json::from_str::<GuildIdPayload>(&event.payload_json) else {
+                    return;
+                };
+                let Some(id) = clean_numeric_guild_id(data.id) else {
+                    return;
+                };
+                let is_newly_joined = if !self.ready_seen {
+                    let _ = self.insert_known_id(id.clone());
+                    false
+                } else {
+                    self.insert_known_id(id.clone())
+                };
+                if !is_newly_joined {
+                    return;
+                }
+                if self.in_flight.len() >= MAX_IN_FLIGHT_REQUESTS {
+                    cx.log().warn(&format!(
+                        "newGuildSettings: too many in-flight PATCH calls for guild {id}"
+                    ));
+                    return;
+                }
+                let patch = build_guild_notification_patch(cx.settings());
+                let route = RestRoute::PatchGuildSettings(PatchGuildSettingsRoute {
+                    guild_id: id.clone(),
+                    patch,
+                });
+                cx.log().info(&format!(
+                    "newGuildSettings: applying settings to newly joined guild {id}"
+                ));
+                match cx.rest().rest_send(&route) {
+                    Ok(req_id) => {
+                        self.in_flight.insert(req_id, id);
+                    }
+                    Err(err) => {
+                        cx.log().warn(&format!(
+                            "newGuildSettings: could not queue PATCH for guild {id}: {err:?}"
+                        ));
+                    }
+                }
+            }
+            "GUILD_DELETE" => {
+                let Ok(data) = serde_json::from_str::<GuildDeletePayload>(&event.payload_json)
+                else {
+                    return;
+                };
+                if data.unavailable == Some(true) {
+                    return;
+                }
+                if let Some(id) = clean_numeric_guild_id(data.id) {
+                    self.remove_known_id(&id);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn on_rest_response(

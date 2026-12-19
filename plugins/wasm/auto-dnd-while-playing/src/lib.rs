@@ -4,7 +4,7 @@
 #![deny(unsafe_code)]
 
 use phencord_sdk::{
-    AutoDndPolicy, Cx, GatewayEvent, HostApiV2, Plugin, PluginError, PluginManifest,
+    AutoDndPolicy, Cx, CxV2, GatewayEvent, HostApiV2, Plugin, PluginError, PluginManifest,
     PluginManifestV2, PluginV2, SettingValue, Settings, UserStatus,
 };
 use serde::Deserialize;
@@ -148,7 +148,7 @@ pub fn resolve_auto_dnd_transition(
     requires_restart = false,
     needs = [Gateway, LocalStore],
     needs_v2 = [PresenceControl],
-    gateway_events = ["READY"],
+    gateway_events = ["READY", "SESSIONS_REPLACE"],
     hooks = [GatewayEvent],
 )]
 #[derive(Debug, Default)]
@@ -178,6 +178,7 @@ impl AutoDndWhilePlaying {
 
     pub fn enable_with_host(&mut self, settings: &AutoDndSettings, host: &mut dyn HostApiV2) {
         let target = normalize_online_status(&settings.status_to_set);
+        let target_status = status_from_name(target).unwrap_or(UserStatus::Dnd);
         self.enabled = true;
         self.target_status = target.to_owned();
         self.playing = false;
@@ -186,6 +187,7 @@ impl AutoDndWhilePlaying {
         let _ = host.set_auto_dnd_policy(Some(&AutoDndPolicy {
             enabled: true,
             exclude_invisible: true,
+            target_status,
         }));
         let _ = host.restore_status_on_disable(None);
         let _ = host.store_set("state", &json!({ "statusToSet": target }).to_string());
@@ -198,12 +200,16 @@ impl AutoDndWhilePlaying {
         host: &mut dyn HostApiV2,
     ) {
         let target = normalize_online_status(&settings.status_to_set);
+        let target_status = status_from_name(target).unwrap_or(UserStatus::Dnd);
         self.target_status = target.to_owned();
+        let _ = host.set_auto_dnd_policy(Some(&AutoDndPolicy {
+            enabled: true,
+            exclude_invisible: true,
+            target_status,
+        }));
         let _ = host.store_set("state", &json!({ "statusToSet": target }).to_string());
         if self.playing && self.saved_status.is_some() {
-            if let Some(status) = status_from_name(target) {
-                let _ = host.set_status(status, None);
-            }
+            let _ = host.set_status(target_status, None);
         }
         let _ = host.request_presence_publish();
     }
@@ -255,8 +261,6 @@ impl AutoDndWhilePlaying {
                 };
                 extract_session_status(&data.sessions)
             }
-            // Note: `SESSIONS_REPLACE` is not yet in `ALLOWED_GATEWAY_EVENTS`;
-            // retained here so direct delivery / future host allowlisting works.
             "SESSIONS_REPLACE" => {
                 let Ok(sessions) = serde_json::from_str::<Vec<RawSessionEntry>>(&event.payload_json)
                 else {
@@ -292,61 +296,73 @@ impl Plugin for AutoDndWhilePlaying {
         AutoDndWhilePlaying::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.enable_with_host(cx.settings(), &mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let target = normalize_online_status(&cx.settings().status_to_set);
-            self.enabled = true;
-            self.target_status = target.to_owned();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
         Ok(())
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        _key: &str,
-        _value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.on_setting_changed_with_host(cx.settings(), &mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.target_status = normalize_online_status(&cx.settings().status_to_set).to_owned();
-        }
-    }
-
-    fn on_gateway_event(&mut self, _cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
-        self.on_gateway_event_with_host(event);
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.disable_with_host(&mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = false;
-            self.playing = false;
-            self.known_status = None;
-            self.saved_status = None;
-        }
     }
 }
 
 impl PluginV2 for AutoDndWhilePlaying {
     fn manifest_v2() -> PluginManifestV2 {
         AutoDndWhilePlaying::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let target = normalize_online_status(&cx.settings().status_to_set);
+        let target_status = status_from_name(target).unwrap_or(UserStatus::Dnd);
+        self.enabled = true;
+        self.target_status = target.to_owned();
+        self.playing = false;
+        self.saved_status = None;
+
+        let _ = cx.presence().set_auto_dnd_policy(Some(&AutoDndPolicy {
+            enabled: true,
+            exclude_invisible: true,
+            target_status,
+        }));
+        let _ = cx.presence().restore_status_on_disable(None);
+        let _ = cx
+            .store()
+            .set("state", &json!({ "statusToSet": target }).to_string());
+        let _ = cx.presence().request_presence_publish();
+        Ok(())
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        _key: &str,
+        _value: &SettingValue,
+    ) {
+        let target = normalize_online_status(&cx.settings().status_to_set);
+        let target_status = status_from_name(target).unwrap_or(UserStatus::Dnd);
+        self.target_status = target.to_owned();
+        let _ = cx.presence().set_auto_dnd_policy(Some(&AutoDndPolicy {
+            enabled: true,
+            exclude_invisible: true,
+            target_status,
+        }));
+        let _ = cx
+            .store()
+            .set("state", &json!({ "statusToSet": target }).to_string());
+        if self.playing && self.saved_status.is_some() {
+            let _ = cx.presence().set_status(target_status, None);
+        }
+        let _ = cx.presence().request_presence_publish();
+    }
+
+    fn on_gateway_event_v2(&mut self, _cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        self.on_gateway_event_with_host(event);
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.enabled = false;
+        self.playing = false;
+        self.known_status = None;
+        if let Some(prev) = self.saved_status.take() {
+            let _ = cx.presence().restore_status_on_disable(Some(prev));
+        }
+        let _ = cx.presence().set_auto_dnd_policy(None);
+        let _ = cx.presence().request_presence_publish();
     }
 }
 

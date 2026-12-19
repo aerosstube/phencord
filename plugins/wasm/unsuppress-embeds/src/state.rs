@@ -360,6 +360,11 @@ impl EmbedCache {
             || self.pending_channel.values().any(|p| p.msg_id == msg_id)
     }
 
+    pub fn remove_channel_perm(&mut self, channel_id: u64) {
+        self.channel_perms.remove(&channel_id);
+        self.channel_perm_order.retain(|&id| id != channel_id);
+    }
+
     pub fn set_channel_perm(&mut self, channel_id: u64, perm: ChannelPerm) {
         self.clear_perm_cooldown(channel_id);
         if !self.channel_perms.contains_key(&channel_id) {

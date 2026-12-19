@@ -121,6 +121,14 @@ fn no_masked_url_paste_preserves_messages_and_toggles_policy() {
         );
     });
     cached.disable(&mut host);
+    assert_eq!(
+        host.policy_patches,
+        vec![
+            ClientUiPolicyPatch::NoMaskedUrlPaste(true),
+            ClientUiPolicyPatch::NoMaskedUrlPaste(false),
+        ]
+    );
+    host.policy_patches.clear();
 
     let mut plugin = NoMaskedUrlPastePlugin::default();
     {

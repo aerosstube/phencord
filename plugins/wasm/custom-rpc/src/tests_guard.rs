@@ -89,6 +89,8 @@ fn custom_rpc_url_guard_blocks_all_ipv6_ipv4_bracket_and_length_bypasses() {
         "https://203.0.113.1/",
         "https://[::]/",
         "https://[::1]/loopback",
+        "https://[127.0.0.1::]/",
+        "https://[1.1.1.1::]/",
         "https://[::127.0.0.1]/",
         "https://[::169.254.169.254]/",
         "https://[::ffff:127.0.0.1]/mapped",

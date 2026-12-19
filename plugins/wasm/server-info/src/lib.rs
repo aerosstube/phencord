@@ -267,59 +267,26 @@ impl Plugin for ServerInfo {
         ServerInfo::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_enable(&mut cx2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = true;
-            let _ = cx.ui().set_css(DYNAMIC_CSS);
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_disable(&mut cx2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = false;
-            self.store.clear();
-            self.pending.clear();
-            self.pending_order.clear();
-            self.refresh_queue.clear();
-            self.active_batch = None;
-            self.batch_in_flight = false;
-            self.snapshot_dirty = false;
-            let _ = cx.ui().clear_css();
-        }
-    }
-
-    fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.handle_gateway_event(&mut cx2, event);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, event);
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for ServerInfo {
     fn manifest_v2() -> PluginManifestV2 {
         ServerInfo::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        self.handle_gateway_event(cx, event);
     }
 
     fn build_menu_items(

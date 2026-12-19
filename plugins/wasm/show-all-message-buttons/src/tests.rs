@@ -127,8 +127,8 @@ fn show_all_message_buttons_syncs_no_reactions_and_policy_patch() {
         );
     });
     host.set_bool("noReactions", true);
-    cached.with_reloaded_v1_cx(&mut host, |p, cx| {
-        phencord_sdk::Plugin::on_setting_changed(p, cx, "noReactions", &SettingValue::Bool(true));
+    cached.with_reloaded_cx(&mut host, |p, cx| {
+        p.on_setting_changed_v2(cx, "noReactions", &SettingValue::Bool(true));
         assert_eq!(
             p.show_all_buttons_config(),
             HoverBarState {
@@ -139,9 +139,15 @@ fn show_all_message_buttons_syncs_no_reactions_and_policy_patch() {
     });
     cached.disable(&mut host);
 
+    host.policy_patches.clear();
     let mut plugin = ShowAllMessageButtonsPlugin::default();
+    let expected_off = ClientUiPolicyPatch::ShowAllMessageButtons(Some(ShowAllButtonsConfig {
+        no_delete_safety: false,
+        hide_reactions: false,
+    }));
     let expected_on = ClientUiPolicyPatch::ShowAllMessageButtons(Some(ShowAllButtonsConfig {
         no_delete_safety: false,
+        hide_reactions: true,
     }));
     {
         let mut cx = CxV2::with_settings(&mut host, ShowAllMessageButtonsSettings::default());
@@ -154,7 +160,7 @@ fn show_all_message_buttons_syncs_no_reactions_and_policy_patch() {
             no_reactions: false,
         }
     );
-    assert_eq!(host.policy_patches, vec![expected_on.clone()]);
+    assert_eq!(host.policy_patches, vec![expected_off]);
 
     {
         let mut cx = CxV2::with_settings(

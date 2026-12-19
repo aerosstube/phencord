@@ -2,7 +2,7 @@
 
 use phencord_sdk::testing::MockHost;
 use phencord_sdk::{
-    Cx, GrantV2, HostApi, HostApiV2, HostError, LogLevel, Plugin, PluginV2, PresenceFilterPolicy,
+    CxV2, GrantV2, HostApi, HostApiV2, HostError, LogLevel, PluginV2, PresenceFilterPolicy,
     SettingReader, SettingValue,
 };
 use serde_json::json;
@@ -192,6 +192,7 @@ fn manifest_v2_and_ignored_list_hides_by_id_or_name() {
     ];
     assert_eq!(seen, [true, true, false, false]);
     let policy = host.filter.as_ref().unwrap();
+    assert!(!policy.whitelist_mode);
     assert_eq!(policy.ignored_app_ids, vec!["1108588077900898414"]);
     assert_eq!(policy.ignored_names, vec!["elden ring"]);
 
@@ -222,6 +223,7 @@ fn filter_activities_and_outbound_whitelist_blacklist_match_native() {
     wl.ids_list = "123456789012345678".to_owned();
     wl.ignore_streaming = true;
     plugin.sync_with_host(&wl, &mut host);
+    assert!(host.filter.as_ref().unwrap().whitelist_mode);
     assert!(!plugin.should_filter_outbound_activity(4, "Custom Status", None));
     assert!(!plugin.should_filter_outbound_activity(0, "Minecraft", Some(123_456_789_012_345_678)));
     assert!(plugin.should_filter_outbound_activity(0, "Valorant", Some(42)));
@@ -230,6 +232,7 @@ fn filter_activities_and_outbound_whitelist_blacklist_match_native() {
     // Name-based whitelist mode allows multi-word names.
     wl.ids_list = "Minecraft, Elden Ring".to_owned();
     plugin.sync_with_host(&wl, &mut host);
+    assert!(host.filter.as_ref().unwrap().whitelist_mode);
     assert!(!plugin.should_filter_outbound_activity(4, "Custom Status", None));
     assert!(!plugin.should_filter_outbound_activity(0, "Minecraft", None));
     assert!(!plugin.should_filter_outbound_activity(0, "Elden Ring", None));
@@ -264,17 +267,17 @@ fn short_numeric_game_names_stay_in_names_and_native_plugin_syncs_state() {
     assert_eq!(policy.ignored_app_ids, vec!["1108588077900898414"]);
     assert_eq!(policy.ignored_names, vec!["1942", "2048"]);
 
-    let mut native_host = MockHost::for_plugin::<IgnoreActivities>();
-    native_host.set_bool("ignorePlaying", true);
+    let mut native_host = PresenceMockHost::new();
+    native_host.inner.set_bool("ignorePlaying", true);
     let mut native = IgnoreActivities::default();
-    let mut cx = Cx::new(&mut native_host);
-    native.enable(&mut cx).unwrap();
+    let mut cx = CxV2::new(&mut native_host);
+    native.enable_v2(&mut cx).unwrap();
     assert!(native.should_filter_outbound_activity(0, "Any Game", None));
 
-    native_host.set_bool("ignorePlaying", false);
-    native_host.set_bool("ignoreWatching", true);
-    let mut cx2 = Cx::new(&mut native_host);
-    native.on_setting_changed(&mut cx2, "ignoreWatching", &SettingValue::Bool(true));
+    native_host.inner.set_bool("ignorePlaying", false);
+    native_host.inner.set_bool("ignoreWatching", true);
+    let mut cx2 = CxV2::new(&mut native_host);
+    native.on_setting_changed_v2(&mut cx2, "ignoreWatching", &SettingValue::Bool(true));
     assert!(!native.should_filter_outbound_activity(0, "Any Game", None));
     assert!(native.should_filter_outbound_activity(3, "Stream", None));
 }

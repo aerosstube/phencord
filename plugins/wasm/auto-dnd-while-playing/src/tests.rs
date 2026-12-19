@@ -169,7 +169,7 @@ fn manifest_v2_and_pure_transition_helper_match_native() {
     assert_eq!(manifest.base.needs, vec![Grant::Gateway, Grant::LocalStore]);
     assert_eq!(manifest.needs_v2, vec![GrantV2::PresenceControl]);
     assert!(manifest.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
-    assert_eq!(manifest.gateway_events, vec!["READY"]);
+    assert_eq!(manifest.gateway_events, vec!["READY", "SESSIONS_REPLACE"]);
 
     let (next, saved) = resolve_auto_dnd_transition(&["Elden Ring"], "online", None, "dnd");
     assert_eq!(next, "dnd");
@@ -192,6 +192,7 @@ fn arms_restore_status_on_disable_and_handles_multi_cycle_and_invisible() {
         Some(AutoDndPolicy {
             enabled: true,
             exclude_invisible: true,
+            target_status: UserStatus::Dnd,
         })
     );
     assert_eq!(host.restore_status, None);

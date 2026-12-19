@@ -222,6 +222,8 @@ fn wires_query_policy_hot_reload_css_and_copy_button() {
             SearchQueryPolicy {
                 strip_default_filters: false,
                 preserve_user_filters: true,
+                include_nsfw: Some(true),
+                default_sort: None,
             }
         )))
     );
@@ -235,6 +237,8 @@ fn wires_query_policy_hot_reload_css_and_copy_button() {
             SearchQueryPolicy {
                 strip_default_filters: true,
                 preserve_user_filters: true,
+                include_nsfw: Some(false),
+                default_sort: Some(1),
             }
         )))
     );

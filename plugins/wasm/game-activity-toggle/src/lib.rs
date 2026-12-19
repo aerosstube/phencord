@@ -4,8 +4,8 @@
 #![deny(unsafe_code)]
 
 use phencord_sdk::{
-    Cx, HostApiV2, NoSettings, Plugin, PluginError, PluginManifest, PluginManifestV2, PluginV2,
-    PresenceFilterPolicy, UiActionEvent,
+    Cx, CxV2, HostApiV2, NoSettings, Plugin, PluginError, PluginManifest, PluginManifestV2,
+    PluginV2, PresenceFilterPolicy, UiActionEvent,
 };
 use serde_json::{json, Value};
 
@@ -62,6 +62,7 @@ fn policy_for(st: GameActivityState) -> Option<PresenceFilterPolicy> {
         ignore_competing: false,
         ignored_app_ids: Vec::new(),
         ignored_names,
+        whitelist_mode: false,
     })
 }
 
@@ -165,46 +166,59 @@ impl Plugin for GameActivityToggle {
     }
 
     fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.enable_with_host(&mut host)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = true;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.disable_with_host(&mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = false;
-        }
-    }
-
-    fn on_ui_action(&mut self, _cx: &mut Cx<'_, Self::Settings>, action: &UiActionEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.on_ui_action_with_host(action, &mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = action;
-        }
+        Ok(())
     }
 }
 
 impl PluginV2 for GameActivityToggle {
     fn manifest_v2() -> PluginManifestV2 {
         GameActivityToggle::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let saved = cx
+            .store()
+            .get(STORE_KEY)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .map(|val| game_activity_state_from_store(&val))
+            .unwrap_or_default();
+        self.state = saved;
+        self.enabled = true;
+        let policy = policy_for(self.state);
+        let _ = cx.presence().set_presence_filter(policy.as_ref());
+        let _ = cx
+            .ui_tap()
+            .publish_panel_snapshot(PANEL_ID, &state_json(self.state));
+        let _ = cx.presence().request_presence_publish();
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.enabled = false;
+        let _ = cx.ui_tap().clear_panel_snapshot(PANEL_ID);
+        let _ = cx.presence().set_presence_filter(None);
+        let _ = cx.presence().request_presence_publish();
+    }
+
+    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
+        if !self.enabled {
+            return;
+        }
+        match action.action_id.as_str() {
+            "toggle_game" | "toggleGame" => self.state.show_current_game = !self.state.show_current_game,
+            "toggle_spotify" | "toggleSpotify" => {
+                self.state.show_spotify_activity = !self.state.show_spotify_activity;
+            }
+            _ => return,
+        }
+        let encoded = state_json(self.state);
+        let _ = cx.store().set(STORE_KEY, &encoded);
+        let policy = policy_for(self.state);
+        let _ = cx.presence().set_presence_filter(policy.as_ref());
+        let _ = cx.ui_tap().publish_panel_snapshot(PANEL_ID, &encoded);
+        let _ = cx.presence().request_presence_publish();
     }
 }
 

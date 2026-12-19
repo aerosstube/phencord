@@ -121,6 +121,14 @@ pub fn select_loading_quote(settings: &LoadingQuotesSettings, seed: u64) -> Opti
     pool.into_iter().nth(idx)
 }
 
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    let mut end = s.len().min(max_bytes);
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn escape_css_string(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(256));
     for ch in raw.chars().take(256) {
@@ -251,18 +259,44 @@ impl LoadingQuotesPlugin {
     pub(crate) fn cached_quote_count(&self) -> usize {
         self.cached_quotes.len()
     }
+}
 
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, LoadingQuotesSettings>) -> Result<(), PluginError> {
+impl Plugin for LoadingQuotesPlugin {
+    type Settings = LoadingQuotesSettings;
+
+    fn manifest() -> PluginManifest {
+        LoadingQuotesPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for LoadingQuotesPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        LoadingQuotesPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
         let settings = cx.settings().clone();
         self.pool = collect_loading_quotes(&settings);
         self.current_quote = None;
         let now_ms = cx.time().unix_ms().unwrap_or(0);
         let seed = self.next_seed(now_ms);
-        let chosen = (!self.pool.is_empty()).then(|| self.pool[(seed as usize) % self.pool.len()].clone());
+        let chosen = (!self.pool.is_empty()).then(|| {
+            let raw = &self.pool[(seed as usize) % self.pool.len()];
+            truncate_utf8(raw, MAX_QUOTE_BYTES).to_owned()
+        });
         let css = render_css(self.pool.len(), chosen.as_deref().unwrap_or_default());
 
-        cx.system()
-            .set_client_ui_policy(&ClientUiPolicyPatch::LoadingQuote(chosen))?;
+        if let Err(err) = cx
+            .system()
+            .set_client_ui_policy(&ClientUiPolicyPatch::LoadingQuote(chosen))
+        {
+            self.pool.clear();
+            return Err(err.into());
+        }
         if let Err(err) = cx.ui().set_css(&css) {
             let _ = cx
                 .system()
@@ -273,9 +307,9 @@ impl LoadingQuotesPlugin {
         Ok(())
     }
 
-    pub fn on_setting_changed_v2(
+    fn on_setting_changed_v2(
         &mut self,
-        cx: &mut CxV2<'_, LoadingQuotesSettings>,
+        cx: &mut CxV2<'_, Self::Settings>,
         _key: &str,
         _value: &SettingValue,
     ) {
@@ -284,7 +318,10 @@ impl LoadingQuotesPlugin {
         self.current_quote = None;
         let now_ms = cx.time().unix_ms().unwrap_or(0);
         let seed = self.next_seed(now_ms);
-        let chosen = (!self.pool.is_empty()).then(|| self.pool[(seed as usize) % self.pool.len()].clone());
+        let chosen = (!self.pool.is_empty()).then(|| {
+            let raw = &self.pool[(seed as usize) % self.pool.len()];
+            truncate_utf8(raw, MAX_QUOTE_BYTES).to_owned()
+        });
         let css = render_css(self.pool.len(), chosen.as_deref().unwrap_or_default());
         let _ = cx
             .system()
@@ -292,7 +329,7 @@ impl LoadingQuotesPlugin {
         let _ = cx.ui().set_css(&css);
     }
 
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, LoadingQuotesSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         self.pool.clear();
         self.current_quote = None;
         let _ = cx
@@ -300,65 +337,6 @@ impl LoadingQuotesPlugin {
             .set_client_ui_policy(&ClientUiPolicyPatch::LoadingQuote(None));
         let _ = cx.ui().clear_css();
         let _ = cx.ui().clear_semantic_tokens();
-    }
-}
-
-impl Plugin for LoadingQuotesPlugin {
-    type Settings = LoadingQuotesSettings;
-
-    fn manifest() -> PluginManifest {
-        LoadingQuotesPlugin::manifest()
-    }
-
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.enable_v2(&mut v2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            Ok(())
-        }
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.on_setting_changed_v2(&mut v2, key, value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, key, value);
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.disable_v2(&mut v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-        }
-    }
-}
-
-impl PluginV2 for LoadingQuotesPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        LoadingQuotesPlugin::manifest_v2()
     }
 }
 

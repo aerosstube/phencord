@@ -122,6 +122,14 @@ fn enable_and_disable_manage_css_and_no_mosaic_policy() {
     assert!(NO_MOSAIC_CSS.contains("mediaAttachmentsContainer"));
     cached.disable(&mut host);
     assert_eq!(host.css, None);
+    assert_eq!(
+        host.policy_patches,
+        vec![
+            ClientUiPolicyPatch::NoMosaic(true),
+            ClientUiPolicyPatch::NoMosaic(false),
+        ]
+    );
+    host.policy_patches.clear();
 
     let mut plugin = NoMosaicPlugin;
     {

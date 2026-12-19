@@ -108,6 +108,16 @@ fn music_settings_shape_activity_and_percent_encode_username() {
     assert_eq!(act["assets"]["large_image"], "placeholder");
     assert_eq!(act["buttons"][0], "View ListenBrainz Profile");
 
+    let snap = crate::build_music_rpc_snapshot(&settings, None, Some(&track)).expect("snapshot");
+    assert_eq!(snap.api_key, None);
+    assert!(snap.share_username);
+    assert!(snap.clickable_links);
+    assert_eq!(snap.status_display_type, 1);
+    assert_eq!(snap.name_format, 2);
+    assert_eq!(snap.missing_art, 0);
+    assert!(snap.show_logo);
+    assert!(snap.show_album_cover);
+
     // Single-pass template expansion & one-char text omission.
     let single_pass = MusicRichPresenceSettings {
         scrobbler_backend: "lastfm".to_owned(),
@@ -135,6 +145,12 @@ fn music_settings_shape_activity_and_percent_encode_username() {
     );
     assert!(act2["metadata"].get("scrobbler_api").is_none());
     assert!(act2["metadata"].get("has_api_key").is_none());
+
+    let snap2 =
+        crate::build_music_rpc_snapshot(&single_pass, None, Some(&evil_track)).expect("snapshot2");
+    assert_eq!(snap2.api_key.as_deref(), Some("super_secret_key"));
+    assert_eq!(snap2.status_display_type, 2);
+    assert_eq!(snap2.name_format, 0);
 }
 
 #[test]

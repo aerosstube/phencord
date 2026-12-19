@@ -38,6 +38,15 @@ impl OffsetProvider for HostOffsetProvider<'_> {
     }
 }
 
+/// Closure-backed offset provider for `CxV2` callbacks without needing raw `&mut dyn HostApiV2`.
+pub struct ClosureOffsetProvider<F>(pub F);
+
+impl<F: FnMut(i64) -> Option<i32>> OffsetProvider for ClosureOffsetProvider<F> {
+    fn utc_offset_at(&mut self, unix_secs: i64) -> Option<i32> {
+        (self.0)(unix_secs)
+    }
+}
+
 pub(crate) struct CachedOffset<'a, P: ?Sized> {
     inner: &'a mut P,
     entries: Vec<(i64, Option<i32>)>,

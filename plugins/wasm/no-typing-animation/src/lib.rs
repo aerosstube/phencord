@@ -42,8 +42,26 @@ impl NoTypingAnimationPlugin {
     pub fn dynamic_css(&self) -> &'static str {
         NO_TYPING_ANIMATION_CSS
     }
+}
 
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) -> Result<(), PluginError> {
+impl Plugin for NoTypingAnimationPlugin {
+    type Settings = NoSettings;
+
+    fn manifest() -> PluginManifest {
+        NoTypingAnimationPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for NoTypingAnimationPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        NoTypingAnimationPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
         cx.system()
             .set_client_ui_policy(&ClientUiPolicyPatch::TypingAnimationDisabled(true))?;
         if let Err(err) = cx.ui().set_css(NO_TYPING_ANIMATION_CSS) {
@@ -56,54 +74,13 @@ impl NoTypingAnimationPlugin {
         Ok(())
     }
 
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         self.active = false;
         let _ = cx
             .system()
             .set_client_ui_policy(&ClientUiPolicyPatch::TypingAnimationDisabled(false));
         let _ = cx.ui().clear_css();
         let _ = cx.ui().clear_semantic_tokens();
-    }
-}
-
-impl Plugin for NoTypingAnimationPlugin {
-    type Settings = NoSettings;
-
-    fn manifest() -> PluginManifest {
-        NoTypingAnimationPlugin::manifest()
-    }
-
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, *cx.settings());
-            self.enable_v2(&mut v2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, *cx.settings());
-            self.disable_v2(&mut v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-        }
-    }
-}
-
-impl PluginV2 for NoTypingAnimationPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        NoTypingAnimationPlugin::manifest_v2()
     }
 }
 

@@ -180,37 +180,8 @@ impl Plugin for BetterRoleDot {
         BetterRoleDot::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_enable(&mut cx2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = true;
-            let css = build_css(*cx.settings());
-            let _ = cx.ui().set_css(&css);
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_disable(&mut cx2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = false;
-            self.msg_colors.clear();
-            self.wrapper_colors.clear();
-            let _ = cx.ui().clear_css();
-            let _ = cx.ui().clear_semantic_tokens();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 
     fn on_setting_changed(
@@ -225,28 +196,23 @@ impl Plugin for BetterRoleDot {
         let css = build_css(*cx.settings());
         let _ = cx.ui().set_css(&css);
     }
-
-    fn on_ui_action(&mut self, cx: &mut Cx<'_, Self::Settings>, action: &UiActionEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            let _ = self.handle_copy_action(
-                &mut cx2,
-                &action.action_id,
-                action.target_id.as_deref(),
-            );
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, action);
-        }
-    }
 }
 
 impl PluginV2 for BetterRoleDot {
     fn manifest_v2() -> PluginManifestV2 {
         BetterRoleDot::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
+    }
+
+    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
+        let _ = self.handle_copy_action(cx, &action.action_id, action.target_id.as_deref());
     }
 
     fn on_ui(

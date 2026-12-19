@@ -210,39 +210,22 @@ impl Plugin for FullSearchContext {
         FullSearchContext::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_enable(&mut cx2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx.ui().set_css(DYNAMIC_CSS);
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, *cx.settings());
-            self.apply_disable(&mut cx2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.pending_ops.clear();
-            self.pending_order.clear();
-            let _ = cx.ui().clear_css();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for FullSearchContext {
     fn manifest_v2() -> PluginManifestV2 {
         FullSearchContext::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
     }
 
     fn build_menu_items(

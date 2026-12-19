@@ -14,8 +14,8 @@ use parse::{
     ReadySupplementalPayload, VoiceStateBatchPayload, VoiceStatePayload,
 };
 use phencord_sdk::{
-    Cx, GatewayEvent, HostApiV2, Plugin, PluginError, PluginManifest, PluginManifestV2, PluginV2,
-    SettingValue, Settings,
+    Cx, CxV2, GatewayEvent, HostApiV2, Plugin, PluginError, PluginManifest, PluginManifestV2,
+    PluginV2, SettingValue, Settings,
 };
 use serde_json::json;
 
@@ -375,72 +375,74 @@ impl Plugin for MemberCount {
         MemberCount::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.enable_with_host(cx.settings(), &mut phencord_sdk::wit_abi_v2::WasmHostApiV2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let css = build_css(cx.settings());
-            cx.ui().set_css(&css)?;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = cx;
-            self.disable_with_host(&mut phencord_sdk::wit_abi_v2::WasmHostApiV2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.guilds.clear();
-            self.order.clear();
-            self.total_voice_users = 0;
-            self.last_panel_json = None;
-            let _ = cx.ui().clear_css();
-            let _ = cx.ui().clear_semantic_tokens();
-        }
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        _key: &str,
-        _value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        self.on_setting_changed_with_host(
-            cx.settings(),
-            &mut phencord_sdk::wit_abi_v2::WasmHostApiV2,
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let css = build_css(cx.settings());
-            let _ = cx.ui().set_css(&css);
-        }
-    }
-
-    fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
-        #[cfg(target_arch = "wasm32")]
-        self.on_gateway_event_with_host(
-            cx.settings(),
-            event,
-            &mut phencord_sdk::wit_abi_v2::WasmHostApiV2,
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            let _ = self.apply_gateway_event(event);
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for MemberCount {
     fn manifest_v2() -> PluginManifestV2 {
         MemberCount::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let settings = *cx.settings();
+        let css = build_css(&settings);
+        cx.ui().set_css(&css)?;
+        self.last_panel_json = None;
+        let payload = self.panel_snapshot_json(settings.voice_activity);
+        if cx
+            .ui_tap()
+            .publish_panel_snapshot(PANEL_ID, &payload)
+            .is_ok()
+        {
+            self.last_panel_json = Some(payload);
+        }
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.guilds.clear();
+        self.order.clear();
+        self.total_voice_users = 0;
+        self.last_panel_json = None;
+        let _ = cx.ui_tap().clear_panel_snapshot(PANEL_ID);
+        let _ = cx.ui().clear_css();
+        let _ = cx.ui().clear_semantic_tokens();
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        _key: &str,
+        _value: &SettingValue,
+    ) {
+        let settings = *cx.settings();
+        let css = build_css(&settings);
+        let _ = cx.ui().set_css(&css);
+        let payload = self.panel_snapshot_json(settings.voice_activity);
+        if self.last_panel_json.as_deref() != Some(payload.as_str())
+            && cx
+                .ui_tap()
+                .publish_panel_snapshot(PANEL_ID, &payload)
+                .is_ok()
+        {
+            self.last_panel_json = Some(payload);
+        }
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        if self.apply_gateway_event(event) {
+            let payload = self.panel_snapshot_json(cx.settings().voice_activity);
+            if self.last_panel_json.as_deref() != Some(payload.as_str())
+                && cx
+                    .ui_tap()
+                    .publish_panel_snapshot(PANEL_ID, &payload)
+                    .is_ok()
+            {
+                self.last_panel_json = Some(payload);
+            }
+        }
     }
 }
 

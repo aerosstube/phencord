@@ -43,11 +43,26 @@ impl MoreQuickReactionsPlugin {
     pub fn active_count(&self) -> Option<u32> {
         self.active_count
     }
+}
 
-    pub fn enable_v2(
-        &mut self,
-        cx: &mut CxV2<'_, MoreQuickReactionsSettings>,
-    ) -> Result<(), PluginError> {
+impl Plugin for MoreQuickReactionsPlugin {
+    type Settings = MoreQuickReactionsSettings;
+
+    fn manifest() -> PluginManifest {
+        MoreQuickReactionsPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for MoreQuickReactionsPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        MoreQuickReactionsPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
         let count = cx.settings().reaction_count.min(MAX_QUICK_REACTION_COUNT);
         cx.system()
             .set_client_ui_policy(&ClientUiPolicyPatch::QuickReactionCount(Some(count)))?;
@@ -55,9 +70,9 @@ impl MoreQuickReactionsPlugin {
         Ok(())
     }
 
-    pub fn on_setting_changed_v2(
+    fn on_setting_changed_v2(
         &mut self,
-        cx: &mut CxV2<'_, MoreQuickReactionsSettings>,
+        cx: &mut CxV2<'_, Self::Settings>,
         _key: &str,
         _value: &SettingValue,
     ) {
@@ -71,70 +86,11 @@ impl MoreQuickReactionsPlugin {
         }
     }
 
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, MoreQuickReactionsSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         self.active_count = None;
         let _ = cx
             .system()
             .set_client_ui_policy(&ClientUiPolicyPatch::QuickReactionCount(None));
-    }
-}
-
-impl Plugin for MoreQuickReactionsPlugin {
-    type Settings = MoreQuickReactionsSettings;
-
-    fn manifest() -> PluginManifest {
-        MoreQuickReactionsPlugin::manifest()
-    }
-
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.enable_v2(&mut v2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            Ok(())
-        }
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.on_setting_changed_v2(&mut v2, key, value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, key, value);
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            self.disable_v2(&mut v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-        }
-    }
-}
-
-impl PluginV2 for MoreQuickReactionsPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        MoreQuickReactionsPlugin::manifest_v2()
     }
 }
 

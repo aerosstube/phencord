@@ -5,8 +5,8 @@
 #![deny(unsafe_code)]
 
 use phencord_sdk::{
-    Cx, CxV2, HostApiV2, Plugin, PluginError, PluginManifest, PluginManifestV2, PluginV2,
-    SettingValue, Settings,
+    CustomIdlePolicy, Cx, CxV2, HostApiV2, Plugin, PluginError, PluginManifest, PluginManifestV2,
+    PluginV2, SettingValue, Settings,
 };
 use serde_json::json;
 
@@ -32,6 +32,21 @@ pub struct CustomIdleSettings {
 pub struct IdlePolicy {
     /// `None` means auto-idle is disabled (`idleTimeout == 0`).
     pub timeout_ms: Option<u64>,
+}
+
+impl IdlePolicy {
+    pub fn to_host_policy(self) -> CustomIdlePolicy {
+        match self.timeout_ms {
+            Some(ms) => CustomIdlePolicy {
+                disable_auto_idle: false,
+                timeout_ms: ms,
+            },
+            None => CustomIdlePolicy {
+                disable_auto_idle: true,
+                timeout_ms: 0,
+            },
+        }
+    }
 }
 
 /// Computes the active idle timeout policy from `CustomIdle` settings.
@@ -82,7 +97,7 @@ impl CustomIdle {
         if let Some(old) = self.timer_id.take() {
             let _ = host.cancel_timer(old);
         }
-        let _ = host.set_custom_idle_policy(policy.timeout_ms);
+        let _ = host.set_custom_idle_policy(Some(policy.to_host_policy()));
         if let Some(ms) = policy.timeout_ms {
             if let Ok(id) = host.set_timer(ms, true) {
                 self.timer_id = Some(id);
@@ -96,7 +111,7 @@ impl CustomIdle {
             return;
         }
         if let Some(policy) = self.active_policy {
-            let _ = host.set_custom_idle_policy(policy.timeout_ms);
+            let _ = host.set_custom_idle_policy(Some(policy.to_host_policy()));
         }
     }
 
@@ -116,47 +131,8 @@ impl Plugin for CustomIdle {
         CustomIdle::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.sync_with_host(cx.settings(), &mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active_policy = Some(custom_idle_policy(cx.settings()));
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
         Ok(())
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        cx: &mut Cx<'_, Self::Settings>,
-        _key: &str,
-        _value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.sync_with_host(cx.settings(), &mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active_policy = Some(custom_idle_policy(cx.settings()));
-        }
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            self.disable_with_host(&mut host);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active_policy = None;
-            self.timer_id = None;
-        }
     }
 }
 
@@ -165,12 +141,51 @@ impl PluginV2 for CustomIdle {
         CustomIdle::manifest_v2()
     }
 
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        let policy = custom_idle_policy(cx.settings());
+        self.active_policy = Some(policy);
+        if let Some(old) = self.timer_id.take() {
+            let _ = cx.system().cancel_timer(old);
+        }
+        let _ = cx
+            .presence()
+            .set_custom_idle_policy(Some(policy.to_host_policy()));
+        if let Some(ms) = policy.timeout_ms {
+            if let Ok(id) = cx.system().set_timer(ms, true) {
+                self.timer_id = Some(id);
+            }
+        }
+        let _ = cx
+            .store()
+            .set("state", &json!({ "timeoutMs": policy.timeout_ms }).to_string());
+        Ok(())
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        _key: &str,
+        _value: &SettingValue,
+    ) {
+        let _ = self.enable_v2(cx);
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.active_policy = None;
+        if let Some(old) = self.timer_id.take() {
+            let _ = cx.system().cancel_timer(old);
+        }
+        let _ = cx.presence().set_custom_idle_policy(None);
+    }
+
     fn on_timer(&mut self, cx: &mut CxV2<'_, Self::Settings>, timer_id: u64, _now_ms: u64) {
         if self.timer_id != Some(timer_id) {
             return;
         }
         if let Some(policy) = self.active_policy {
-            let _ = cx.presence().set_custom_idle_policy(policy.timeout_ms);
+            let _ = cx
+                .presence()
+                .set_custom_idle_policy(Some(policy.to_host_policy()));
         }
     }
 }

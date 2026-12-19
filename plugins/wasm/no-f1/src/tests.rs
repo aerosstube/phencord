@@ -126,6 +126,11 @@ fn enable_and_disable_manage_css_and_input_policy() {
     assert!(NO_F1_CSS.contains("--vc-no-f1: 1"));
     cached.disable(&mut host);
     assert_eq!(host.css, None);
+    assert_eq!(
+        host.input_policies,
+        vec![(Some(true), None), (Some(false), None)]
+    );
+    host.input_policies.clear();
 
     let mut plugin = NoF1Plugin::default();
     {

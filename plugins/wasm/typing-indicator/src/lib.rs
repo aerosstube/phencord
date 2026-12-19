@@ -257,36 +257,8 @@ impl Plugin for TypingIndicator {
         TypingIndicator::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, cx.settings().clone());
-            self.apply_enable(&mut cx2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = true;
-            let mode = TypingIndicatorMode::from_setting(&cx.settings().indicator_mode);
-            let _ = cx.ui().set_css(&build_css(mode));
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, cx.settings().clone());
-            self.apply_disable(&mut cx2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.enabled = false;
-            self.cache.clear_all();
-            let _ = cx.ui().clear_css();
-            let _ = cx.ui().clear_semantic_tokens();
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 
     fn on_setting_changed(
@@ -297,24 +269,23 @@ impl Plugin for TypingIndicator {
     ) {
         self.apply_setting_change(cx);
     }
-
-    fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v2_host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx2 = CxV2::with_settings(&mut v2_host, cx.settings().clone());
-            self.handle_gateway_event(&mut cx2, event);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (cx, event);
-        }
-    }
 }
 
 impl PluginV2 for TypingIndicator {
     fn manifest_v2() -> PluginManifestV2 {
         TypingIndicator::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        self.apply_enable(cx)
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.apply_disable(cx);
+    }
+
+    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+        self.handle_gateway_event(cx, event);
     }
 
     fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {

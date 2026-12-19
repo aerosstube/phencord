@@ -199,7 +199,7 @@ fn manifest_v2_declares_rest_read_and_timers() {
     assert!(manifest.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
     assert!(manifest.hooks.contains(ImplementedHooks::ASYNC_CALLBACKS));
     assert!(manifest.hooks.contains(ImplementedHooks::TIMER_CALLBACK));
-    assert_eq!(manifest.gateway_events, vec!["READY"]);
+    assert_eq!(manifest.gateway_events, vec!["READY", "SESSIONS_REPLACE"]);
 }
 
 #[test]

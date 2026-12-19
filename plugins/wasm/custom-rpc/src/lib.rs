@@ -105,20 +105,6 @@ impl CustomRpc {
             self.pending_snapshot = Some(next);
         }
     }
-
-    #[cfg(target_arch = "wasm32")]
-    fn sync_wasm_now(&mut self, cx: &mut Cx<'_, CustomRpcSettings>) {
-        let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-        let mut cx_v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-        self.sync_v2(&mut cx_v2);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn clear_wasm_now(&mut self, cx: &mut Cx<'_, CustomRpcSettings>) {
-        let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-        let mut cx_v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-        let _ = cx_v2.system().update_custom_rpc(None);
-    }
 }
 
 impl Plugin for CustomRpc {
@@ -132,15 +118,11 @@ impl Plugin for CustomRpc {
         self.enabled = true;
         self.app_opened_ms = Some(cx.time().unix_ms().unwrap_or(0));
         self.rebuild_and_stage(cx);
-        #[cfg(target_arch = "wasm32")]
-        self.sync_wasm_now(cx);
         Ok(())
     }
 
     fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
         self.enabled = false;
-        #[cfg(target_arch = "wasm32")]
-        self.clear_wasm_now(cx);
         self.last_notice.clear();
         self.pending_snapshot = None;
         self.last_published_snapshot = None;
@@ -157,14 +139,35 @@ impl Plugin for CustomRpc {
             return;
         }
         self.rebuild_and_stage(cx);
-        #[cfg(target_arch = "wasm32")]
-        self.sync_wasm_now(cx);
     }
 }
 
 impl PluginV2 for CustomRpc {
     fn manifest_v2() -> PluginManifestV2 {
         CustomRpc::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        cx.with_v1(|v1| self.enable(v1))?;
+        self.sync_v2(cx);
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        let _ = cx.system().update_custom_rpc(None);
+        cx.with_v1(|v1| self.disable(v1));
+    }
+
+    fn on_setting_changed_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        key: &str,
+        value: &SettingValue,
+    ) {
+        cx.with_v1(|v1| self.on_setting_changed(v1, key, value));
+        if self.enabled {
+            self.sync_v2(cx);
+        }
     }
 }
 

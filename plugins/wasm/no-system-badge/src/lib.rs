@@ -34,17 +34,6 @@ impl NoSystemBadgePlugin {
             raw_unread
         }
     }
-
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) -> Result<(), PluginError> {
-        cx.system().set_system_badge_suppressed(true)?;
-        self.active = true;
-        Ok(())
-    }
-
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) {
-        self.active = false;
-        let _ = cx.system().set_system_badge_suppressed(false);
-    }
 }
 
 impl Plugin for NoSystemBadgePlugin {
@@ -54,37 +43,25 @@ impl Plugin for NoSystemBadgePlugin {
         NoSystemBadgePlugin::manifest()
     }
 
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, *cx.settings());
-            self.enable_v2(&mut v2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, *cx.settings());
-            self.disable_v2(&mut v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-        }
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
     }
 }
 
 impl PluginV2 for NoSystemBadgePlugin {
     fn manifest_v2() -> PluginManifestV2 {
         NoSystemBadgePlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+        cx.system().set_system_badge_suppressed(true)?;
+        self.active = true;
+        Ok(())
+    }
+
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+        self.active = false;
+        let _ = cx.system().set_system_badge_suppressed(false);
     }
 }
 

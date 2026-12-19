@@ -24,7 +24,6 @@ pub use payload::{
     MAX_XSOVERLAY_PAYLOAD_BYTES,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_PENDING_NOTIFICATIONS: usize = 64;
 
 #[phencord_sdk::plugin_v2(
@@ -63,24 +62,11 @@ impl XsOverlay {
         }
     }
 
-    fn deliver_request(&mut self, cx: &mut Cx<'_, XsOverlaySettings>, req: LocalOverlayRequest) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, cx.settings().clone());
-            if let Err(err) = cx_v2.system().send_local_overlay_notification(&req) {
-                cx.log()
-                    .debug(&format!("XSOverlay loopback delivery skipped: {err}"));
-            }
+    fn deliver_request(&mut self, req: LocalOverlayRequest) {
+        if self.pending.len() >= MAX_PENDING_NOTIFICATIONS {
+            self.pending.pop_front();
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            if self.pending.len() >= MAX_PENDING_NOTIFICATIONS {
-                self.pending.pop_front();
-            }
-            self.pending.push_back(req);
-        }
+        self.pending.push_back(req);
     }
 }
 
@@ -148,7 +134,7 @@ impl Plugin for XsOverlay {
         }
 
         if let Some(req) = build_local_overlay_request(&endpoint, &overlay_payload) {
-            self.deliver_request(cx, req);
+            self.deliver_request(req);
         }
         self.last_payload = Some((endpoint, overlay_payload));
         Verdict::Pass
@@ -158,6 +144,16 @@ impl Plugin for XsOverlay {
 impl PluginV2 for XsOverlay {
     fn manifest_v2() -> PluginManifestV2 {
         XsOverlay::manifest_v2()
+    }
+
+    fn on_incoming_message_v2(
+        &mut self,
+        cx: &mut CxV2<'_, Self::Settings>,
+        payload_json: &str,
+    ) -> Verdict {
+        let verdict = cx.with_v1(|v1| self.on_incoming_message(v1, payload_json));
+        self.flush_pending(cx);
+        verdict
     }
 }
 

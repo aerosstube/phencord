@@ -4,8 +4,6 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(not(target_arch = "wasm32"))]
-use phencord_sdk::{Cx, NoSettings};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const STORE_KEY: &str = "state";
@@ -49,18 +47,6 @@ impl KeepCurrentChannelPersisted {
 
     pub(crate) fn has_any(&self) -> bool {
         self.last_location.is_some() || !self.by_account.is_empty()
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn load(cx: &mut Cx<'_, NoSettings>) -> Self {
-        let Ok(Some(raw)) = cx.store().get(STORE_KEY) else {
-            return Self::default();
-        };
-        let Ok(mut loaded) = serde_json::from_str::<Self>(&raw) else {
-            return Self::default();
-        };
-        loaded.enforce_caps(MAX_PERSISTED_ACCOUNTS);
-        loaded
     }
 
     pub(crate) fn drop_location(&mut self, account_id: Option<&str>, channel_id: &str) -> bool {

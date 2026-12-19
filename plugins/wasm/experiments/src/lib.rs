@@ -62,8 +62,26 @@ impl ExperimentsPlugin {
     pub fn clear_local_experiment_buckets(&mut self) {
         self.overrides.clear();
     }
+}
 
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) -> Result<(), PluginError> {
+impl Plugin for ExperimentsPlugin {
+    type Settings = NoSettings;
+
+    fn manifest() -> PluginManifest {
+        ExperimentsPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for ExperimentsPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        ExperimentsPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
         cx.system().set_experiments_enabled(true)?;
         if let Err(err) = cx.ui().set_css(EXPERIMENTS_CSS) {
             let _ = cx.system().set_experiments_enabled(false);
@@ -83,54 +101,13 @@ impl ExperimentsPlugin {
         Ok(())
     }
 
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, NoSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         self.active = false;
         self.clear_local_experiment_buckets();
         let _ = cx.system().set_experiments_enabled(false);
         let _ = cx.ui().clear_css();
         let payload = json!({ "developerUiVisible": false }).to_string();
         let _ = cx.store().set(STORE_KEY_STATE, &payload);
-    }
-}
-
-impl Plugin for ExperimentsPlugin {
-    type Settings = NoSettings;
-
-    fn manifest() -> PluginManifest {
-        ExperimentsPlugin::manifest()
-    }
-
-    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, *cx.settings());
-            self.enable_v2(&mut v2)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-            Ok(())
-        }
-    }
-
-    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut v2 = CxV2::with_settings(&mut host, *cx.settings());
-            self.disable_v2(&mut v2);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = cx;
-        }
-    }
-}
-
-impl PluginV2 for ExperimentsPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        ExperimentsPlugin::manifest_v2()
     }
 }
 

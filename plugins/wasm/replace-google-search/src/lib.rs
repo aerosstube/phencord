@@ -211,21 +211,32 @@ fn is_intercept_active(settings: &ReplaceGoogleSearchSettings) -> bool {
     engine_template(&settings.replacement_engine, &settings.custom_engine_url).is_some()
 }
 
-impl ReplaceGoogleSearchPlugin {
-    /// Syncs URL interception with whether an active replacement engine is configured.
-    pub fn enable_v2(
-        &mut self,
-        cx: &mut CxV2<'_, ReplaceGoogleSearchSettings>,
-    ) -> Result<(), PluginError> {
+impl Plugin for ReplaceGoogleSearchPlugin {
+    type Settings = ReplaceGoogleSearchSettings;
+
+    fn manifest() -> PluginManifest {
+        ReplaceGoogleSearchPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for ReplaceGoogleSearchPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        ReplaceGoogleSearchPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
         let active = is_intercept_active(cx.settings());
         cx.urls().set_url_intercept_enabled(active)?;
         Ok(())
     }
 
-    /// Updates URL interception when engine settings change.
-    pub fn on_setting_changed_v2(
+    fn on_setting_changed_v2(
         &mut self,
-        cx: &mut CxV2<'_, ReplaceGoogleSearchSettings>,
+        cx: &mut CxV2<'_, Self::Settings>,
         key: &str,
         _value: &SettingValue,
     ) {
@@ -236,61 +247,8 @@ impl ReplaceGoogleSearchPlugin {
         let _ = cx.urls().set_url_intercept_enabled(active);
     }
 
-    /// Disables synchronous URL interception on an ABI v2 context.
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, ReplaceGoogleSearchSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         let _ = cx.urls().set_url_intercept_enabled(false);
-    }
-}
-
-impl Plugin for ReplaceGoogleSearchPlugin {
-    type Settings = ReplaceGoogleSearchSettings;
-
-    fn manifest() -> PluginManifest {
-        ReplaceGoogleSearchPlugin::manifest()
-    }
-
-    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        // `Plugin::enable` only receives v0.1 `Cx`; bridge `host-urls` on wasm32 via `WasmHostApiV2`.
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.enable_v2(&mut cx_v2)?;
-        }
-        Ok(())
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        _cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.on_setting_changed_v2(&mut cx_v2, key, value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (key, value);
-        }
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.disable_v2(&mut cx_v2);
-        }
-    }
-}
-
-impl PluginV2 for ReplaceGoogleSearchPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        ReplaceGoogleSearchPlugin::manifest_v2()
     }
 
     fn evaluate_open_url(

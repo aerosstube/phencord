@@ -206,18 +206,32 @@ fn has_any_enabled(settings: &OpenInAppSettings) -> bool {
     settings.spotify || settings.steam || settings.epic || settings.tidal || settings.itunes
 }
 
-impl OpenInAppPlugin {
-    /// Syncs URL interception with whether any app handler toggle is enabled.
-    pub fn enable_v2(&mut self, cx: &mut CxV2<'_, OpenInAppSettings>) -> Result<(), PluginError> {
+impl Plugin for OpenInAppPlugin {
+    type Settings = OpenInAppSettings;
+
+    fn manifest() -> PluginManifest {
+        OpenInAppPlugin::manifest()
+    }
+
+    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl PluginV2 for OpenInAppPlugin {
+    fn manifest_v2() -> PluginManifestV2 {
+        OpenInAppPlugin::manifest_v2()
+    }
+
+    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
         let active = has_any_enabled(cx.settings());
         cx.urls().set_url_intercept_enabled(active)?;
         Ok(())
     }
 
-    /// Updates URL interception when app handler toggles change.
-    pub fn on_setting_changed_v2(
+    fn on_setting_changed_v2(
         &mut self,
-        cx: &mut CxV2<'_, OpenInAppSettings>,
+        cx: &mut CxV2<'_, Self::Settings>,
         key: &str,
         _value: &SettingValue,
     ) {
@@ -228,61 +242,8 @@ impl OpenInAppPlugin {
         let _ = cx.urls().set_url_intercept_enabled(active);
     }
 
-    /// Disables synchronous URL interception on an ABI v2 context.
-    pub fn disable_v2(&mut self, cx: &mut CxV2<'_, OpenInAppSettings>) {
+    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
         let _ = cx.urls().set_url_intercept_enabled(false);
-    }
-}
-
-impl Plugin for OpenInAppPlugin {
-    type Settings = OpenInAppSettings;
-
-    fn manifest() -> PluginManifest {
-        OpenInAppPlugin::manifest()
-    }
-
-    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-        // `Plugin::enable` only receives v0.1 `Cx`; bridge `host-urls` on wasm32 via `WasmHostApiV2`.
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.enable_v2(&mut cx_v2)?;
-        }
-        Ok(())
-    }
-
-    fn on_setting_changed(
-        &mut self,
-        _cx: &mut Cx<'_, Self::Settings>,
-        key: &str,
-        value: &SettingValue,
-    ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.on_setting_changed_v2(&mut cx_v2, key, value);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (key, value);
-        }
-    }
-
-    fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut host = phencord_sdk::wit_abi_v2::WasmHostApiV2;
-            let mut cx_v2 = CxV2::with_settings(&mut host, _cx.settings().clone());
-            self.disable_v2(&mut cx_v2);
-        }
-    }
-}
-
-impl PluginV2 for OpenInAppPlugin {
-    fn manifest_v2() -> PluginManifestV2 {
-        OpenInAppPlugin::manifest_v2()
     }
 
     fn evaluate_open_url(

@@ -2,15 +2,15 @@
 
 use phencord_sdk::testing::MockHost;
 use phencord_sdk::{
-    CxV2, GrantV2, HostApi, HostApiV2, HostError, ImplementedHooks, LogLevel, PluginV2,
-    SettingReader,
+    CustomIdlePolicy, CxV2, GrantV2, HostApi, HostApiV2, HostError, ImplementedHooks, LogLevel,
+    PluginV2, SettingReader,
 };
 
 use crate::{custom_idle_policy, CustomIdle, CustomIdleSettings, IdlePolicy};
 
 struct IdleMockHost {
     inner: MockHost,
-    idle_policy: Option<Option<u64>>,
+    idle_policy: Option<Option<CustomIdlePolicy>>,
     idle_updates: usize,
     next_timer: u64,
     timers: Vec<(u64, u64, bool)>,
@@ -142,8 +142,11 @@ impl HostApi for IdleMockHost {
 }
 
 impl HostApiV2 for IdleMockHost {
-    fn set_custom_idle_policy(&mut self, idle_timeout_ms: Option<u64>) -> Result<(), HostError> {
-        self.idle_policy = Some(idle_timeout_ms);
+    fn set_custom_idle_policy(
+        &mut self,
+        policy: Option<CustomIdlePolicy>,
+    ) -> Result<(), HostError> {
+        self.idle_policy = Some(policy);
         self.idle_updates += 1;
         Ok(())
     }
@@ -196,7 +199,13 @@ fn syncs_policy_timer_store_and_cleans_up_on_disable() {
     plugin.sync_with_host(&CustomIdleSettings { idle_timeout: 15.0 }, &mut host);
     assert_eq!(plugin.active_policy(), Some(IdlePolicy { timeout_ms: Some(900_000) }));
     assert_eq!(plugin.active_timer_id(), Some(1));
-    assert_eq!(host.idle_policy, Some(Some(900_000)));
+    assert_eq!(
+        host.idle_policy,
+        Some(Some(CustomIdlePolicy {
+            disable_auto_idle: false,
+            timeout_ms: 900_000,
+        }))
+    );
     assert_eq!(host.timers, vec![(1, 900_000, true)]);
     assert_eq!(host.inner.store.get("state").map(String::as_str), Some("{\"timeoutMs\":900000}"));
 
@@ -213,11 +222,17 @@ fn syncs_policy_timer_store_and_cleans_up_on_disable() {
     }
     assert_eq!(host.idle_updates, before + 1);
 
-    // Switching to 0 disables auto-idle and cancels existing timer.
+    // Switching to 0 disables auto-idle explicitly and cancels existing timer.
     plugin.sync_with_host(&CustomIdleSettings { idle_timeout: 0.0 }, &mut host);
     assert_eq!(host.cancelled_timers, vec![1]);
     assert_eq!(plugin.active_timer_id(), None);
-    assert_eq!(host.idle_policy, Some(None));
+    assert_eq!(
+        host.idle_policy,
+        Some(Some(CustomIdlePolicy {
+            disable_auto_idle: true,
+            timeout_ms: 0,
+        }))
+    );
     assert_eq!(host.inner.store.get("state").map(String::as_str), Some("{\"timeoutMs\":null}"));
 
     // Re-arm and verify disable clears policy and timer.

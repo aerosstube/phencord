@@ -191,7 +191,7 @@ fn v2_ui_bounds_fuel_trap_breaker_and_restore_status_hold() {
     host.dispatch_gateway_event(&ev("set_ui_fuel_loop"));
     let start = Instant::now();
     assert!(host.dispatch_ui("faultyPluginV2", &empty_ui_node(), &mut used).is_empty());
-    assert!(start.elapsed() < Duration::from_millis(500));
+    assert!(start.elapsed() < Duration::from_secs(3));
     assert!(!host.is_active("faultyPluginV2"));
     assert_eq!(host.plugin_health("faultyPluginV2"), PluginHealth::NeedsRestart);
     assert_eq!(

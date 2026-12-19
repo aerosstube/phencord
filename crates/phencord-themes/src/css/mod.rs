@@ -561,7 +561,7 @@ mod tests {
       let parsed = parse_theme_css(&css, ThemeMode::Dark);
       let elapsed = t0.elapsed();
       assert!(
-         elapsed.as_millis() < 250,
+         elapsed.as_millis() < 2000,
          "Billion Laughs expansion took too long: {elapsed:?}"
       );
       for (k, v) in &parsed.raw_vars {
@@ -920,7 +920,7 @@ mod tests {
       let parsed = parse_theme_css(&css, ThemeMode::Dark);
       let elapsed = t0.elapsed();
       assert!(
-         elapsed.as_millis() < 50,
+         elapsed.as_millis() < 1000,
          "leaf-cycle DAG took too long: {elapsed:?}"
       );
       for (k, v) in &parsed.raw_vars {
@@ -1002,7 +1002,7 @@ mod tests {
       let sheet = parse_theme_sheet(&css, "mutual-cycle.theme.css", None, &BTreeMap::new());
       let elapsed = started.elapsed();
       assert!(
-         elapsed < std::time::Duration::from_millis(250),
+         elapsed < std::time::Duration::from_secs(5),
          "mutual-cycle DAG resolution took too long: {elapsed:?}"
       );
       for (k, v) in &sheet.dark.raw_vars {

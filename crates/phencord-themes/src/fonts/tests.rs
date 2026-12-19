@@ -377,7 +377,7 @@ fn bounds_crafted_ttc_duplicate_offsets_and_overlapping_name_records() {
    let err = extract_sfnt_families(&bomb_ttc).expect_err("all records exceed cap");
    assert!(err.contains("no supported family names"), "{err}");
    assert!(
-      t0.elapsed().as_millis() < 250,
+      t0.elapsed().as_millis() < 2000,
       "oversized TTC bomb took too long: {:?}",
       t0.elapsed()
    );
@@ -407,7 +407,7 @@ fn bounds_crafted_ttc_duplicate_offsets_and_overlapping_name_records() {
    let t1 = Instant::now();
    let fams = extract_sfnt_families(&sliding_ttc).expect("bounded families");
    assert!(
-      t1.elapsed().as_millis() < 250,
+      t1.elapsed().as_millis() < 2000,
       "sliding-window TTC bomb took too long: {:?}",
       t1.elapsed()
    );

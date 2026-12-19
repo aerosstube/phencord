@@ -231,11 +231,68 @@ pub(super) fn locate_gateway_dispatch(
       let Some(fr) = img.find_function(va) else {
          continue;
       };
+      if is_oversized_gateway_candidate(img, fr.start, fr.end) {
+         continue;
+      }
       if has_wildcard_star_constant(img, fr.start, fr.end) {
          return Some(img.va_to_rva(fr.start));
       }
    }
    None
+}
+
+/// Rejects huge `apply_batch`-style x86_64 callers that inline the `'*'`
+/// (`0x2a`) wildcard check: matching them crashes when the hook treats the
+/// caller's ABI as `gateway_dispatch`.
+fn is_oversized_gateway_candidate(img: &BinaryImage<'_>, start: u64, end: u64) -> bool {
+   if img.arch != Arch::X64 {
+      return false;
+   }
+   end.saturating_sub(start) > 0x2000 || has_large_stack_prologue_x64(img, start, end)
+}
+
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+fn has_large_stack_prologue_x64(img: &BinaryImage<'_>, start: u64, end: u64) -> bool {
+   use iced_x86::{
+      Decoder,
+      DecoderOptions,
+      Mnemonic,
+      OpKind,
+      Register,
+   };
+
+   let Some(bytes) = img
+      .text
+      .slice_at(start, end.saturating_sub(start).min(0x40) as usize)
+   else {
+      return false;
+   };
+   let mut dec = Decoder::with_ip(64, bytes, start, DecoderOptions::NONE);
+   for _ in 0..16 {
+      if !dec.can_decode() {
+         break;
+      }
+      let insn = dec.decode();
+      if insn.mnemonic() == Mnemonic::Sub
+         && insn.op0_kind() == OpKind::Register
+         && insn.op0_register() == Register::RSP
+      {
+         let imm = match insn.op1_kind() {
+            OpKind::Immediate32to64 => Some(insn.immediate32to64()),
+            OpKind::Immediate32 => Some(i64::from(insn.immediate32())),
+            _ => None,
+         };
+         if imm.is_some_and(|v| v >= 0x400) {
+            return true;
+         }
+      }
+   }
+   false
+}
+
+#[cfg(not(any(target_arch = "x86_64", feature = "all-targets")))]
+fn has_large_stack_prologue_x64(_img: &BinaryImage<'_>, _start: u64, _end: u64) -> bool {
+   false
 }
 
 fn has_wildcard_star_constant(img: &BinaryImage<'_>, start: u64, end: u64) -> bool {

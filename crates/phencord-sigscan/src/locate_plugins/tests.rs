@@ -90,3 +90,74 @@ fn find_location_slots_by_suffix_resolves_elf64_rela_relocs() {
    );
    assert!(super::find_location_slots_by_suffix(&img, b"other.rs").is_empty());
 }
+
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+#[test]
+fn gateway_dispatch_x64_rejects_oversized_apply_batch_candidates() {
+   use crate::image::{
+      Arch,
+      BinaryFormat,
+      BinaryImage,
+      PointerMode,
+      Section,
+   };
+
+   fn make_img(text: &[u8]) -> BinaryImage<'_> {
+      BinaryImage {
+         format:          BinaryFormat::Elf,
+         arch:            Arch::X64,
+         base_va:         0,
+         slide:           0,
+         text:            Section {
+            name:       ".text".to_owned(),
+            va:         0x1000,
+            bytes:      text,
+            executable: true,
+         },
+         rodata:          vec![],
+         data:            vec![],
+         function_starts: vec![0x1000],
+         pointer_mode:    PointerMode::Direct,
+         relocs:          vec![],
+      }
+   }
+
+   // Compact `gateway_dispatch`: `push rbp; sub rsp, 0x80; mov byte ptr [rdi],
+   // 0x2a; ret`.
+   let mut normal = vec![0x90u8; 0x100];
+   normal[..11].copy_from_slice(&[
+      0x55, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0xC6, 0x07, 0x2A,
+   ]);
+   normal[0xFF] = 0xC3;
+   assert_eq!(
+      super::audio_voice::locate_gateway_dispatch(&make_img(&normal), &[0x1008]),
+      Some(0x1000),
+      "normal-sized x86_64 candidate with '*' store must still match"
+   );
+
+   // Oversized `apply_batch`-sized candidate (> 0x2000 bytes) with small stack
+   // frame and inlined `0x2a`.
+   let mut huge = vec![0x90u8; 0x2100];
+   huge[..11].copy_from_slice(&[
+      0x55, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0xC6, 0x07, 0x2A,
+   ]);
+   huge[0x20FF] = 0xC3;
+   assert_eq!(
+      super::audio_voice::locate_gateway_dispatch(&make_img(&huge), &[0x1008]),
+      None,
+      "x86_64 candidate larger than 0x2000 bytes must be rejected"
+   );
+
+   // Compact candidate with `apply_batch`-scale stack frame (`sub rsp, 0x1000`)
+   // and inlined `0x2a`.
+   let mut large_stack = vec![0x90u8; 0x100];
+   large_stack[..11].copy_from_slice(&[
+      0x55, 0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0xC6, 0x07, 0x2A,
+   ]);
+   large_stack[0xFF] = 0xC3;
+   assert_eq!(
+      super::audio_voice::locate_gateway_dispatch(&make_img(&large_stack), &[0x1008]),
+      None,
+      "x86_64 candidate with `sub rsp, 0x1000` prologue must be rejected"
+   );
+}

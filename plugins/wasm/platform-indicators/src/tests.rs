@@ -347,3 +347,55 @@ fn sign_in_of_another_account_forgets_nobody() {
    assert!(harness.plugin().platforms_for_user("11").is_none());
    assert!(harness.plugin().platforms_for_user("22").is_some());
 }
+
+#[test]
+fn newest_word_about_somebody_counts_for_all_accounts() {
+   let mut harness = TestHarness::<PlatformIndicators>::new();
+   harness.enable().expect("enable");
+   let told_to = |account: &str, name: &str, payload: Value| {
+      GatewayEvent {
+         current_user_id: Some(account.to_owned()),
+         ..gw(name, payload)
+      }
+   };
+   let phone = json!({ "merged_presences": { "friends": [
+      { "user_id": "9", "client_status": { "mobile": "online" } }
+   ] } });
+   for account in ["1", "2"] {
+      harness.dispatch_gateway(&told_to(account, "READY", json!({})));
+      harness.dispatch_gateway(&told_to(account, "READY_SUPPLEMENTAL", phone.clone()));
+   }
+   // Discord tells only the second account, whose friend this is.
+   let now = |status: Value| {
+      let presence = json!({ "user": { "id": "9" }, "client_status": status });
+      told_to("2", "PRESENCE_UPDATE", presence)
+   };
+   harness.dispatch_gateway(&now(json!({ "desktop": "online" })));
+   let platforms = harness.plugin().platforms_for_user("9").expect("online");
+   assert!(platforms.desktop && !platforms.mobile);
+   harness.dispatch_gateway(&now(json!({})));
+   assert_eq!(harness.plugin().platforms_for_user("9"), None);
+}
+
+#[test]
+fn friends_are_forgotten_last() {
+   let mut harness = TestHarness::<PlatformIndicators>::new();
+   harness.enable().expect("enable");
+   let presence =
+      |n: usize| json!({ "user_id": n.to_string(), "client_status": { "mobile": "online" } });
+   // The second friend is also in a server of the user.
+   let servers: Value = (2..MAX_CACHE_ENTRIES + 100).map(presence).collect();
+   harness.dispatch_gateway(&gw(
+      "READY_SUPPLEMENTAL",
+      json!({ "merged_presences": { "friends": [presence(1), presence(2)], "guilds": [servers] } }),
+   ));
+   for n in 0..100 {
+      harness.dispatch_gateway(&gw("PRESENCE_UPDATE", presence(100_000 + n)));
+   }
+   let plugin = harness.plugin();
+   assert_eq!(plugin.cached_presence_count(), MAX_CACHE_ENTRIES);
+   for friend in ["1", "2"] {
+      assert!(plugin.platforms_for_user(friend).is_some(), "{friend}");
+   }
+   assert_eq!(plugin.platforms_for_user("3"), None);
+}

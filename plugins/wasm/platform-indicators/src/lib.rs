@@ -75,6 +75,10 @@ pub struct UserClientPlatforms {
 }
 
 impl UserClientPlatforms {
+   fn is_online(&self) -> bool {
+      self.desktop || self.mobile || self.web
+   }
+
    pub fn badge_text(&self) -> Option<String> {
       let mut icons = String::new();
       if self.desktop {
@@ -184,20 +188,13 @@ impl PlatformIndicators {
    }
 }
 
-/// Keeps who is online while there is room.
-fn remember(
-   online: &mut BoundedCache<UserClientPlatforms>,
+fn who_is_online(
    presences: impl IntoIterator<Item = PresencePayload>,
-) {
-   for (uid, plats) in presences.into_iter().filter_map(parse_client_platforms) {
-      if !plats.desktop && !plats.mobile && !plats.web {
-         continue;
-      }
-      if online.len() >= MAX_CACHE_ENTRIES && !online.contains_key(&uid) {
-         break;
-      }
-      online.insert(uid, plats);
-   }
+) -> impl Iterator<Item = (String, UserClientPlatforms)> {
+   presences
+      .into_iter()
+      .filter_map(parse_client_platforms)
+      .filter(|(_, plats)| plats.is_online())
 }
 
 impl Plugin for PlatformIndicators {
@@ -245,7 +242,10 @@ impl Plugin for PlatformIndicators {
             };
             let online = self.online(event);
             online.clear();
-            remember(online, ready.presences.into_iter().flatten());
+            let people = who_is_online(ready.presences.into_iter().flatten());
+            for (uid, plats) in people.take(MAX_CACHE_ENTRIES) {
+               online.insert(uid, plats);
+            }
          },
          // Who was online when Discord connected.
          "READY_SUPPLEMENTAL" => {
@@ -254,21 +254,34 @@ impl Plugin for PlatformIndicators {
                return;
             };
             let merged = ready.merged_presences.unwrap_or_default();
+            let friends: BTreeMap<_, _> =
+               who_is_online(merged.friends.into_iter().flatten()).collect();
+            let others: Vec<_> =
+               who_is_online(merged.guilds.into_iter().flatten().flatten().flatten())
+                  .filter(|(uid, _)| !friends.contains_key(uid))
+                  .take(MAX_CACHE_ENTRIES.saturating_sub(friends.len()))
+                  .collect();
             let online = self.online(event);
-            remember(online, merged.friends.into_iter().flatten());
-            remember(
-               online,
-               merged.guilds.into_iter().flatten().flatten().flatten(),
-            );
+            // Whoever comes first is forgotten first.
+            for (uid, plats) in others.into_iter().chain(friends) {
+               online.insert(uid, plats);
+            }
          },
          "PRESENCE_UPDATE" => {
             let Ok(presence) = serde_json::from_str::<PresencePayload>(&event.payload_json) else {
                return;
             };
             if let Some((uid, plats)) = parse_client_platforms(presence) {
-               if !plats.desktop && !plats.mobile && !plats.web {
-                  self.online(event).remove(&uid);
-               } else {
+               // The other accounts may not hear of it, and what they were told
+               // before must not win.
+               for online in self.presences.values_mut() {
+                  if !plats.is_online() {
+                     online.remove(&uid);
+                  } else if let Some(known) = online.get_mut(&uid) {
+                     known.clone_from(&plats);
+                  }
+               }
+               if plats.is_online() {
                   self.online(event).insert(uid, plats);
                }
             }

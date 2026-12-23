@@ -381,7 +381,8 @@ pub fn is_observed_gateway_event(event: &str) -> bool {
       },
       "GUILD_MEMBER_UPDATE" => return crate::plugins::is_active("typingTweaks"),
       "USER_SETTINGS_PROTO_UPDATE" => return crate::plugins::is_active("plainFolderIcon"),
-      "PASSIVE_UPDATE_V2" => return crate::plugins::is_active("userVoiceShow"),
+      // Also while the plugin restarts after a trap, or it misses who left.
+      "PASSIVE_UPDATE_V2" => return crate::wasm_bridge::takes_events("userVoiceShow"),
       _ => {},
    }
    matches!(

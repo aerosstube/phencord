@@ -39,6 +39,14 @@ impl LivePlugins {
       self.session.fold_long();
    }
 
+   /// Whether events are kept for the plugin `id`: it runs, starts, or restarts
+   /// after a trap.
+   pub fn takes_events(&self, id: &str) -> bool {
+      self
+         .slot(id)
+         .is_some_and(|slot| slot.status().holds_grants())
+   }
+
    /// Whether a plugin in use hears about the accounts and Discord named them
    /// before anybody listened.
    pub fn misses_ready(&self) -> bool {

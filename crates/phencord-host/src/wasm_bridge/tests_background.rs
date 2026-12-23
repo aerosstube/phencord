@@ -802,3 +802,50 @@ fn plugin_that_failed_in_a_hook_call_hears_about_the_account_by_itself() {
    }
    live::set(None);
 }
+
+#[test]
+fn plugin_that_failed_on_a_changed_setting_hears_about_the_account_by_itself() {
+   const ID: &str = "faultyPlugin";
+   let wasm = build_plugin(
+      "crates/phencord-wasm-host/test-fixtures/faulty-plugin",
+      "faulty-plugin",
+   );
+   let _g = Guard::acquire();
+   let home = TempHome::new("changed-setting");
+   let paths = home.paths();
+   fs::write(paths.plugins_dir.join("faultyPlugin.wasm"), wasm).unwrap();
+   pre_scan_for_boot(&paths);
+   let mut cfg = enabled(ID);
+   super::sync_config(&cfg);
+   remember_gateway_event(1, Some(42), "READY", br#"{"user":{"id":"42"}}"#);
+   assert_eq!(health_of(ID), PluginHealth::Active);
+
+   cfg.set_plugin_setting(ID, "mode", json!("panic_change"));
+   super::sync_config(&cfg);
+   let deadline = Instant::now() + Duration::from_secs(20);
+   while health_of(ID) != PluginHealth::Active {
+      assert!(Instant::now() < deadline, "nobody told it");
+      std::thread::yield_now();
+   }
+}
+
+#[test]
+fn servers_that_are_not_open_are_heard_while_the_plugin_restarts() {
+   const ID: &str = "userVoiceShow";
+   let wasm = build_plugin(
+      "plugins/wasm/user-voice-show",
+      "phencord-plugin-user-voice-show",
+   );
+   let _g = Guard::acquire();
+   let home = TempHome::new("restarts");
+   let paths = home.paths();
+   fs::write(paths.plugins_dir.join("userVoiceShow.wasm"), wasm).unwrap();
+   pre_scan_for_boot(&paths);
+   super::sync_config(&enabled(ID));
+   assert_eq!(health_of(ID), PluginHealth::Active);
+   // More than it has memory for.
+   let server = json!({ "id": "1", "channels": vec![json!({}); 300_000] });
+   super::dispatch_gateway_event("GUILD_CREATE", &server);
+   assert_eq!(health_of(ID), PluginHealth::NeedsRestart);
+   assert!(is_observed_gateway_event("PASSIVE_UPDATE_V2"));
+}

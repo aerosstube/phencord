@@ -197,8 +197,10 @@ impl Inbox {
       })
    }
 
+   /// The servers the plugin reads next. Those of another account come after
+   /// its `READY`, which makes plugins forget what they knew.
    pub(super) fn servers(&self) -> Vec<Arc<GatewayEvent>> {
-      let servers = self.messages.iter().filter_map(|message| {
+      let servers = self.messages.iter().map_while(|message| {
          match message {
             Message::Server(server) => Some(Arc::clone(server)),
             _ => None,
@@ -264,6 +266,23 @@ mod tests {
       assert_eq!(inbox.servers(), [first]);
       assert!(inbox.pop().is_some());
       assert_eq!((inbox.waiting(), inbox.bytes), (None, 0));
+   }
+
+   #[test]
+   fn server_of_another_account_waits_for_its_ready() {
+      let event = |name: &str, user: &str| {
+         Arc::new(GatewayEvent {
+            name:            name.to_owned(),
+            payload_json:    String::new(),
+            current_user_id: Some(user.to_owned()),
+         })
+      };
+      let first = event("GUILD_CREATE", "1");
+      let mut inbox = Inbox::default();
+      inbox.push(Message::Server(Arc::clone(&first)));
+      inbox.push(Message::Session(event("READY", "2")));
+      inbox.push(Message::Server(event("GUILD_CREATE", "2")));
+      assert_eq!(inbox.servers(), [first]);
    }
 
    #[test]

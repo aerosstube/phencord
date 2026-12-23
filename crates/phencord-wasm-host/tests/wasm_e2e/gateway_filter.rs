@@ -309,6 +309,30 @@ fn large_events_stop_no_plugin() {
 }
 
 #[test]
+fn long_ready_keeps_the_own_avatar() {
+   const ID: &str = "mentionAvatars";
+   let (mut host, backend) = host_with_pilot(ID);
+   host.enable_plugin(ID).expect("enable");
+   let me = snowflake(ME);
+   let ready = json!({
+      "user": { "id": me, "username": "me", "avatar": "self_hash", "discriminator": "0" },
+      "guilds": [{ "id": snowflake(9), "channels": many(1_200, channel) }],
+      "merged_members": [[{ "user_id": me, "roles": [] }]]
+   })
+   .to_string();
+   assert!(ready.len() > MAX_GATEWAY_LARGE_PAYLOAD_BYTES);
+   host.dispatch_gateway_event(&GatewayEvent {
+      name:            "READY".to_owned(),
+      payload_json:    ready,
+      current_user_id: Some(me.clone()),
+   });
+   let cache = &backend.snapshot().v2.panel_snapshots[ID]["mentionAvatars:cache"];
+   let cache: Value = serde_json::from_str(cache).expect("JSON");
+   let own = format!("https://cdn.discordapp.com/avatars/{me}/self_hash.png?size=32");
+   assert_eq!(cache["users"][&me], json!(own));
+}
+
+#[test]
 fn ready_of_a_huge_account_reaches_every_plugin_in_parts() {
    let (host, listeners) = host_with_all_that_hold(Grant::Gateway);
    let person = |n: usize| member(n + 100)["user"].clone();

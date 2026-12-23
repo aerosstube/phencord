@@ -467,7 +467,7 @@ impl LivePlugins {
       f: impl FnOnce(&mut ActiveInstance, &EpochWatchdog) -> Result<R, String>,
    ) -> Option<R> {
       let (mut instance, mut repaint) = self.hand_over(slot, instance, true);
-      if let Some(server) = about.and_then(|message| slot.take_server_of(message)) {
+      if let Some((_long_call, server)) = about.and_then(|message| slot.take_server_of(message)) {
          if self.revive(slot, &mut instance) {
             self.deliver(slot, &mut instance, server);
             repaint |= slot.draws();

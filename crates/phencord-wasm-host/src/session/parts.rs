@@ -12,13 +12,11 @@ use std::sync::{
 };
 
 use phencord_sdk::types::GatewayEvent;
-use serde_json::{
-   Value,
-   json,
-};
+use serde_json::Value;
 
 use super::json::{
    Object,
+   object,
    take_list,
 };
 
@@ -200,6 +198,9 @@ fn split_ready(mut ready: Object) -> Vec<(&'static str, Object)> {
 /// What `READY` keeps in `merged_members` for the server at `at`, the way a
 /// server that comes by itself brings it.
 fn own_membership(ready: &Object, at: usize) -> Vec<Value> {
+   // With name and avatar, or plugins take the account for one that has none.
+   let mut me = ready.get("user").cloned().map(object).unwrap_or_default();
+   me.retain(|key, _| USER_FIELDS.contains(&key.as_str()));
    ready
       .get("merged_members")
       .and_then(|servers| servers.get(at)?.as_array())
@@ -208,8 +209,12 @@ fn own_membership(ready: &Object, at: usize) -> Vec<Value> {
       .filter_map(Value::as_object)
       .cloned()
       .map(|mut member| {
-         if let Some(id) = member.remove("user_id") {
-            member.insert("user".into(), json!({ "id": id }));
+         if member
+            .get("user_id")
+            .is_some_and(|id| me.get("id") == Some(id))
+         {
+            member.remove("user_id");
+            member.insert("user".into(), me.clone().into());
          }
          member.into()
       })

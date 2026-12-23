@@ -751,7 +751,7 @@ fn long_ready_comes_in_the_parts_discord_uses() {
       guild
    };
    assert_eq!([json(&parts[1]), json(&parts[2])], [
-      with_members(1, json!([{ "user": { "id": "1" }, "roles": [] }])),
+      with_members(1, json!([{ "user": long["user"], "roles": [] }])),
       with_members(3, json!([]))
    ]);
 }

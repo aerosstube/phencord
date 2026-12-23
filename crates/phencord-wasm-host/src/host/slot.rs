@@ -473,7 +473,7 @@ impl PluginSlot {
    }
 
    /// Takes the server `message` is from out of the inbox, if it waits there.
-   pub(super) fn take_server_of(&self, message: &str) -> Option<Message> {
+   pub(super) fn take_server_of(&self, message: &str) -> Option<(LongCall<'_>, Message)> {
       #[derive(Deserialize)]
       struct Written {
          channel_id: String,
@@ -489,7 +489,9 @@ impl PluginSlot {
       let server = servers
          .iter()
          .find(|server| channel.find(server.payload_json.as_bytes()).is_some())?;
-      self.status().inbox.take_server(server)
+      // First, see `Self::instance_for_frame`.
+      let long_call = self.begin_long_call();
+      Some((long_call, self.status().inbox.take_server(server)?))
    }
 
    /// Reads, checks and compiles the plugin unless that is done already. Slow;
@@ -607,6 +609,24 @@ mod tests {
          let _instance = slot.let_calls_go(instance);
          assert_eq!(called.try_recv(), Ok(()), "the call still waits");
       });
+   }
+
+   #[test]
+   fn server_is_taken_out_of_turn_in_a_long_call() {
+      let slot = slot();
+      let server = GatewayEvent {
+         name:            "GUILD_CREATE".to_owned(),
+         payload_json:    r#"{"channels":[{"id":"7"}]}"#.to_owned(),
+         current_user_id: None,
+      };
+      assert!(slot.push(Message::Server(Arc::new(server))));
+      assert!(slot.take_server_of(r#"{"channel_id":"8"}"#).is_none());
+      assert!(!slot.long_call.load(Ordering::SeqCst));
+      let taken = slot.take_server_of(r#"{"channel_id":"7"}"#);
+      assert!(taken.is_some());
+      assert!(slot.long_call.load(Ordering::SeqCst), "a frame would wait");
+      drop(taken);
+      assert!(!slot.long_call.load(Ordering::SeqCst));
    }
 
    #[test]

@@ -61,11 +61,22 @@ impl DrawnState {
    }
 
    fn set_drawn(&self, v: bool) {
+      self.set(v, false);
+   }
+
+   /// Tells the callback even when the wallpaper was drawn before: the window
+   /// in front of it is a new one.
+   #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+   fn set_drawn_behind_new_window(&self) {
+      self.set(true, true);
+   }
+
+   fn set(&self, v: bool, always_tell: bool) {
       let mut guard = self
          .notify_lock
          .lock()
          .unwrap_or_else(PoisonError::into_inner);
-      if *guard == v {
+      if *guard == v && !always_tell {
          return;
       }
       *guard = v;
@@ -79,7 +90,7 @@ impl DrawnState {
 static DRAWN_STATE: DrawnState = DrawnState::new();
 
 /// Registers a callback invoked whenever the OS backdrop transitions between
-/// drawn and not-drawn.
+/// drawn and not-drawn, and when it is drawn behind another window.
 pub fn set_drawn_callback(cb: fn(bool)) {
    DRAWN_STATE.set_callback(cb);
 }
@@ -92,6 +103,11 @@ pub fn is_drawn() -> bool {
 
 pub(crate) fn set_drawn(v: bool) {
    DRAWN_STATE.set_drawn(v);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) fn set_drawn_behind_new_window() {
+   DRAWN_STATE.set_drawn_behind_new_window();
 }
 
 fn disable_backend() {
@@ -282,6 +298,21 @@ mod tests {
       set_drawn(false);
       assert!(!is_drawn());
       assert_eq!(EVENTS.load(Ordering::Acquire), before + 2);
+   }
+
+   #[test]
+   fn a_new_window_is_told_even_when_the_wallpaper_was_drawn() {
+      static EVENTS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+      let state = DrawnState::new();
+      state.set_callback(|v| EVENTS.lock().unwrap().push(v));
+
+      state.set_drawn_behind_new_window();
+      state.set_drawn(true);
+      state.set_drawn_behind_new_window();
+      assert!(state.is_drawn());
+      assert_eq!(*EVENTS.lock().unwrap(), [true, true]);
+      state.set_drawn(false);
+      assert_eq!(*EVENTS.lock().unwrap(), [true, true, false]);
    }
 
    #[test]

@@ -204,7 +204,13 @@ fn render_worker(state: Arc<WorkerState>) {
       // SAFETY: `layer_guard` retains a valid `CAMetalLayer`, `metal` is
       // initialized, and `_pool` is active.
       if needs_draw && unsafe { draw_once(&metal, layer_guard.get(), size.0, size.1, &cfg) } {
-         crate::set_drawn(true);
+         // Every window gets a layer of its own, so a new layer is a new
+         // window.
+         if layer_ptr == last_layer_ptr {
+            crate::set_drawn(true);
+         } else {
+            crate::set_drawn_behind_new_window();
+         }
          last_drawn_gen = gen;
          last_size = size;
          last_layer_ptr = layer_ptr;

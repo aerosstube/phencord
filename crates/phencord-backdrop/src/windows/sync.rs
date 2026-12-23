@@ -280,7 +280,11 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
    }
 
    let was_drawn = crate::is_drawn();
-   crate::set_drawn(true);
+   if need_transparent {
+      crate::set_drawn_behind_new_window();
+   } else {
+      crate::set_drawn(true);
+   }
    if !was_drawn || need_transparent {
       // SAFETY: Triggers a GPUI repaint on `host` after backdrop transparency
       // activates.

@@ -68,6 +68,7 @@ use super::{
 };
 use crate::{
    plugin_bus::{
+      is_observed_gateway_event,
       observe_for_tests,
       presence_publish_requests,
       telemetry,
@@ -753,6 +754,23 @@ fn first_gateway_plugin_hears_what_comes_while_it_is_chosen() {
    apply_on_worker(&enabled("memberCount"));
    let panel = panel("memberCount");
    assert!(panel.contains("Here") && !panel.contains("Gone"), "{panel}");
+}
+
+#[test]
+fn servers_that_are_not_open_are_heard_only_for_the_plugin_that_shows_voice() {
+   let _g = Guard::acquire();
+   let home = TempHome::new("passive");
+   let paths = home.paths();
+   add_plugins_without_code(&paths, &["memberCount", "userVoiceShow"]);
+   pre_scan_for_boot(&paths);
+   for (id, heard) in [("memberCount", false), ("userVoiceShow", true)] {
+      assert!(choose_for_boot(&enabled(id)));
+      assert_eq!(
+         is_observed_gateway_event("PASSIVE_UPDATE_V2"),
+         heard,
+         "{id}"
+      );
+   }
 }
 
 #[test]

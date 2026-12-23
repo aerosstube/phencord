@@ -12,6 +12,7 @@ use phencord_sdk::{
    types::{
       GatewayEvent,
       Grant,
+      SettingValue,
       Verdict,
    },
    types_v2_rest::{
@@ -332,6 +333,70 @@ fn ready_of_a_huge_account_reaches_every_plugin_in_parts() {
    host.dispatch_gateway_event(&event);
    let stopped = stopped(&host, &listeners);
    assert!(stopped.is_empty(), "{size} bytes stop {stopped:?}");
+}
+
+/// Everybody in the voice channels of 20 servers, with the records of them
+/// Discord sends along.
+fn in_voice(people: usize) -> GatewayEvent {
+   const SERVERS: usize = 20;
+   let of_servers = |item: &dyn Fn(usize) -> Value| {
+      many(SERVERS, |server| {
+         (server..people).step_by(SERVERS).map(item).collect()
+      })
+   };
+   let person = |n: usize| snowflake(n * 1_234_567 + 1_000);
+   let states = of_servers(&|n| {
+      json!({
+         "user_id": person(n), "channel_id": snowflake(n % SERVERS), "self_mute": true,
+         "session_id": "0123456789abcdef0123456789abcdef", "self_deaf": false, "self_video": false,
+         "mute": false, "deaf": false, "suppress": false, "request_to_speak_timestamp": null
+      })
+   });
+   let members = of_servers(&|n| {
+      json!({
+         "user_id": person(n), "roles": [snowflake(1), snowflake(2)], "nick": null, "avatar": null,
+         "joined_at": "2023-04-05T06:07:08.901000+00:00", "premium_since": null, "pending": false,
+         "mute": false, "deaf": false, "flags": 0, "communication_disabled_until": null
+      })
+   });
+   let guilds: Value = (0..)
+      .zip(states)
+      .map(|(n, states)| json!({ "id": snowflake(n), "voice_states": states }))
+      .collect();
+   GatewayEvent {
+      name:            "READY_SUPPLEMENTAL".to_owned(),
+      payload_json:    json!({
+         "guilds": guilds, "merged_members": members,
+         "merged_presences": { "friends": [], "guilds": many(SERVERS, |_| json!([])) }
+      })
+      .to_string(),
+      current_user_id: Some(snowflake(ME)),
+   }
+}
+
+#[test]
+fn everybody_in_voice_stops_no_plugin() {
+   let (host, listeners) = host_with_all_that_hold(Grant::Gateway);
+   for people in [100, 1_500] {
+      host.dispatch_gateway_event(&in_voice(people));
+      let stopped = stopped(&host, &listeners);
+      assert!(stopped.is_empty(), "{people} people stop {stopped:?}");
+   }
+}
+
+#[test]
+fn setting_may_change_with_many_people_in_voice() {
+   const ID: &str = "userVoiceShow";
+   let (mut host, backend) = host_with_pilot(ID);
+   host.enable_plugin(ID).expect("enable");
+   host.dispatch_gateway_event(&in_voice(1_500));
+   for key in ["showInMemberList", "showInMessages"] {
+      for on in [false, true] {
+         backend.set_bool(ID, key, on);
+         host.dispatch_setting_changed(ID, key, &SettingValue::Bool(on));
+         assert_eq!(host.plugin_health(ID), PluginHealth::Active, "{key} {on}");
+      }
+   }
 }
 
 #[test]

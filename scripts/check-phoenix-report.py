@@ -60,6 +60,7 @@ from phoenix_report_fields import (
     SCHEMA_V49,
     SCHEMA_V50,
     SCHEMA_V52,
+    SCHEMA_V53,
     SECTIONS,
     SETTINGS_REQUIRED_INTS,
     THEME_P2_FONT_FIELDS,
@@ -67,6 +68,7 @@ from phoenix_report_fields import (
     THEME_P2_PAINT_FIELDS,
     THEME_P2_RESOLVED_STYLE_FIELDS,
     UI_TAP_FIELDS,
+    WINDOW_BACKGROUND_V53_FIELDS,
 )
 
 def is_int(val: Any) -> bool:
@@ -408,6 +410,9 @@ def validate_report(
         else:
             ok_sections[sec] = val["Ok"]
     theme_p2_state = validate_core_sections(ok_sections, is_v40, errors)
+    window_fields = WINDOW_BACKGROUND_V53_FIELDS.get((expect["format"], expect["arch"]))
+    if schema_int >= SCHEMA_V53 and "gpui" in ok_sections and window_fields:
+        require_subdict_fields(ok_sections["gpui"], "window_background", window_fields, "gpui", errors)
     fn_count = 0
     if "fake_nitro" in ok_sections:
         fn = ok_sections["fake_nitro"]

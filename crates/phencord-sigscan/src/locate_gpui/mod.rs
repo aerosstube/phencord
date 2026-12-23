@@ -8,6 +8,7 @@ mod interactivity;
 mod select_img;
 mod style;
 mod ui_tap;
+mod window_background;
 
 use std::collections::HashSet;
 
@@ -22,6 +23,8 @@ pub use ui_tap::{
    ThemePaintSigs,
    UiTapSigs,
 };
+pub(crate) use window_background::WindowBackgroundAnchors;
+pub use window_background::WindowBackgroundSigs;
 
 use crate::{
    func_decode::{
@@ -181,6 +184,8 @@ pub struct GpuiSigs {
    pub ui_tap:                    Option<UiTapSigs>,
    #[serde(default)]
    pub theme_p2:                  Option<ThemeP2Sigs>,
+   #[serde(default)]
+   pub window_background:         WindowBackgroundSigs,
 }
 
 /// Checks if a function is a tiny block copy or glue thunk (`<= 32` bytes).
@@ -483,5 +488,6 @@ pub fn locate_gpui_from_refs(
       style,
       ui_tap,
       theme_p2,
+      window_background: WindowBackgroundSigs::default(),
    })
 }

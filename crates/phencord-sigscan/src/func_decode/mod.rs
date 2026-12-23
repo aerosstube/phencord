@@ -9,6 +9,7 @@ mod callers;
 mod x64;
 
 pub use callers::find_callers;
+pub(crate) use callers::find_callers_near;
 pub(crate) use x64::scan_x64_cmp_imm64;
 
 use crate::image::{

@@ -5,7 +5,10 @@
 
 mod gateway;
 
-use std::collections::BTreeMap;
+use std::collections::{
+   BTreeMap,
+   BTreeSet,
+};
 
 use gateway::{
    PresencePayload,
@@ -28,6 +31,8 @@ use serde_json::Value;
 
 /// Maximum cached presence records per signed-in account.
 pub const MAX_CACHE_ENTRIES: usize = 4096;
+/// `type` of a friend in `READY.relationships`.
+const FRIEND: u64 = 1;
 
 /// Settings for `PlatformIndicators`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Settings)]
@@ -166,6 +171,8 @@ pub struct PlatformIndicators {
    enabled:   bool,
    /// Who is online for each signed-in account.
    presences: BTreeMap<Option<String>, BoundedCache<UserClientPlatforms>>,
+   /// The friends of each account. Discord tells it every change of them.
+   friends:   BTreeMap<Option<String>, BTreeSet<String>>,
 }
 
 impl PlatformIndicators {
@@ -174,6 +181,11 @@ impl PlatformIndicators {
    }
 
    pub fn platforms_for_user(&self, user_id: &str) -> Option<&UserClientPlatforms> {
+      let mut friends = self.friends.iter();
+      if let Some((account, _)) = friends.find(|(_, friends)| friends.contains(user_id)) {
+         // Not online for this one means not online.
+         return self.presences.get(account)?.get(user_id);
+      }
       self
          .presences
          .values()
@@ -207,6 +219,7 @@ impl Plugin for PlatformIndicators {
    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
       self.enabled = true;
       self.presences.clear();
+      self.friends.clear();
       let css = build_css(*cx.settings());
       cx.ui().set_css(&css)?;
       Ok(())
@@ -215,6 +228,7 @@ impl Plugin for PlatformIndicators {
    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
       self.enabled = false;
       self.presences.clear();
+      self.friends.clear();
       let _ = cx.ui().clear_css();
       let _ = cx.ui().clear_semantic_tokens();
    }
@@ -240,6 +254,10 @@ impl Plugin for PlatformIndicators {
             let Ok(ready) = serde_json::from_str::<ReadyPayload>(&event.payload_json) else {
                return;
             };
+            let friends = ready.relationships.into_iter().flatten();
+            let friends = friends.filter(|known| known.kind == Some(FRIEND));
+            let friends = friends.filter_map(|known| known.id).collect();
+            self.friends.insert(event.current_user_id.clone(), friends);
             let online = self.online(event);
             online.clear();
             let people = who_is_online(ready.presences.into_iter().flatten());
@@ -256,9 +274,14 @@ impl Plugin for PlatformIndicators {
             let merged = ready.merged_presences.unwrap_or_default();
             let friends: BTreeMap<_, _> =
                who_is_online(merged.friends.into_iter().flatten()).collect();
+            // What a server says about a friend may be old.
+            let known = self.friends.get(&event.current_user_id);
+            let is_friend = |uid: &str| {
+               friends.contains_key(uid) || known.is_some_and(|known| known.contains(uid))
+            };
             let others: Vec<_> =
                who_is_online(merged.guilds.into_iter().flatten().flatten().flatten())
-                  .filter(|(uid, _)| !friends.contains_key(uid))
+                  .filter(|(uid, _)| !is_friend(uid))
                   .take(MAX_CACHE_ENTRIES.saturating_sub(friends.len()))
                   .collect();
             let online = self.online(event);
@@ -274,11 +297,13 @@ impl Plugin for PlatformIndicators {
             if let Some((uid, plats)) = parse_client_platforms(presence) {
                // The other accounts may not hear of it, and what they were told
                // before must not win.
-               for online in self.presences.values_mut() {
+               for (account, online) in &mut self.presences {
+                  let friends = self.friends.get(account);
+                  let is_friend = friends.is_some_and(|friends| friends.contains(&uid));
                   if !plats.is_online() {
                      online.remove(&uid);
-                  } else if let Some(known) = online.get_mut(&uid) {
-                     known.clone_from(&plats);
+                  } else if is_friend || online.contains_key(&uid) {
+                     online.insert(uid.clone(), plats.clone());
                   }
                }
                if plats.is_online() {

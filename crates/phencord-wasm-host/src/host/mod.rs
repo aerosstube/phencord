@@ -3,11 +3,13 @@
 
 #![forbid(unsafe_code)]
 
+mod catch_up;
 mod discovery;
 mod discovery_index;
 mod dispatch;
 mod dispatch_v2;
 mod drawn;
+mod hand_over;
 mod inbox;
 mod live;
 mod slot;
@@ -52,7 +54,6 @@ use self::{
    slot::PluginSlot,
 };
 pub use self::{
-   dispatch::MAX_GATEWAY_LARGE_PAYLOAD_BYTES,
    inbox::Answer,
    live::LivePlugins,
 };
@@ -273,6 +274,7 @@ impl WasmPluginHost {
          .get(id)
          .ok_or_else(|| HostInitError::PluginNotFound(id.to_owned()))?;
       if slot.choose()? {
+         self.live.tell_accounts([slot]);
          self.live.start(slot)?;
       }
       Ok(())

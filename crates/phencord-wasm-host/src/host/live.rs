@@ -41,11 +41,10 @@ use super::{
       Drawn,
       HeapBytes,
    },
-   inbox::{
-      Message,
-      Waiting,
-   },
+   hand_over::Handed,
+   inbox::Waiting,
    slot::{
+      InstanceGuard,
       PluginSlot,
       lock,
    },
@@ -62,6 +61,7 @@ use crate::{
       instantiate_and_verify_discovered,
    },
    manifest::HostInitError,
+   session::Session,
 };
 
 pub(super) type SlotMap = BTreeMap<String, Arc<PluginSlot>>;
@@ -79,7 +79,11 @@ pub struct LivePlugins {
    files:                                     Mutex<HostFiles>,
    slots:                                     RwLock<Arc<SlotMap>>,
    state_revision:                            Arc<AtomicU64>,
-   pub(super) last_oversized_gateway_warn_ms: Mutex<[Option<u64>; 2]>,
+   /// What plugins that start later have to know.
+   pub(super) session:                        Session,
+   /// See [`Self::take_wake_up`].
+   pub(super) wake_up:                        AtomicBool,
+   pub(super) last_oversized_gateway_warn_ms: Mutex<[Option<u64>; 3]>,
 }
 
 /// Files the host keeps between runs.
@@ -97,7 +101,9 @@ impl LivePlugins {
          files: Mutex::default(),
          slots: RwLock::default(),
          state_revision: Arc::new(AtomicU64::new(0)),
-         last_oversized_gateway_warn_ms: Mutex::new([None, None]),
+         session: Session::default(),
+         wake_up: AtomicBool::new(false),
+         last_oversized_gateway_warn_ms: Mutex::new([None; 3]),
       }
    }
 
@@ -163,6 +169,9 @@ impl LivePlugins {
          .cloned()
          .collect();
       chosen.sort_by_key(|slot| slot.start_order());
+      // Not when they are chosen: some events do not reach them before their
+      // grants count for Discord's hooks.
+      self.tell_accounts(&chosen);
 
       let next = AtomicUsize::new(0);
       let stopped = AtomicBool::new(false);
@@ -359,7 +368,7 @@ impl LivePlugins {
 
    /// Restarts a plugin that trapped below the trip threshold. Returns whether
    /// the plugin runs.
-   fn revive(&self, slot: &PluginSlot, instance: &mut Option<ActiveInstance>) -> bool {
+   pub(super) fn revive(&self, slot: &PluginSlot, instance: &mut Option<ActiveInstance>) -> bool {
       if instance.is_none() && slot.status().breaker.needs_restart() {
          if let Err(err) = self.launch(slot, instance, self.compile(slot)) {
             log::warn!("failed to restart wasm plugin `{}`: {err}", slot.id());
@@ -368,7 +377,7 @@ impl LivePlugins {
       instance.is_some()
    }
 
-   fn invoke<R>(
+   pub(super) fn invoke<R>(
       &self,
       slot: &PluginSlot,
       instance: &mut Option<ActiveInstance>,
@@ -395,7 +404,14 @@ impl LivePlugins {
          .breaker
          .record_trap(self.backend.now_ms(), reason.clone());
       status.drop_messages();
+      // What it failed on would only stop it for good.
+      let starts_over = !status.reads_ready;
       drop(status);
+      if starts_over && outcome == BreakerOutcome::NeedsRestart && slot.reads_session() {
+         // Discord may wait for this call, so another thread tells it.
+         slot.want_accounts();
+         self.wake_up.store(true, Ordering::Release);
+      }
       self.bump_revision();
       let id = slot.id();
       match outcome {
@@ -408,49 +424,6 @@ impl LivePlugins {
       }
    }
 
-   /// Hands the plugin what waits for it, oldest first. Returns whether Discord
-   /// has to lay out a new frame for it.
-   fn hand_over(&self, slot: &PluginSlot, instance: &mut Option<ActiveInstance>) -> bool {
-      let mut long_call = None;
-      while let Some(waiting) = slot.waiting() {
-         // Something long may come while short messages are handed over.
-         if waiting == Waiting::Long && long_call.is_none() {
-            long_call = Some(slot.begin_long_call());
-         }
-         if !self.hand_over_next(slot, instance) {
-            break;
-         }
-      }
-      long_call.is_some() && slot.draws()
-   }
-
-   /// Returns `false` when the plugin takes no message now.
-   fn hand_over_next(&self, slot: &PluginSlot, instance: &mut Option<ActiveInstance>) -> bool {
-      if !self.revive(slot, instance) {
-         return false;
-      }
-      match slot.next_message() {
-         Some(Message::Event(event)) => {
-            let account = event.current_user_id.as_deref();
-            self.backend.run_as_account(account, &mut || {
-               self.invoke(slot, instance, |inst, wd| {
-                  inst.call_on_gateway_event(wd, &event)
-               });
-            });
-         },
-         Some(Message::Rest(event)) => {
-            self.invoke(slot, instance, |inst, wd| {
-               inst.call_on_rest_intercept(wd, &event)
-            });
-         },
-         Some(Message::Answer(answer)) => {
-            self.invoke(slot, instance, |inst, wd| answer.deliver(inst, wd));
-         },
-         None => return false,
-      }
-      true
-   }
-
    /// Runs `f` on a plugin that runs, or that restarts after a trap. The plugin
    /// takes the messages that came before the call first.
    pub(super) fn call<R>(
@@ -458,7 +431,18 @@ impl LivePlugins {
       slot: &PluginSlot,
       f: impl FnOnce(&mut ActiveInstance, &EpochWatchdog) -> Result<R, String>,
    ) -> Option<R> {
-      self.call_locked(slot, slot.instance(), f)
+      self.call_locked(slot, slot.instance_for_call(), None, f)
+   }
+
+   /// Same as [`Self::call`] about `message`. The plugin hears about the server
+   /// it is from first: whether that channel is NSFW, for example.
+   pub(super) fn call_about<R>(
+      &self,
+      slot: &PluginSlot,
+      message: &str,
+      f: impl FnOnce(&mut ActiveInstance, &EpochWatchdog) -> Result<R, String>,
+   ) -> Option<R> {
+      self.call_locked(slot, slot.instance_for_call(), Some(message), f)
    }
 
    /// Same as [`Self::call`], and drops the call when the instance that asked
@@ -468,20 +452,27 @@ impl LivePlugins {
       slot: &PluginSlot,
       f: impl FnOnce(&mut ActiveInstance, &EpochWatchdog) -> Result<R, String>,
    ) -> Option<R> {
-      let instance = slot.instance();
+      let instance = slot.instance_for_call();
       if instance.is_none() {
          return None;
       }
-      self.call_locked(slot, instance, f)
+      self.call_locked(slot, instance, None, f)
    }
 
    fn call_locked<R>(
       &self,
       slot: &PluginSlot,
-      mut instance: MutexGuard<'_, Option<ActiveInstance>>,
+      instance: InstanceGuard<'_>,
+      about: Option<&str>,
       f: impl FnOnce(&mut ActiveInstance, &EpochWatchdog) -> Result<R, String>,
    ) -> Option<R> {
-      let repaint = self.hand_over(slot, &mut instance);
+      let (mut instance, mut repaint) = self.hand_over(slot, instance, true);
+      if let Some((_long_call, server)) = about.and_then(|message| slot.take_server_of(message)) {
+         if self.revive(slot, &mut instance) {
+            self.deliver(slot, &mut instance, server);
+            repaint |= slot.draws();
+         }
+      }
       let answer = if self.revive(slot, &mut instance) {
          self.invoke(slot, &mut instance, f)
       } else {
@@ -508,7 +499,13 @@ impl LivePlugins {
          return lock(drawn).repeat(element);
       };
       // Long messages are left to the thread that hands them over.
-      while slot.waiting() == Some(Waiting::Short) && self.hand_over_next(slot, &mut instance) {}
+      let mut caught_up = false;
+      while slot.waiting() == Some(Waiting::Short) {
+         match self.hand_over_next(slot, &mut instance) {
+            Some(handed) => caught_up |= handed == Handed::Session,
+            None => break,
+         }
+      }
       let ops = if self.revive(slot, &mut instance) {
          self.invoke(slot, &mut instance, f).unwrap_or_default()
       } else {
@@ -516,38 +513,17 @@ impl LivePlugins {
       };
       drop(instance);
       lock(drawn).remember(element, &ops);
+      if caught_up {
+         // The plugin answered for the elements before this one without it.
+         let _ = self.backend.request_refresh(slot.id());
+      }
       ops
-   }
-
-   /// Hands every plugin what waits for it, on up to `threads` threads when it
-   /// is long.
-   pub fn run_waiting_events(&self, threads: usize) {
-      let slots = self.slots();
-      let mut waiting: Vec<(&Arc<PluginSlot>, Waiting)> = slots
-         .values()
-         .filter_map(|slot| Some((slot, slot.waiting()?)))
-         .collect();
-      // A plugin with little to read does not wait for one with much.
-      waiting.sort_by_key(|(_, waiting)| *waiting);
-      let long = waiting
-         .iter()
-         .filter(|(_, waiting)| *waiting == Waiting::Long)
-         .count();
-      let next = AtomicUsize::new(0);
-      share_work("phencord-wasm-events", threads.min(long), || {
-         while let Some((slot, _)) = waiting.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let repaint = self.hand_over(slot, &mut slot.instance());
-            if repaint {
-               let _ = self.backend.request_refresh(slot.id());
-            }
-         }
-      });
    }
 }
 
 /// Runs `work` on `threads` threads, this one included, and at least on this
 /// one.
-fn share_work(name: &str, threads: usize, work: impl Fn() + Sync) {
+pub(super) fn share_work(name: &str, threads: usize, work: impl Fn() + Sync) {
    thread::scope(|scope| {
       for _ in 1..threads {
          let helper = thread::Builder::new()

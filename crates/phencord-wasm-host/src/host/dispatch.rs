@@ -37,9 +37,12 @@ use crate::{
       MAX_SOUND_DECISION_VOLUME,
       MAX_VOICE_DECISION_VOLUME,
    },
+   session::{
+      LongEvent,
+      MAX_PART_BYTES,
+   },
 };
 
-pub const MAX_GATEWAY_LARGE_PAYLOAD_BYTES: usize = 400 * 1024;
 const OVERSIZED_GATEWAY_WARN_INTERVAL_MS: u64 = 60_000;
 
 pub(crate) fn is_valid_sound_name(name: &str) -> bool {
@@ -90,28 +93,42 @@ impl LivePlugins {
    /// over, or the next hook call of the plugin does. Returns whether it waits
    /// for a plugin.
    ///
-   /// ABI v2 plugins receive only events listed in `gateway_events`; oversized
-   /// `READY`/`GUILD_CREATE` payloads are skipped gracefully before entering
-   /// WASM to avoid exhausting fuel and tripping the circuit breaker.
+   /// ABI v2 plugins receive only events listed in `gateway_events`. A long
+   /// `READY`, `READY_SUPPLEMENTAL` or `GUILD_CREATE` reaches plugins in parts.
    pub fn queue_gateway_event(&self, event: GatewayEvent) -> bool {
-      if is_oversized_gateway_event(&event.name, event.payload_json.len()) {
-         if self.should_warn_oversized_gateway(&event.name) {
-            log::warn!(
-               "skipping oversized {} gateway event ({} bytes > {MAX_GATEWAY_LARGE_PAYLOAD_BYTES} byte limit) for WASM plugins",
-               event.name,
-               event.payload_json.len(),
-            );
-         }
-         return false;
-      }
-      let event = Arc::new(event);
+      let event = LongEvent::new(event).map(Arc::new).map_err(Arc::new);
+      let name = match &event {
+         Ok(long) => long.whole().name.as_str(),
+         Err(short) => short.name.as_str(),
+      };
+      // The servers of a long account come by themselves.
+      let brings_servers = event.is_ok() && name == "READY";
       let mut waits = false;
       for slot in self.slots().values() {
-         if slot.subscribes_to_gateway_event(&event.name) {
-            waits |= slot.push(Message::Event(Arc::clone(&event)));
+         if slot.subscribes_to_gateway_event(name)
+            || brings_servers && slot.subscribes_to_gateway_event("GUILD_CREATE")
+         {
+            waits |= slot.push(match &event {
+               Ok(long) => Message::Long(Arc::clone(long)),
+               Err(short) => Message::Event(Arc::clone(short)),
+            });
          }
       }
       waits
+   }
+
+   /// Whether plugins get `part` of an event. One too long for their budget
+   /// would only trip the circuit breaker.
+   pub(super) fn can_be_read(&self, part: &GatewayEvent) -> bool {
+      let len = part.payload_json.len();
+      let oversized = is_oversized_gateway_event(&part.name, len);
+      if oversized && self.should_warn_oversized_gateway(&part.name) {
+         log::warn!(
+            "skipping oversized {} gateway event ({len} bytes > {MAX_PART_BYTES} byte limit) for WASM plugins",
+            part.name,
+         );
+      }
+      !oversized
    }
 
    /// Chains outgoing message inspection across active plugins holding
@@ -302,6 +319,7 @@ impl LivePlugins {
       let idx = match event_name {
          "READY" => 0,
          "GUILD_CREATE" => 1,
+         "READY_SUPPLEMENTAL" => 2,
          _ => return false,
       };
       let now = self.backend.now_ms();
@@ -346,7 +364,7 @@ impl LivePlugins {
 
       let max_len = max_modified_message_len(initial.len());
       for slot in self.listeners(grant, hook) {
-         let outcome = self.call(&slot, |inst, wd| call(inst, wd, &current));
+         let outcome = self.call_about(&slot, &current, |inst, wd| call(inst, wd, &current));
          if apply_verdict_step(
             slot.id(),
             outcome,
@@ -402,7 +420,8 @@ fn apply_verdict_step(
 }
 
 fn is_oversized_gateway_event(event_name: &str, payload_len: usize) -> bool {
-   matches!(event_name, "READY" | "GUILD_CREATE") && payload_len > MAX_GATEWAY_LARGE_PAYLOAD_BYTES
+   matches!(event_name, "READY" | "READY_SUPPLEMENTAL" | "GUILD_CREATE")
+      && payload_len > MAX_PART_BYTES
 }
 
 #[cfg(test)]
@@ -482,21 +501,15 @@ mod tests {
 
    #[test]
    fn oversized_gateway_guard_applies_strictly_above_cap_for_large_events() {
-      assert!(!is_oversized_gateway_event(
-         "READY",
-         MAX_GATEWAY_LARGE_PAYLOAD_BYTES
-      ));
-      assert!(is_oversized_gateway_event(
-         "READY",
-         MAX_GATEWAY_LARGE_PAYLOAD_BYTES + 1
-      ));
+      assert!(!is_oversized_gateway_event("READY", MAX_PART_BYTES));
+      assert!(is_oversized_gateway_event("READY", MAX_PART_BYTES + 1));
       assert!(is_oversized_gateway_event(
          "GUILD_CREATE",
-         MAX_GATEWAY_LARGE_PAYLOAD_BYTES + 1
+         MAX_PART_BYTES + 1
       ));
       assert!(!is_oversized_gateway_event(
          "MESSAGE_CREATE",
-         MAX_GATEWAY_LARGE_PAYLOAD_BYTES + 1024
+         MAX_PART_BYTES + 1024
       ));
    }
 

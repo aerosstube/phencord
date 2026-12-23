@@ -5,9 +5,15 @@
 
 mod gateway;
 
+use std::collections::{
+   BTreeMap,
+   BTreeSet,
+};
+
 use gateway::{
    PresencePayload,
    ReadyPayload,
+   ReadySupplementalPayload,
 };
 use phencord_sdk::{
    BoundedCache,
@@ -23,8 +29,10 @@ use phencord_sdk::{
 };
 use serde_json::Value;
 
-/// Maximum cached presence records per plugin instance.
+/// Maximum cached presence records per signed-in account.
 pub const MAX_CACHE_ENTRIES: usize = 4096;
+/// `type` of a friend in `READY.relationships`.
+const FRIEND: u64 = 1;
 
 /// Settings for `PlatformIndicators`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Settings)]
@@ -34,7 +42,7 @@ pub struct PlatformIndicatorsSettings {
       label = "List",
       description = "Show indicators in the member list",
       default = true,
-      requires_restart = true
+      requires_restart = false
    )]
    pub list:                   bool,
    #[setting(
@@ -42,15 +50,15 @@ pub struct PlatformIndicatorsSettings {
       label = "Badges",
       description = "Show indicators in user profiles, as badges",
       default = true,
-      requires_restart = true
+      requires_restart = false
    )]
    pub badges:                 bool,
    #[setting(
       key = "messages",
       label = "Messages",
-      description = "Show indicators inside messages",
+      description = "Show indicators inside messages. Applies to messages loaded from now on.",
       default = true,
-      requires_restart = true
+      requires_restart = false
    )]
    pub messages:               bool,
    #[setting(
@@ -58,7 +66,7 @@ pub struct PlatformIndicatorsSettings {
       label = "Color Mobile Indicator",
       description = "Whether to make the mobile indicator match the color of the user status.",
       default = true,
-      requires_restart = true
+      requires_restart = false
    )]
    pub color_mobile_indicator: bool,
 }
@@ -72,6 +80,10 @@ pub struct UserClientPlatforms {
 }
 
 impl UserClientPlatforms {
+   fn is_online(&self) -> bool {
+      self.desktop || self.mobile || self.web
+   }
+
    pub fn badge_text(&self) -> Option<String> {
       let mut icons = String::new();
       if self.desktop {
@@ -134,7 +146,7 @@ fn build_css(settings: PlatformIndicatorsSettings) -> String {
 }
 
 fn parse_client_platforms(presence: PresencePayload) -> Option<(String, UserClientPlatforms)> {
-   let uid = presence.user?.id?;
+   let uid = presence.user_id.or_else(|| presence.user?.id)?;
    let cs = presence.client_status?;
    let active = |val: Option<&str>| val.is_some_and(|s| !s.is_empty() && s != "offline");
    Some((uid, UserClientPlatforms {
@@ -154,29 +166,47 @@ fn parse_client_platforms(presence: PresencePayload) -> Option<(String, UserClie
     requires_restart = false,
     needs = [Gateway, IncomingMessage, DynamicTheme],
 )]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PlatformIndicators {
    enabled:   bool,
-   presences: BoundedCache<UserClientPlatforms>,
-}
-
-impl Default for PlatformIndicators {
-   fn default() -> Self {
-      Self {
-         enabled:   false,
-         presences: BoundedCache::new(MAX_CACHE_ENTRIES),
-      }
-   }
+   /// Who is online for each signed-in account.
+   presences: BTreeMap<Option<String>, BoundedCache<UserClientPlatforms>>,
+   /// The friends of each account. Discord tells it every change of them.
+   friends:   BTreeMap<Option<String>, BTreeSet<String>>,
 }
 
 impl PlatformIndicators {
    pub fn cached_presence_count(&self) -> usize {
-      self.presences.len()
+      self.presences.values().map(BoundedCache::len).sum()
    }
 
    pub fn platforms_for_user(&self, user_id: &str) -> Option<&UserClientPlatforms> {
-      self.presences.get(user_id)
+      let mut friends = self.friends.iter();
+      if let Some((account, _)) = friends.find(|(_, friends)| friends.contains(user_id)) {
+         // Not online for this one means not online.
+         return self.presences.get(account)?.get(user_id);
+      }
+      self
+         .presences
+         .values()
+         .find_map(|online| online.get(user_id))
    }
+
+   /// Who is online for the account the event is about.
+   fn online(&mut self, event: &GatewayEvent) -> &mut BoundedCache<UserClientPlatforms> {
+      let account = event.current_user_id.clone();
+      let online = self.presences.entry(account);
+      online.or_insert_with(|| BoundedCache::new(MAX_CACHE_ENTRIES))
+   }
+}
+
+fn who_is_online(
+   presences: impl IntoIterator<Item = PresencePayload>,
+) -> impl Iterator<Item = (String, UserClientPlatforms)> {
+   presences
+      .into_iter()
+      .filter_map(parse_client_platforms)
+      .filter(|(_, plats)| plats.is_online())
 }
 
 impl Plugin for PlatformIndicators {
@@ -189,6 +219,7 @@ impl Plugin for PlatformIndicators {
    fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
       self.enabled = true;
       self.presences.clear();
+      self.friends.clear();
       let css = build_css(*cx.settings());
       cx.ui().set_css(&css)?;
       Ok(())
@@ -197,6 +228,7 @@ impl Plugin for PlatformIndicators {
    fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
       self.enabled = false;
       self.presences.clear();
+      self.friends.clear();
       let _ = cx.ui().clear_css();
       let _ = cx.ui().clear_semantic_tokens();
    }
@@ -222,18 +254,40 @@ impl Plugin for PlatformIndicators {
             let Ok(ready) = serde_json::from_str::<ReadyPayload>(&event.payload_json) else {
                return;
             };
-            self.presences.clear();
-            for p in ready.presences.into_iter().flatten() {
-               if let Some((uid, plats)) = parse_client_platforms(p) {
-                  if !plats.desktop && !plats.mobile && !plats.web {
-                     continue;
-                  }
-                  if self.presences.len() >= MAX_CACHE_ENTRIES && !self.presences.contains_key(&uid)
-                  {
-                     break;
-                  }
-                  self.presences.insert(uid, plats);
-               }
+            let friends = ready.relationships.into_iter().flatten();
+            let friends = friends.filter(|known| known.kind == Some(FRIEND));
+            let friends = friends.filter_map(|known| known.id).collect();
+            self.friends.insert(event.current_user_id.clone(), friends);
+            let online = self.online(event);
+            online.clear();
+            let people = who_is_online(ready.presences.into_iter().flatten());
+            for (uid, plats) in people.take(MAX_CACHE_ENTRIES) {
+               online.insert(uid, plats);
+            }
+         },
+         // Who was online when Discord connected.
+         "READY_SUPPLEMENTAL" => {
+            let Ok(ready) = serde_json::from_str::<ReadySupplementalPayload>(&event.payload_json)
+            else {
+               return;
+            };
+            let merged = ready.merged_presences.unwrap_or_default();
+            let friends: BTreeMap<_, _> =
+               who_is_online(merged.friends.into_iter().flatten()).collect();
+            // What a server says about a friend may be old.
+            let known = self.friends.get(&event.current_user_id);
+            let is_friend = |uid: &str| {
+               friends.contains_key(uid) || known.is_some_and(|known| known.contains(uid))
+            };
+            let others: Vec<_> =
+               who_is_online(merged.guilds.into_iter().flatten().flatten().flatten())
+                  .filter(|(uid, _)| !is_friend(uid))
+                  .take(MAX_CACHE_ENTRIES.saturating_sub(friends.len()))
+                  .collect();
+            let online = self.online(event);
+            // Whoever comes first is forgotten first.
+            for (uid, plats) in others.into_iter().chain(friends) {
+               online.insert(uid, plats);
             }
          },
          "PRESENCE_UPDATE" => {
@@ -241,10 +295,19 @@ impl Plugin for PlatformIndicators {
                return;
             };
             if let Some((uid, plats)) = parse_client_platforms(presence) {
-               if !plats.desktop && !plats.mobile && !plats.web {
-                  self.presences.remove(&uid);
-               } else {
-                  self.presences.insert(uid, plats);
+               // The other accounts may not hear of it, and what they were told
+               // before must not win.
+               for (account, online) in &mut self.presences {
+                  let friends = self.friends.get(account);
+                  let is_friend = friends.is_some_and(|friends| friends.contains(&uid));
+                  if !plats.is_online() {
+                     online.remove(&uid);
+                  } else if is_friend || online.contains_key(&uid) {
+                     online.insert(uid.clone(), plats.clone());
+                  }
+               }
+               if plats.is_online() {
+                  self.online(event).insert(uid, plats);
                }
             }
          },
@@ -267,8 +330,7 @@ impl Plugin for PlatformIndicators {
          return Verdict::Pass;
       };
       let Some(badge) = self
-         .presences
-         .get(&uid)
+         .platforms_for_user(&uid)
          .and_then(UserClientPlatforms::badge_text)
       else {
          return Verdict::Pass;

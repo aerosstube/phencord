@@ -9,13 +9,17 @@
 //! **Strict lazy loading invariant:** calling [`init`] only stores resolved
 //! RVAs and attaches **zero** inline hooks. Individual hook pairs are attached
 //! on demand via [`ensure_caps`] only when at least one enabled plugin
-//! (including `FakeNitro`) requires that capability.
+//! (including `FakeNitro`) requires that capability. The Gateway observer is
+//! there for plugins switched on later, too.
 
 #[forbid(unsafe_code)] mod alert_queue;
 mod audio_voice;
 mod client_actions;
 pub(crate) mod composer_hooks;
 mod gif_picker_hook;
+#[forbid(unsafe_code)] mod hidden_channels;
+mod hidden_channels_hooks;
+#[cfg(test)] mod hidden_channels_tests;
 mod image_zoom_hook;
 #[cfg(test)] mod image_zoom_hook_tests;
 mod install;
@@ -88,6 +92,8 @@ pub(crate) fn sync_mac_notifications() {
       || crate::wasm_bridge::voice_hooks::notification_volume_state().is_some();
    mac_notifications::sync_active(want_os_notif_sound);
 }
+pub(crate) use hidden_channels::page_access;
+pub(crate) use hidden_channels_hooks::outside_listing;
 #[allow(unused_imports)]
 pub use mention_avatars_cache::{
    MENTION_AVATARS_PANEL_ID,
@@ -130,9 +136,7 @@ pub use spoiler_reveal::{
    reveal_channel,
    reveal_message,
 };
-#[cfg(test)]
-#[allow(unused_imports)]
-pub use tests_gateway::observe_ready_for_tests;
+#[cfg(test)] pub use tests_gateway::observe_for_tests;
 #[allow(unused_imports)]
 pub(crate) use wave3_hooks::{
    Wave3InstallSummary,
@@ -176,8 +180,11 @@ pub use wave3_policy::{
    POLICY_PICTURE_IN_PICTURE,
    POLICY_REVEAL_ALL_SPOILERS,
    POLICY_SHIKI_CODEBLOCKS,
+   POLICY_SHOW_HIDDEN_CHANNELS,
    POLICY_SHOW_HIDDEN_MOD_VIEW,
    POLICY_SHOW_HIDDEN_TIMEOUT_PERM,
+   POLICY_SHOW_HIDDEN_VOICE,
+   POLICY_SHOW_HIDDEN_VOICE_IN_USE,
    POLICY_SORT_FRIEND_REQUESTS,
    POLICY_UNLOCKED_AVATAR_ZOOM,
    POLICY_VOICE_MESSAGES,
@@ -233,8 +240,9 @@ pub(super) static ACTIVE_SOUND: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_VOICE_VOLUME: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_CALL_IDLE: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_GATEWAY: AtomicBool = AtomicBool::new(false);
-/// An enabled plugin reads incoming messages: the Gateway observer keeps the
-/// `READY` accounts.
+/// The Gateway observer keeps what Discord says about the signed-in accounts:
+/// an enabled plugin reads incoming messages, or WASM plugins may be switched
+/// on later.
 pub(super) static ACTIVE_ACCOUNTS: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_VOICE_JOIN: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_EXPERIMENTS: AtomicBool = AtomicBool::new(false);

@@ -150,7 +150,9 @@ pub(super) struct ListKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BuiltWith {
    generation: u32,
-   occupied:   u64,
+   /// `None` when nobody could tell who is in voice: such a list has the empty
+   /// channels, too.
+   occupied:   Option<u64>,
 }
 
 /// The finished lists. Discord asks for them on several threads, which share
@@ -207,10 +209,10 @@ pub(super) struct Rebuild {
 }
 
 /// The list for `key` when it was not built since the last change.
-pub(super) fn outdated(key: ListKey, occupied: &[u64]) -> Option<Rebuild> {
+pub(super) fn outdated(key: ListKey, occupied: Option<&[u64]>) -> Option<Rebuild> {
    let with = BuiltWith {
       generation: GENERATION.load(Ordering::Acquire),
-      occupied:   fingerprint(occupied),
+      occupied:   occupied.map(fingerprint),
    };
    let built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
    (!built.contains(&(key, with))).then_some(Rebuild { key, with })

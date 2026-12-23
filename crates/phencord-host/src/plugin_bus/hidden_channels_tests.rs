@@ -479,8 +479,9 @@ fn list_is_built_anew_when_people_join_or_leave() {
          selected: None,
          flag:     1,
       };
-      let build = |occupied: &[u64]| outdated(key, occupied).map(Rebuild::done).is_some();
-      for occupied in [&[2][..], &[2, 13], &[13], &[]] {
+      let build = |occupied: Option<&[u64]>| outdated(key, occupied).map(Rebuild::done).is_some();
+      // As long as nobody can tell, the empty channels are in it, too.
+      for occupied in [None, Some(&[][..]), Some(&[2]), Some(&[2, 13]), Some(&[13])] {
          assert!(build(occupied), "{occupied:?}");
          assert!(!build(occupied), "{occupied:?} again");
       }

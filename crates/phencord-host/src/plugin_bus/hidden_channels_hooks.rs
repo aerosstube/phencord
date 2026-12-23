@@ -322,7 +322,7 @@ unsafe extern "C-unwind" fn detour_channel_list(
             selected: ((*key).selected_tag == 1).then(|| (*key).selected_id),
             flag: (*key).flag,
          };
-         outdated(key, occupied.as_deref().unwrap_or_default())
+         outdated(key, occupied.as_deref())
       }
    } else {
       None

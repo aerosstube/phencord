@@ -44,6 +44,7 @@ pub use elements::{
    RuleTarget,
 };
 pub use engine::{
+   BACKDROP_MARKS,
    ThemeEngine,
    ThemeStateSnapshot,
 };

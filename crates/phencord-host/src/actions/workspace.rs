@@ -163,6 +163,40 @@ pub(crate) fn refresh_all_live_windows() -> bool {
    }
 }
 
+/// Runs `f` on Discord's UI thread with the account windows that are open then,
+/// and paints them anew when it returns `true`. `false` when this platform has
+/// no such queue. Discord's `App` is free while `f` runs, so `f` may call into
+/// the platform's window.
+pub(crate) fn update_account_windows(f: impl FnOnce(&[usize]) -> bool + Send + 'static) -> bool {
+   #[cfg(not(any(
+      all(target_os = "windows", target_arch = "x86_64"),
+      all(target_os = "macos", target_arch = "aarch64"),
+   )))]
+   {
+      let _ = f;
+      false
+   }
+   #[cfg(any(
+      all(target_os = "windows", target_arch = "x86_64"),
+      all(target_os = "macos", target_arch = "aarch64"),
+   ))]
+   {
+      super::jobs::enqueue_unowned(Box::new(move || {
+         let windows: Vec<usize> = app::with_app_update(|app_ptr, a| {
+            // SAFETY: UI thread inside `with_app_update`.
+            let live = unsafe { collect_live_entries(app_ptr, a) };
+            live.iter().map(|entry| entry.window_ptr).collect()
+         })
+         .unwrap_or_default();
+         if f(&windows) {
+            for window in windows {
+               crate::settings::refresh_verified_window(window as *mut std::ffi::c_void);
+            }
+         }
+      }))
+   }
+}
+
 /// Selects the active account entry in `PlatformState` using non-panicking
 /// `try_global` (1 arg) and GPUI's `Platform::active_window` focus query. Fails
 /// closed if multiple live account windows exist and none matches the focused

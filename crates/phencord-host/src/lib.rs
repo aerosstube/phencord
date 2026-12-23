@@ -43,6 +43,7 @@ mod watcher_own_tests;
 mod watcher_tests;
 #[cfg(windows)] pub(crate) mod win_pipe;
 #[cfg(all(test, windows))] pub(crate) mod win_pipe_test;
+mod window_backdrop;
 
 pub(crate) use bootstrap::{
    apply_all_user_config,

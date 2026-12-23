@@ -67,6 +67,7 @@ const BG_SOLID_ALPHA_OFF: usize = 0x18;
 // post-child border calls and `outline` always emit `FILL_SOLID_TAG` (`0`).
 const BG_GRAD_STOP0_ALPHA_OFF: usize = 0x2C;
 const BG_GRAD_STOP1_ALPHA_OFF: usize = 0x40;
+const BOUNDS_SIZE_OFF: usize = 0x54;
 const CORNER_RADII_OFF: usize = 0x5C;
 const BORDER_WIDTHS_OFF: usize = 0x6C;
 const BORDER_COLOR_OFF: usize = 0x7C;
@@ -204,6 +205,53 @@ pub(crate) fn read_solid_bg_alpha(quad: &[u8; PAINT_QUAD_SIZE]) -> Option<f32> {
 
 fn read_f32(quad: &[u8; PAINT_QUAD_SIZE], off: usize) -> f32 {
    f32::from_ne_bytes([quad[off], quad[off + 1], quad[off + 2], quad[off + 3]])
+}
+
+fn write_f32(quad: &mut [u8; PAINT_QUAD_SIZE], off: usize, val: f32) {
+   quad[off..off + 4].copy_from_slice(&val.to_ne_bytes());
+}
+
+/// Alphas of a `PaintQuad::background`: of the solid color, or of both ends of
+/// a gradient.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Fill {
+   Solid(f32),
+   Gradient([f32; 2]),
+   Other,
+}
+
+pub(super) fn fill(quad: &[u8; PAINT_QUAD_SIZE]) -> Fill {
+   match u32::from_ne_bytes([
+      quad[BG_FILL_TAG_OFF],
+      quad[BG_FILL_TAG_OFF + 1],
+      quad[BG_FILL_TAG_OFF + 2],
+      quad[BG_FILL_TAG_OFF + 3],
+   ]) {
+      FILL_SOLID_TAG => Fill::Solid(read_f32(quad, BG_SOLID_ALPHA_OFF)),
+      FILL_GRADIENT_TAG => {
+         Fill::Gradient(
+            [BG_GRAD_STOP0_ALPHA_OFF, BG_GRAD_STOP1_ALPHA_OFF].map(|off| read_f32(quad, off)),
+         )
+      },
+      _ => Fill::Other,
+   }
+}
+
+pub(super) fn set_solid_alpha(quad: &mut [u8; PAINT_QUAD_SIZE], alpha: f32) {
+   write_f32(quad, BG_SOLID_ALPHA_OFF, alpha);
+}
+
+pub(super) fn set_gradient_alphas(quad: &mut [u8; PAINT_QUAD_SIZE], alphas: [f32; 2]) {
+   write_f32(quad, BG_GRAD_STOP0_ALPHA_OFF, alphas[0]);
+   write_f32(quad, BG_GRAD_STOP1_ALPHA_OFF, alphas[1]);
+}
+
+/// Width and height out of `PaintQuad::bounds`.
+pub(super) fn size(quad: &[u8; PAINT_QUAD_SIZE]) -> [f32; 2] {
+   [
+      read_f32(quad, BOUNDS_SIZE_OFF),
+      read_f32(quad, BOUNDS_SIZE_OFF + 4),
+   ]
 }
 
 /// Returns `true` when `PaintQuad::background` is transparent (or non-finite)

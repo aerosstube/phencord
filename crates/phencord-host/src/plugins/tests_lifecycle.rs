@@ -111,7 +111,7 @@ fn strict_lazy_loading_activates_zero_registry_plugins_and_disabled_plugins_neve
    }
 
    // Disabled `clientTheme` must not inject any SemanticColors tokens.
-   let palette = ThemeEngine::global().effective_palette(None);
+   let palette = ThemeEngine::global().effective_palette();
    assert!(
       palette.is_empty(),
       "disabled theming plugins must not register ThemeEngine semantic tokens, got {:?}",

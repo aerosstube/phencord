@@ -27,6 +27,7 @@ use phencord_common::{
    PhencordConfig,
    PhencordPaths,
 };
+pub use semantic::BACKDROP_MARKS;
 use semantic::SemanticGetMutFn;
 use serde::{
    Deserialize,
@@ -230,8 +231,7 @@ impl ThemeEngine {
    }
 
    /// Updates whether the native backdrop renderer has successfully drawn a
-   /// frame. When `false`, translucent background tokens automatically fall
-   /// back to opaque (`a=255`).
+   /// frame.
    pub fn set_backdrop_drawn(&self, drawn: bool) {
       self.backdrop_drawn.store(drawn, Ordering::Release);
    }
@@ -417,23 +417,22 @@ impl ThemeEngine {
       out
    }
 
-   /// Computes effective RGBA palette for the active mode respecting the
-   /// `backdrop_drawn` safety gate, merging active `.theme.css` / QuickCSS with
-   /// live enabled plugin CSS and semantic overrides.
-   pub fn effective_palette(
-      &self,
-      surface_opacity_override: Option<f32>,
-   ) -> BTreeMap<String, Color> {
-      self.effective_palette_for_mode(self.active_mode(), surface_opacity_override)
+   /// Computes effective RGBA palette for the active mode, merging active
+   /// `.theme.css` / QuickCSS with live enabled plugin CSS and semantic
+   /// overrides.
+   pub fn effective_palette(&self) -> BTreeMap<String, Color> {
+      self.effective_palette_for_mode(self.active_mode())
    }
 
    /// Computes effective RGBA palette for an explicit `ThemeMode`.
-   pub fn effective_palette_for_mode(
-      &self,
-      mode: ThemeMode,
-      surface_opacity_override: Option<f32>,
-   ) -> BTreeMap<String, Color> {
-      let allow_alpha = self.is_backdrop_drawn();
+   ///
+   /// Surfaces come out solid whatever alpha the theme gives them: a theme
+   /// written for the web client counts on a page behind them, here it would
+   /// be the chat behind a menu. How much of the wallpaper the main screen
+   /// lets through is decided while it is painted ([`BACKDROP_MARKS`]). Hover
+   /// and selection tints keep their alpha over a wallpaper.
+   pub fn effective_palette_for_mode(&self, mode: ThemeMode) -> BTreeMap<String, Color> {
+      let keep_tints = self.is_backdrop_drawn();
       let mut merged = BTreeMap::new();
 
       if let Ok(guard) = self.sheet.read() {
@@ -472,13 +471,9 @@ impl ThemeEngine {
                token.as_str(),
                "channeltextarea-background" | "input-background"
             );
-         if is_surface {
-            if !allow_alpha {
-               effective = effective.with_alpha(255);
-            } else if let Some(op) = surface_opacity_override.filter(|v| v.is_finite()) {
-               let max_a = (op.clamp(0.05, 1.0) * 255.0).round() as u8;
-               effective = effective.with_alpha(effective.a.min(max_a));
-            }
+         let is_tint = token.starts_with("background-mod");
+         if is_surface && !(is_tint && keep_tints) {
+            effective = effective.with_alpha(255);
          }
          out.insert(token, effective);
       }

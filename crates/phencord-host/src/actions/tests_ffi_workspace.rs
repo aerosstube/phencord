@@ -197,3 +197,60 @@ fn probe_focused_window_and_in_window_fail_closed() {
    });
    reset_hooks_to_real();
 }
+
+#[test]
+#[cfg(any(
+   all(target_os = "windows", target_arch = "x86_64"),
+   all(target_os = "macos", target_arch = "aarch64"),
+))]
+fn open_account_windows_are_handed_over_while_the_app_is_free() {
+   let _lock = ACTIONS_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let _env = EnvGuard::full();
+   reset_hooks_to_real();
+   set_forced_platform(Some(true));
+
+   // Slot 1 is open, slot 2 was given to another window since (version 23).
+   let window = [0xAAusize; 2];
+   let slots: [[usize; 2]; 3] = [[0, 0], [window.as_ptr() as usize, 11], [
+      window.as_ptr() as usize,
+      23,
+   ]];
+   let mut entries = vec![0u8; 2 * 0x138];
+   entries[0xE8..0xEC].copy_from_slice(&11u32.to_le_bytes());
+   entries[0xEC..0xF0].copy_from_slice(&1u32.to_le_bytes());
+   entries[0x138 + 0xE8..0x138 + 0xEC].copy_from_slice(&22u32.to_le_bytes());
+   entries[0x138 + 0xEC..0x138 + 0xF0].copy_from_slice(&2u32.to_le_bytes());
+   let reg = [0usize, entries.as_ptr() as usize, 2usize];
+   FAKE_PLATFORM_STATE_ADDR.store(reg.as_ptr() as usize, Ordering::Release);
+   let mut a = wrapper_addrs();
+   a.platform_state = Some(fake_try_global_platform_state as *const () as usize);
+   app::set_addrs_for_tests(Some(a));
+
+   with_fake_app(true, |app_ptr| {
+      // SAFETY: `with_fake_app` allocated 0x900 bytes.
+      unsafe {
+         *((app_ptr + 0x108) as *mut usize) = slots.as_ptr() as usize;
+         *((app_ptr + 0x110) as *mut usize) = slots.len();
+      }
+      let got = Arc::new(Mutex::new(None));
+      let seen = got.clone();
+      assert!(super::update_account_windows(move |windows| {
+         *seen.lock().unwrap() = Some((windows.to_vec(), app::borrow_flag(app_ptr)));
+         false
+      }));
+      assert_eq!(
+         *got.lock().unwrap(),
+         None,
+         "not before the UI thread's turn"
+      );
+      jobs::on_ui_thread();
+      let free = 0;
+      assert_eq!(
+         *got.lock().unwrap(),
+         Some((vec![window.as_ptr() as usize], free))
+      );
+   });
+   reset_hooks_to_real();
+}

@@ -9,19 +9,24 @@ fn engine_with_css(css: &str) -> ThemeEngine {
 }
 
 #[test]
-fn opaque_fallback_protects_surfaces_when_backdrop_not_drawn() {
-   let eng = engine_with_css(":root { --background-primary: rgba(18, 20, 28, 0.5); }");
-
-   let pal_opaque = eng.effective_palette(None);
-   assert_eq!(pal_opaque["background-base-low"].a, 255);
+fn surfaces_stay_solid_and_only_tints_keep_alpha_over_a_wallpaper() {
+   let eng = engine_with_css(
+      ":root { --background-primary: rgba(18, 20, 28, 0.5); --background-floating: rgba(20, 22, \
+       32, 0.5); --background-mod-strong: rgba(255, 255, 255, 0.1); }",
+   );
+   let alphas = |token: &str| eng.effective_palette()[token].a;
+   assert_eq!(alphas("background-base-low"), 255);
+   assert_eq!(alphas("background-surface-highest"), 255);
+   assert_eq!(alphas("background-mod-strong"), 255);
 
    eng.set_backdrop_drawn(true);
-   let pal_trans = eng.effective_palette(None);
-   assert_eq!(pal_trans["background-base-low"].a, 128);
+   assert_eq!(alphas("background-base-low"), 255);
+   assert_eq!(alphas("background-surface-highest"), 255);
+   assert_eq!(alphas("background-mod-strong"), 26);
 
    eng.set_plugin_css("clientTheme", ":root { --brand-experiment: #ff5500; }");
    assert_eq!(eng.plugin_override_count(), 1);
-   let pal_with_plugin = eng.effective_palette(None);
+   let pal_with_plugin = eng.effective_palette();
    assert_eq!(
       pal_with_plugin.get("background-brand").copied(),
       Some(Color::rgba(0xFF, 0x55, 0x00, 255))
@@ -39,7 +44,7 @@ fn switches_active_mode_between_dark_and_light_live() {
    );
    assert_eq!(eng.active_mode(), ThemeMode::Dark);
    assert_eq!(
-      eng.effective_palette(None)["background-base-low"],
+      eng.effective_palette()["background-base-low"],
       Color::rgba(0x16, 0x18, 0x1D, 255)
    );
    assert!(eng.has_active_element_rules());
@@ -51,7 +56,7 @@ fn switches_active_mode_between_dark_and_light_live() {
    assert!(eng.set_active_mode(ThemeMode::Light));
    assert!(!eng.set_active_mode(ThemeMode::Light));
    assert_eq!(
-      eng.effective_palette(None)["background-base-low"],
+      eng.effective_palette()["background-base-low"],
       Color::rgba(0xF2, 0xF3, 0xF5, 255)
    );
    assert_eq!(
@@ -80,27 +85,78 @@ fn apply_to_semantic_table_checks_null_and_bounds() {
    let _ = eng.get_mut_fn.set(mock_get_mut);
 
    assert_eq!(
-      unsafe { eng.apply_to_semantic_table(std::ptr::null_mut(), None) },
+      unsafe { eng.apply_to_semantic_table(std::ptr::null_mut(), false) },
       0
    );
 
    let mut table = [0u32; 4];
-   let applied = unsafe { eng.apply_to_semantic_table(table.as_mut_ptr().cast::<u8>(), None) };
+   let applied = unsafe { eng.apply_to_semantic_table(table.as_mut_ptr().cast::<u8>(), false) };
    assert_eq!(applied, 1);
    assert_eq!(table[0], Color::rgba(0x11, 0x22, 0x33, 255).to_rgba_u32());
 
    let mut aligned_buf = [0u32; 8];
    let misaligned_ptr = unsafe { aligned_buf.as_mut_ptr().cast::<u8>().add(1) };
-   let applied_misaligned = unsafe { eng.apply_to_semantic_table(misaligned_ptr, None) };
+   let applied_misaligned = unsafe { eng.apply_to_semantic_table(misaligned_ptr, false) };
    assert_eq!(applied_misaligned, 0);
    assert_eq!(aligned_buf, [0u32; 8]);
 
    eng.semantic_table_bytes.store(0, Ordering::Release);
    let mut zero_table = [0u32; 4];
    let applied_zero =
-      unsafe { eng.apply_to_semantic_table(zero_table.as_mut_ptr().cast::<u8>(), None) };
+      unsafe { eng.apply_to_semantic_table(zero_table.as_mut_ptr().cast::<u8>(), false) };
    assert_eq!(applied_zero, 0);
    assert_eq!(zero_table, [0u32; 4]);
+}
+
+unsafe extern "C" fn mock_main_screen(base: *mut u8, name: *const u8, len: usize) -> *mut u32 {
+   let index = match unsafe { std::slice::from_raw_parts(name, len) } {
+      b"background-base-low" => 0,
+      b"background-base-lowest" => 1,
+      b"background-base-lower" => 2,
+      b"chat-background-default" => 3,
+      _ => return std::ptr::null_mut(),
+   };
+   unsafe { base.cast::<u32>().add(index) }
+}
+
+#[test]
+fn a_wallpaper_marks_the_main_screen_over_theme_and_discord_colors() {
+   let eng = engine_with_css(
+      ":root { --background-primary: #112233; --background-tertiary: rgba(1, 2, 3, 0.4); }",
+   );
+   eng.get_mut_verified.store(true, Ordering::Release);
+   eng.semantic_table_bytes.store(16, Ordering::Release);
+   let _ = eng.get_mut_fn.set(mock_main_screen);
+   let table = |mark_backdrop| {
+      let mut table = [0xAAAA_AAFF_u32, 0xBBBB_BBFF, 0xCCCC_CCFF, 0xDDDD_DDFF];
+      unsafe { eng.apply_to_semantic_table(table.as_mut_ptr().cast::<u8>(), mark_backdrop) };
+      table
+   };
+
+   // Discord's own color where the theme has none, solid ones everywhere.
+   assert_eq!(table(false), [
+      0x1122_33FF,
+      0x0102_03FF,
+      0xCCCC_CCFF,
+      0x1122_33FF
+   ]);
+   // The wallpaper changes nothing but the alpha of the main screen; cards and
+   // menus (`background-base-low`) share a color with it and stay solid.
+   assert_eq!(table(true), [
+      0x1122_33FF,
+      0x0102_03FD,
+      0xCCCC_CCFC,
+      0x1122_33FB
+   ]);
+}
+
+#[test]
+fn backdrop_marks_look_solid_and_differ() {
+   let mut marks = BACKDROP_MARKS.map(|(_, mark)| mark).to_vec();
+   assert!(marks.iter().all(|mark| (250..255).contains(mark)));
+   marks.sort_unstable();
+   marks.dedup();
+   assert_eq!(marks.len(), BACKDROP_MARKS.len());
 }
 
 #[test]

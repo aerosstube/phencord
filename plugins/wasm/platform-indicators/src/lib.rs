@@ -5,6 +5,8 @@
 
 mod gateway;
 
+use std::collections::BTreeMap;
+
 use gateway::{
    PresencePayload,
    ReadyPayload,
@@ -24,7 +26,7 @@ use phencord_sdk::{
 };
 use serde_json::Value;
 
-/// Maximum cached presence records per plugin instance.
+/// Maximum cached presence records per signed-in account.
 pub const MAX_CACHE_ENTRIES: usize = 4096;
 
 /// Settings for `PlatformIndicators`.
@@ -49,7 +51,7 @@ pub struct PlatformIndicatorsSettings {
    #[setting(
       key = "messages",
       label = "Messages",
-      description = "Show indicators inside messages",
+      description = "Show indicators inside messages. Applies to messages loaded from now on.",
       default = true,
       requires_restart = false
    )]
@@ -155,41 +157,46 @@ fn parse_client_platforms(presence: PresencePayload) -> Option<(String, UserClie
     requires_restart = false,
     needs = [Gateway, IncomingMessage, DynamicTheme],
 )]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PlatformIndicators {
    enabled:   bool,
-   presences: BoundedCache<UserClientPlatforms>,
-}
-
-impl Default for PlatformIndicators {
-   fn default() -> Self {
-      Self {
-         enabled:   false,
-         presences: BoundedCache::new(MAX_CACHE_ENTRIES),
-      }
-   }
+   /// Who is online for each signed-in account.
+   presences: BTreeMap<Option<String>, BoundedCache<UserClientPlatforms>>,
 }
 
 impl PlatformIndicators {
    pub fn cached_presence_count(&self) -> usize {
-      self.presences.len()
+      self.presences.values().map(BoundedCache::len).sum()
    }
 
    pub fn platforms_for_user(&self, user_id: &str) -> Option<&UserClientPlatforms> {
-      self.presences.get(user_id)
+      self
+         .presences
+         .values()
+         .find_map(|online| online.get(user_id))
    }
 
-   /// Keeps who is online while there is room.
-   fn remember(&mut self, presences: impl IntoIterator<Item = PresencePayload>) {
-      for (uid, plats) in presences.into_iter().filter_map(parse_client_platforms) {
-         if !plats.desktop && !plats.mobile && !plats.web {
-            continue;
-         }
-         if self.presences.len() >= MAX_CACHE_ENTRIES && !self.presences.contains_key(&uid) {
-            break;
-         }
-         self.presences.insert(uid, plats);
+   /// Who is online for the account the event is about.
+   fn online(&mut self, event: &GatewayEvent) -> &mut BoundedCache<UserClientPlatforms> {
+      let account = event.current_user_id.clone();
+      let online = self.presences.entry(account);
+      online.or_insert_with(|| BoundedCache::new(MAX_CACHE_ENTRIES))
+   }
+}
+
+/// Keeps who is online while there is room.
+fn remember(
+   online: &mut BoundedCache<UserClientPlatforms>,
+   presences: impl IntoIterator<Item = PresencePayload>,
+) {
+   for (uid, plats) in presences.into_iter().filter_map(parse_client_platforms) {
+      if !plats.desktop && !plats.mobile && !plats.web {
+         continue;
       }
+      if online.len() >= MAX_CACHE_ENTRIES && !online.contains_key(&uid) {
+         break;
+      }
+      online.insert(uid, plats);
    }
 }
 
@@ -236,8 +243,9 @@ impl Plugin for PlatformIndicators {
             let Ok(ready) = serde_json::from_str::<ReadyPayload>(&event.payload_json) else {
                return;
             };
-            self.presences.clear();
-            self.remember(ready.presences.into_iter().flatten());
+            let online = self.online(event);
+            online.clear();
+            remember(online, ready.presences.into_iter().flatten());
          },
          // Who was online when Discord connected.
          "READY_SUPPLEMENTAL" => {
@@ -246,8 +254,12 @@ impl Plugin for PlatformIndicators {
                return;
             };
             let merged = ready.merged_presences.unwrap_or_default();
-            self.remember(merged.friends.into_iter().flatten());
-            self.remember(merged.guilds.into_iter().flatten().flatten().flatten());
+            let online = self.online(event);
+            remember(online, merged.friends.into_iter().flatten());
+            remember(
+               online,
+               merged.guilds.into_iter().flatten().flatten().flatten(),
+            );
          },
          "PRESENCE_UPDATE" => {
             let Ok(presence) = serde_json::from_str::<PresencePayload>(&event.payload_json) else {
@@ -255,9 +267,9 @@ impl Plugin for PlatformIndicators {
             };
             if let Some((uid, plats)) = parse_client_platforms(presence) {
                if !plats.desktop && !plats.mobile && !plats.web {
-                  self.presences.remove(&uid);
+                  self.online(event).remove(&uid);
                } else {
-                  self.presences.insert(uid, plats);
+                  self.online(event).insert(uid, plats);
                }
             }
          },
@@ -280,8 +292,7 @@ impl Plugin for PlatformIndicators {
          return Verdict::Pass;
       };
       let Some(badge) = self
-         .presences
-         .get(&uid)
+         .platforms_for_user(&uid)
          .and_then(UserClientPlatforms::badge_text)
       else {
          return Verdict::Pass;

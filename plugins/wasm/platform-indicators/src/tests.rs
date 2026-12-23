@@ -319,3 +319,31 @@ fn people_online_at_sign_in_come_with_ready_supplemental() {
    ));
    assert_eq!(harness.plugin().cached_presence_count(), 0);
 }
+
+#[test]
+fn sign_in_of_another_account_forgets_nobody() {
+   let mut harness = TestHarness::<PlatformIndicators>::new();
+   harness.enable().expect("enable");
+   let told_to = |account: &str, name: &str, payload: Value| {
+      GatewayEvent {
+         current_user_id: Some(account.to_owned()),
+         ..gw(name, payload)
+      }
+   };
+   let online = |user: &str| {
+      json!({ "merged_presences": { "guilds": [], "friends": [
+         { "user_id": user, "client_status": { "mobile": "online" } }
+      ] } })
+   };
+   for (account, friend) in [("1", "11"), ("2", "22")] {
+      harness.dispatch_gateway(&told_to(account, "READY", json!({})));
+      harness.dispatch_gateway(&told_to(account, "READY_SUPPLEMENTAL", online(friend)));
+   }
+   assert!(harness.plugin().platforms_for_user("11").is_some());
+   assert!(harness.plugin().platforms_for_user("22").is_some());
+
+   // The first one connects anew, its friend is offline by now.
+   harness.dispatch_gateway(&told_to("1", "READY", json!({})));
+   assert!(harness.plugin().platforms_for_user("11").is_none());
+   assert!(harness.plugin().platforms_for_user("22").is_some());
+}

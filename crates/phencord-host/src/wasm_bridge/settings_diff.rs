@@ -145,3 +145,14 @@ pub(crate) fn diff_plugin_settings(
    }
    changed
 }
+
+/// What the plugin sees for `def`, stored or not.
+pub(super) fn setting_value(
+   cfg: &PhencordConfig,
+   plugin_id: &str,
+   def: &SettingDef,
+) -> SettingValue {
+   cfg.plugin_setting_value(plugin_id, &def.key)
+      .and_then(json_to_setting_value)
+      .unwrap_or_else(|| default_setting_value(def))
+}

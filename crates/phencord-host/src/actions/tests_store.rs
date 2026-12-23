@@ -35,7 +35,6 @@ use super::{
    store,
    store::{
       StoreBackend,
-      confirm_layout,
       deferred_from_hook_count,
       enter_hook_scope,
       execute_read_under_guard,
@@ -49,24 +48,21 @@ use super::{
    },
    tests,
 };
-use crate::plugins::api::{
-   actions::{
-      Method,
-      RestError,
-      RestResponse,
-      Status,
-      StatusDuration,
-      StoreChannel,
-      StoreGuild,
-      StoreMember,
-      StoreReadState,
-      StoreRelationship,
-      StoreRole,
-      StoreUser,
-      StoreView,
-      StoreVoiceState,
-   },
-   with_dispatch_user_id,
+use crate::plugins::api::actions::{
+   Method,
+   RestError,
+   RestResponse,
+   Status,
+   StatusDuration,
+   StoreChannel,
+   StoreGuild,
+   StoreMember,
+   StoreReadState,
+   StoreRelationship,
+   StoreRole,
+   StoreUser,
+   StoreView,
+   StoreVoiceState,
 };
 
 #[derive(Default)]
@@ -589,21 +585,6 @@ fn mac_current_user_gate_blocks_before_ready_and_disables_permanently_on_mismatc
 
    let state_win = AtomicU8::new(0);
    assert!(validate_current_user_gate(false, &state_win, None, || None));
-}
-
-#[test]
-fn lists_of_any_account_confirm_the_layout_and_never_reject_it() {
-   let state = AtomicU8::new(0);
-   let ask = |user| with_dispatch_user_id(42, || confirm_layout(&state, || user));
-   assert!(!ask(Some(999)), "nobody by that id is signed in");
-   assert!(!ask(None));
-   assert_eq!(state.load(Ordering::Acquire), 0);
-   assert!(ask(Some(42)));
-   assert_eq!(state.load(Ordering::Acquire), 1);
-   assert!(ask(None), "looked at once");
-
-   let rejected = AtomicU8::new(2);
-   assert!(!confirm_layout(&rejected, || panic!("rejected for good")));
 }
 
 #[test]

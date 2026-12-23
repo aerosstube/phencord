@@ -138,6 +138,9 @@ static STAMP: AtomicU64 = AtomicU64::new(1 << 40);
 /// What Discord keeps a finished list under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ListKey {
+   /// The address of Discord's `State`. Every signed-in account has its own,
+   /// with its own finished lists.
+   pub(super) state:    usize,
    pub(super) guild:    u64,
    pub(super) selected: Option<u64>,
    pub(super) flag:     u8,

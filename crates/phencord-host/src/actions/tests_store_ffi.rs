@@ -528,9 +528,17 @@ fn voice_channels_with_people_in_them_are_named_once() {
       guilds_off: Some(GUILDS_AT),
       ..addrs
    }));
+   // The first list may belong to an account whose `READY` was not the first.
+   let other = with_dispatch_user_id(ME + 1, || {
+      // SAFETY: As above.
+      unsafe { occupied_voice_channels(state.as_ptr() as usize, 700) }
+   });
+   assert_eq!(other.is_none(), cfg!(target_os = "macos"));
    assert_eq!(read(700), Some(vec![10, 30]));
    assert_eq!(read(701), Some(vec![50]));
    assert_eq!(read(702), Some(Vec::new()));
+   // SAFETY: No `State` at all is not read.
+   assert_eq!(unsafe { occupied_voice_channels(0, 700) }, None);
 }
 
 // ============================================================================

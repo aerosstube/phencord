@@ -405,20 +405,21 @@ pub(super) fn execute_read_under_guard<R>(
 /// `None` where the layout of `State` is not known or not yet verified.
 ///
 /// # Safety
-/// `state_ptr` must be the `State` Discord itself borrows for the call the
-/// current hook sits in.
+/// `state_ptr` must be null or the `State` Discord itself borrows for the call
+/// the current hook sits in.
 pub(crate) unsafe fn occupied_voice_channels(state_ptr: usize, guild_id: u64) -> Option<Vec<u64>> {
    let addrs = store_addrs()?;
    addrs.guilds_off?;
+   if state_ptr < 0x10000 {
+      return None;
+   }
    // SAFETY: Discord's borrow of `State` outlives this call.
    let mut ids: Vec<u64> = unsafe {
-      let allowed = validate_current_user_gate(
-         cfg!(target_os = "macos"),
-         &MAC_STATE,
-         crate::plugins::api::current_user_id(),
-         || store_read::read_current_user(state_ptr, &addrs).map(|u| u.id),
-      );
-      if !allowed {
+      let verified = !cfg!(target_os = "macos")
+         || confirm_layout(&MAC_STATE, || {
+            store_read::read_current_user(state_ptr, &addrs).map(|u| u.id)
+         });
+      if !verified {
          return None;
       }
       store_read::read_voice_states(state_ptr, &addrs, guild_id)
@@ -429,6 +430,26 @@ pub(crate) unsafe fn occupied_voice_channels(state_ptr: usize, guild_id: u64) ->
    ids.sort_unstable();
    ids.dedup();
    Some(ids)
+}
+
+/// [`validate_current_user_gate`] for the `State` of any signed-in account.
+/// Which one it belongs to is not known, so a user who is not signed in says
+/// nothing about the layout.
+pub(super) fn confirm_layout(
+   state: &AtomicU8,
+   read_store_uid: impl FnOnce() -> Option<u64>,
+) -> bool {
+   match state.load(Ordering::Acquire) {
+      MAC_VERIFIED => return true,
+      MAC_DISABLED => return false,
+      _ => {},
+   }
+   let known = crate::plugins::signed_in_accounts();
+   let confirmed = read_store_uid().is_some_and(|user| known.contains(&user));
+   if confirmed {
+      state.store(MAC_VERIFIED, Ordering::Release);
+   }
+   confirmed
 }
 
 /// Looks up `channel_id`'s owning guild ID (`Some(Some(gid))` for guild

@@ -193,6 +193,11 @@ fn plugin_or_setting_that_says_so_asks_for_a_restart() {
       !needs_restart(&boot),
       "`Reset to Defaults` changed no value"
    );
+
+   let mut damaged = boot.clone();
+   damaged.set_plugin_setting("memberCount", "early", json!("true"));
+   choose_for_boot(&damaged);
+   assert!(!needs_restart(&boot), "the plugin saw the default");
 }
 
 #[test]

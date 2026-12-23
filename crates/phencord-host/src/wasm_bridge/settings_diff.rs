@@ -9,6 +9,7 @@ use std::{
       self,
       Write,
    },
+   mem::discriminant,
 };
 
 use phencord_common::PhencordConfig;
@@ -146,13 +147,16 @@ pub(crate) fn diff_plugin_settings(
    changed
 }
 
-/// What the plugin sees for `def`, stored or not.
+/// What the plugin sees for `def`: the default also in place of a value of
+/// another type.
 pub(super) fn setting_value(
    cfg: &PhencordConfig,
    plugin_id: &str,
    def: &SettingDef,
 ) -> SettingValue {
+   let default = default_setting_value(def);
    cfg.plugin_setting_value(plugin_id, &def.key)
       .and_then(json_to_setting_value)
-      .unwrap_or_else(|| default_setting_value(def))
+      .filter(|value| discriminant(value) == discriminant(&default))
+      .unwrap_or(default)
 }

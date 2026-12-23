@@ -1,6 +1,11 @@
 //! Tests for bootstrap scan publication, FakeNitro install/bus-cap gating,
 //! availability caching, and visible plugin search.
 
+use std::sync::atomic::{
+   AtomicBool,
+   Ordering,
+};
+
 use super::{
    api::HookCaps,
    availability::{
@@ -423,4 +428,32 @@ fn hidden_channels_need_the_list_hooks_and_tell_what_else_is_missing() {
       ..all
    };
    assert_eq!(told(no_page), [false, false, true]);
+}
+
+#[test]
+fn support_follows_the_scan_while_others_ask_for_it() {
+   let _env = TestEnvGuard::acquire();
+   const ID: &str = "showHiddenChannels";
+   set_platform_for_tests(Some(TargetPlatform::MACOS_ARM64));
+   let done = AtomicBool::new(false);
+   let wrong = std::thread::scope(|scope| {
+      for _ in 0..4 {
+         scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+               let _ = plugin_support(ID);
+            }
+         });
+      }
+      let wrong = (0..500).find(|round| {
+         let channel_list = round % 2 == 0;
+         set_runtime_scan_for_tests(Some(ScanAvailability {
+            channel_list,
+            ..ScanAvailability::all_present()
+         }));
+         plugin_support(ID).is_working() != channel_list
+      });
+      done.store(true, Ordering::Relaxed);
+      wrong
+   });
+   assert_eq!(wrong, None);
 }

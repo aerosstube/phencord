@@ -85,12 +85,6 @@ pub(crate) fn surface_specs(
    ]
 }
 
-pub(crate) fn active_surface_count(settings: UserVoiceShowSettings) -> usize {
-   usize::from(settings.show_in_user_profile_modal)
-      + usize::from(settings.show_in_member_list)
-      + usize::from(settings.show_in_messages)
-}
-
 pub(crate) fn build_css(settings: UserVoiceShowSettings) -> String {
    let vis = |on: bool| if on { "inline-flex" } else { "none !important" };
    format!(

@@ -449,14 +449,16 @@ fn people_who_left_are_not_in_voice_any_more() {
    ]);
 
    // Servers that are not open report several people at once.
-   harness.dispatch_gateway(&gw_event(
+   harness.dispatch_gateway(&told_to(
+      "42",
       "VOICE_STATE_UPDATE_BATCH",
       json!({ "voice_states": [
          { "guild_id": "1", "user_id": "10", "channel_id": null },
          { "guild_id": "2", "user_id": "22", "channel_id": "771" }
       ] }),
    ));
-   harness.dispatch_gateway(&gw_event(
+   harness.dispatch_gateway(&told_to(
+      "42",
       "PASSIVE_UPDATE_V2",
       json!({ "guild_id": "1", "updated_voice_states": states(&["14"]),
          "removed_voice_states": ["11"], "updated_channels": [], "updated_members": [] }),
@@ -466,22 +468,30 @@ fn people_who_left_are_not_in_voice_any_more() {
    ]);
 
    // Whoever went over to another server is still in voice there.
-   harness.dispatch_gateway(&gw_event(
+   harness.dispatch_gateway(&told_to(
+      "42",
       "VOICE_STATE_UPDATE",
       json!({ "guild_id": "2", "user_id": "12", "channel_id": "772" }),
    ));
-   harness.dispatch_gateway(&gw_event(
+   harness.dispatch_gateway(&told_to(
+      "42",
       "PASSIVE_UPDATE_V2",
       json!({ "guild_id": "1", "removed_voice_states": ["12", "13"] }),
    ));
    assert_eq!(in_voice(&harness), ["12", "14", "20", "21", "22", "30"]);
 
-   harness.dispatch_gateway(&gw_event("GUILD_DELETE", json!({ "id": "2" })));
-   assert_eq!(in_voice(&harness), ["14", "30"]);
+   // The other account is in this server, too, and stays there.
+   harness.dispatch_gateway(&told_to(
+      "43",
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": "2", "user_id": "23", "channel_id": "771" }),
+   ));
+   harness.dispatch_gateway(&told_to("42", "GUILD_DELETE", json!({ "id": "2" })));
+   assert_eq!(in_voice(&harness), ["14", "23", "30"]);
 
    // One account connects anew, meanwhile everybody left.
    harness.dispatch_gateway(&told_to("42", "READY", ready));
-   assert_eq!(in_voice(&harness), ["30"]);
+   assert_eq!(in_voice(&harness), ["23", "30"]);
 }
 
 #[test]

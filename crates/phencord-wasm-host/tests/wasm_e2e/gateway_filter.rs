@@ -349,6 +349,52 @@ fn long_ready_keeps_the_own_avatar() {
    assert_eq!(cache["users"][&me], json!(own));
 }
 
+/// Ids that differ as early as those of real people, or comparing them takes
+/// longer.
+fn far_apart(n: usize) -> String {
+   let n = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) % 1_400_000_000_000_000_000;
+   (100_000_000_000_000_000 + n).to_string()
+}
+
+#[test]
+fn many_people_come_and_go_while_one_surface_is_on() {
+   const ID: &str = "userVoiceShow";
+   const PEOPLE: usize = 1_024;
+   let (mut host, backend) = host_with_pilot(ID);
+   for key in ["showInUserProfileModal", "showInMemberList"] {
+      backend.set_bool(ID, key, false);
+   }
+   host.enable_plugin(ID).expect("enable");
+   let server = |n: usize| far_apart(10_000 + n);
+   let room = |n: usize| json!({ "id": far_apart(20_000 + n), "type": 2, "name": "General Voice" });
+   let guilds = many(20, |n| {
+      let state = |k: usize| json!({ "user_id": far_apart(k + 1), "channel_id": room(n)["id"] });
+      let states: Value = (n..PEOPLE).step_by(20).map(state).collect();
+      json!({ "id": server(n), "channels": [room(n)], "voice_states": states })
+   });
+   let person = far_apart(5_000);
+   for (name, payload) in [
+      ("READY", json!({ "guilds": guilds })),
+      (
+         "VOICE_STATE_UPDATE",
+         json!({ "guild_id": server(1), "user_id": person, "channel_id": room(1)["id"] }),
+      ),
+      (
+         "PASSIVE_UPDATE_V2",
+         json!({ "guild_id": server(1), "removed_voice_states": [person] }),
+      ),
+      ("CHANNEL_UPDATE", room(2)),
+      ("GUILD_DELETE", json!({ "id": server(3) })),
+   ] {
+      host.dispatch_gateway_event(&GatewayEvent {
+         name:            name.to_owned(),
+         payload_json:    payload.to_string(),
+         current_user_id: Some(snowflake(ME)),
+      });
+      assert_eq!(host.plugin_health(ID), PluginHealth::Active, "{name}");
+   }
+}
+
 #[test]
 fn ready_of_a_huge_account_reaches_every_plugin_in_parts() {
    let (host, listeners) = host_with_all_that_hold(Grant::Gateway);

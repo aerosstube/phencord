@@ -34,7 +34,6 @@ pub use state::{
    VoiceIndicatorSurface,
 };
 use state::{
-   active_surface_count,
    build_css,
    surface_specs,
 };
@@ -209,9 +208,13 @@ impl UserVoiceShow {
       let surfaces = surface_specs(settings);
       let on = surfaces.map(|(_, on, _)| on);
       let was_on = std::mem::replace(&mut self.badged_on, on);
-      let most = MAX_HOST_BADGES
-         .checked_div(active_surface_count(settings))
-         .unwrap_or(0);
+      // No more people with one surface than with all: this runs at every
+      // change, and the budget of a short event is small.
+      let most = if on.contains(&true) {
+         MAX_HOST_BADGES / on.len()
+      } else {
+         0
+      };
       let wanted: BTreeMap<&str, &str> = self
          .presence_order
          .values()
@@ -325,7 +328,10 @@ impl Plugin for UserVoiceShow {
             else {
                return;
             };
-            self.forget(|presence| presence.guild_id.as_ref() == Some(&id));
+            // Another account may still be there.
+            self.forget(|presence| {
+               presence.guild_id.as_ref() == Some(&id) && presence.account.as_deref() == account
+            });
             self.sync_badges(cx);
          },
          "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {

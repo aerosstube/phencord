@@ -419,7 +419,12 @@ fn rate_limiters_input_policy_dedup_grant_mask_and_budgets_hold() {
    assert_eq!(BUDGET_V2_REST.fuel, 2_000_000);
    assert_eq!(BUDGET_V2_ASYNC.fuel, 1_000_000);
    assert_eq!(BUDGET_GATEWAY_READY.fuel, 20_000_000);
-   for event in ["READY", "READY_SUPPLEMENTAL", "GUILD_CREATE"] {
+   for event in [
+      "READY",
+      "READY_SUPPLEMENTAL",
+      "GUILD_CREATE",
+      "GUILD_DELETE",
+   ] {
       let budget = gateway_event_budget(&GatewayEvent {
          name:            event.to_owned(),
          payload_json:    String::new(),

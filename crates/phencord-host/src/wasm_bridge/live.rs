@@ -55,6 +55,9 @@ pub(super) fn with_plugins<R>(default: R, f: impl FnOnce(&LivePlugins) -> R) -> 
       return default;
    };
    let out = f(&plugins);
+   if plugins.take_wake_up() {
+      wake_event_thread();
+   }
    if STARTING.load(Ordering::Acquire) {
       return out;
    }

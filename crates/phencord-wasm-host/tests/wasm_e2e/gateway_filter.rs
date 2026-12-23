@@ -335,6 +335,35 @@ fn ready_of_a_huge_account_reaches_every_plugin_in_parts() {
 }
 
 #[test]
+fn servers_of_a_ready_that_is_too_long_are_not_new() {
+   const ID: &str = "newGuildSettings";
+   let ready = |user: usize, servers: &[usize], more: &str| {
+      GatewayEvent {
+         name:            "READY".to_owned(),
+         payload_json:    json!({
+            "user": { "id": snowflake(user) }, "auth_session_id_hash": more,
+            "guilds": many(servers.len(), |n| json!({ "id": snowflake(servers[n]) }))
+         })
+         .to_string(),
+         current_user_id: Some(snowflake(user)),
+      }
+   };
+   let (mut host, backend) = host_with_pilot(ID);
+   host.enable_plugin(ID).expect("enable");
+   host.dispatch_gateway_event(&ready(1, &[10], ""));
+   host.dispatch_gateway_event(&ready(2, &[20, 30], &"x".repeat(1024 * 1024)));
+   assert!(backend.snapshot().v2.rest_requests.is_empty());
+
+   // The account of a `READY` it could read joins one.
+   host.dispatch_gateway_event(&GatewayEvent {
+      name:            "GUILD_CREATE".to_owned(),
+      payload_json:    json!({ "id": snowflake(40) }).to_string(),
+      current_user_id: Some(snowflake(1)),
+   });
+   assert_eq!(backend.snapshot().v2.rest_requests.len(), 1);
+}
+
+#[test]
 fn long_messages_stop_no_plugin() {
    type Hook = fn(&LivePlugins, &str) -> Verdict;
    let hooks: [(Grant, Hook); 3] = [

@@ -3563,6 +3563,7 @@ dependencies = [
  "base64 0.22.1",
  "libc",
  "log",
+ "memchr",
  "phencord-common",
  "phencord-sdk",
  "phencord-wasm-build",

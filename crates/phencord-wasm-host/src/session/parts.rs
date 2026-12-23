@@ -6,10 +6,21 @@
 
 #![forbid(unsafe_code)]
 
-use phencord_sdk::types::GatewayEvent;
-use serde_json::Value;
+use std::sync::{
+   Arc,
+   OnceLock,
+};
 
-use super::json::Object;
+use phencord_sdk::types::GatewayEvent;
+use serde_json::{
+   Value,
+   json,
+};
+
+use super::json::{
+   Object,
+   take_list,
+};
 
 /// Longer events are taken apart.
 pub const MAX_GATEWAY_LARGE_PAYLOAD_BYTES: usize = 400 * 1024;
@@ -64,7 +75,54 @@ const CHANNEL_FIELDS: &[&str] = &[
    "user_limit",
    "owner_id",
    "thread_metadata",
+   // Without them a channel looks open to everybody.
+   "permission_overwrites",
 ];
+/// What people keep in a `READY` that is too long even without its servers.
+const USER_FIELDS: &[&str] = &[
+   "id",
+   "username",
+   "global_name",
+   "avatar",
+   "discriminator",
+   "bot",
+];
+
+/// An event plugins get in parts. The first plugin that takes it takes it apart
+/// for all of them, that is too much work for the thread that heard it.
+pub(crate) struct LongEvent {
+   whole: GatewayEvent,
+   parts: OnceLock<Vec<Arc<GatewayEvent>>>,
+}
+
+impl LongEvent {
+   /// Returns a short `event` as it is.
+   pub(crate) fn new(event: GatewayEvent) -> Result<Self, GatewayEvent> {
+      let has_parts = matches!(
+         event.name.as_str(),
+         "READY" | "READY_SUPPLEMENTAL" | "GUILD_CREATE"
+      );
+      if has_parts && event.payload_json.len() > MAX_GATEWAY_LARGE_PAYLOAD_BYTES {
+         Ok(Self {
+            whole: event,
+            parts: OnceLock::new(),
+         })
+      } else {
+         Err(event)
+      }
+   }
+
+   pub(crate) fn whole(&self) -> &GatewayEvent {
+      &self.whole
+   }
+
+   pub(crate) fn parts(
+      &self,
+      take_apart: impl FnOnce(GatewayEvent) -> Vec<Arc<GatewayEvent>>,
+   ) -> &[Arc<GatewayEvent>] {
+      self.parts.get_or_init(|| take_apart(self.whole.clone()))
+   }
+}
 
 /// `event` the way plugins get it: in one piece if it is short.
 pub(crate) fn parts(event: GatewayEvent) -> Vec<GatewayEvent> {
@@ -85,8 +143,16 @@ pub(crate) fn parts(event: GatewayEvent) -> Vec<GatewayEvent> {
       .into_iter()
       .map(|(name, mut payload)| {
          let mut payload_json = to_json(&payload);
-         if name == "GUILD_CREATE" && payload_json.len() > MAX_GATEWAY_LARGE_PAYLOAD_BYTES {
-            shorten_channels(&mut payload);
+         let shortened = match name {
+            "GUILD_CREATE" if payload_json.len() > MAX_GATEWAY_LARGE_PAYLOAD_BYTES => {
+               keep_only(&mut payload, "channels", CHANNEL_FIELDS)
+            },
+            "READY" if payload_json.len() > MAX_PART_BYTES => {
+               keep_only(&mut payload, "users", USER_FIELDS)
+            },
+            _ => false,
+         };
+         if shortened {
             payload_json = to_json(&payload);
          }
          GatewayEvent {
@@ -104,17 +170,12 @@ fn to_json(object: &Object) -> String {
 }
 
 fn split_ready(mut ready: Object) -> Vec<(&'static str, Object)> {
-   let guilds = ready.remove("guilds");
+   let guilds = take_list(&mut ready, "guilds");
    ready.retain(|key, _| READY_FIELDS.contains(&key.as_str()));
    let mut later = Vec::new();
    let mut named = Vec::new();
-   for guild in guilds
-      .as_ref()
-      .and_then(Value::as_array)
-      .into_iter()
-      .flatten()
-   {
-      let Value::Object(guild) = guild else {
+   for (at, guild) in guilds.into_iter().enumerate() {
+      let Value::Object(mut guild) = guild else {
          continue;
       };
       let mut name: Object = guild
@@ -123,7 +184,10 @@ fn split_ready(mut ready: Object) -> Vec<(&'static str, Object)> {
          .map(|(key, value)| (key.clone(), value.clone()))
          .collect();
       if name.insert("unavailable".into(), true.into()) != Some(Value::Bool(true)) {
-         later.push(("GUILD_CREATE", guild.clone()));
+         guild
+            .entry("members")
+            .or_insert_with(|| own_membership(&ready, at).into());
+         later.push(("GUILD_CREATE", guild));
       }
       named.push(Value::Object(name));
    }
@@ -133,12 +197,34 @@ fn split_ready(mut ready: Object) -> Vec<(&'static str, Object)> {
    parts
 }
 
-fn shorten_channels(guild: &mut Object) {
-   if let Some(Value::Array(channels)) = guild.get_mut("channels") {
-      for channel in channels.iter_mut().filter_map(Value::as_object_mut) {
-         channel.retain(|key, _| CHANNEL_FIELDS.contains(&key.as_str()));
-      }
+/// What `READY` keeps in `merged_members` for the server at `at`, the way a
+/// server that comes by itself brings it.
+fn own_membership(ready: &Object, at: usize) -> Vec<Value> {
+   ready
+      .get("merged_members")
+      .and_then(|servers| servers.get(at)?.as_array())
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_object)
+      .cloned()
+      .map(|mut member| {
+         if let Some(id) = member.remove("user_id") {
+            member.insert("user".into(), json!({ "id": id }));
+         }
+         member.into()
+      })
+      .collect()
+}
+
+/// Leaves only `fields` of the objects in `list`.
+fn keep_only(payload: &mut Object, list: &str, fields: &[&str]) -> bool {
+   let Some(Value::Array(items)) = payload.get_mut(list) else {
+      return false;
+   };
+   for item in items.iter_mut().filter_map(Value::as_object_mut) {
+      item.retain(|key, _| fields.contains(&key.as_str()));
    }
+   true
 }
 
 /// What people in servers do makes most of it.

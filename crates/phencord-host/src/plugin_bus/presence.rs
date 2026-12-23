@@ -504,10 +504,10 @@ pub(super) unsafe extern "C" fn detour_gateway_dispatch(
       );
    }
 
-   let gateway_plugins = ACTIVE_GATEWAY.load(Ordering::Relaxed);
+   let keeps_accounts = ACTIVE_ACCOUNTS.load(Ordering::Relaxed);
    let spoilers_on =
       super::wave3_policy::is_policy_enabled(super::wave3_policy::POLICY_REVEAL_ALL_SPOILERS);
-   if !(gateway_plugins || ACTIVE_ACCOUNTS.load(Ordering::Relaxed) || spoilers_on)
+   if !(ACTIVE_GATEWAY.load(Ordering::Relaxed) || keeps_accounts || spoilers_on)
       || event_ptr.is_null()
       || payload_ptr.is_null()
       || !(1..=64).contains(&event_len)
@@ -523,14 +523,16 @@ pub(super) unsafe extern "C" fn detour_gateway_dispatch(
       let Ok(event) = std::str::from_utf8(ev_bytes) else {
          return;
       };
-      if ACTIVE_ACCOUNTS.load(Ordering::Relaxed) {
+      if keeps_accounts {
          // SAFETY: `payload_ptr`/`payload_len` is a valid byte slice borrowed
          // from the caller.
          keep_session(state, event, unsafe {
             std::slice::from_raw_parts(payload_ptr, payload_len)
          });
       }
-      if !gateway_plugins {
+      // Asked for after the event is kept: a plugin that is switched on now
+      // hears it here or with the account.
+      if !ACTIVE_GATEWAY.load(Ordering::Acquire) {
          if spoilers_on {
             // SAFETY: `payload_ptr`/`payload_len` is a valid byte slice
             // borrowed from the caller.

@@ -309,6 +309,23 @@ fn large_events_stop_no_plugin() {
 }
 
 #[test]
+fn servers_with_many_roles_stop_no_plugin() {
+   let (host, listeners) = host_with_all_that_hold(Grant::Gateway);
+   for n in 1..=3 {
+      let mut server = guild(n, 60);
+      // As many as Discord allows.
+      server["roles"] = many(250, |i| role(n * 10_000 + i)).into();
+      host.dispatch_gateway_event(&GatewayEvent {
+         name:            "GUILD_CREATE".to_owned(),
+         payload_json:    server.to_string(),
+         current_user_id: Some(snowflake(ME)),
+      });
+   }
+   let stopped = stopped(&host, &listeners);
+   assert!(stopped.is_empty(), "stops {stopped:?}");
+}
+
+#[test]
 fn long_ready_keeps_the_own_avatar() {
    const ID: &str = "mentionAvatars";
    let (mut host, backend) = host_with_pilot(ID);

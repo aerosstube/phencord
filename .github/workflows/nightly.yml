@@ -278,7 +278,8 @@ jobs:
           - runner: ${{ github.event_name != 'schedule' && vars.WINDOWS_RUNNER || 'windows-latest' }}
             target: x86_64-pc-windows-msvc
             arch: x86_64
-          - runner: ${{ github.event_name != 'schedule' && vars.WINDOWS_RUNNER || 'windows-11-arm' }}
+          # not on the PC, link.exe of Visual Studio 2022 refuses the arm64 loader (LNK1322)
+          - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             arch: aarch64
     runs-on: ${{ matrix.runner }}

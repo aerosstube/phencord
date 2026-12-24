@@ -93,7 +93,8 @@ impl PluginV2 for GifPastePlugin {
       match ev {
          PickerSendEvent::GifUrl(url) => {
             match validate_gif_url(url) {
-               Some(trimmed) => PickerVerdict::InsertIntoComposer(trimmed.to_owned()),
+               // What is typed next must not become a part of the link.
+               Some(trimmed) => PickerVerdict::InsertIntoComposer(format!("{trimmed} ")),
                None => PickerVerdict::Pass,
             }
          },

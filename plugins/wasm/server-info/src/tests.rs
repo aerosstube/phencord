@@ -22,9 +22,11 @@ use phencord_sdk::{
    StoreSnapshotEntry,
    ThemeToken,
    ToastKind,
+   UiActionEvent,
    UiBadge,
    UiMenuItem,
    UiPanelItem,
+   testing::TestHarnessV2,
 };
 use serde_json::json;
 
@@ -220,7 +222,8 @@ fn manifest_and_extract_server_info_match_native() {
    assert_eq!(m.base.needs, vec![
       Grant::Gateway,
       Grant::DynamicTheme,
-      Grant::Notifications
+      Grant::Notifications,
+      Grant::UiSurface,
    ]);
    assert_eq!(m.needs_v2, vec![
       GrantV2::ContextMenus,
@@ -541,4 +544,39 @@ fn compact_panel_fallback_preserves_selected_guild_and_extra() {
    assert!(compact.len() <= 32 * 1024);
    assert!(compact.contains(selected_id));
    assert!(compact.contains("Selected Owner"));
+}
+
+#[test]
+fn buttons_of_the_card_choose_a_server_and_ask_again() {
+   let mut h = TestHarnessV2::<ServerInfo>::new();
+   h.enable().unwrap();
+   let ready = json!({ "guilds": [
+      { "id": GID_ALPHA, "name": "Alpha Server" },
+      { "id": GID_PHOENIX, "name": "Phoenix HQ" },
+   ] });
+   h.dispatch_gateway(&gw_ev("READY", ready));
+   let selected = |h: &TestHarnessV2<ServerInfo>| {
+      let panel: serde_json::Value =
+         serde_json::from_str(&h.host().panel_snapshots["server-info"]).unwrap();
+      panel["selected_guild_id"].as_str().map(str::to_owned)
+   };
+   assert_eq!(selected(&h).as_deref(), Some(GID_ALPHA));
+   let press = |h: &mut TestHarnessV2<ServerInfo>, action: &str, target: Option<&str>| {
+      h.dispatch_ui_action(&UiActionEvent {
+         action_id:    action.to_owned(),
+         target_id:    target.map(str::to_owned),
+         payload_json: None,
+      });
+   };
+
+   press(&mut h, "select_server", Some("no server"));
+   assert_eq!(selected(&h).as_deref(), Some(GID_ALPHA));
+   press(&mut h, "select_server", Some(GID_PHOENIX));
+   assert_eq!(selected(&h).as_deref(), Some(GID_PHOENIX));
+   let asked = &h.host().store_reads.last().unwrap().1;
+   assert_eq!(asked[0], StoreQuery::Guild(GID_PHOENIX.to_owned()));
+   assert!(
+      h.host().typed_toasts.is_empty(),
+      "the card shows it, no pop-up"
+   );
 }

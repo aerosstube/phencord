@@ -2,9 +2,10 @@ import json
 import math
 import re
 import unittest
+import unittest.mock
 from collections import Counter
 from dataclasses import dataclass, replace
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -334,6 +335,26 @@ class SiteTests(unittest.TestCase):
         for path, text in HTML.items():
             self.assertNotRegex(re.sub(r"<script.*?</script>", "", text, flags=re.DOTALL), r"&(?!#?\w+;)", path)
         self.assertIn("Enable Client Themes &amp; App Icons", HTML["plugins/fakenitro/index.html"])
+
+    def test_names_from_the_guides_are_escaped(self):
+        plugins, convert = site.site_plugins.read_plugins(site.ROOT), site.markdown.convert
+        odd = [replace(plugin, name=f"{plugin.name}<i>", group=f"{plugin.group} & <i>") for plugin in plugins]
+        with (
+            unittest.mock.patch.object(site.site_plugins, "read_plugins", lambda root: odd),
+            unittest.mock.patch.object(site.site_plugins, "read_waiting", lambda root: [("Waits<i>", "For a fix")]),
+            unittest.mock.patch.object(site.markdown, "convert", lambda *given: replace(convert(*given), title="Manual<i>")),
+        ):
+            made = {page.path: page.body for page in site.pages()}
+        for path, body in made.items():
+            self.assertNotIn("<i>", body.replace('<span class="pull" aria-hidden="true"><i></i></span>', ""), path)
+        self.assertIn("<dt>Waits&lt;i&gt;</dt>", made["plugins/"])
+        self.assertIn("<h1>Manual&lt;i&gt;</h1>", made["manual/"])
+        self.assertIn("ShowHiddenChannels&lt;i&gt;</a>", made[""])
+        group = f"{escape(plugins[0].group)} &amp; &lt;i&gt;"
+        for part in (f"<h2>{group}</h2>", f'">{group} <span>'):
+            self.assertIn(part, made["plugins/"])
+        for part in (f"<h2>More in {group}</h2>", f'">{group}</a></p>'):
+            self.assertIn(part, made[f"plugins/{plugins[0].slug}/"])
 
     def test_text_cannot_leave_the_structured_data(self):
         words = "Write <!-- <script> or </script>"

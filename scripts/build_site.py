@@ -321,7 +321,7 @@ def legend():
 
 def groups(plugins):
     """Links to the parts of the list. site.js counts anew when somebody filters it."""
-    return " ".join(f'<a href="#{anchor(group)}">{group} <span>{len(members)}</span></a>' for group, members in by_group(plugins).items())
+    return " ".join(f'<a href="#{anchor(group)}">{escape(group)} <span>{len(members)}</span></a>' for group, members in by_group(plugins).items())
 
 
 def plugin_list(plugins, link):
@@ -341,7 +341,7 @@ def plugin_list(plugins, link):
                 f'<td role="cell">{markdown.inline(plugin.does, link)}{limits}</td>{marks}</tr>'
             )
         tables.append(
-            f'<table id="{anchor(group)}" role="table"><caption><h2>{group}</h2></caption><thead role="rowgroup"><tr role="row">'
+            f'<table id="{anchor(group)}" role="table"><caption><h2>{escape(group)}</h2></caption><thead role="rowgroup"><tr role="row">'
             f'<th scope="col" role="columnheader">Plugin</th><th scope="col" role="columnheader">What it does</th>{heads}</tr></thead>'
             f'<tbody role="rowgroup">{"".join(rows)}</tbody></table>'
         )
@@ -420,7 +420,7 @@ def plugin_page(plugin, plugins, parts):
         **parts,
         "name": name,
         "heading": breakable(plugin.name),
-        "group": plugin.group,
+        "group": escape(plugin.group),
         "group-anchor": anchor(plugin.group),
         "does": markdown.inline(plugin.does, link),
         "limits": f'<p class="soft">{markdown.inline(plugin.limits, link)}</p>' if plugin.limits else "",
@@ -525,7 +525,7 @@ def pages(release=None):
 
     def known_plugin(slug, words):
         plugin = known[slug]
-        return f'<li>{cord.star(slug, order[plugin.name], len(plugins))}<p><a href="/plugins/{slug}/">{plugin.name}</a> {words}</p></li>'
+        return f'<li>{cord.star(slug, order[plugin.name], len(plugins))}<p><a href="/plugins/{slug}/">{escape(plugin.name)}</a> {words}</p></li>'
 
     parts = {
         **totals,
@@ -555,9 +555,9 @@ def pages(release=None):
         "groups": groups(plugins),
         "system-choices": "".join(f'<label><input type="radio" name="system" value="{system}">{name}</label>' for system, name in SYSTEMS.items()),
         "plugin-list": plugin_list(plugins, markdown.site_link("plugins/")),
-        "waiting-list": "".join(f"<div><dt>{name}</dt><dd>{markdown.inline(reason, markdown.site_link('plugins/'))}</dd></div>" for name, reason in site_plugins.read_waiting(ROOT)),
+        "waiting-list": "".join(f"<div><dt>{escape(name)}</dt><dd>{markdown.inline(reason, markdown.site_link('plugins/'))}</dd></div>" for name, reason in site_plugins.read_waiting(ROOT)),
         "manual": manual.body.partition("</ul>")[2],
-        "manual-title": manual.title,
+        "manual-title": escape(manual.title),
         "manual-contents": "".join(f'<a href="#{name}">{escape(text)}</a>' for level, name, text in manual.headings if level == 2),
     }
     made = []

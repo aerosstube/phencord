@@ -457,7 +457,9 @@ fn a_discord_that_does_not_match_its_signature_is_noticed() {
    let app = root.join("Discord Development.app");
    let exe = app.join("Contents/MacOS/Discord Development");
    let library = exe.with_file_name("libphencord.dylib");
+   let voice = app.join("Contents/Frameworks/libdiscord_media_core.dylib");
    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+   fs::create_dir_all(voice.parent().unwrap()).unwrap();
    fs::write(
       app.join("Contents/Info.plist"),
       "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key>\
@@ -467,6 +469,7 @@ fn a_discord_that_does_not_match_its_signature_is_noticed() {
    .unwrap();
    fs::copy("/usr/bin/true", &exe).unwrap();
    fs::copy("/usr/bin/true", &library).unwrap();
+   fs::copy("/usr/bin/true", &voice).unwrap();
    assert!(
       std::process::Command::new("/usr/bin/codesign")
          .args(["--force", "--deep", "--sign", "-", "--"])
@@ -483,12 +486,17 @@ fn a_discord_that_does_not_match_its_signature_is_noticed() {
    fs::copy("/usr/bin/false", &library).unwrap();
    assert!(is_startable(&app));
 
-   // The installer has changed the program and could not sign it.
-   let mut program = fs::read(&exe).unwrap();
-   program[40] ^= 1;
-   fs::write(&exe, program).unwrap();
-   assert!(!is_startable(&app));
-   assert!(!is_startable(&exe));
+   // The installer has changed one of these and could not sign it.
+   for changed in [&voice, &exe] {
+      let signed = fs::read(changed).unwrap();
+      let mut other = signed.clone();
+      other[40] ^= 1;
+      fs::write(changed, other).unwrap();
+      assert!(!is_startable(&app), "{}", changed.display());
+      assert!(!is_startable(&exe), "{}", changed.display());
+      fs::write(changed, signed).unwrap();
+      assert!(is_startable(&app));
+   }
 
    let _ = fs::remove_dir_all(&root);
 }

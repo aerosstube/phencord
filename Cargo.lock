@@ -5542,8 +5542,6 @@ name = "phencord-plugin-vencord-toolbox"
 version = "0.3.6"
 dependencies = [
  "phencord-sdk",
- "serde",
- "serde_json",
 ]
 
 [[package]]

@@ -221,6 +221,14 @@ fn member_menu_prefix_and_explicit_nsfw_flag_are_handled_accurately() {
    assert_eq!(member_in_guild.user_id, Some(777888));
    assert_eq!(member_in_guild.guild_id, Some(987_654_321_098_765_432));
 
+   // The same person in a voice channel of the channel list.
+   let in_voice = classify_hosted_menu("vu-menu-777888", &HashSet::new()).expect("voice menu");
+   assert_eq!(
+      (in_voice.kind, in_voice.user_id),
+      (MenuKind::User, Some(777888))
+   );
+   assert_eq!(in_voice.guild_id, Some(987_654_321_098_765_432));
+
    // `user-menu-<uid>` opens from DMs/Friends/Inbox as well, so it must NOT
    // inherit a background active guild ID.
    let user_menu = classify_hosted_menu("user-menu-777888", &HashSet::new()).expect("user menu");

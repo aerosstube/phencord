@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 134 of them do something on at least one system today, and the other 7 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. 135 of them do something on at least one system today, and the other 6 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 132 | 133 | 68 | 49 |
+| Plugins that do something useful today | 133 | 134 | 68 | 49 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -49,6 +49,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **RevealAllSpoilers** | Reveals every spoiler in a message when you Ctrl-click. Add Shift for the whole channel. | ✓ | ✓ | - | - |
 | **ShikiCodeblocks** | Colors code in chat like a code editor, with ten themes or your own. *Only for code blocks that name their language.* | ✓ | ✓ | - | ✓ |
 | **ShowAllMessageButtons** | Shows the full row of buttons when you hover over a message, without holding Shift | ✓ | ✓ | ✓ | - |
+| **Translate** | Shows a translation below a message when you right-click it and choose Translate, and turns your draft into another language with a button in the message box. *The text goes to Google, DeepL or Kagi, and the last two need your key. Type languages as codes like en or de in the settings.* | ✓ | ✓ | - | - |
 | **ValidReply** | Shows the original above a reply when Discord says it could not be loaded. *On an Intel Mac only if Discord has read the original since it started.* | ✓ | ✓ | part | - |
 | **UserMessagesPronouns** | Shows people's pronouns next to the time of their messages. *Asks PronounDB, and uses the ones from Discord for people whose profile you have opened.* | ✓ | ✓ | - | - |
 | **ValidUser** | Replaces unknown-user mentions in messages with the person's name | ✓ | ✓ | - | - |
@@ -227,7 +228,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 ## Waiting for a fix
 
-These 7 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
+These 6 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
@@ -236,7 +237,6 @@ These 7 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 | **GameActivityToggle** | Hide the game you are playing and your Spotify activity with two switches |
 | **OnePingPerDM** | Play one sound per direct or group chat until you read it |
 | **ReadAllNotificationsButton** | Mark every server as read with one button |
-| **Translate** | Translate messages and your drafts |
 | **VencordToolbox** | Add a button above the chat with Phencord shortcuts |
 
 ## Your own plugins

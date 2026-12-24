@@ -4,32 +4,35 @@
 #![deny(unsafe_code)]
 
 pub mod api;
+pub mod jobs;
 pub mod parse;
 pub mod settings;
+pub mod view;
 
 use std::collections::BTreeMap;
 
 use api::{
    TranslateService,
-   build_translate_request,
    parse_translate_response,
 };
+use jobs::{
+   JobKind,
+   Jobs,
+};
 use parse::{
-   MAX_DISPLAY_BYTES,
    MAX_MSG_CACHE,
    MAX_TRANSLATION_CACHE,
    ancestor_message_id,
-   clamp_tooltip,
    is_snowflake,
    parse_message_payload,
-   sanitize_text,
-   truncate_utf8_bytes,
+   text_in_page,
 };
 use phencord_sdk::{
    BoundedCache,
    Cx,
    CxV2,
    DynamicMenuItem,
+   GetMessageRoute,
    HostError,
    HttpResponseEvent,
    MenuKind,
@@ -39,58 +42,45 @@ use phencord_sdk::{
    PluginManifest,
    PluginManifestV2,
    PluginV2,
+   RestResponse,
+   RestRoute,
    ToastKind,
    UiActionEvent,
-   UiButtonSpec,
-   UiColor,
-   UiElement,
-   UiLeafElement,
-   UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
-   UiTarget,
-   UiTextSpec,
    Verdict,
 };
 pub use settings::TranslateSettings;
+use view::{
+   CHAT_BAR_ACTION,
+   CachedTranslation,
+   DISMISS_ACTION,
+   TARGET_MESSAGE_BOX,
+   TARGET_MESSAGE_TEXT,
+   chat_bar_button,
+   translate_ui_targets,
+   translation,
+   waiting,
+};
 
-const MAX_IN_FLIGHT_HTTP: usize = 2;
 const MAX_PENDING_COMPOSER: usize = 8;
+const MAX_PENDING_REST: usize = 8;
 const MAX_DRAFT_CACHE_KEY_BYTES: usize = 256;
-const CHAT_BAR_ACTION: &str = "translate.chatbar";
-const DISMISS_ACTION: &str = "translate.dismiss";
 const MENU_TRANSLATE_ID: &str = "translate.msg";
 const MENU_DISMISS_ID: &str = "translate.dismiss";
-const RATE_LIMIT_BACKOFF_MS: u64 = 15_000;
+/// Phencord lets a plugin ask the internet once in six seconds after a few
+/// quick requests.
+const RETRY_MS: u64 = 6_000;
 
+/// Why the text in the message box was asked for.
 #[derive(Clone, Debug)]
-struct CachedTranslation {
-   text:            String,
-   detected_source: Option<String>,
-   service:         TranslateService,
-}
-
-#[derive(Clone, Debug)]
-enum PendingKind {
-   Message { msg_id: String },
-   Draft { cache_key: Option<String> },
-}
-
-#[derive(Clone, Debug)]
-struct PendingFetch {
-   kind:    PendingKind,
-   service: TranslateService,
-}
-
-/// Verified UI targets for `Translate` (single flat list, zero nested
-/// duplicates).
-pub fn translate_ui_targets() -> Vec<UiTarget> {
-   vec![
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation("chat-bar-panel".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
-         "message-accessories-after".to_owned(),
-      )),
-   ]
+enum ComposerRead {
+   Translate,
+   /// Puts `translated` in if the box still says `draft`.
+   Replace {
+      draft:      String,
+      translated: String,
+   },
 }
 
 #[phencord_sdk::plugin_v2(
@@ -101,9 +91,9 @@ pub fn translate_ui_targets() -> Vec<UiTarget> {
     tags = ["Chat", "Utility"],
     default_enabled = false,
     requires_restart = false,
-    needs = [OutgoingMessage, IncomingMessage, Notifications, UiSurface, DynamicTheme, Time],
-    needs_v2 = [HttpFetch, ContextMenus, UiTapLayout, ComposerRead, ComposerWrite],
-    hooks = [OutgoingMessage, IncomingMessage, UiLayout, UiAction, MenuContributor, AsyncCallbacks, HttpResponse],
+    needs = [OutgoingMessage, IncomingMessage, Notifications, UiSurface],
+    needs_v2 = [HttpFetch, ContextMenus, UiTapLayout, ComposerRead, ComposerWrite, DiscordRestRead, Timers],
+    hooks = [OutgoingMessage, IncomingMessage, UiLayout, UiAction, MenuContributor, AsyncCallbacks, HttpResponse, TimerCallback],
 )]
 #[derive(Debug)]
 pub struct Translate {
@@ -111,9 +101,10 @@ pub struct Translate {
    msg_texts:        BoundedCache<String>,
    translations:     BoundedCache<CachedTranslation>,
    draft_cache:      BoundedCache<String>,
-   pending_http:     BTreeMap<u64, PendingFetch>,
-   pending_composer: BTreeMap<u64, ()>,
-   backoff_until_ms: Option<u64>,
+   jobs:             Jobs,
+   pending_composer: BTreeMap<u64, ComposerRead>,
+   /// Messages from before the plugin was turned on, asked for by their IDs.
+   pending_rest:     BTreeMap<u64, String>,
 }
 
 impl Default for Translate {
@@ -123,9 +114,9 @@ impl Default for Translate {
          msg_texts:        BoundedCache::new(MAX_MSG_CACHE),
          translations:     BoundedCache::new(MAX_TRANSLATION_CACHE),
          draft_cache:      BoundedCache::new(MAX_TRANSLATION_CACHE),
-         pending_http:     BTreeMap::new(),
+         jobs:             Jobs::default(),
          pending_composer: BTreeMap::new(),
-         backoff_until_ms: None,
+         pending_rest:     BTreeMap::new(),
       }
    }
 }
@@ -135,50 +126,75 @@ impl Translate {
       self.translations.get(msg_id).map(|c| c.text.as_str())
    }
 
-   pub fn auto_translate_active(&self, settings: &TranslateSettings) -> bool {
-      settings.auto_translate
+   fn warn(cx: &mut CxV2<'_, TranslateSettings>, words: &str) {
+      let _ = cx.system().show_typed_toast(words, ToastKind::Warning);
    }
 
-   fn dispatch_fetch(
+   fn translate(&mut self, cx: &mut CxV2<'_, TranslateSettings>, kind: JobKind, text: &str) {
+      let settings = cx.settings().clone();
+      let (src, dst) = match kind {
+         JobKind::Message(_) => (&settings.received_input, &settings.received_output),
+         JobKind::Draft(_) => (&settings.sent_input, &settings.sent_output),
+      };
+      match self.jobs.add(&settings, kind, text, src, dst) {
+         Ok(()) => self.ask(cx),
+         Err(why) => Self::warn(cx, why),
+      }
+      let _ = cx.ui().request_refresh();
+   }
+
+   /// Sends the next request.
+   fn ask(&mut self, cx: &mut CxV2<'_, TranslateSettings>) {
+      let settings = cx.settings().clone();
+      while let Some(request) = self.jobs.next_request(&settings) {
+         let why = match request.map(|request| cx.http().http_fetch(&request)) {
+            Ok(Ok(id)) => {
+               self.jobs.request = Some(id);
+               return;
+            },
+            Ok(Err(HostError::LimitExceeded)) => {
+               self.jobs.timer = cx.system().set_timer(RETRY_MS, false).ok();
+               if self.jobs.timer.is_some() {
+                  return;
+               }
+               "Too many translations at once. Try again in a moment."
+            },
+            Ok(Err(_)) => "The text could not be translated",
+            Err(why) => why,
+         };
+         self.jobs.drop_first();
+         Self::warn(cx, why);
+      }
+   }
+
+   fn translate_message(
       &mut self,
       cx: &mut CxV2<'_, TranslateSettings>,
-      text: &str,
-      kind: PendingKind,
-      src_lang: &str,
-      dst_lang: &str,
+      msg_id: &str,
+      channel: Option<&str>,
    ) {
-      let now_ms = cx.time().now_ms().unwrap_or(0);
-      if self.backoff_until_ms.is_some_and(|until| now_ms < until) {
+      if let Some(text) = self.msg_texts.get(msg_id).cloned() {
+         self.translate(cx, JobKind::Message(msg_id.to_owned()), &text);
          return;
       }
-      if self.pending_http.len() >= MAX_IN_FLIGHT_HTTP {
+      let Some(channel) = channel.filter(|_| self.pending_rest.len() < MAX_PENDING_REST) else {
          return;
-      }
-      let settings = cx.settings().clone();
-      let service = TranslateService::from_setting(&settings.service);
-      let req = match build_translate_request(&settings, text, src_lang, dst_lang) {
-         Ok(req) => req,
-         Err(msg) => {
-            let _ = cx.system().show_typed_toast(msg, ToastKind::Warning);
-            return;
-         },
       };
-      if !cx.http().is_allowed_http_url(&req.url) {
-         return;
-      }
-      match cx.http().http_fetch(&req) {
+      let route = RestRoute::GetMessage(GetMessageRoute {
+         channel_id: channel.to_owned(),
+         message_id: msg_id.to_owned(),
+      });
+      match cx.rest().rest_send(&route) {
          Ok(req_id) => {
-            self
-               .pending_http
-               .insert(req_id, PendingFetch { kind, service });
+            self.pending_rest.insert(req_id, msg_id.to_owned());
+            let _ = cx.ui().request_refresh();
          },
-         Err(HostError::LimitExceeded) => {
-            self.backoff_until_ms = Some(now_ms.saturating_add(RATE_LIMIT_BACKOFF_MS));
-         },
-         Err(_) => {
-            cx.log().warn("translate request failed to queue");
-         },
+         Err(_) => Self::warn(cx, "The message could not be read. Try again in a moment."),
       }
+   }
+
+   fn is_waiting(&self, msg_id: &str) -> bool {
+      self.jobs.has_message(msg_id) || self.pending_rest.values().any(|id| id == msg_id)
    }
 
    fn draft_cache_key(settings: &TranslateSettings, text: &str) -> Option<String> {
@@ -193,33 +209,6 @@ impl Translate {
          settings.sent_output.trim(),
          trimmed
       ))
-   }
-
-   fn build_chat_bar_button(&self, settings: &TranslateSettings) -> UiOp {
-      let service = TranslateService::from_setting(&settings.service);
-      let auto_on = self.auto_translate_active(settings);
-      let tip = if settings.show_auto_translate_tooltip && auto_on {
-         format!(
-            "Translate ({} • {}->{}) • Auto-translate ON",
-            service.display_name(),
-            settings.sent_input.trim(),
-            settings.sent_output.trim()
-         )
-      } else {
-         format!(
-            "Translate draft via {} ({}->{})",
-            service.display_name(),
-            settings.sent_input.trim(),
-            settings.sent_output.trim()
-         )
-      };
-      UiOp::PushElement(UiElement::Leaf(UiLeafElement::Button(UiButtonSpec {
-         action_id:    CHAT_BAR_ACTION.to_owned(),
-         label:        "Language".to_owned(),
-         tooltip:      Some(clamp_tooltip(&tip)),
-         target_id:    None,
-         payload_json: None,
-      })))
    }
 }
 
@@ -246,31 +235,30 @@ impl PluginV2 for Translate {
 
    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
       self.enabled = true;
-      self.backoff_until_ms = None;
       cx.ui_tap()
          .register_menu_contributor(&[MenuKind::Message])?;
       cx.ui_tap().set_ui_targets(&translate_ui_targets())?;
-      let _ = cx
-         .ui()
-         .set_css(".vc-translate-chip { font-size: 12px; opacity: 0.9; }");
       Ok(())
    }
 
    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
       self.enabled = false;
-      let ids: Vec<u64> = self.pending_http.keys().copied().collect();
-      for id in ids {
+      let jobs = std::mem::take(&mut self.jobs);
+      if let Some(id) = jobs.request {
          let _ = cx.http().cancel_http(id);
       }
-      self.pending_http.clear();
+      if let Some(id) = jobs.timer {
+         let _ = cx.system().cancel_timer(id);
+      }
+      for id in std::mem::take(&mut self.pending_rest).into_keys() {
+         let _ = cx.rest().cancel_request(id);
+      }
       self.pending_composer.clear();
       self.msg_texts.clear();
       self.translations.clear();
       self.draft_cache.clear();
-      self.backoff_until_ms = None;
       let _ = cx.ui_tap().unregister_menu_contributors();
       let _ = cx.ui_tap().set_ui_targets(&[]);
-      let _ = cx.ui().clear_css();
    }
 
    fn on_incoming_message_v2(
@@ -284,6 +272,14 @@ impl PluginV2 for Translate {
       if let Some(msg) = parse_message_payload(payload_json) {
          if let Some(id) = msg.id.filter(|s| is_snowflake(s)) {
             if !msg.content.trim().is_empty() {
+               // An edited message needs a new translation.
+               if self
+                  .msg_texts
+                  .get(&id)
+                  .is_some_and(|old| *old != msg.content)
+               {
+                  self.translations.remove(&id);
+               }
                self.msg_texts.insert(id, msg.content);
             }
          }
@@ -300,7 +296,7 @@ impl PluginV2 for Translate {
          return Verdict::Pass;
       }
       let settings = cx.settings().clone();
-      if !self.auto_translate_active(&settings) {
+      if !settings.auto_translate {
          return Verdict::Pass;
       }
       let Some(msg) = parse_message_payload(payload_json) else {
@@ -345,16 +341,16 @@ impl PluginV2 for Translate {
             disabled: false,
          }];
       }
-      if self.msg_texts.contains_key(msg_id) {
-         return vec![DynamicMenuItem {
-            item_id:  MENU_TRANSLATE_ID.to_owned(),
-            label:    "Translate".to_owned(),
-            sublabel: None,
-            danger:   false,
-            disabled: false,
-         }];
+      if self.is_waiting(msg_id) {
+         return Vec::new();
       }
-      Vec::new()
+      vec![DynamicMenuItem {
+         item_id:  MENU_TRANSLATE_ID.to_owned(),
+         label:    "Translate".to_owned(),
+         sublabel: None,
+         danger:   false,
+         disabled: false,
+      }]
    }
 
    fn on_menu_click(
@@ -375,19 +371,7 @@ impl PluginV2 for Translate {
             let _ = cx.ui().request_refresh();
          },
          MENU_TRANSLATE_ID => {
-            let Some(text) = self.msg_texts.get(msg_id).cloned() else {
-               return;
-            };
-            let settings = cx.settings().clone();
-            self.dispatch_fetch(
-               cx,
-               &text,
-               PendingKind::Message {
-                  msg_id: msg_id.to_owned(),
-               },
-               &settings.received_input,
-               &settings.received_output,
-            );
+            self.translate_message(cx, msg_id, target.channel_id.as_deref());
          },
          _ => {},
       }
@@ -397,46 +381,17 @@ impl PluginV2 for Translate {
       if !self.enabled {
          return Vec::new();
       }
-      let anchor = node.id_name.as_deref().or(node.automation_id.as_deref());
-      match anchor {
-         Some("chat-bar-panel") => {
-            let settings = cx.settings().clone();
-            vec![self.build_chat_bar_button(&settings)]
-         },
-         Some("message-accessories-after") => {
-            let Some(msg_id) = ancestor_message_id(&node.ancestors) else {
+      match node.matched_target_idx {
+         TARGET_MESSAGE_BOX => vec![chat_bar_button(cx.settings())],
+         TARGET_MESSAGE_TEXT => {
+            let Some(id) = ancestor_message_id(&node.ancestors) else {
                return Vec::new();
             };
-            let Some(cached) = self.translations.get(&msg_id) else {
-               return Vec::new();
-            };
-            let src = cached.detected_source.as_deref().unwrap_or("auto");
-            let tip = clamp_tooltip(&format!(
-               "Translated from {src} using {}",
-               cached.service.display_name()
-            ));
-            let display =
-               truncate_utf8_bytes(&sanitize_text(&cached.text, false), MAX_DISPLAY_BYTES);
-            vec![UiOp::PushElement(UiElement::Row(phencord_sdk::UiBoxSpec {
-               gap_px:     Some(6.0),
-               padding_px: Some(2.0),
-               children:   vec![
-                  UiLeafElement::Text(UiTextSpec {
-                     text:         display,
-                     color:        Some(UiColor::SemanticToken("muted".to_owned())),
-                     font_size_px: Some(12.0),
-                     bold:         false,
-                     tooltip:      Some(tip),
-                  }),
-                  UiLeafElement::Button(UiButtonSpec {
-                     action_id:    DISMISS_ACTION.to_owned(),
-                     label:        "Dismiss".to_owned(),
-                     tooltip:      Some("Dismiss translation".to_owned()),
-                     target_id:    Some(msg_id),
-                     payload_json: None,
-                  }),
-               ],
-            }))]
+            match self.translations.get(&id) {
+               Some(cached) => translation(cached, id, node.child_count),
+               None if self.is_waiting(&id) => vec![waiting(node.child_count)],
+               None => Vec::new(),
+            }
          },
          _ => Vec::new(),
       }
@@ -450,7 +405,9 @@ impl PluginV2 for Translate {
          CHAT_BAR_ACTION => {
             if self.pending_composer.len() < MAX_PENDING_COMPOSER {
                if let Ok(req_id) = cx.composer().request_composer_text() {
-                  self.pending_composer.insert(req_id, ());
+                  self
+                     .pending_composer
+                     .insert(req_id, ComposerRead::Translate);
                }
             }
          },
@@ -470,72 +427,123 @@ impl PluginV2 for Translate {
       req_id: u64,
       text: Option<&str>,
    ) {
-      if self.pending_composer.remove(&req_id).is_none() || !self.enabled {
-         return;
-      }
-      let Some(draft) = text.map(str::trim).filter(|s| !s.is_empty()) else {
-         return;
-      };
-      let settings = cx.settings().clone();
-      let cache_key = Self::draft_cache_key(&settings, draft);
-      if let Some(ref key) = cache_key {
-         if let Some(cached) = self.draft_cache.get(key).cloned() {
-            let _ = cx.composer().composer_replace(&cached);
-            return;
-         }
-      }
-      self.dispatch_fetch(
-         cx,
-         draft,
-         PendingKind::Draft { cache_key },
-         &settings.sent_input,
-         &settings.sent_output,
-      );
-   }
-
-   fn on_http_response(&mut self, cx: &mut CxV2<'_, Self::Settings>, ev: &HttpResponseEvent) {
-      let Some(pending) = self.pending_http.remove(&ev.req_id) else {
+      let Some(why) = self.pending_composer.remove(&req_id) else {
          return;
       };
       if !self.enabled {
          return;
       }
-      if ev.status == 429 || matches!(ev.error, Some(HostError::LimitExceeded)) {
-         let now_ms = cx.time().now_ms().unwrap_or(0);
-         self.backoff_until_ms = Some(now_ms.saturating_add(RATE_LIMIT_BACKOFF_MS));
-         return;
-      }
-      if ev.error.is_some() || !(200..300).contains(&ev.status) {
-         let _ = cx
-            .system()
-            .show_typed_toast("Translation failed", ToastKind::Failure);
-         return;
-      }
-      let Some(parsed) = parse_translate_response(pending.service, &ev.body) else {
-         return;
-      };
-      match pending.kind {
-         PendingKind::Message { msg_id } => {
-            self.translations.insert(msg_id, CachedTranslation {
-               text:            parsed.text,
-               detected_source: parsed.detected_source,
-               service:         pending.service,
-            });
-            let _ = cx.ui().request_refresh();
+      let now = text.unwrap_or_default().trim();
+      match why {
+         ComposerRead::Translate if now.is_empty() => {
+            Self::warn(cx, "Type a message first, then translate it");
          },
-         PendingKind::Draft { cache_key } => {
-            let settings = cx.settings().clone();
-            if let Some(key) = cache_key {
-               self.draft_cache.insert(key, parsed.text.clone());
+         ComposerRead::Translate => {
+            let cached = Self::draft_cache_key(cx.settings(), now)
+               .and_then(|key| self.draft_cache.get(&key).cloned());
+            match cached {
+               Some(translated) => {
+                  let _ = cx.composer().composer_replace(&translated);
+               },
+               None => self.translate(cx, JobKind::Draft(now.to_owned()), now),
             }
-            let _ = cx.composer().composer_replace(&parsed.text);
-            if settings.show_auto_translate_tooltip {
+         },
+         ComposerRead::Replace { draft, translated } if draft == now => {
+            let replaced = cx.composer().composer_replace(&translated).is_ok();
+            if replaced && cx.settings().show_auto_translate_tooltip {
                let _ = cx
                   .system()
-                  .show_typed_toast("Draft translated", ToastKind::Success);
+                  .show_typed_toast("Your message has been translated", ToastKind::Success);
             }
          },
+         ComposerRead::Replace { .. } => {
+            Self::warn(cx, "Your message has changed, so it stays as it is");
+         },
       }
+   }
+
+   fn on_rest_response(
+      &mut self,
+      cx: &mut CxV2<'_, Self::Settings>,
+      req_id: u64,
+      res: Result<&RestResponse, HostError>,
+   ) {
+      let Some(msg_id) = self.pending_rest.remove(&req_id) else {
+         return;
+      };
+      let found = res
+         .ok()
+         .filter(|r| (200..300).contains(&r.status_code))
+         .and_then(|r| text_in_page(&r.body_json, &msg_id));
+      match found {
+         Some(text) if text.trim().is_empty() => Self::warn(cx, "This message has no text"),
+         Some(text) => {
+            self.translate(cx, JobKind::Message(msg_id.clone()), &text);
+            self.msg_texts.insert(msg_id, text);
+         },
+         None => Self::warn(cx, "The message could not be read. Try again in a moment."),
+      }
+      let _ = cx.ui().request_refresh();
+   }
+
+   fn on_timer(&mut self, cx: &mut CxV2<'_, Self::Settings>, timer_id: u64, _now_ms: u64) {
+      if self.jobs.timer == Some(timer_id) {
+         self.jobs.timer = None;
+         self.ask(cx);
+      }
+   }
+
+   fn on_http_response(&mut self, cx: &mut CxV2<'_, Self::Settings>, ev: &HttpResponseEvent) {
+      if self.jobs.request != Some(ev.req_id) {
+         return;
+      }
+      self.jobs.request = None;
+      let Some(service) = self.jobs.service() else {
+         return;
+      };
+      let parsed = (ev.error.is_none() && (200..300).contains(&ev.status))
+         .then(|| parse_translate_response(service, &ev.body))
+         .flatten();
+      let Some(parsed) = parsed else {
+         self.jobs.drop_first();
+         let name = service.display_name();
+         let words = match ev.status {
+            429 => format!("{name} gets too many requests. Try again in a minute."),
+            401 | 403 => format!("{name} does not accept your key"),
+            _ => format!("{name} did not answer. Try again in a moment."),
+         };
+         let _ = cx.system().show_typed_toast(&words, ToastKind::Failure);
+         self.ask(cx);
+         let _ = cx.ui().request_refresh();
+         return;
+      };
+      if let Some(job) = self.jobs.answer(parsed) {
+         let kind = job.kind.clone();
+         let result = job.result();
+         match kind {
+            JobKind::Message(msg_id) => {
+               self.translations.insert(msg_id, CachedTranslation {
+                  text: result.text,
+                  detected_source: result.detected_source,
+                  service,
+               });
+            },
+            JobKind::Draft(draft) => {
+               if let Some(key) = Self::draft_cache_key(cx.settings(), &draft) {
+                  self.draft_cache.insert(key, result.text.clone());
+               }
+               // It may be another message by now.
+               if let Ok(req_id) = cx.composer().request_composer_text() {
+                  self.pending_composer.insert(req_id, ComposerRead::Replace {
+                     draft,
+                     translated: result.text,
+                  });
+               }
+            },
+         }
+      }
+      self.ask(cx);
+      let _ = cx.ui().request_refresh();
    }
 }
 

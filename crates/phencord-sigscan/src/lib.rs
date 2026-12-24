@@ -53,6 +53,7 @@ pub use locate_gpui::{
    ThemeP2Sigs,
    ThemePaintSigs,
    UiTapSigs,
+   WindowBackgroundSigs,
 };
 pub use locate_menus::MenuSigs;
 pub use locate_plugins::{

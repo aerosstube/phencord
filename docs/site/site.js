@@ -1,0 +1,129 @@
+// The pages work without this file. It knows the system of the visitor, dyes the bird, moves the cord
+// between two pictures, opens the warnings of that system, filters the list of plugins and copies commands and addresses.
+
+const agent = navigator.userAgent;
+const isPhone = /Android|iPhone|iPad|Mobile/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+const system = /Windows/.test(agent) ? 'windows' : /Macintosh/.test(agent) ? 'macos' : /Linux x86_64/.test(agent) ? 'linux' : '';
+const names = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+
+async function share(event) {
+  event.preventDefault();
+  const label = event.currentTarget.querySelector('b');
+  const address = document.querySelector('link[rel=canonical]').href;
+  try {
+    if (navigator.share) await navigator.share({ title: document.title, url: address });
+    else {
+      await navigator.clipboard.writeText(address);
+      label.textContent = 'Link copied';
+    }
+  } catch {
+    // The person has closed the window of the system.
+  }
+}
+
+for (const card of document.querySelectorAll('.card[data-windows]')) {
+  const label = card.querySelector('b');
+  if (isPhone) {
+    label.textContent = 'Send to my computer';
+    card.addEventListener('click', share);
+  } else if (names[system]) {
+    label.textContent = `Download for ${names[system]}`;
+    card.href = card.dataset[system];
+  }
+}
+
+// Among the three files only the one for this system keeps its cord.
+if (names[system] && !isPhone) {
+  for (const card of document.querySelectorAll(`.files .card:not([href*="-${system}-"])`)) card.querySelector('use').setAttribute('href', '#card-paper');
+}
+
+// Every click gives the bird the next dye, and the cord on the cards takes it on as well.
+const hint = document.querySelector('.hint');
+if (hint) {
+  const dyes = JSON.parse(hint.dataset.dyes);
+  const stops = document.querySelectorAll('#dye stop');
+  let current = 0;
+  const change = () => {
+    current = (current + 1) % dyes.length;
+    stops.forEach((stop, i) => (stop.style.stopColor = dyes[current][i]));
+    hint.parentElement.style.setProperty('--tail', dyes[current].at(-1));
+  };
+  if (isPhone) hint.textContent = 'Tap the bird for other colors';
+  hint.hidden = false;
+  hint.parentElement.classList.add('dyes');
+  hint.addEventListener('click', change);
+  document.querySelector('.hero .touch').addEventListener('click', change);
+}
+
+// style.css says where the cord hangs at first, that depends on the width of the window.
+for (const input of document.querySelectorAll('.compare input')) {
+  const frame = input.parentElement;
+  input.value = parseFloat(getComputedStyle(frame).getPropertyValue('--at'));
+  input.addEventListener('input', () => frame.style.setProperty('--at', `${input.value}%`));
+}
+
+// The warnings of the other systems are folded away.
+for (const row of document.querySelectorAll('details[data-system]')) row.open = !system || row.dataset.system === system;
+
+// The other pictures come when somebody is about to choose one.
+for (const choice of document.querySelectorAll('.choice')) {
+  const load = () => choice.querySelectorAll('img').forEach((image) => (image.loading = 'eager'));
+  choice.addEventListener('pointerenter', load, { once: true });
+  choice.addEventListener('focusin', load, { once: true });
+}
+
+function copyButton(code, words) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'copy';
+  button.textContent = words;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent.trim());
+      button.textContent = 'Copied';
+    } catch {
+      button.textContent = 'Not copied';
+    }
+    setTimeout(() => (button.textContent = words), 2000);
+  });
+  return button;
+}
+
+// Browsers have no clipboard for a page from http. There the addresses stay in sight on phones too.
+if (navigator.clipboard) {
+  // In the manual these are the commands, not the examples of files.
+  for (const code of document.querySelectorAll('.steps pre code, .manual pre code:is(.language-sh, .language-powershell)')) code.parentElement.after(copyButton(code, 'Copy'));
+  for (const code of document.querySelectorAll('.addresses code')) {
+    code.after(copyButton(code, 'Copy address'));
+    code.closest('.addresses').classList.add('copied');
+  }
+}
+
+const filter = document.querySelector('.filter');
+if (filter) {
+  const groups = [...document.querySelectorAll('.groups a')].map((link) => ({ link, table: document.querySelector(link.hash) }));
+  const rows = [...document.querySelectorAll('.list tbody tr')].map((row) => ({ row, works: row.dataset.works.split(' '), text: row.textContent.toLowerCase() }));
+  const output = filter.querySelector('output');
+  const everything = [...output.childNodes];
+  const show = () => {
+    const words = filter.querySelector('[type=search]').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const on = filter.querySelector('[name=system]:checked').value;
+    let count = 0;
+    for (const { row, works, text } of rows) {
+      const fits = (!on || works.includes(on)) && words.every((word) => text.includes(word));
+      row.hidden = !fits;
+      count += fits;
+    }
+    document.querySelector('.list').dataset.on = on;
+    for (const { link, table } of groups) {
+      const left = table.querySelectorAll('tbody tr:not([hidden])').length;
+      table.hidden = link.hidden = !left;
+      link.querySelector('span').textContent = left;
+    }
+    if (!on && !words.length) output.replaceChildren(...everything);
+    else output.textContent = count > 1 ? `${count} plugins` : count ? 'One plugin' : 'No plugins match. Try another word.';
+  };
+  filter.addEventListener('input', show);
+  filter.addEventListener('submit', (event) => event.preventDefault());
+  show();
+}

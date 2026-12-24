@@ -171,6 +171,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
       .into_iter()
       .collect();
    let pl_client_anchors = locate_plugins::ClientActionAnchors::collect(img);
+   let window_background_anchors = locate_gpui::WindowBackgroundAnchors::collect(img);
 
    let mut all_targets = HashSet::new();
    all_targets.extend(&access_direct_slots);
@@ -228,6 +229,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
    all_targets.extend(&failed_register_font_vas);
    all_targets.extend(&pl_select_panic_vas);
    pl_client_anchors.extend_targets(&mut all_targets);
+   window_background_anchors.extend_targets(&mut all_targets);
 
    let pl_telemetry = locate_plugins::TelemetryAnchors::collect(img);
    all_targets.extend(pl_telemetry.vas());
@@ -386,7 +388,11 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
       &gpui_invalidation_rs_slots,
       &theme_p2_anchors,
       &refs,
-   );
+   )
+   .map(|mut gpui| {
+      gpui.window_background = window_background_anchors.locate(img, &refs);
+      gpui
+   });
 
    let fake_nitro = locate_fakenitro::locate_fakenitro_from_refs(
       img,

@@ -24,6 +24,9 @@ mod settings;
 pub(crate) mod spotify;
 #[forbid(unsafe_code)] pub(crate) mod startup_timings;
 pub(crate) mod system_badge;
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod test_hooks;
 pub(crate) mod theme_fonts;
 mod theme_hook;
 pub(crate) mod theme_node;
@@ -43,6 +46,7 @@ mod watcher_own_tests;
 mod watcher_tests;
 #[cfg(windows)] pub(crate) mod win_pipe;
 #[cfg(all(test, windows))] pub(crate) mod win_pipe_test;
+mod window_backdrop;
 
 pub(crate) use bootstrap::{
    apply_all_user_config,

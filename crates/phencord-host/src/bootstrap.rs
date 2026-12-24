@@ -76,13 +76,15 @@ fn sync_backdrop_theme_state(refresh_ui: bool) {
       let drawn = phencord_backdrop::is_drawn();
       let active_transparent = enabled && drawn;
       ThemeEngine::global().set_backdrop_drawn(active_transparent);
-      theme_hook::notify_config_changed(active_transparent, opacity);
+      theme_hook::notify_config_changed(active_transparent);
+      crate::theme_paint::backdrop::set_opacity(opacity);
       let (state, detail) = if enabled {
          (HookState::Active, format!("enabled (drawn={drawn})"))
       } else {
          (HookState::Skipped, "disabled in config".to_owned())
       };
       health::set_subsystem("backdrop", state, detail);
+      crate::window_backdrop::sync(active_transparent);
    }
    if refresh_ui {
       native_input::schedule_ui_refresh();
@@ -98,9 +100,7 @@ pub(crate) fn notify_effective_backdrop_to_theme_hook() {
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
    let enabled = EFFECTIVE_BG_ENABLED.load(Ordering::Acquire);
-   let opacity = f32::from_bits(EFFECTIVE_BG_OPACITY_BITS.load(Ordering::Acquire));
-   let drawn = phencord_backdrop::is_drawn();
-   theme_hook::notify_config_changed(enabled && drawn, opacity);
+   theme_hook::notify_config_changed(enabled && phencord_backdrop::is_drawn());
 }
 
 fn on_backdrop_drawn_changed(_drawn: bool) {
@@ -369,7 +369,7 @@ fn apply_backdrop_for_active_mode(
             .unwrap_or_else(PoisonError::into_inner);
          EFFECTIVE_BG_ENABLED.store(false, Ordering::Release);
          ThemeEngine::global().set_backdrop_drawn(false);
-         theme_hook::notify_config_changed(false, effective_bg.surface_opacity);
+         theme_hook::notify_config_changed(false);
          health::set_subsystem("backdrop", HookState::Failed, e.to_string());
       },
    }
@@ -422,7 +422,9 @@ pub(crate) fn bootstrap_entry() {
    }
 
    log::info!(
-      "phencord loader initialized (os={}, arch={}, safe_mode={safe_mode})",
+      "phencord loader initialized ({}, os={}, arch={}, safe_mode={safe_mode})",
+      // The installer finds this text in the library (`find_build_stamp`).
+      phencord_updater::BUILD_STAMP,
       env::consts::OS,
       env::consts::ARCH,
    );
@@ -570,6 +572,7 @@ pub(crate) fn bootstrap_entry() {
          crate::theme_fonts::init(base_live, &p2.fonts);
       }
    }
+   crate::window_backdrop::init(base_live, &report);
    if let Ok(ph_sigs) = &report.plugin_hooks {
       // SAFETY: `base_live` and `ph_sigs` were verified against the live
       // Discord Phoenix process image.

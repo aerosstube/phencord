@@ -459,6 +459,8 @@ fn arm64_motion_detour_abi_matches_explicit_x0_out_and_s0_progress() {
 
    use phencord_hook::InlineHook;
 
+   use crate::test_hooks::retry_busy;
+
    static ORIG_ENTER: AtomicUsize = AtomicUsize::new(0);
    static ORIG_EXIT: AtomicUsize = AtomicUsize::new(0);
    static SEEN_ENTER_APP: AtomicUsize = AtomicUsize::new(0);
@@ -556,23 +558,23 @@ fn arm64_motion_detour_abi_matches_explicit_x0_out_and_s0_progress() {
 
    // SAFETY: attaching temporary detours to local `#[inline(never)]` functions
    // for ABI proof.
-   let _h_enter = unsafe {
+   let _h_enter = retry_busy(|| unsafe {
       InlineHook::attach_into(
          fake_motion_enter as *const () as usize,
          enter_detour as *const () as usize,
          &ORIG_ENTER,
       )
-      .expect("attach fake_motion_enter")
-   };
+   })
+   .expect("attach fake_motion_enter");
    // SAFETY: attaching temporary detour to local `#[inline(never)]` function.
-   let _h_exit = unsafe {
+   let _h_exit = retry_busy(|| unsafe {
       InlineHook::attach_into(
          fake_motion_exit as *const () as usize,
          exit_detour as *const () as usize,
          &ORIG_EXIT,
       )
-      .expect("attach fake_motion_exit")
-   };
+   })
+   .expect("attach fake_motion_exit");
 
    let elem = [0x5Au8; 32];
    let mut out_enter = [0u8; 32];
@@ -802,6 +804,7 @@ fn expr_picker_menu_detour_forwards_args_and_captures_metadata() {
       },
       targets::fresh_expr_picker_meta,
    };
+   use crate::test_hooks::retry_busy;
 
    #[repr(C)]
    struct RawOptString {
@@ -860,14 +863,14 @@ fn expr_picker_menu_detour_forwards_args_and_captures_metadata() {
    // `#[inline(never)]` `0xB0`-byte `sret` function to verify ABI forwarding
    // (`x8` on arm64, `rcx`/`[rsp+0x28]`/`rax` on Win64, `rdi`/`r8`/`rax` on
    // Linux x64) and metadata capture.
-   let _hook = unsafe {
+   let _hook = retry_busy(|| unsafe {
       InlineHook::attach_sret_into(
          fake_expr_picker_menu as *const () as usize,
          expr_picker_menu_detour as *const () as usize,
          slot,
       )
-      .expect("attach expr_picker_menu_detour")
-   };
+   })
+   .expect("attach expr_picker_menu_detour");
 
    let id_bytes = b"123456789012345678";
    let decoy_bytes = b"https://cdn.discordapp.com/emojis/999999999999999999.png";

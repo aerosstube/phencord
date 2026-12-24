@@ -386,7 +386,7 @@ pub(super) fn render_themes_page(
 
          let mut op_box = b.v_stack(6.0);
          op_box = b.push_div(op_box, b.muted_text("Surface Opacity"));
-         let op_native_opts: Vec<(String, String)> = [45u16, 60, 72, 85, 92, 100]
+         let op_native_opts: Vec<(String, String)> = [30u16, 45, 60, 72, 85, 92, 100]
             .into_iter()
             .map(|v| (v.to_string(), format!("{v}%")))
             .collect();
@@ -404,7 +404,7 @@ pub(super) fn render_themes_page(
                   5,
                   open_sel == OpenSelect::WallpaperOpacity,
                   &format!("{op_pct}%"),
-                  [45u16, 60, 72, 85, 92, 100]
+                  [30u16, 45, 60, 72, 85, 92, 100]
                      .into_iter()
                      .map(|v| (format!("{v}%"), op_pct == v, Action::SetWallpaperOpacity(v)))
                      .collect(),

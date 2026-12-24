@@ -225,6 +225,41 @@ fn large_images_go_through_the_threads_unchanged() {
 }
 
 #[test]
+fn near_search_is_the_full_one_cut_to_its_reach() {
+   const LEN: usize = 0x8000;
+   for arch in [Arch::Arm64, Arch::X64] {
+      for dst in [BASE, BASE + 0x4000, BASE + LEN as u64 - 8] {
+         let mut code = noise(LEN, 0xACE);
+         for off in (0..LEN - 8).step_by(0x100) {
+            match arch {
+               Arch::Arm64 => put_bl(&mut code, off, dst),
+               Arch::X64 => put_rel32(&mut code, off, &[0xE9], dst),
+            }
+         }
+         // A call cut off by the end of the code is not read.
+         code[LEN - 1] = 0xE8;
+         let img = image(arch, &code, Vec::new());
+         let all = reference(&img, &HashSet::from([dst]));
+         for reach in [0x40, 0x1000, u64::MAX] {
+            let near = dst.saturating_sub(reach)..dst.saturating_add(reach);
+            let want: Vec<u64> = all
+               .iter()
+               .map(|h| h.0)
+               .filter(|v| near.contains(v))
+               .collect();
+            assert_eq!(
+               find_callers_near(&img, dst, reach),
+               want,
+               "{arch:?} {reach:#x}"
+            );
+            assert_eq!(want.len() == all.len(), reach == u64::MAX);
+         }
+      }
+      assert!(find_callers_near(&image(arch, &[], Vec::new()), BASE, 0x1000).is_empty());
+   }
+}
+
+#[test]
 fn targets_at_both_bounds_count_and_no_targets_mean_no_hits() {
    let mut code = vec![0u8; 0x100];
    let (low, high) = (BASE + 0x80, BASE + 0xC0);

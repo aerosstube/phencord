@@ -85,6 +85,32 @@ fn find_callers_with(
    }
 }
 
+/// Places that call `target` or jump to it, out of the code at most `reach`
+/// bytes away from it. For a helper and the function it was written for: the
+/// linker keeps the two together, and a pass over all the code is saved.
+pub(crate) fn find_callers_near(img: &BinaryImage<'_>, target: u64, reach: u64) -> Vec<u64> {
+   let set = HashSet::from([target]);
+   let targets = Targets {
+      set: &set,
+      min: target,
+      max: target,
+   };
+   let (base_va, bytes) = (img.text.va, img.text.bytes);
+   let offset = |va: u64| va.saturating_sub(base_va).min(bytes.len() as u64) as usize;
+   let near = offset(target.saturating_sub(reach))..offset(target.saturating_add(reach));
+   let hits = match img.arch {
+      Arch::Arm64 => {
+         let words = bytes.as_chunks::<4>().0;
+         scan_arm64(base_va, words, near.start / 4..near.end / 4, &targets)
+      },
+      Arch::X64 => {
+         let near = near.start..near.end.min(bytes.len().saturating_sub(4));
+         scan_x64(base_va, bytes, near, &targets, &HashMap::new())
+      },
+   };
+   hits.into_iter().map(|(site, _)| site).collect()
+}
+
 /// Runs `scan` over consecutive parts of `0..len`, one per worker, and joins
 /// the results in order. A part whose thread cannot start is scanned here.
 fn split_scan<F>(len: usize, workers: usize, scan: F) -> Vec<(u64, u64)>

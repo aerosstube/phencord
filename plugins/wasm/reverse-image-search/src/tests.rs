@@ -11,11 +11,14 @@ use phencord_sdk::{
    MenuKind,
    MenuTarget,
    MouseButton,
+   ParentTarget,
    ToastKind,
    UiAncestorInfo,
+   UiLeafTarget,
    UiMouseEvent,
    UiNodeSnapshot,
    UiOp,
+   UiTarget,
    Verdict,
    testing::TestHarnessV2,
 };
@@ -219,6 +222,13 @@ fn messages_menu_and_click_flow() {
       MenuKind::MediaViewer
    ]);
    assert!(!h.host().url_intercept);
+   assert_eq!(
+      h.host().ui_targets[1],
+      UiTarget::ParentOf(ParentTarget {
+         child: UiLeafTarget::Id("{}-img".to_owned()),
+         depth: 3,
+      })
+   );
 
    let mid = "300000000000000003";
    hear(
@@ -634,4 +644,17 @@ fn the_menu_in_chat_looks_for_the_clicked_picture() {
    press(&mut h, MouseButton::Right, None);
    let items = h.dispatch_build_menu_items(&msg_target(MSG));
    assert_eq!(items[0].label, "Search on Google Lens (1 of 3)");
+}
+
+#[test]
+fn a_message_that_is_read_again_keeps_its_pictures_apart() {
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   hear(&mut h, &trip());
+   for frame in FRAMES {
+      draw(&mut h, frame);
+   }
+   hear(&mut h, &trip());
+   press(&mut h, MouseButton::Right, Some(73));
+   assert_eq!(searched(&mut h, &msg_target(MSG)).as_deref(), Some("c.png"));
 }

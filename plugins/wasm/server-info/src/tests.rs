@@ -580,3 +580,63 @@ fn buttons_of_the_card_choose_a_server_and_ask_again() {
       "the card shows it, no pop-up"
    );
 }
+
+fn click(h: &mut TestHarnessV2<ServerInfo>, action: &str, target: Option<&str>) {
+   h.dispatch_ui_action(&UiActionEvent {
+      action_id:    action.to_owned(),
+      target_id:    target.map(str::to_owned),
+      payload_json: None,
+   });
+}
+
+/// Answers the newest question to the store.
+fn answer(h: &mut TestHarnessV2<ServerInfo>, said: &[serde_json::Value]) {
+   let (request, _) = h.host().store_reads.last().unwrap().clone();
+   let entries: Vec<_> = (0..)
+      .zip(said)
+      .map(|(query_index, said)| {
+         StoreSnapshotEntry {
+            query_index,
+            found: true,
+            snapshot_json: Some(said.to_string()),
+         }
+      })
+      .collect();
+   h.dispatch_store_response(request, Ok(&entries));
+}
+
+#[test]
+fn the_card_learns_the_owner_of_the_chosen_server_once() {
+   let mut h = TestHarnessV2::<ServerInfo>::new();
+   h.enable().unwrap();
+   let owner = [StoreQuery::User(UID_OWNER.to_owned())];
+   let server = |members: u64| {
+      let guild = json!({ "id": GID_PHOENIX, "name": "Phoenix HQ", "owner_id": UID_OWNER,
+         "member_count": members, "channel_ids": [1] });
+      [guild, json!([{ "id": "1" }])]
+   };
+   click(&mut h, "select_server", Some(GID_PHOENIX));
+   answer(&mut h, &server(320));
+   assert!(h.host().typed_toasts.is_empty(), "the card shows it");
+   assert_eq!(h.host().store_reads.last().unwrap().1, owner);
+   let refreshed = h.host().v1.refresh_requests;
+   answer(&mut h, &[json!({ "username": "dave" })]);
+   assert_eq!(h.host().v1.refresh_requests, refreshed + 1);
+   assert!(h.host().panel_snapshots["server-info"].contains("dave"));
+
+   click(&mut h, "select_server", Some(GID_PHOENIX));
+   answer(&mut h, &server(321));
+   let reads = h.host().store_reads.iter();
+   assert_eq!(reads.filter(|(_, about)| *about == owner).count(), 1);
+}
+
+#[test]
+fn the_refresh_button_asks_for_every_server_again() {
+   let mut h = TestHarnessV2::<ServerInfo>::new();
+   h.enable().unwrap();
+   answer(&mut h, &[json!([])]);
+   let asked = h.host().store_reads.len();
+   click(&mut h, "refresh", None);
+   assert_eq!(h.host().store_reads.len(), asked + 1);
+   assert_eq!(h.host().store_reads[asked].1, [StoreQuery::GuildList]);
+}

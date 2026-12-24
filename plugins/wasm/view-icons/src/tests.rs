@@ -837,3 +837,33 @@ fn a_profile_from_before_comes_from_the_store() {
    assert_eq!(buttons(&mut h, &theo), None);
    assert_eq!(h.host().store_reads.len(), 2);
 }
+
+#[test]
+fn the_button_of_a_decoration_opens_the_decoration() {
+   let mut h = TestHarnessV2::<ViewIcons>::new();
+   h.enable().unwrap();
+   h.dispatch_rest_intercept(&RestInterceptEvent {
+      class:       RestInterceptClass::UserProfile,
+      status_code: 200,
+      channel_id:  None,
+      guild_id:    None,
+      body_json:   format!(
+         r#"{{"user":{{"id":"{NORA}","avatar_decoration_data":{{"asset":"a_crown"}}}},"user_profile":{{"banner":"sea"}}}}"#
+      ),
+   });
+   let ops = h.dispatch_ui(&node("profile-body", popout(NORA)));
+   let [UiOp::PushElement(UiElement::Row(row))] = &ops[..] else {
+      panic!("{ops:?}");
+   };
+   let Some(UiLeafElement::IconButton(button)) = row.children.last() else {
+      panic!("{row:?}");
+   };
+   assert_eq!(button.tooltip.as_deref(), Some("View Avatar Decoration"));
+   h.dispatch_ui_action(&UiActionEvent {
+      action_id:    button.action_id.clone(),
+      target_id:    button.target_id.clone(),
+      payload_json: button.payload_json.clone(),
+   });
+   let opened = h.host().open_urls.last().expect("opened");
+   assert!(opened.contains("a_crown"), "{opened}");
+}

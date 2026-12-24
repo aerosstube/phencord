@@ -415,3 +415,17 @@ fn live_setting_changes_toggle_notifications_immediately() {
    assert_eq!(harness.host().toasts.len(), 1);
    harness.disable();
 }
+
+#[test]
+fn a_card_says_nothing_from_before_the_plugin_was_switched_off() {
+   let mut harness = TestHarness::<RelationshipNotifier>::new();
+   for name in ["Kai", "Leo"] {
+      harness.enable().expect("enable");
+      let friend = json!({ "id": name, "type": 1, "user": { "username": name } });
+      harness.dispatch_gateway(&gw_event("READY", json!({ "relationships": [friend] })));
+      harness.dispatch_gateway(&gw_event("RELATIONSHIP_REMOVE", json!({ "id": name })));
+      let (_, body) = harness.host().toasts.last().expect("a card");
+      assert_eq!(body, &format!("{name} removed you as a friend."));
+      harness.disable();
+   }
+}

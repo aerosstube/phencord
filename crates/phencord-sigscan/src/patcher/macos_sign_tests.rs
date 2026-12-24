@@ -1,25 +1,23 @@
 use std::{
-   fs,
+   fs::{
+      self,
+      File,
+   },
    os::unix::fs::PermissionsExt,
    path::{
       Path,
       PathBuf,
    },
    process::Command,
-   sync::{
-      Mutex,
-      MutexGuard,
-      atomic::{
-         AtomicU64,
-         Ordering,
-      },
+   sync::atomic::{
+      AtomicU64,
+      Ordering,
    },
 };
 
 use super::*;
 
 static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
-static KEYCHAIN_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct TempTestDir(PathBuf);
 
@@ -45,6 +43,15 @@ impl Drop for TempTestDir {
    fn drop(&mut self) {
       let _ = fs::remove_dir_all(&self.0);
    }
+}
+
+/// Every new or deleted keychain changes the list macOS searches, and the list
+/// belongs to the account. Tests take turns, also with those of another copy of
+/// Phencord on this Mac.
+fn take_turn() -> File {
+   let file = File::create("/tmp/phencord-keychain-tests.lock").unwrap();
+   file.lock().unwrap();
+   file
 }
 
 fn read_user_keychain_search_list() -> Vec<String> {
@@ -91,7 +98,8 @@ struct TestKeychain {
    path:                 PathBuf,
    password:             String,
    original_search_list: Option<Vec<String>>,
-   _lock:                Option<MutexGuard<'static, ()>>,
+   /// Dropped last, when the list is as it was.
+   _turn:                Option<File>,
 }
 
 impl TestKeychain {
@@ -124,9 +132,11 @@ impl TestKeychain {
    /// certificate chain, which macOS CI runners enforce strictly). Restores
    /// the exact original search list and deletes the keychain on drop.
    fn new_in_search_list(root: &Path) -> Self {
-      let lock = KEYCHAIN_TEST_LOCK
-         .lock()
-         .unwrap_or_else(|poisoned| poisoned.into_inner());
+      let turn = take_turn();
+      // The list is a file in this folder. The home of a build service can be
+      // without it, and then macOS drops the list and says nothing.
+      let home = std::env::var_os("HOME").unwrap();
+      fs::create_dir_all(Path::new(&home).join("Library/Preferences")).unwrap();
       let orig = read_user_keychain_search_list();
       let (kc_path, pw) = Self::create_raw(root);
 
@@ -142,21 +152,37 @@ impl TestKeychain {
       )
       .unwrap();
 
-      Self {
+      let keychain = Self {
          path:                 kc_path,
          password:             pw,
          original_search_list: Some(orig),
-         _lock:                Some(lock),
-      }
+         _turn:                Some(turn),
+      };
+      let list = read_user_keychain_search_list();
+      let is_ours =
+         |entry: &String| fs::canonicalize(entry).is_ok_and(|path| path == keychain.path);
+      assert!(
+         list.iter().any(is_ours),
+         "macOS does not search the test keychain, only {list:?}"
+      );
+      keychain
    }
 
    fn new_unregistered(root: &Path) -> Self {
+      let turn = take_turn();
+      let mut keychain = Self::second(root);
+      keychain._turn = Some(turn);
+      keychain
+   }
+
+   /// Not registered either, for a test that has its turn already.
+   fn second(root: &Path) -> Self {
       let (kc_path, pw) = Self::create_raw(root);
       Self {
          path:                 kc_path,
          password:             pw,
          original_search_list: None,
-         _lock:                None,
+         _turn:                None,
       }
    }
 }
@@ -350,7 +376,7 @@ fn missing_identity_in_keychain_fails_closed_without_rotating() {
    let test_kc = TestKeychain::new_in_search_list(root.path());
    let other_dir = root.path().join("other");
    fs::create_dir_all(&other_dir).unwrap();
-   let empty_kc = TestKeychain::new_unregistered(&other_dir);
+   let empty_kc = TestKeychain::second(&other_dir);
    let app = root.path().join("Dummy.app");
    build_dummy_app_bundle(&app, Path::new("/usr/bin/true"), "com.phencord.failclosed");
 
@@ -374,9 +400,12 @@ fn missing_identity_in_keychain_fails_closed_without_rotating() {
    };
 
    // Identity file exists on disk, but certificate is missing from the target
-   // keychain -> must fail closed and NOT overwrite `identity.sha1`.
+   // keychain -> must fail closed and NOT overwrite `identity.sha1`. With the
+   // password a wrong answer fails here, without it macOS would ask the person
+   // at this Mac for one.
+   let password = Some(empty_kc.password.as_str());
    let err =
-      sign_macos_target_in(&app, true, &signing_dir, &empty_kc.path, true, None).unwrap_err();
+      sign_macos_target_in(&app, true, &signing_dir, &empty_kc.path, true, password).unwrap_err();
    assert!(
       format!("{err:#}").contains("refusing to rotate"),
       "unexpected error: {err:#}"
@@ -429,6 +458,11 @@ fn a_deleted_key_is_made_anew_and_a_locked_one_is_still_there() {
    security(&["lock-keychain"]);
    let locked = load_existing_signer_in(&signing_dir, &test_kc.path).unwrap();
    assert_eq!(locked.map(|id| id.sha1).as_ref(), Some(&first.sha1));
+
+   // Another default keychain does not make this key a deleted one, although
+   // macOS does not search in here.
+   assert!(is_elsewhere(&first.sha1, Some(&test_kc.path)).unwrap());
+   assert!(!is_elsewhere(&first.sha1, None).unwrap());
 
    security(&["unlock-keychain", "-p", &test_kc.password]);
    security(&["delete-identity", "-Z", &first.sha1]);

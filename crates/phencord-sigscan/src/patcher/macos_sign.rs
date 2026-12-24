@@ -108,17 +108,14 @@ fn resolve_login_keychain() -> Result<PathBuf> {
          }
       }
    }
-   let home = env::var_os("HOME")
-      .filter(|v| !v.is_empty())
-      .context("HOME environment variable is not set")?;
-   let fallback = PathBuf::from(home)
-      .join("Library")
-      .join("Keychains")
-      .join("login.keychain-db");
-   if fallback.is_file() {
-      return Ok(fallback);
-   }
-   bail!("user login keychain not found at {}", fallback.display())
+   usual_keychain().context("user login keychain not found")
+}
+
+/// The keychain every account has, whatever its default one is today.
+fn usual_keychain() -> Option<PathBuf> {
+   let home = env::var_os("HOME").filter(|v| !v.is_empty())?;
+   let path = PathBuf::from(home).join("Library/Keychains/login.keychain-db");
+   path.is_file().then_some(path)
 }
 
 pub(super) fn reject_symlink(path: &Path, label: &str) -> Result<()> {
@@ -188,6 +185,12 @@ fn is_listed(sha1: &str, keychain: Option<&Path>) -> Result<bool> {
    Ok(found.to_ascii_uppercase().contains(sha1))
 }
 
+/// Whether another keychain has the identity. The usual one is asked by its
+/// name too, because it can be missing among those macOS searches.
+fn is_elsewhere(sha1: &str, usual: Option<&Path>) -> Result<bool> {
+   Ok(is_listed(sha1, None)? || (usual.is_some() && is_listed(sha1, usual)?))
+}
+
 pub(super) fn verify_identity_in_keychain(id: &LocalSignerIdentity) -> Result<()> {
    if !is_listed(&id.sha1, Some(&id.keychain_path))? {
       bail!(
@@ -227,7 +230,7 @@ fn load_existing_identity_locked(
          sha1,
       }));
    }
-   if is_listed(&sha1, None)? {
+   if is_elsewhere(&sha1, usual_keychain().as_deref())? {
       bail!(
          "recorded signing identity {sha1} is missing from {}, another keychain has it; \
           refusing to rotate certificate automatically so macOS permissions are not reset",

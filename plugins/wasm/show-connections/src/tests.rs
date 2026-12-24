@@ -501,6 +501,11 @@ fn the_profile_beside_a_direct_message_is_told_by_the_name_in_it() {
       assert_eq!(shown(&mut h, &beside_dm).as_deref(), Some(USER_1));
    }
    assert_eq!(h.host().v1.refresh_requests, refreshed + 1);
+   let ops = h.dispatch_ui(&beside_dm);
+   assert!(
+      matches!(&ops[..], [UiOp::PushElement(UiElement::Row(row))] if row.padding_px == Some(12.0)),
+      "the buttons keep off the edge"
+   );
 
    // A profile that opens above it does not change whose it is.
    let mut name = node(&format!("profile-open-username-{other}"));
@@ -508,4 +513,28 @@ fn the_profile_beside_a_direct_message_is_told_by_the_name_in_it() {
    h.dispatch_ui(&name);
    assert_eq!(shown(&mut h, &open_profile(other)).as_deref(), Some(other));
    assert_eq!(shown(&mut h, &beside_dm).as_deref(), Some(USER_1));
+}
+
+#[test]
+fn profiles_that_cannot_be_read_are_asked_for_once_each() {
+   let mut h = TestHarnessV2::<ShowConnections>::new();
+   h.enable().expect("enable");
+   let people: Vec<String> = (20..29).map(|n| format!("1000000000000000{n}")).collect();
+   for person in &people {
+      h.dispatch_ui(&open_profile(person));
+      let timer = *h.host().active_timers.keys().max().expect("a timer");
+      h.dispatch_timer(timer, 1_000);
+      let (request, _) = h.host().rest_requests.last().expect("a request").clone();
+      h.dispatch_rest_response(
+         request,
+         Ok(&RestResponse {
+            status_code: 403,
+            body_json:   "{}".to_owned(),
+         }),
+      );
+   }
+   assert_eq!(h.host().rest_requests.len(), people.len());
+   let timers = h.host().next_timer_id;
+   h.dispatch_ui(&open_profile(&people[0]));
+   assert_eq!(h.host().next_timer_id, timers);
 }

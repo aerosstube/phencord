@@ -7,7 +7,6 @@ use super::{
    Motion,
    Work,
    approach,
-   creep,
    scene::{
       CORDS,
       LIVE,
@@ -140,14 +139,18 @@ impl Motion {
    pub(super) fn pull_tight(&mut self, dt: f64) -> bool {
       let working = self.goal.work == Work::Tighten;
       let is_pulling = |motion: &Self| {
-         let wanted = working || motion.goal.slack == 0.0;
+         let wanted = if working {
+            !motion.calm
+         } else {
+            motion.goal.slack == 0.0
+         };
          wanted && motion.scene.all_laid() && !motion.all_tight()
       };
       let count = self.scene.count();
       let before = self.scene.tight as usize;
       if is_pulling(self) {
          let speed = if working {
-            creep(self.scene.tight / count)
+            self.creep(self.scene.tight / count)
          } else {
             self.pace(3.0)
          };

@@ -125,13 +125,6 @@ pub(super) fn approach(value: f64, to: f64, step: f64) -> f64 {
    }
 }
 
-/// Work whose end nobody knows: fast in the beginning, then slower and slower,
-/// and never done. Half of it after 8 seconds, three quarters after half a
-/// minute.
-fn creep(share: f64) -> f64 {
-   (0.96 - share).max(0.0).powi(2) / 7.7
-}
-
 impl Motion {
    pub fn new(calm: bool) -> Self {
       let scene = Scene::new();
@@ -157,6 +150,16 @@ impl Motion {
    /// Without motion everything is where it should be at once.
    pub(super) fn pace(&self, speed: f64) -> f64 {
       if self.calm { 1.0e6 } else { speed }
+   }
+
+   /// Work whose end nobody knows: fast in the beginning, then slower and
+   /// slower, and never done. Half of it after 8 seconds, three quarters after
+   /// half a minute. Without motion the picture waits for the end.
+   fn creep(&self, share: f64) -> f64 {
+      if self.calm {
+         return 0.0;
+      }
+      (0.96 - share).max(0.0).powi(2) / 7.7
    }
 
    /// Moves one part of the picture, returns true as long as it is on the way.

@@ -313,6 +313,18 @@ fn without_motion_everything_is_there_at_once() {
    }
 }
 
+#[test]
+fn without_motion_the_picture_waits_for_the_end_of_the_work() {
+   for (name, look) in WORK {
+      if look.work == Work::None {
+         continue;
+      }
+      let mut motion = begin(look, true);
+      let frames = (0..60).take_while(|_| motion.advance(FRAME)).count();
+      assert!(frames < 12, "{name} takes {frames} frames");
+   }
+}
+
 fn damaged(lost: usize) -> Look {
    Look {
       card: 0.31,

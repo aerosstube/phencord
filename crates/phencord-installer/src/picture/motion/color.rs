@@ -6,7 +6,6 @@ use super::{
    Motion,
    Work,
    approach,
-   creep,
    scene::{
       CORDS,
       LIVE,
@@ -18,6 +17,9 @@ impl Motion {
    /// The work can take a minute, then the color creeps. Less than half a
    /// stretch is not worth painting the whole bird again.
    fn run_color(&mut self, step: f64, to: f64) -> bool {
+      if step == 0.0 {
+         return false;
+      }
       let count = self.scene.count();
       self.scene.dyed = approach(self.scene.dyed, to, step * count);
       let dyed = self.scene.dyed;
@@ -62,7 +64,7 @@ impl Motion {
       let share = self.scene.dyed / count;
       if self.scene.dyed > to {
          let speed = if self.goal.work == Work::Bleach {
-            creep(1.0 - share)
+            self.creep(1.0 - share)
          } else {
             self.pace(0.9)
          };
@@ -88,7 +90,7 @@ impl Motion {
       let climbing = self.travel(|scene| &mut scene.climbed, up, step, LIVE | MAIN);
       if self.scene.dyed < to && self.scene.climbed == 1.0 {
          let speed = if self.goal.work == Work::Color {
-            creep(share)
+            self.creep(share)
          } else {
             self.pace(1.6)
          };

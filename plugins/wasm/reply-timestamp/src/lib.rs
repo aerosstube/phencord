@@ -19,6 +19,7 @@ use phencord_sdk::{
    CxV2,
    GatewayEvent,
    NoSettings,
+   ParentTarget,
    Plugin,
    PluginError,
    PluginManifest,
@@ -40,6 +41,7 @@ use phencord_sdk::{
    Verdict,
 };
 pub use snowflake::{
+   Clock,
    DISCORD_EPOCH_MS,
    civil_from_days,
    decode_snowflake_ms,
@@ -57,70 +59,22 @@ const DYNAMIC_CSS: &str = "\
     font-variant-numeric: tabular-nums;\n\
 }\n";
 
-/// Targets Discord Phoenix reply-bar preview containers (`2.0.101686`).
+/// The line above a reply that quotes the original, by the bent line at its
+/// start.
 pub fn reply_targets() -> Vec<UiTarget> {
-   vec![
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix("reply-bar-".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation("reply-bar".to_owned())),
-   ]
+   vec![UiTarget::ParentOf(ParentTarget {
+      child: UiLeafTarget::IdOrAutomation("reply-glyph".to_owned()),
+      depth: 1,
+   })]
 }
 
-fn parse_prefixed_snowflake(s: &str, prefix: &str) -> Option<u64> {
-   let head = s.strip_prefix(prefix)?.split(['-', '.']).next()?;
-   parse_snowflake_u64(head)
-}
-
-fn extract_id_from_name(name: Option<&str>, prefixes: &[&str]) -> Option<u64> {
-   let raw = name?;
-   prefixes
-      .iter()
-      .find_map(|prefix| parse_prefixed_snowflake(raw, prefix))
-}
-
-fn extract_reply_lookup(node: &UiNodeSnapshot) -> Option<ReplyLookup> {
-   if let Some(id) = extract_id_from_name(node.id_name.as_deref(), &["reply-bar-"])
-      .or_else(|| extract_id_from_name(node.automation_id.as_deref(), &["reply-bar-"]))
-   {
-      return Some(ReplyLookup::ReplyingMsg(id));
-   }
-   for anc in &node.ancestors {
-      if let Some(lookup) = lookup_from_ancestor(anc) {
-         return Some(lookup);
-      }
-   }
+/// The row of the message `node` belongs to. Its number is the id of the
+/// message, its label ends with the time.
+fn row_around(node: &UiNodeSnapshot) -> Option<&UiAncestorInfo> {
    node
-      .id_number
-      .filter(|&n| decode_snowflake_u64_ms(n).is_some())
-      .map(ReplyLookup::ReplyingMsg)
-}
-
-fn lookup_from_ancestor(anc: &UiAncestorInfo) -> Option<ReplyLookup> {
-   const REPLY_MSG_PREFIXES: &[&str] =
-      &["reply-bar-", "message-row-", "message-header-", "chat-row-"];
-   const DIRECT_REF_PREFIXES: &[&str] = &["reply-edited-", "reply-avatar-"];
-   for cand in [anc.id_name.as_deref(), anc.automation_id.as_deref()]
-      .into_iter()
-      .flatten()
-   {
-      if let Some(id) = extract_id_from_name(Some(cand), DIRECT_REF_PREFIXES) {
-         return Some(ReplyLookup::DirectRef(id));
-      }
-      if let Some(id) = extract_id_from_name(Some(cand), REPLY_MSG_PREFIXES) {
-         return Some(ReplyLookup::ReplyingMsg(id));
-      }
-   }
-   if anc.id_name.as_deref() == Some("msg") {
-      if let Some(id) = anc.id_number.filter(|&n| n != 0) {
-         return Some(ReplyLookup::ReplyingMsg(id));
-      }
-   }
-   None
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReplyLookup {
-   ReplyingMsg(u64),
-   DirectRef(u64),
+      .ancestors
+      .iter()
+      .find(|a| a.id_name.as_deref() == Some("msg"))
 }
 
 #[phencord_sdk::plugin_v2(
@@ -139,6 +93,7 @@ enum ReplyLookup {
 #[derive(Debug, Default)]
 pub struct ReplyTimestamp {
    enabled:      bool,
+   clock:        Clock,
    cache:        ReplyTimestampCache,
    format_cache: FormatCache,
    badge_ids:    VecDeque<String>,
@@ -175,8 +130,9 @@ impl ReplyTimestamp {
    }
 
    fn format_for_cx(&mut self, cx: &mut CxV2<'_, NoSettings>, target_ms: u64) -> (String, String) {
+      let clock = self.clock;
       let Ok(now_ms) = cx.time().unix_ms() else {
-         return format_reply_timestamp(target_ms, target_ms, |unix_secs| {
+         return format_reply_timestamp(target_ms, target_ms, clock, |unix_secs| {
             cx.system().local_utc_offset_at(unix_secs).ok().flatten()
          });
       };
@@ -188,7 +144,7 @@ impl ReplyTimestamp {
       }
       let cached_now = self.format_cache.cached_now_offset(now_minute);
       let mut fetched_now: Option<Option<i32>> = None;
-      let (short, tooltip) = format_reply_timestamp(target_ms, now_ms, |unix_secs| {
+      let (short, tooltip) = format_reply_timestamp(target_ms, now_ms, clock, |unix_secs| {
          if unix_secs == now_secs {
             if let Some(off) = cached_now {
                return off;
@@ -311,18 +267,21 @@ impl PluginV2 for ReplyTimestamp {
       if !self.enabled {
          return Vec::new();
       }
-      let Some(lookup) = extract_reply_lookup(node) else {
+      let Some(row) = row_around(node) else {
          return Vec::new();
       };
-      let target_ms = match lookup {
-         ReplyLookup::ReplyingMsg(msg_id) => {
-            self.cache.resolve_reply_timestamp(msg_id).map(|(_, ts)| ts)
-         },
-         ReplyLookup::DirectRef(ref_id) => self.cache.resolve_direct_timestamp(ref_id),
-      };
-      let Some(target_ms) = target_ms else {
+      let Some((_, target_ms)) = row
+         .id_number
+         .and_then(|id| self.cache.resolve_reply_timestamp(id))
+      else {
          return Vec::new();
       };
+      if let Some(clock) = row.label.as_deref().and_then(Clock::at_end_of) {
+         if self.clock != clock {
+            self.clock = clock;
+            self.format_cache.clear();
+         }
+      }
       let (short, tooltip) = self.format_for_cx(cx, target_ms);
       vec![UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(
          UiTextSpec {

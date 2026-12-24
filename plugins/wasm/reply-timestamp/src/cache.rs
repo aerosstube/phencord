@@ -204,15 +204,6 @@ impl ReplyTimestampCache {
          .or_else(|| decode_snowflake_u64_ms(ref_id))?;
       Some((ref_id, ts))
    }
-
-   /// Resolves a direct referenced message ID's creation timestamp from cache
-   /// or snowflake.
-   pub(crate) fn resolve_direct_timestamp(&self, ref_msg_id: u64) -> Option<u64> {
-      self
-         .msg_timestamps
-         .get(ref_msg_id)
-         .or_else(|| decode_snowflake_u64_ms(ref_msg_id))
-   }
 }
 
 /// Bounded per-minute cache avoiding repeated `local_utc_offset_at` hostcalls

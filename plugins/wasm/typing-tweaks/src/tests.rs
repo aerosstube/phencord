@@ -692,3 +692,26 @@ fn caps_ui_text_ops_prunes_guild_delete_and_clears_all_on_disable() {
          .is_empty()
    );
 }
+
+#[test]
+fn a_nickname_of_the_server_names_the_person_too() {
+   let mut host = MockTextHost::default();
+   let mut p = TypingTweaks::default();
+   p.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+   let line = "Captain is typing...";
+   p.on_ui_text(
+      &mut CxV2::new(&mut host),
+      &make_snap(&["Captain", " is typing..."], open_line(GENERAL, Some(LAB))),
+   );
+   let start = json!({
+      "guild_id": LAB.to_string(), "channel_id": GENERAL.to_string(), "user_id": "2",
+      "member": { "nick": "Captain", "roles": [], "user": { "id": "2", "username": "mia", "global_name": "Mia" } },
+   });
+   p.on_gateway_event(&mut Cx::new(&mut host), &ev("TYPING_START", start));
+   let mut node = dots_and_text(line);
+   let ops = p.on_ui(&mut CxV2::new(&mut host), &node);
+   assert_eq!(pictures(&ops), ["avatar:2"]);
+   // Only the element with the dots and the text has room for them.
+   node.child_count = 3;
+   assert!(p.on_ui(&mut CxV2::new(&mut host), &node).is_empty());
+}

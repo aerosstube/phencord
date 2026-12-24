@@ -447,3 +447,48 @@ fn a_link_to_discord_leads_to_the_program_and_stays_a_link() {
 
    let _ = fs::remove_dir_all(&root);
 }
+
+/// Signs without a key, so nothing is asked and no keychain is touched.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_discord_that_does_not_match_its_signature_is_noticed() {
+   let root = std::env::temp_dir().join(format!("phencord-signature-test-{}", std::process::id()));
+   let _ = fs::remove_dir_all(&root);
+   let app = root.join("Discord Development.app");
+   let exe = app.join("Contents/MacOS/Discord Development");
+   let library = exe.with_file_name("libphencord.dylib");
+   fs::create_dir_all(exe.parent().unwrap()).unwrap();
+   fs::write(
+      app.join("Contents/Info.plist"),
+      "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key>\
+       <string>Discord Development</string><key>CFBundleIdentifier</key><string>test</string>\
+       </dict></plist>",
+   )
+   .unwrap();
+   fs::copy("/usr/bin/true", &exe).unwrap();
+   fs::copy("/usr/bin/true", &library).unwrap();
+   assert!(
+      std::process::Command::new("/usr/bin/codesign")
+         .args(["--force", "--deep", "--sign", "-", "--"])
+         .arg(&app)
+         .output()
+         .unwrap()
+         .status
+         .success()
+   );
+   assert!(is_startable(&app));
+   assert!(is_startable(&exe));
+
+   // The updater inside Discord does this.
+   fs::copy("/usr/bin/false", &library).unwrap();
+   assert!(is_startable(&app));
+
+   // The installer has changed the program and could not sign it.
+   let mut program = fs::read(&exe).unwrap();
+   program[40] ^= 1;
+   fs::write(&exe, program).unwrap();
+   assert!(!is_startable(&app));
+   assert!(!is_startable(&exe));
+
+   let _ = fs::remove_dir_all(&root);
+}

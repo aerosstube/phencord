@@ -102,8 +102,22 @@ fn change_closed(app_path: &Path, change: impl FnOnce() -> Result<String>) -> Re
    if !was_open {
       return changed;
    }
+   start_again(&exe, changed, platform::open_discord)
+}
+
+/// A change that failed on the way can leave a Discord that macOS would only
+/// report as damaged.
+fn start_again(
+   exe: &Path,
+   changed: Result<String>,
+   open: impl FnOnce(&Path) -> Result<()>,
+) -> Result<String> {
+   if changed.is_err() && !patcher::is_startable(exe) {
+      println!("Discord stays closed, macOS does not start it until this command works");
+      return changed;
+   }
    println!("Starting Discord again");
-   let started = platform::open_discord(&exe);
+   let started = open(exe);
    changed.and_then(|msg| started.map(|()| msg))
 }
 
@@ -266,5 +280,45 @@ fn main() -> Result<()> {
       other => {
          bail!("unknown command '{other}'. Run `phencord --help`.");
       },
+   }
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   #[test]
+   fn a_discord_that_macos_refuses_stays_closed() {
+      let root = env::temp_dir().join(format!("phencord-start-again-{}", std::process::id()));
+      let exe = root.join("Discord Development.app/Contents/MacOS/Discord Development");
+      let _ = fs::remove_dir_all(&root);
+      fs::create_dir_all(exe.parent().unwrap()).unwrap();
+      let mut program = if cfg!(target_os = "macos") {
+         fs::read("/usr/bin/true").unwrap()
+      } else {
+         vec![0; 64]
+      };
+      fs::write(&exe, &program).unwrap();
+      let opened = |changed: Result<String>| {
+         let mut opened = false;
+         let said = start_again(&exe, changed, |path| {
+            assert_eq!(path, exe);
+            opened = true;
+            Ok(())
+         });
+         (opened, said.map_err(|e| e.to_string()))
+      };
+      let done = || Ok("done".to_owned());
+      let failed = || Err(anyhow::anyhow!("no key"));
+      assert_eq!(opened(done()), (true, Ok("done".to_owned())));
+      assert_eq!(opened(failed()), (true, Err("no key".to_owned())));
+
+      // It does not match its signature any more.
+      program[40] ^= 1;
+      fs::write(&exe, program).unwrap();
+      let starts = cfg!(not(target_os = "macos"));
+      assert_eq!(opened(failed()), (starts, Err("no key".to_owned())));
+
+      let _ = fs::remove_dir_all(&root);
    }
 }

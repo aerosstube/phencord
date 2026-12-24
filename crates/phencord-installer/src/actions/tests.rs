@@ -27,7 +27,6 @@ use phencord_updater::{
    github::expected_release_asset_pattern,
 };
 
-#[cfg(target_os = "macos")] use super::ops::is_startable;
 use super::{
    InstalledBuild,
    ops::{
@@ -804,45 +803,4 @@ fn damaged_plugins_are_told_in_numbers() {
    // Nothing left, or not even the list of them.
    assert_eq!(tell(140, 140).unwrap(), "The plugin files are missing.");
    assert_eq!(plugin_trouble(None), tell(140, 140));
-}
-
-/// Signs without a key, so nothing is asked and no keychain is touched.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_discord_that_does_not_match_its_signature_is_noticed() {
-   let root = temp_dir("signature");
-   let app = plain_phoenix(&root);
-   let target = validate_phoenix_target(&app).unwrap();
-   let library = target.canon_exe.with_file_name("libphencord.dylib");
-   fs::write(
-      app.join("Contents/Info.plist"),
-      "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key>\
-       <string>Discord Development</string><key>CFBundleIdentifier</key><string>test</string>\
-       </dict></plist>",
-   )
-   .unwrap();
-   fs::copy("/usr/bin/true", &target.canon_exe).unwrap();
-   fs::copy("/usr/bin/true", &library).unwrap();
-   assert!(
-      std::process::Command::new("/usr/bin/codesign")
-         .args(["--force", "--deep", "--sign", "-", "--"])
-         .arg(&app)
-         .output()
-         .unwrap()
-         .status
-         .success()
-   );
-   assert!(is_startable(&target));
-
-   // The updater inside Discord does this.
-   fs::copy("/usr/bin/false", &library).unwrap();
-   assert!(is_startable(&target));
-
-   // The installer has changed the program and could not sign it.
-   let mut program = fs::read(&target.canon_exe).unwrap();
-   program[40] ^= 1;
-   fs::write(&target.canon_exe, program).unwrap();
-   assert!(!is_startable(&target));
-
-   let _ = fs::remove_dir_all(&root);
 }

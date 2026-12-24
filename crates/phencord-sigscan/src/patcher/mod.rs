@@ -236,6 +236,29 @@ pub fn is_patched(app_path: &Path) -> bool {
    }
 }
 
+/// macOS refuses a program that does not match its signature, which is what
+/// stays when somebody denies `codesign` the key. The rest of the app does not
+/// count: the updater inside Discord replaces the library without signing anew.
+#[cfg(target_os = "macos")]
+pub fn is_startable(app_path: &Path) -> bool {
+   let Ok(exe) = resolve_executable(app_path) else {
+      return true;
+   };
+   let bundle = exe
+      .ancestors()
+      .find(|dir| dir.extension().is_some_and(|e| e == "app"));
+   std::process::Command::new("/usr/bin/codesign")
+      .args(["--verify", "--ignore-resources", "--"])
+      .arg(bundle.unwrap_or(&exe))
+      .output()
+      .map_or(true, |out| out.status.success())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_startable(_app_path: &Path) -> bool {
+   true
+}
+
 /// Directly patches `app_path` in place so launching Discord Phoenix normally
 /// loads Phencord.
 pub fn patch_install(app_path: &Path, loader_lib: &Path) -> Result<String> {

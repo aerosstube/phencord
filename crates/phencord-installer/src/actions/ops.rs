@@ -44,7 +44,6 @@ use super::{
    loader_name,
    payload::resolve_bundled_binary,
    target::{
-      ValidatedPhoenixTarget,
       find_all_phoenix_installs,
       validate_phoenix_target,
    },
@@ -125,29 +124,12 @@ pub fn scan_phoenix_binary(app_path: &Path) -> Result<ScanSummary> {
       };
       detail.push_str(&format!("\n{name} {word}, {text}"));
    }
-   let starts = is_startable(&validate_phoenix_target(app_path)?);
+   let starts = patcher::is_startable(&validate_phoenix_target(app_path)?.canon_exe);
    Ok(ScanSummary {
       fits,
       starts,
       detail,
    })
-}
-
-/// macOS refuses a program that does not match its signature, which is what
-/// stays when somebody denies `codesign` the key. The rest of the app does not
-/// count: the updater inside Discord replaces the library without signing anew.
-#[cfg(target_os = "macos")]
-pub(super) fn is_startable(target: &ValidatedPhoenixTarget) -> bool {
-   Command::new("/usr/bin/codesign")
-      .args(["--verify", "--ignore-resources", "--"])
-      .arg(&target.macos_bundle)
-      .output()
-      .map_or(true, |out| out.status.success())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn is_startable(_target: &ValidatedPhoenixTarget) -> bool {
-   true
 }
 
 /// Closes this Discord Phoenix and says whether it was open. `on_open` is

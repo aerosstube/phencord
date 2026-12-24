@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 132 of them do something on at least one system today, and the other 9 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. 133 of them do something on at least one system today, and the other 8 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 130 | 131 | 67 | 48 |
+| Plugins that do something useful today | 131 | 132 | 67 | 48 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -60,6 +60,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 |---|---|:--:|:--:|:--:|:--:|
 | **CharacterCounter** | Shows in the message box how many of the 2000 characters you have used, in red near the limit. *Always counts to 2000, even with Nitro.* | ✓ | ✓ | - | - |
 | **CustomCommands** | Turns short commands like /hello into text you saved, even when you edit a message. *Write a command as name=text in the plugin settings first.* | ✓ | ✓ | ✓ | ✓ |
+| **MessageClickActions** | Deletes a message when you hold Backspace and click it, replies to one or edits your own when you double-click it. *Editing works only on Apple Silicon for now. Elsewhere there is no reply bar, a note tells you that your next message is the reply.* | part | ✓ | - | - |
 | **NoMaskedUrlPaste** | Pastes a link over selected text as is, without making the text clickable | ✓ | ✓ | ✓ | - |
 | **NoReplyMention** | Turns off the ping in every reply, except for people and roles you list. *Click @ OFF above the message box to ping anyway. On an Intel Mac Discord goes on showing @ ON there.* | ✓ | ✓ | ✓ | ✓ |
 | **PreviewMessage** | Adds an eye button that shows your unsent message in a small pop-up. *One short line of text, without images or embeds.* | ✓ | ✓ | - | - |
@@ -225,14 +226,13 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 ## Waiting for a fix
 
-These 9 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
+These 8 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
 | **BiggerStreamPreview** | Open the preview picture of a stream in a larger size |
 | **DontRoundMyTimestamps** | Round relative times down, so 7.6 years ago reads 7 years ago, not 8 |
 | **GameActivityToggle** | Hide the game you are playing and your Spotify activity with two switches |
-| **MessageClickActions** | Delete, edit or reply to a message when you click it |
 | **OnePingPerDM** | Play one sound per direct or group chat until you read it |
 | **PictureInPicture** | Open videos from the chat in a floating player |
 | **ReadAllNotificationsButton** | Mark every server as read with one button |

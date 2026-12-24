@@ -9,16 +9,9 @@
    all(target_os = "macos", target_arch = "aarch64")
 ))]
 use std::sync::atomic::AtomicUsize;
-use std::{
-   hash::{
-      DefaultHasher,
-      Hash,
-      Hasher,
-   },
-   sync::atomic::{
-      AtomicU64,
-      Ordering,
-   },
+use std::sync::atomic::{
+   AtomicU64,
+   Ordering,
 };
 
 #[cfg(any(
@@ -32,25 +25,20 @@ use phencord_hook::InlineHook;
    all(target_os = "macos", target_arch = "aarch64")
 ))]
 use super::MenuAddrs;
-use super::registry;
+use super::{
+   registry,
+   search_number::search_number,
+};
 use crate::plugins::api::menus::{
    SearchQueryPolicy,
    SearchSortMode,
 };
 
 // Verified byte-for-byte identical on Windows x64 and macOS arm64.
-/// All ones when only filters are searched for.
-pub(super) const SEARCH_TEXT_OFF: usize = 0x128;
-pub(super) const SEARCH_TEXT_PTR_OFF: usize = 0x130;
-pub(super) const SEARCH_TEXT_LEN_OFF: usize = 0x138;
 pub(super) const SEARCH_OFFSET_OFF: usize = 0x140;
 pub(super) const SEARCH_MENTION_EVERYONE_OFF: usize = 0x145;
 pub(super) const SEARCH_SORT_OFF: usize = 0x146;
 pub(super) const SEARCH_INCLUDE_NSFW_OFF: usize = 0x147;
-/// How many people, channels and so on are searched for, for each filter.
-const SEARCH_FILTER_LEN_OFFS: [usize; 9] = [0x30, 0x48, 0x60, 0x78, 0x90, 0xA8, 0xF0, 0x108, 0x120];
-/// Longer than what Discord lets anybody search for.
-const MAX_SEARCH_TEXT: usize = 4_096;
 
 /// The search whose order the person has picked, see [`is_picked`].
 static PICKED: AtomicU64 = AtomicU64::new(0);
@@ -230,47 +218,13 @@ fn decode_opt_bool(tag: u8) -> Option<bool> {
    }
 }
 
-/// A number for what is searched for. It stays the same for every page and
-/// order of the results.
-///
-/// # Safety
-/// As for [`apply_search_query_policy`].
-unsafe fn search_number(query: *const u8) -> u64 {
-   let mut hasher = DefaultHasher::new();
-   // SAFETY: caller guarantees a live `SearchQuery`, whose text is a `String`
-   // unless the first word says that there is none.
-   unsafe {
-      for off in SEARCH_FILTER_LEN_OFFS {
-         query
-            .add(off)
-            .cast::<usize>()
-            .read_unaligned()
-            .hash(&mut hasher);
-      }
-      let has_text = query.add(SEARCH_TEXT_OFF).cast::<u64>().read_unaligned() != u64::MAX;
-      let text = query
-         .add(SEARCH_TEXT_PTR_OFF)
-         .cast::<*const u8>()
-         .read_unaligned();
-      let len = query
-         .add(SEARCH_TEXT_LEN_OFF)
-         .cast::<usize>()
-         .read_unaligned();
-      if has_text && !text.is_null() && len <= MAX_SEARCH_TEXT {
-         std::slice::from_raw_parts(text, len).hash(&mut hasher);
-      }
-   }
-   hasher.finish() | 1
-}
-
 /// Whether the person has picked the order of this search. Discord starts each
 /// one with the newest messages, so any other order was picked, and from then
-/// on the newest ones may be too.
+/// on the newest ones may be too, until another search begins.
 fn is_picked(search: u64, sort: u8) -> bool {
-   if sort != 0 {
-      PICKED.store(search, Ordering::Relaxed);
-   }
-   PICKED.load(Ordering::Relaxed) == search
+   let picked = sort != 0 || PICKED.load(Ordering::Relaxed) == search;
+   PICKED.store(if picked { search } else { 0 }, Ordering::Relaxed);
+   picked
 }
 
 /// Applies `policy` onto a live `SearchQuery` buffer, records a snapshot, and

@@ -14,6 +14,7 @@ mod layout;
 mod pipeline1;
 mod pipeline2;
 #[forbid(unsafe_code)] mod registry;
+mod search_number;
 mod targets;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_extra;

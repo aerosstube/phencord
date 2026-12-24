@@ -406,3 +406,23 @@ fn the_switch_stays_for_people_who_get_a_ping() {
       assert_eq!(h.dispatch_outgoing(&reply(Some(off))), Verdict::Pass);
    }
 }
+
+/// Discord writes the name a person has on the server above the message box.
+#[test]
+fn a_person_is_known_by_the_name_on_the_server() {
+   let mut host = MockHostV2::for_plugin::<NoReplyMention>();
+   host.v1.set_string("userList", "42");
+   let mut h = TestHarnessV2::<NoReplyMention>::with_host(host);
+   h.enable().expect("enable");
+   let msg = json!({
+      "id": TO_MIA,
+      "channel_id": "1",
+      "guild_id": "9",
+      "author": { "id": "42", "username": "mia.k", "global_name": "Mia" },
+      "member": { "roles": [], "nick": "Night Owl" }
+   });
+   h.dispatch_incoming(&msg.to_string());
+   read(&mut h, 0, "Night Owl");
+   let switch = h.dispatch_ui(&node("Mention ON"));
+   assert!(switch.is_empty(), "Mia gets a ping, {switch:?}");
+}

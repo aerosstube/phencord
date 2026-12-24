@@ -62,6 +62,9 @@ impl Store {
 
    /// Whether the invites of the one server with this name are paused.
    pub(crate) fn is_paused(&self, name: &str, now_ms: u64) -> bool {
+      if name.is_empty() {
+         return false;
+      }
       let mut named = self.guilds.values().filter(|guild| guild.name == name);
       match (named.next(), named.next()) {
          (Some(guild), None) => {

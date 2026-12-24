@@ -369,3 +369,46 @@ fn a_mark_comes_at_once_and_lasts_as_long_as_the_newest_timeout() {
    );
    assert!(node(&mut h, "member", Some(ALICE)).is_empty());
 }
+
+#[test]
+fn long_or_unnamed_paused_servers_do_not_mark_unrelated_tooltips() {
+   let mut h = harness();
+   // 70 Cyrillic letters and 100 emoji both fit Discord's 100-char guild name
+   // cap.
+   let cyrillic = "Я".repeat(70);
+   let emoji = "🔥".repeat(100);
+   assert!(cyrillic.len() > 128 && emoji.len() == 400);
+
+   gateway(
+      &mut h,
+      "READY",
+      json!({ "guilds": [
+         { "id": OWLS.to_string(), "properties": { "name": cyrillic, "features": ["INVITES_DISABLED"] } },
+         { "id": FOXES.to_string(), "properties": { "name": emoji, "features": ["INVITES_DISABLED"] } }
+      ] }),
+   );
+   assert_eq!(
+      tooltip(&mut h, &cyrillic),
+      says(&format!("{cyrillic} (invites paused)"))
+   );
+   assert_eq!(
+      tooltip(&mut h, &format!("{cyrillic} (3 members)")),
+      says(&format!("{cyrillic} (3 members) (invites paused)"))
+   );
+   assert_eq!(
+      tooltip(&mut h, &emoji),
+      says(&format!("{emoji} (invites paused)"))
+   );
+   assert!(tooltip(&mut h, "Mute").is_empty());
+
+   // A paused guild whose name never arrived must never match unrelated
+   // tooltips.
+   gateway(
+      &mut h,
+      "GUILD_UPDATE",
+      json!({ "id": (FOXES + 1).to_string(), "features": ["INVITES_DISABLED"] }),
+   );
+   assert!(tooltip(&mut h, "Mute").is_empty());
+   assert!(tooltip(&mut h, "").is_empty());
+   assert!(tooltip(&mut h, " (3 members)").is_empty());
+}

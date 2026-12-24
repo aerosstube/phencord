@@ -8,7 +8,8 @@ use serde::{
    Deserializer,
 };
 
-pub(crate) const MAX_STR_BYTES: usize = 128;
+// Discord caps guild names at 100 Unicode scalars, up to 400 UTF-8 bytes.
+pub(crate) const MAX_STR_BYTES: usize = 400;
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
    let y = if m <= 2 { y - 1 } else { y };

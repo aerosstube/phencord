@@ -311,7 +311,12 @@ impl Builder {
          } => {
             let id = ui_button_element_id(plugin, *action);
             let icon = icon_id(icon);
-            let color = color.and_then(|c| hsla_to_rgba_u32(self.ui_color(c)));
+            let rgba = |c| hsla_to_rgba_u32(self.ui_color(c));
+            // As quiet as Discord's own icons around it, whatever the theme.
+            let (rest, hover) = match color {
+               Some(color) => (rgba(*color), rgba(*color)),
+               None => (rgba(UiColor::Muted), rgba(UiColor::Strong)),
+            };
             let mut btn = self.icon_button_styled(
                &id,
                icon,
@@ -319,7 +324,7 @@ impl Builder {
                "",
                *size,
                None,
-               Some(color.map_or(FG_ICON_MUTED, |c| (c, c))),
+               Some(rest.zip(hover).unwrap_or(FG_ICON_MUTED)),
                Action::Noop,
             );
             // The label of an icon-only button is its tooltip; without an icon

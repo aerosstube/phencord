@@ -69,6 +69,25 @@ fn knows(known: bool, starts: bool) -> News {
    }
 }
 
+/// Phencord went into the usual Discord before v0.3.6.
+fn misplaced() -> Model {
+   with(vec![DetectedInstall {
+      phencord_version: None,
+      is_usual: true,
+      ..install(HERE, InstalledBuild::Older)
+   }])
+}
+
+/// It came out again, and `next` is what the computer has besides.
+fn came_out(next: Vec<DetectedInstall>) -> Model {
+   let mut model = misplaced();
+   model.act(Act::Uninstall);
+   hear(&mut model, News::Snapshot(snapshot(next)));
+   hear(&mut model, News::Finished(Done::Removed));
+   hear(&mut model, News::Idle);
+   model
+}
+
 fn update(can_self_update: bool) -> News {
    News::Update(UpdateSummary {
       latest: "0.3.7".to_owned(),
@@ -137,6 +156,8 @@ fn all_states() -> Vec<(&'static str, Model)> {
       ("unknown and outdated", outdated),
       ("started", after(Act::Start, Some(Done::Started))),
       ("removed", after(Act::Uninstall, Some(Done::Removed))),
+      ("misplaced", misplaced()),
+      ("came out", came_out(vec![])),
       ("failed", after(Act::Repair, None)),
       ("failed setup", failed_setup),
       (
@@ -499,6 +520,56 @@ fn findings_about_another_discord_do_not_count() {
       News::Snapshot(snapshot(vec![install(OTHER, InstalledBuild::Current)])),
    );
    assert_eq!(model.screen().title, "Phencord is in Discord Phoenix");
+}
+
+#[test]
+fn phencord_only_comes_out_of_the_usual_discord() {
+   let mut model = misplaced();
+   assert_eq!(model.screen().title, "Phencord is in your usual Discord");
+   let puts_it_in = |act: &Act| matches!(act, Act::Install | Act::Repair);
+   assert!(!acts(&model).iter().any(puts_it_in));
+   assert_eq!(press(&mut model), ("Uninstall".to_owned(), None));
+   assert_eq!(
+      press(&mut model),
+      (
+         "Uninstall".to_owned(),
+         Some(Command::Uninstall(HERE.into()))
+      )
+   );
+
+   // The buttons are for the Phoenix that is there, or for a new one.
+   for (next, text, label, command) in [
+      (
+         vec![],
+         "Discord Phoenix is not on this computer yet. One click gets it",
+         "Download and install",
+         Command::Setup,
+      ),
+      (
+         vec![install(OTHER, InstalledBuild::None)],
+         "Discord Phoenix is here, but without Phencord. ",
+         "Install Phencord",
+         Command::Install {
+            path:   OTHER.into(),
+            repair: false,
+         },
+      ),
+      (
+         vec![install(OTHER, InstalledBuild::Newer)],
+         "Phencord is in Discord Phoenix. It is v0.4.0",
+         "Start Discord",
+         Command::Launch {
+            path: OTHER.into(),
+            safe: false,
+         },
+      ),
+   ] {
+      let mut model = came_out(next);
+      let screen = model.screen();
+      assert_eq!(screen.title, "Phencord is gone from your usual Discord");
+      assert!(screen.text.starts_with(text), "{}", screen.text);
+      assert_eq!(press(&mut model), (label.to_owned(), Some(command)));
+   }
 }
 
 #[test]

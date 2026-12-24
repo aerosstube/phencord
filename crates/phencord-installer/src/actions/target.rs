@@ -244,6 +244,7 @@ pub(super) fn push_install_if_unique(
          path: path.display().to_string(),
          phencord,
          phencord_version,
+         is_usual: patcher::refuse_usual_discord(&validated.canon_exe).is_err(),
          trouble: None,
       });
    }

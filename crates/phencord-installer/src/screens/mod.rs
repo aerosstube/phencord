@@ -6,7 +6,10 @@ mod idle;
 mod running;
 
 use crate::{
-   actions::EnvSnapshot,
+   actions::{
+      DetectedInstall,
+      EnvSnapshot,
+   },
    model::{
       Act,
       Asking,
@@ -215,7 +218,7 @@ impl Model {
          Asking::Nothing => {},
       }
       match self.news {
-         Some(Done::Removed) => self.removed_screen(),
+         Some(Done::Removed) => self.removed_screen(idle),
          Some(Done::Started) => {
             Screen {
                note: String::new(),
@@ -240,7 +243,17 @@ impl Model {
       }
    }
 
-   fn removed_screen(&self) -> Screen {
+   fn removed_screen(&self, idle: Screen) -> Screen {
+      let is_here = |target: &DetectedInstall| self.worked_on.as_ref() == Some(&target.path);
+      if !self.target().is_some_and(is_here) {
+         // Phencord never goes back into the usual Discord, so the buttons are
+         // for the Phoenix that is there or for a new one.
+         return Screen {
+            title: "Phencord is gone from your usual Discord".to_owned(),
+            text: format!("{}. {}", idle.title, idle.text),
+            ..idle
+         };
+      }
       let mut more = vec![start("Without Phencord")];
       more.extend(self.snapshot.as_ref().map(other));
       Screen {

@@ -61,6 +61,9 @@ impl Model {
             )
          };
       };
+      if target.is_usual {
+         return misplaced(snapshot);
+      }
       match target.phencord {
          InstalledBuild::None => without(snapshot),
          InstalledBuild::Older => older(snapshot, target, &own),
@@ -210,6 +213,19 @@ fn without(snapshot: &EnvSnapshot) -> Screen {
             brass: was_here,
             ..Look::QUIET
          },
+      )
+   }
+}
+
+/// Before v0.3.6 Phencord went into it too. It can only come out again.
+fn misplaced(snapshot: &EnvSnapshot) -> Screen {
+   Screen {
+      more: vec![start("As it is"), other(snapshot)],
+      ..Screen::new(
+         "Phencord is in your usual Discord",
+         "It works only in Discord Phoenix now. Take it out here, your settings and themes stay.",
+         remove(),
+         FADED_BIRD,
       )
    }
 }

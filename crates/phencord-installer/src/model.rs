@@ -79,6 +79,8 @@ pub(crate) struct Running {
 #[derive(Default)]
 pub(crate) struct Model {
    pub snapshot:     Option<EnvSnapshot>,
+   /// Path of the Discord the last command was for.
+   pub worked_on:    Option<String>,
    pub running:      Option<Running>,
    /// What the program says about it.
    pub work:         Progress,
@@ -200,6 +202,7 @@ impl Model {
          Some(target) if act != Some(Act::Setup) => target.phencord,
          _ => InstalledBuild::None,
       };
+      self.worked_on = self.target().map(|target| target.path.clone());
       self.running = Some(Running {
          act,
          was,

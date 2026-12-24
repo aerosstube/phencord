@@ -42,6 +42,8 @@ pub struct DetectedInstall {
    pub path:             String,
    pub phencord:         InstalledBuild,
    pub phencord_version: Option<String>,
+   /// Not a Phoenix. Phencord went into it before v0.3.6 and can only come out.
+   pub is_usual:         bool,
    /// Says what is missing from an installed Phencord, for the person.
    pub trouble:          Option<String>,
 }

@@ -710,6 +710,7 @@ fn a_discord_named_by_the_user_is_on_the_list_and_chosen() {
       (install.phencord, install.phencord_version.as_deref()),
       (InstalledBuild::None, None)
    );
+   assert!(!install.is_usual);
 
    // Without a word from the page it is one of the usual places, if any, and a
    // wrong path is an error.
@@ -765,8 +766,11 @@ fn the_usual_discord_is_refused_until_it_has_phencord_from_before() {
       fs::write(&exe, program).unwrap();
       fs::write(exe.with_file_name("libphencord.dylib"), b"").unwrap();
       assert!(patcher::is_patched(&app));
-      let removable = validate_phoenix_target(&app);
-      assert!(removable.is_ok(), "{removable:?}");
+      let snap = collect_snapshot(Some(&app)).unwrap();
+      let mut installs = snap.installs.iter();
+      let removable = installs.find(|i| Some(&i.path) == snap.chosen.as_ref());
+      let removable = removable.unwrap();
+      assert!(removable.is_usual && removable.phencord == InstalledBuild::Older);
       let said = patch().unwrap_err().to_string();
       assert!(said.starts_with("This is the usual Discord."), "{said}");
    }

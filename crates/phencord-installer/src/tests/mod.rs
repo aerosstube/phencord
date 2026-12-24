@@ -43,6 +43,7 @@ fn install(path: &str, phencord: InstalledBuild) -> DetectedInstall {
          InstalledBuild::Current => Some("0.3.6".to_owned()),
          InstalledBuild::Newer => Some("0.4.0".to_owned()),
       },
+      is_usual: false,
       trouble: None,
    }
 }

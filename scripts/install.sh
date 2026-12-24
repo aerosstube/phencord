@@ -196,13 +196,14 @@ else
   fi
   # The window needs a desktop and WebKitGTK. Without them the same work is done by commands.
   if [ "${PHENCORD_NO_OPEN:-0}" != "1" ] && [ -x "$INSTALLER" ] &&
-    [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && ! ldd "$INSTALLER" | grep -q 'not found'; then
+    [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && NEEDS="$(ldd "$INSTALLER" 2>/dev/null)" &&
+    ! printf '%s\n' "$NEEDS" | grep -q 'not found'; then
     echo "Opening Phencord Installer. Click its button to go on."
     nohup "$INSTALLER" >/dev/null 2>&1 &
   else
     echo "To finish, run these three commands. They download Discord Phoenix, put Phencord into it and start it."
-    echo "  $DEST/phencord download-phoenix"
-    echo "  $DEST/phencord install"
-    echo "  $DEST/phencord run"
+    echo "  \"$DEST/phencord\" download-phoenix"
+    echo "  \"$DEST/phencord\" install"
+    echo "  \"$DEST/phencord\" run"
   fi
 fi

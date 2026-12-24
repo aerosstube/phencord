@@ -130,7 +130,8 @@ try {
 
     Write-Host "Copied Phencord to $Dest and added it to the Start Menu."
     $Installer = Join-Path $Dest "phencord-installer.exe"
-    if ($env:PHENCORD_NO_OPEN -ne "1" -and (Test-Path $Installer -PathType Leaf)) {
+    # Over SSH nobody would see the window.
+    if ($env:PHENCORD_NO_OPEN -ne "1" -and [Environment]::UserInteractive -and (Test-Path $Installer -PathType Leaf)) {
         Write-Host "Opening Phencord Installer. Click its button to go on."
         Start-Process -FilePath $Installer
     } else {

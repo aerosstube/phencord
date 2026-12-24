@@ -24,6 +24,9 @@ mod settings;
 pub(crate) mod spotify;
 #[forbid(unsafe_code)] pub(crate) mod startup_timings;
 pub(crate) mod system_badge;
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod test_hooks;
 pub(crate) mod theme_fonts;
 mod theme_hook;
 pub(crate) mod theme_node;

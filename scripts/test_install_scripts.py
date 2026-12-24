@@ -3,7 +3,6 @@ import os
 import subprocess
 import tarfile
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -22,9 +21,11 @@ while [ $# -gt 0 ]; do
 done
 cp "$RELEASE/${url##*/}" "$out"
 """
-WINDOW_WORKS = "echo 'libgtk-3.so.0 => /usr/lib/libgtk-3.so.0'"
-LIBRARY_MISSING = "echo 'libwebkit2gtk-4.1.so.0 => not found'"
-LDD_FAILS = "echo 'not a dynamic executable' >&2; exit 1"
+# What the window does. The last two end like a program without its library and like one without a graphics driver.
+STAYS_OPEN = "exec /bin/sleep 5"
+CLOSED_AT_ONCE = "exit 0"
+LIBRARY_MISSING = "exit 127"
+NO_DRIVER = "exit 1"
 
 
 def program(path, text):
@@ -45,7 +46,7 @@ class InstallShTests(unittest.TestCase):
             made.mkdir()
 
         program(root / "phencord", 'echo "$@" >> "$HOME/called"')
-        program(root / "phencord-installer", 'touch "$HOME/window"')
+        program(root / "phencord-installer", 'touch "$HOME/window"; . "$HOME/ends"')
         (root / "libphencord.so").write_bytes(b"")
         with tarfile.open(self.release / ASSET, "w:gz") as archive:
             for name in ("phencord", "phencord-installer", "libphencord.so"):
@@ -55,6 +56,7 @@ class InstallShTests(unittest.TestCase):
 
         program(self.bin / "uname", UNAME)
         program(self.bin / "curl", CURL)
+        program(self.bin / "sleep", "exec /bin/sleep 1")
         self.env = {
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "HOME": str(self.home),
@@ -63,8 +65,8 @@ class InstallShTests(unittest.TestCase):
             "DISPLAY": ":0",
         }
 
-    def install(self, ldd):
-        program(self.bin / "ldd", ldd)
+    def install(self, window):
+        (self.home / "ends").write_text(window, encoding="utf-8")
         done = subprocess.run(
             ["/bin/sh", str(SCRIPTS / "install.sh")], env=self.env, capture_output=True, text=True, timeout=60
         )
@@ -75,24 +77,27 @@ class InstallShTests(unittest.TestCase):
         return (self.home / "called").read_text(encoding="utf-8").split()
 
     def test_the_window_opens_where_it_can(self):
-        self.assertIn("Opening Phencord Installer", self.install(WINDOW_WORKS))
-        until = time.monotonic() + 10
-        while not (self.home / "window").exists():
-            self.assertLess(time.monotonic(), until, "the window did not open")
-            time.sleep(0.05)
+        for window in (STAYS_OPEN, CLOSED_AT_ONCE):
+            with self.subTest(window=window):
+                said = self.install(window)
+                self.assertIn("Opening Phencord Installer", said)
+                self.assertNotIn("run these three commands", said)
+                self.assertTrue((self.home / "window").exists())
+                (self.home / "window").unlink()
 
     def test_without_the_window_there_are_commands_that_work(self):
-        for ldd in (LIBRARY_MISSING, LDD_FAILS):
-            with self.subTest(ldd=ldd):
+        no_desktop = {name: value for name, value in self.env.items() if name != "DISPLAY"}
+        for window, env in ((LIBRARY_MISSING, self.env), (NO_DRIVER, self.env), (STAYS_OPEN, no_desktop)):
+            with self.subTest(window=window, desktop="DISPLAY" in env):
+                self.env = env
                 (self.home / "called").unlink(missing_ok=True)
-                said = self.install(ldd)
-                self.assertNotIn("Opening", said)
+                said = self.install(window)
                 self.assertEqual(self.called(), ["init"])
                 commands = [line for line in said.splitlines() if line.startswith("  ")]
                 for command in commands:
                     subprocess.run(["/bin/sh", "-c", command], env=self.env, check=True, timeout=60)
                 self.assertEqual(self.called(), ["init", "download-phoenix", "install", "run"])
-        self.assertFalse((self.home / "window").exists())
+                self.assertEqual("cannot be shown" in said, "DISPLAY" in env)
 
 
 class InstallPs1Tests(unittest.TestCase):

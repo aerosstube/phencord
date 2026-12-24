@@ -194,13 +194,17 @@ else
     mv "$EXTRACT/phencord-installer" "$INSTALLER"
     chmod +x "$INSTALLER"
   fi
-  # The window needs a desktop and WebKitGTK. Without them the same work is done by commands.
-  if [ "${PHENCORD_NO_OPEN:-0}" != "1" ] && [ -x "$INSTALLER" ] &&
-    [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && NEEDS="$(ldd "$INSTALLER" 2>/dev/null)" &&
-    ! printf '%s\n' "$NEEDS" | grep -q 'not found'; then
+  # Without a desktop, a library or a graphics driver the window ends at once. Then commands do the same work.
+  WINDOW=""
+  if [ "${PHENCORD_NO_OPEN:-0}" != "1" ] && [ -x "$INSTALLER" ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     echo "Opening Phencord Installer. Click its button to go on."
     nohup "$INSTALLER" >/dev/null 2>&1 &
-  else
+    WINDOW=$!
+    sleep 3
+    kill -0 "$WINDOW" 2>/dev/null || wait "$WINDOW" || WINDOW=""
+    [ -n "$WINDOW" ] || echo "The window cannot be shown on this computer."
+  fi
+  if [ -z "$WINDOW" ]; then
     echo "To finish, run these three commands. They download Discord Phoenix, put Phencord into it and start it."
     echo "  \"$DEST/phencord\" download-phoenix"
     echo "  \"$DEST/phencord\" install"

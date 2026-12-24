@@ -79,7 +79,10 @@ use win32::{
    set_dwm_border_color,
 };
 
-use crate::picture::DecodedImage;
+use crate::{
+   host_window,
+   picture::DecodedImage,
+};
 
 const TIMER_POLL_ID: usize = 1;
 const TIMER_POLL_MS: u32 = 300;
@@ -96,33 +99,29 @@ static BACKDROP_HWND: AtomicUsize = AtomicUsize::new(0);
 static WORKER_STARTED: OnceLock<()> = OnceLock::new();
 
 struct LocalState {
-   bitmap:           *mut c_void,
-   bmp_w:            u32,
-   bmp_h:            u32,
-   target_w:         u32,
-   target_h:         u32,
-   drawn_gen:        u64,
-   host_hwnd:        *mut c_void,
-   host_transparent: bool,
-   timer_active:     bool,
-   visible:          bool,
-   last_rect:        Option<Rect>,
+   bitmap:       *mut c_void,
+   bmp_w:        u32,
+   bmp_h:        u32,
+   target_w:     u32,
+   target_h:     u32,
+   drawn_gen:    u64,
+   timer_active: bool,
+   visible:      bool,
+   last_rect:    Option<Rect>,
 }
 
 impl LocalState {
    const fn new() -> Self {
       Self {
-         bitmap:           ptr::null_mut(),
-         bmp_w:            0,
-         bmp_h:            0,
-         target_w:         0,
-         target_h:         0,
-         drawn_gen:        0,
-         host_hwnd:        ptr::null_mut(),
-         host_transparent: false,
-         timer_active:     false,
-         visible:          false,
-         last_rect:        None,
+         bitmap:       ptr::null_mut(),
+         bmp_w:        0,
+         bmp_h:        0,
+         target_w:     0,
+         target_h:     0,
+         drawn_gen:    0,
+         timer_active: false,
+         visible:      false,
+         last_rect:    None,
       }
    }
 
@@ -197,6 +196,16 @@ pub fn disable() {
    }
    post_sync();
    crate::set_drawn(false);
+}
+
+/// Names the account window. When the wallpaper does not lie behind it, the
+/// worker brings it there.
+pub(crate) fn is_behind(hwnd: *mut c_void) -> bool {
+   let is_there = host_window::host().tell(hwnd as usize);
+   if !is_there {
+      post_sync();
+   }
+   is_there
 }
 
 unsafe extern "system" fn win_event_cb(

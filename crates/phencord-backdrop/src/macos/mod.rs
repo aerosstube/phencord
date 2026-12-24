@@ -44,13 +44,19 @@ use self::{
       sync_backdrop_view_on_main,
    },
 };
-use crate::picture::DecodedImage;
+use crate::{
+   Placement,
+   host_window,
+   picture::DecodedImage,
+};
 
 struct SharedJob {
-   image:      Option<Arc<DecodedImage>>,
-   config:     BackdropConfig,
-   generation: u64,
-   enabled:    bool,
+   image:       Option<Arc<DecodedImage>>,
+   config:      BackdropConfig,
+   generation:  u64,
+   enabled:     bool,
+   /// The account window has just been named, and the wallpaper is not there.
+   has_to_move: bool,
 }
 
 struct WorkerState {
@@ -65,10 +71,11 @@ fn worker_state() -> Arc<WorkerState> {
       .get_or_init(|| {
          let state = Arc::new(WorkerState {
             mu: Mutex::new(SharedJob {
-               image:      None,
-               config:     BackdropConfig::default(),
-               generation: 0,
-               enabled:    false,
+               image:       None,
+               config:      BackdropConfig::default(),
+               generation:  0,
+               enabled:     false,
+               has_to_move: false,
             }),
             cv: Condvar::new(),
          });
@@ -106,6 +113,18 @@ pub fn disable() {
    crate::set_drawn(false);
 }
 
+pub(crate) fn show_through(switch: &mut dyn FnMut(bool)) -> Placement {
+   let placement = view::show_through(switch);
+   if let (Placement::OnItsWay, Some(st)) = (placement, WORKER.get()) {
+      st.mu
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .has_to_move = true;
+      st.cv.notify_all();
+   }
+   placement
+}
+
 fn render_worker(state: Arc<WorkerState>) {
    // SAFETY: Initializes an owned Metal device/queue/pipeline inside its own
    // autorelease pool.
@@ -128,7 +147,8 @@ fn render_worker(state: Arc<WorkerState>) {
       let (enabled, image, cfg, gen) = {
          let guard = state.mu.lock().unwrap_or_else(PoisonError::into_inner);
          let retrying_same = needs_backoff && guard.generation == last_attempted_gen;
-         let guard = if guard.generation == last_drawn_gen || retrying_same {
+         let is_idle = guard.generation == last_drawn_gen || retrying_same;
+         let mut guard = if is_idle && !guard.has_to_move {
             let wait_dur = if retrying_same {
                Duration::from_millis(250)
             } else if guard.enabled {
@@ -144,6 +164,7 @@ fn render_worker(state: Arc<WorkerState>) {
          } else {
             guard
          };
+         guard.has_to_move = false;
          (
             guard.enabled,
             guard.image.clone(),
@@ -157,6 +178,7 @@ fn render_worker(state: Arc<WorkerState>) {
          device:    metal.device,
          enable:    enabled,
          layer:     ptr::null_mut(),
+         window:    0,
          width_px:  0,
          height_px: 0,
          created:   false,
@@ -193,12 +215,18 @@ fn render_worker(state: Arc<WorkerState>) {
 
       let size = (probe.width_px, probe.height_px);
       let layer_ptr = layer_guard.get() as usize;
+      if layer_guard.is_null() && last_layer.0 != 0 {
+         // The window is hidden. AppKit may also list a closed one like that,
+         // so let the callback see whether it is still the account window.
+         crate::set_drawn_behind_new_window();
+      }
       let in_new_window = last_layer.is_in_new_window(layer_ptr, probe.created);
       let needs_draw =
          !layer_guard.is_null() && (in_new_window || gen != last_drawn_gen || size != last_size);
       // SAFETY: `layer_guard` retains a valid `CAMetalLayer`, `metal` is
       // initialized, and `_pool` is active.
       if needs_draw && unsafe { draw_once(&metal, layer_guard.get(), size.0, size.1, &cfg) } {
+         host_window::host().arrived(probe.window);
          if in_new_window {
             crate::set_drawn_behind_new_window();
          } else {

@@ -4,6 +4,9 @@
 //! Draws only when the wallpaper, settings, or window bounds change (~0% CPU
 //! and GPU in idle).
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[forbid(unsafe_code)]
+mod host_window;
 pub mod oneko;
 #[forbid(unsafe_code)] pub mod picture;
 #[cfg(any(target_os = "windows", test))]
@@ -17,13 +20,16 @@ mod linux;
 #[cfg(target_os = "macos")] mod macos;
 #[cfg(target_os = "windows")] mod windows;
 
-use std::sync::{
-   Mutex,
-   OnceLock,
-   PoisonError,
-   atomic::{
-      AtomicBool,
-      Ordering,
+use std::{
+   ffi::c_void,
+   sync::{
+      Mutex,
+      OnceLock,
+      PoisonError,
+      atomic::{
+         AtomicBool,
+         Ordering,
+      },
    },
 };
 
@@ -108,6 +114,45 @@ pub(crate) fn set_drawn(v: bool) {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn set_drawn_behind_new_window() {
    DRAWN_STATE.set_drawn_behind_new_window();
+}
+
+/// Where the wallpaper lies for a window that wants to show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+   /// Behind the window, which is see-through now.
+   Behind,
+   /// Somewhere else. It goes behind the window next, and the drawn callback
+   /// tells when it is there.
+   OnItsWay,
+   /// Nothing tells which window of the system this is.
+   UnknownWindow,
+}
+
+/// Makes the account window see-through with `switch(true)`, but only while the
+/// wallpaper lies behind that very window. With any other answer an opaque
+/// window is still opaque. The wallpaper stays with the window from then on.
+///
+/// `hwnd` is its handle on Windows. macOS does without one and finds the window
+/// by what `switch` changes. Must run on Discord's UI thread.
+pub fn show_through(hwnd: *mut c_void, switch: &mut dyn FnMut(bool)) -> Placement {
+   #[cfg(target_os = "macos")]
+   {
+      let _ = hwnd;
+      macos::show_through(switch)
+   }
+   #[cfg(target_os = "windows")]
+   {
+      if !windows::is_behind(hwnd) {
+         return Placement::OnItsWay;
+      }
+      switch(true);
+      Placement::Behind
+   }
+   #[cfg(all(unix, not(target_os = "macos")))]
+   {
+      let _ = (hwnd, switch);
+      Placement::UnknownWindow
+   }
 }
 
 fn disable_backend() {

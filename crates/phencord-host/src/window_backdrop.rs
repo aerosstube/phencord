@@ -6,6 +6,8 @@
 //! `PlatformWindow::set_background_appearance`, which this module calls on
 //! Discord's UI thread. `theme_paint::backdrop` then lets the wallpaper through
 //! the backgrounds. Both need the same window, so they are switched together.
+//! It has to be the one the wallpaper lies behind, too, and not a call in a
+//! window of its own: `phencord_backdrop::show_through` sees to that.
 //!
 //! On Windows Discord also keeps a layer of one solid color under everything it
 //! draws, so that an edge does not flash while the window grows. Its in-game
@@ -29,6 +31,7 @@ use std::{
    },
 };
 
+use phencord_backdrop::Placement;
 use phencord_common::health::{
    self,
    HookState,
@@ -57,6 +60,7 @@ const RETRY_PAUSE: Duration = Duration::from_millis(500);
 
 type SetBackgroundFn = unsafe extern "C" fn(*const c_void, u8);
 type HideBaseLayerFn = unsafe extern "C" fn(*mut c_void, bool);
+type ShowThroughFn = fn(*mut c_void, &mut dyn FnMut(bool)) -> Placement;
 
 #[derive(Clone, Copy, Debug)]
 struct Syms {
@@ -67,6 +71,8 @@ struct Syms {
    /// `Window::refreshing`, a field far behind the ones looked at.
    refreshing_off:  Option<usize>,
    base_layer:      Option<BaseLayer>,
+   /// [`phencord_backdrop::show_through`].
+   show_through:    ShowThroughFn,
 }
 
 /// The solid layer Discord for Windows keeps under the contents of a window.
@@ -116,6 +122,7 @@ pub(crate) fn init(base: usize, report: &ScanReport) {
       invalidator_off,
       refreshing_off: settings.window_refreshing_off,
       base_layer,
+      show_through: phencord_backdrop::show_through,
    });
 }
 
@@ -178,9 +185,12 @@ enum Outcome {
    /// No wallpaper is wanted and the window is opaque.
    Off,
    Shown,
+   /// The wallpaper lies behind another window, and the account window stays
+   /// opaque. The drawn callback leads to the next try.
+   OnItsWay,
    /// No account window is open yet, on the login screen for example.
    NoWindow,
-   /// The wallpaper lies behind one window, and nothing tells behind which.
+   /// The wallpaper can lie behind one window only.
    SeveralWindows,
    /// The function that paints was in use, see [`QuadHook::Busy`].
    Busy,
@@ -205,6 +215,12 @@ impl Outcome {
             Some((
                HookState::Active,
                "enabled (drawn=true, window see-through)",
+            ))
+         },
+         Self::OnItsWay => {
+            Some((
+               HookState::Pending,
+               "enabled, on its way behind the account window",
             ))
          },
          Self::NoWindow => Some((HookState::Active, "enabled, waits for an account window")),
@@ -235,10 +251,6 @@ unsafe fn apply(
    windows: &AccountWindows,
    attach_paint_hook: impl FnOnce() -> QuadHook,
 ) -> Outcome {
-   let set = |window: usize, appearance: u8| {
-      // SAFETY: forwarded contract.
-      syms.is_some_and(|syms| unsafe { set_background(window, syms, appearance) })
-   };
    let open = match windows {
       AccountWindows::Open(windows) => windows.as_slice(),
       AccountWindows::Busy if syms.is_some() => return Outcome::AppBusy,
@@ -253,16 +265,28 @@ unsafe fn apply(
          match attach_paint_hook() {
             // The call is repeated for a window that is see-through already: a
             // new window may have taken the address of the closed one.
-            QuadHook::Attached if set(window, TRANSPARENT) => (Outcome::Shown, window),
+            QuadHook::Attached => {
+               // SAFETY: forwarded contract.
+               match syms.and_then(|syms| unsafe { show_through(window, syms) }) {
+                  Some(Placement::Behind) => (Outcome::Shown, window),
+                  Some(Placement::OnItsWay) => (Outcome::OnItsWay, 0),
+                  Some(Placement::UnknownWindow) | None => (Outcome::Unsupported, 0),
+               }
+            },
             QuadHook::Busy => (Outcome::Busy, 0),
-            _ => (Outcome::Unsupported, 0),
+            QuadHook::Missing => (Outcome::Unsupported, 0),
          }
       },
       _ => (Outcome::SeveralWindows, 0),
    };
    let before = backdrop::shown_in();
-   if before != target && open.contains(&before) {
-      set(before, OPAQUE);
+   if let Some(syms) = syms.filter(|_| before != target && open.contains(&before)) {
+      // SAFETY: forwarded contract.
+      unsafe {
+         if let Some(window) = platform_window(before, syms) {
+            set_background(window, syms, OPAQUE);
+         }
+      }
    }
    backdrop::show_in(target);
    outcome
@@ -285,13 +309,19 @@ fn field_places(
    ((invalidator_off - SEARCH_RADIUS) & !7..end.saturating_sub(FIELD - 1)).step_by(8)
 }
 
-/// Calls `set_background_appearance` on the platform's window of `window` and
-/// takes the solid layer away or allows it again. `false` and no change when
-/// `window` does not hold one of the known kind.
+/// The platform's window inside of a `gpui::Window`.
+#[derive(Clone, Copy)]
+struct PlatformWindow {
+   object: *const c_void,
+   /// `HWND`, null where the window has no solid layer.
+   hwnd:   *mut c_void,
+}
+
+/// `None` when `window` does not hold a platform's window of the known kind.
 ///
 /// # Safety
 /// As for [`apply`].
-unsafe fn set_background(window: usize, syms: &Syms, appearance: u8) -> bool {
+unsafe fn platform_window(window: usize, syms: &Syms) -> Option<PlatformWindow> {
    // `Window::platform_window` is a `Box<dyn PlatformWindow>`: the object, then
    // its method table. The table is known, so finding its address in the window
    // proves the field without a fixed offset.
@@ -302,44 +332,63 @@ unsafe fn set_background(window: usize, syms: &Syms, appearance: u8) -> bool {
       // platform's window has today, which is far from the end.
       let [object, table] = unsafe { at.read() };
       (table == syms.table && object != 0).then_some(object)
-   });
-   let Some(object) = object else {
-      return false;
-   };
-   let layer = match syms.base_layer {
-      None => None,
-      Some(layer) => {
-         // SAFETY: the first field of the platform's window points to its
-         // state.
-         let state = unsafe { *(object as *const *const u8) };
-         if state.is_null() {
-            return false;
-         }
-         // SAFETY: the offset comes out of the method called below, which
-         // reads the handle the same way, and is a multiple of eight.
-         let hwnd = unsafe { *state.add(layer.hwnd_off).cast::<*mut c_void>() };
-         if !(layer.is_ours)(hwnd) {
-            return false;
-         }
-         Some((hwnd, layer.hide))
-      },
-   };
-   // SAFETY: `object` is the platform's window that `window` owns, and the
-   // function comes out of its own method table.
+   })?;
+   let mut hwnd = std::ptr::null_mut();
+   if let Some(layer) = syms.base_layer {
+      // SAFETY: the first field of the platform's window points to its state.
+      let state = unsafe { *(object as *const *const u8) };
+      if state.is_null() {
+         return None;
+      }
+      // SAFETY: the offset comes out of `set_background_appearance`, which
+      // reads the handle the same way, and is a multiple of eight.
+      hwnd = unsafe { *state.add(layer.hwnd_off).cast::<*mut c_void>() };
+      if !(layer.is_ours)(hwnd) {
+         return None;
+      }
+   }
+   Some(PlatformWindow {
+      object: object as *const c_void,
+      hwnd,
+   })
+}
+
+/// Makes `window` see-through if the wallpaper lies behind it. `None` when it
+/// is not of the known kind.
+///
+/// # Safety
+/// As for [`apply`].
+unsafe fn show_through(window: usize, syms: &Syms) -> Option<Placement> {
+   // SAFETY: forwarded contract.
+   let window = unsafe { platform_window(window, syms) }?;
+   Some((syms.show_through)(window.hwnd, &mut |on| {
+      // SAFETY: `window` has just been found, and it stays open during the
+      // call.
+      unsafe { set_background(window, syms, if on { TRANSPARENT } else { OPAQUE }) }
+   }))
+}
+
+/// Calls `set_background_appearance` and takes the solid layer away or allows
+/// it again.
+///
+/// # Safety
+/// As for [`apply`]; `window` must have been found under the same conditions.
+unsafe fn set_background(window: PlatformWindow, syms: &Syms, appearance: u8) {
+   // SAFETY: the object is the platform's window, and the function comes out of
+   // its own method table.
    unsafe {
       let set: SetBackgroundFn = std::mem::transmute(syms.set_background);
-      set(object as *const c_void, appearance);
+      set(window.object, appearance);
    }
-   if let Some((hwnd, hide)) = layer {
+   if let Some(layer) = syms.base_layer {
       // After the call above, which fills the window with an accent instead:
       // the switch resets it.
       // SAFETY: `hwnd` is a live window of this thread, Discord's UI thread.
       unsafe {
-         let hide: HideBaseLayerFn = std::mem::transmute(hide);
-         hide(hwnd, appearance == TRANSPARENT);
+         let hide: HideBaseLayerFn = std::mem::transmute(layer.hide);
+         hide(window.hwnd, appearance == TRANSPARENT);
       }
    }
-   true
 }
 
 #[cfg(target_os = "windows")]

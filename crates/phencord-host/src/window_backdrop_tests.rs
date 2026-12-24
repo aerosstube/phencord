@@ -1,5 +1,8 @@
 use std::{
-   cell::RefCell,
+   cell::{
+      Cell,
+      RefCell,
+   },
    sync::MutexGuard,
 };
 
@@ -38,6 +41,10 @@ fn syms() -> Syms {
       set_background:  record as *const () as usize,
       invalidator_off: INVALIDATOR_OFF,
       refreshing_off:  Some(REFRESHING_OFF),
+      show_through:    |_, switch| {
+         switch(true);
+         Placement::Behind
+      },
       base_layer:      None,
    }
 }
@@ -306,6 +313,64 @@ fn a_window_without_a_state_stays_as_it_is() {
 }
 
 #[test]
+fn the_window_is_see_through_only_with_the_wallpaper_behind_it() {
+   let _alone = alone();
+   let w = window(0xA0, TABLE, INVALIDATOR_OFF + 8);
+   let run = |show_through: ShowThroughFn| {
+      let syms = Syms {
+         show_through,
+         ..syms()
+      };
+      // SAFETY: as in `run`.
+      let outcome = unsafe { apply(Some(&syms), true, &open(&[addr(&w)]), || QuadHook::Attached) };
+      (outcome, calls(), backdrop::shown_in())
+   };
+   let on_its_way: ShowThroughFn = |_, _| Placement::OnItsWay;
+   let unknown: ShowThroughFn = |_, switch| {
+      switch(true);
+      switch(false);
+      Placement::UnknownWindow
+   };
+   // The wallpaper lies behind a call.
+   assert_eq!(run(on_its_way), (Outcome::OnItsWay, vec![], 0));
+   let shown = run(syms().show_through);
+   assert_eq!(shown, (Outcome::Shown, vec![(0xA0, TRANSPARENT)], addr(&w)));
+   // It went away from a window that was see-through.
+   assert_eq!(
+      run(on_its_way),
+      (Outcome::OnItsWay, vec![(0xA0, OPAQUE)], 0)
+   );
+   let calls = vec![(0xA0, TRANSPARENT), (0xA0, OPAQUE)];
+   assert_eq!(run(unknown), (Outcome::Unsupported, calls, 0));
+}
+
+#[test]
+fn the_wallpaper_is_asked_for_by_the_handle_of_the_account_window() {
+   let _alone = alone();
+   let mut state = [0usize; 0x40 / 8];
+   state[HWND_OFF / 8] = 0x77;
+   let object = [state.as_ptr() as usize];
+   let w = window(object.as_ptr() as usize, TABLE, INVALIDATOR_OFF + 8);
+   for (behind, expected) in [(0x77, Outcome::Shown), (0x78, Outcome::OnItsWay)] {
+      thread_local!(static BEHIND: Cell<usize> = const { Cell::new(0) });
+      BEHIND.set(behind);
+      let syms = Syms {
+         show_through: |hwnd, switch| {
+            if hwnd as usize != BEHIND.get() {
+               return Placement::OnItsWay;
+            }
+            switch(true);
+            Placement::Behind
+         },
+         ..syms_with_layer()
+      };
+      // SAFETY: as in `run`; the object and its state live on this stack.
+      let outcome = unsafe { apply(Some(&syms), true, &open(&[addr(&w)]), || QuadHook::Attached) };
+      assert_eq!(outcome, expected);
+   }
+}
+
+#[test]
 fn a_second_account_window_hides_the_wallpaper() {
    let _alone = alone();
    let (a, b) = (window(0xA0, TABLE, 0x408), window(0xB0, TABLE, 0x408));
@@ -338,7 +403,9 @@ fn every_outcome_that_says_something_new_is_in_the_health_report() {
    assert!(Outcome::Off.health().is_none());
    assert_eq!(Outcome::Shown.health().unwrap().0, HookState::Active);
    assert_eq!(Outcome::NoWindow.health().unwrap().0, HookState::Active);
-   assert_eq!(Outcome::Busy.health().unwrap().0, HookState::Pending);
+   for soon in [Outcome::OnItsWay, Outcome::Busy] {
+      assert_eq!(soon.health().unwrap().0, HookState::Pending);
+   }
    for hidden in [Outcome::SeveralWindows, Outcome::Unsupported] {
       assert_eq!(hidden.health().unwrap().0, HookState::Failed);
    }
@@ -349,6 +416,7 @@ fn only_what_can_change_by_itself_is_tried_again() {
    let tried_again = [
       Outcome::Off,
       Outcome::Shown,
+      Outcome::OnItsWay,
       Outcome::Unsupported,
       Outcome::NoWindow,
       Outcome::SeveralWindows,
@@ -356,5 +424,7 @@ fn only_what_can_change_by_itself_is_tried_again() {
       Outcome::AppBusy,
    ]
    .map(Outcome::can_change);
-   assert_eq!(tried_again, [false, false, false, true, true, true, true]);
+   assert_eq!(tried_again, [
+      false, false, false, false, true, true, true, true
+   ]);
 }

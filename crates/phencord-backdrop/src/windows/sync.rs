@@ -37,7 +37,10 @@ use super::{
       visible_window_rect,
    },
 };
-use crate::render_cpu::render_backdrop_bgra_scaled;
+use crate::{
+   host_window,
+   render_cpu::render_backdrop_bgra_scaled,
+};
 
 /// Longer than Discord needs for its next frame, too short to notice.
 const OPAQUE_FRAME_WAIT: Duration = Duration::from_millis(120);
@@ -71,55 +74,38 @@ unsafe fn hide_backdrop(wp_hwnd: *mut c_void, mark_not_drawn: bool) {
 /// # Safety
 /// Must be called on the backdrop worker thread with no active `LOCAL` borrow.
 unsafe fn resolve_active_host(wp_hwnd: *mut c_void) -> Option<*mut c_void> {
-   let cur_host = LOCAL.with(|cell| cell.borrow().host_hwnd);
    // SAFETY: `IsWindow`/`IsWindowVisible` accept any `HWND` safely on Windows.
-   let (cur_valid, cur_visible) = unsafe {
-      if cur_host.is_null() || IsWindow(cur_host) == 0 {
-         (false, false)
-      } else {
-         (true, IsWindowVisible(cur_host) != 0)
-      }
-   };
-
-   let host = if !cur_valid || !cur_visible {
+   let is_open = |hwnd: usize| unsafe { IsWindow(hwnd as *mut c_void) } != 0;
+   // SAFETY: as above.
+   let is_visible = |hwnd: usize| unsafe { IsWindowVisible(hwnd as *mut c_void) } != 0;
+   let (host, left) = host_window::host().choose(is_open, is_visible, || {
       // SAFETY: Enumerates top-level windows in the current process excluding
       // `wp_hwnd`.
-      let found = unsafe { find_discord_host_hwnd(wp_hwnd) };
-      if !found.is_null() && found != cur_host {
-         LOCAL.with(|cell| {
-            let mut st = cell.borrow_mut();
-            st.host_hwnd = found;
-            st.host_transparent = false;
-            st.last_rect = None;
-         });
-         found
-      } else if !cur_valid {
-         LOCAL.with(|cell| {
-            let mut st = cell.borrow_mut();
-            st.host_hwnd = ptr::null_mut();
-            st.host_transparent = false;
-         });
-         // SAFETY: No `LOCAL` borrow held while hiding `wp_hwnd` and updating
-         // drawn state.
-         unsafe { hide_backdrop(wp_hwnd, true) };
-         return None;
-      } else {
-         // SAFETY: Existing host is hidden and no replacement host exists yet.
-         unsafe { hide_backdrop(wp_hwnd, false) };
-         return None;
+      unsafe { find_discord_host_hwnd(wp_hwnd) as usize }
+   });
+   if let Some(left) = left {
+      // SAFETY: `left` was open a moment ago, and both calls reject a window
+      // that is not any more.
+      unsafe {
+         set_window_transparent(left as *mut c_void, false);
+         let _ = InvalidateRect(left as *mut c_void, ptr::null(), 0);
       }
-   } else {
-      cur_host
+   }
+   let Some(host) = host else {
+      // SAFETY: No `LOCAL` borrow held while hiding `wp_hwnd` and updating
+      // drawn state.
+      unsafe { hide_backdrop(wp_hwnd, true) };
+      return None;
    };
 
-   // SAFETY: `host` was just verified live and visible.
-   if unsafe { IsIconic(host) } != 0 {
-      // SAFETY: Hides backdrop while Discord is minimized without holding
-      // `LOCAL`.
+   // SAFETY: `IsIconic` accepts any `HWND` like the two above.
+   if !is_visible(host) || unsafe { IsIconic(host as *mut c_void) } != 0 {
+      // SAFETY: Hides backdrop while Discord is hidden or minimized without
+      // holding `LOCAL`.
       unsafe { hide_backdrop(wp_hwnd, false) };
       return None;
    }
-   Some(host)
+   Some(host as *mut c_void)
 }
 
 /// # Safety
@@ -134,22 +120,17 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
    };
 
    if !enabled || image.is_none() {
-      let (was_timer, was_visible, restore_host, old_bmp) = LOCAL.with(|cell| {
+      let restore_host = host_window::host().leave() as *mut c_void;
+      let (was_timer, was_visible, old_bmp) = LOCAL.with(|cell| {
          let mut st = cell.borrow_mut();
          let timer = st.timer_active;
          st.timer_active = false;
          let vis = st.visible;
          st.visible = false;
          st.last_rect = None;
-         let restore = if st.host_transparent {
-            st.host_hwnd
-         } else {
-            ptr::null_mut()
-         };
-         st.host_transparent = false;
          let bmp = st.take_bitmap();
          st.drawn_gen = gen;
-         (timer, vis, restore, bmp)
+         (timer, vis, bmp)
       });
       // SAFETY: All `LOCAL` borrows are dropped before any Win32 call or
       // `set_drawn` callback.
@@ -243,14 +224,10 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
       }
    }
 
-   let (has_bmp, need_transparent, was_visible, prev_rect) = LOCAL.with(|cell| {
+   let need_transparent = !host_window::host().is_behind(host as usize);
+   let (has_bmp, was_visible, prev_rect) = LOCAL.with(|cell| {
       let st = cell.borrow();
-      (
-         !st.bitmap.is_null(),
-         !st.host_transparent,
-         st.visible,
-         st.last_rect,
-      )
+      (!st.bitmap.is_null(), st.visible, st.last_rect)
    });
    if !has_bmp {
       return;
@@ -260,13 +237,12 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
       // SAFETY: `host` is a live Discord window and no `LOCAL` borrow is
       // active.
       unsafe { set_window_transparent(host, true) };
-      LOCAL.with(|cell| cell.borrow_mut().host_transparent = true);
    }
 
    // SAFETY: Queries immediate next Z-order sibling below `host` without
    // holding `LOCAL`.
    let z_ok = unsafe { GetWindow(host, GW_HWNDNEXT) } == wp_hwnd;
-   if !was_visible || prev_rect != Some(rect) || !z_ok {
+   if need_transparent || !was_visible || prev_rect != Some(rect) || !z_ok {
       // SAFETY: No `LOCAL` borrow is held, so synchronous
       // `WM_SYNCPAINT`/`WM_PAINT` cannot conflict.
       unsafe {
@@ -289,6 +265,7 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
 
    let was_drawn = crate::is_drawn();
    if need_transparent {
+      host_window::host().arrived(host as usize);
       crate::set_drawn_behind_new_window();
    } else {
       crate::set_drawn(true);

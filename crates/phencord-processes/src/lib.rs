@@ -182,7 +182,9 @@ fn end(pid: Pid) {
    };
    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-   let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+   let windows = std::env::var_os("SystemRoot")
+      .filter(|dir| Path::new(dir).is_absolute())
+      .unwrap_or_else(|| r"C:\Windows".into());
    let _ = Command::new(Path::new(&windows).join(r"System32\taskkill.exe"))
       .args(["/F", "/PID", &pid.to_string()])
       .stdin(Stdio::null())

@@ -809,3 +809,44 @@ fn the_last_role_of_a_big_server_counts_too() {
    );
    assert_eq!(h.plugin().cache.guild_for_channel(1_499), Some(gid));
 }
+
+#[test]
+fn an_answer_does_not_undo_what_was_heard_meanwhile() {
+   let alice = json!({ "id": USER_ID, "username": "alice", "global_name": "Alice" });
+   let mut h = among_strangers();
+   let state = json!({ "guild_id": GUILD_ID, "user_id": USER_ID, "channel_id": CHAN_ID });
+   hear(&mut h, "VOICE_STATE_UPDATE", state);
+   let (question, _) = h.host().store_reads[0].clone();
+   let update = json!({ "guild_id": GUILD_ID, "user": alice, "roles": [ROLE_HIGH] });
+   hear(&mut h, "GUILD_MEMBER_UPDATE", update);
+   let said = [json!({ "user_id": USER_ID, "roles": [] }), alice];
+   let said = [0, 1].map(|at: u16| {
+      StoreSnapshotEntry {
+         query_index:   at,
+         found:         true,
+         snapshot_json: Some(said[usize::from(at)].to_string()),
+      }
+   });
+   h.dispatch_store_response(question, Ok(&said));
+   assert_eq!(in_voice(&mut h, "Alice"), color(BLUE));
+}
+
+#[test]
+fn a_name_people_see_counts_before_the_same_username() {
+   let mut h = among_strangers();
+   let low = json!({ "id": ROLE_LOW, "name": "Low", "position": 1, "color": 0x2ECC71 });
+   hear(
+      &mut h,
+      "GUILD_ROLE_CREATE",
+      json!({ "guild_id": GUILD_ID, "role": low }),
+   );
+   for (id, username, name, role) in [
+      ("1", "kai.b", "kai", ROLE_HIGH),
+      ("2", "kai", "Kai Z", ROLE_LOW),
+   ] {
+      let user = json!({ "id": id, "username": username, "global_name": name });
+      let update = json!({ "guild_id": GUILD_ID, "user": user, "roles": [role] });
+      hear(&mut h, "GUILD_MEMBER_UPDATE", update);
+   }
+   assert_eq!(in_voice(&mut h, "kai"), color(BLUE));
+}

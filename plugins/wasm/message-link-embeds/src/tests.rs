@@ -533,6 +533,21 @@ fn asks_discord_for_a_message_it_does_not_know() {
 }
 
 #[test]
+fn every_answer_draws_the_message_again() {
+   let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   h.enable().expect("enable messageLinkEmbeds");
+   assert!(dispatch_json(&mut h, linker(&link(GUILD, THERE))).is_none());
+   draw(&mut h);
+   let drawn = h.host().v1.refresh_requests;
+   let rust = json!({ "id": THERE, "guild_id": GUILD, "name": "rust" });
+   answer_channel(&mut h, Some(rust));
+   assert_eq!(h.host().v1.refresh_requests, drawn + 1);
+   draw(&mut h);
+   answer_message(&mut h, TARGET);
+   assert_eq!(h.host().v1.refresh_requests, drawn + 2);
+}
+
+#[test]
 fn draws_the_preview_itself_below_a_message_that_is_open_already() {
    let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
    h.enable().expect("enable messageLinkEmbeds");

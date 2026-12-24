@@ -187,34 +187,69 @@ impl RoleColorEverywhere {
       };
       self.cache.ingest_message(&msg);
       let channel = parse_u64_id(msg.channel_id.as_deref());
-      let guild = parse_u64_id(msg.guild_id.as_deref())
+      let Some(gid) = parse_u64_id(msg.guild_id.as_deref())
          .or_else(|| self.cache.guild_for_channel(channel?))
-         .or_else(|| self.open_guild());
-      let mentioned = msg
-         .mentions
-         .iter()
-         .map(|mention| mention.user.id.as_deref());
-      for id in mentioned {
-         self.want(guild, id);
+         .or_else(|| self.open_guild())
+      else {
+         return;
+      };
+      let ask_now = cx.settings().chat_mentions && self.open_guild() == Some(gid);
+      for mention in &msg.mentions {
+         if let Some(uid) = parse_u64_id(mention.user.id.as_deref()) {
+            if !self.cache.knows(gid, uid) {
+               self.unknown.note_mention(gid, uid);
+               if ask_now {
+                  self.unknown.want((gid, uid));
+               }
+            }
+         }
+      }
+      if ask_now {
+         self.ask(cx);
+      }
+   }
+
+   fn hear_voice_state(
+      &mut self,
+      voice_users: bool,
+      guild: Option<&str>,
+      state: &VoiceStatePayload,
+   ) {
+      let guild = parse_u64_id(guild);
+      let user = parse_u64_id(state.user_id.as_deref());
+      if let Some((gid, member)) = guild.zip(state.member.as_ref()) {
+         self.cache.ingest_member(gid, user, member);
+      }
+      if let Some((gid, uid)) = guild.zip(user) {
+         let joined = state.channel_id.is_some();
+         self.unknown.note_voice(gid, uid, joined);
+         if joined && voice_users && self.open_guild() == Some(gid) {
+            self.want_person(gid, uid);
+         }
+      }
+   }
+
+   fn ask_open_guild(&mut self, cx: &mut CxV2<'_, RoleColorEverywhereSettings>) {
+      let Some(gid) = self.open_guild() else {
+         return;
+      };
+      let s = *cx.settings();
+      let mut people = Vec::new();
+      if s.voice_users {
+         people.extend(self.unknown.voice_in(gid));
+      }
+      if s.chat_mentions {
+         people.extend(self.unknown.mentions_in(gid));
+      }
+      for uid in people {
+         self.want_person(gid, uid);
       }
       self.ask(cx);
    }
 
-   fn hear_voice_state(&mut self, guild: Option<&str>, state: &VoiceStatePayload) {
-      let guild = parse_u64_id(guild);
-      if let Some((gid, member)) = guild.zip(state.member.as_ref()) {
-         let user = parse_u64_id(state.user_id.as_deref());
-         self.cache.ingest_member(gid, user, member);
-      }
-      if state.channel_id.is_some() {
-         self.want(guild, state.user_id.as_deref());
-      }
-   }
-
    /// Notes somebody whose roles are not known yet.
-   fn want(&mut self, guild: Option<u64>, user: Option<&str>) {
-      let person = guild.zip(parse_u64_id(user));
-      if let Some((gid, uid)) = person.filter(|&(gid, uid)| !self.cache.knows(gid, uid)) {
+   fn want_person(&mut self, gid: u64, uid: u64) {
+      if !self.cache.knows(gid, uid) {
          self.unknown.want((gid, uid));
       }
    }
@@ -377,6 +412,7 @@ impl PluginV2 for RoleColorEverywhere {
          return;
       }
       let _ = self.sync_ui(cx);
+      self.ask_open_guild(cx);
       let _ = cx.ui().request_refresh();
    }
 
@@ -400,16 +436,21 @@ impl PluginV2 for RoleColorEverywhere {
                   }
                }
             }
+            let voice_users = cx.settings().voice_users;
             for guild in &more.guilds {
+               if let Some(gid) = parse_u64_id(guild.id.as_deref()) {
+                  self.unknown.clear_voice(gid);
+               }
                for state in &guild.voice_states {
-                  self.hear_voice_state(guild.id.as_deref(), state);
+                  self.hear_voice_state(voice_users, guild.id.as_deref(), state);
                }
             }
             self.ask(cx);
          },
          "VOICE_STATE_UPDATE" => {
             if let Ok(state) = serde_json::from_str::<VoiceStatePayload>(&event.payload_json) {
-               self.hear_voice_state(state.guild_id.as_deref(), &state);
+               let voice_users = cx.settings().voice_users;
+               self.hear_voice_state(voice_users, state.guild_id.as_deref(), &state);
                self.ask(cx);
             }
          },
@@ -423,6 +464,7 @@ impl PluginV2 for RoleColorEverywhere {
                if del.unavailable != Some(true) {
                   if let Some(gid) = parse_u64_id(del.id.as_deref()) {
                      self.cache.remove_guild(gid);
+                     self.unknown.drop_guild(gid);
                   }
                }
             }
@@ -516,15 +558,26 @@ impl PluginV2 for RoleColorEverywhere {
       for (gid, member) in &news {
          self.cache.ingest_member(*gid, None, member);
       }
-      if !news.is_empty() {
+      let visible = match self.open {
+         Open::Guild(open) => news.iter().any(|&&(gid, _)| gid == open),
+         Open::Unknown => !news.is_empty(),
+         Open::Dms => false,
+      };
+      if visible {
          let _ = cx.ui().request_refresh();
       }
       self.ask(cx);
    }
 
-   fn on_ui(&mut self, _cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
+   fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
       match (node.id_name.as_deref(), node.id_number) {
-         (Some(CHANNEL_LIST_ID), Some(gid)) => self.open = Open::Guild(gid),
+         (Some(CHANNEL_LIST_ID), Some(gid)) => {
+            let changed = self.open != Open::Guild(gid);
+            self.open = Open::Guild(gid);
+            if changed {
+               self.ask_open_guild(cx);
+            }
+         },
          (Some(DM_LIST_ID), _) => self.open = Open::Dms,
          _ => {},
       }

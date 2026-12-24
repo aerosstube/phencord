@@ -463,7 +463,9 @@ impl RoleCache {
          self.ingest_member(g, author_uid, member);
       }
       if let Some((mid, uid)) = parse_u64_id(msg.id.as_deref()).zip(author_uid) {
-         let gid = gid.or_else(|| self.guild_for_channel(cid?));
+         let gid = gid
+            .or_else(|| self.guild_for_channel(cid?))
+            .or_else(|| self.msg_authors.get(&mid).and_then(|&(old, _)| old));
          self.msg_authors.insert(mid, (gid, uid), MAX_MSG_AUTHORS);
       }
    }

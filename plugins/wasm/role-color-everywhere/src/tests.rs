@@ -850,3 +850,451 @@ fn a_name_people_see_counts_before_the_same_username() {
    }
    assert_eq!(in_voice(&mut h, "kai"), color(BLUE));
 }
+
+#[test]
+fn voice_users_in_closed_servers_are_only_asked_when_opened() {
+   let other_guild = "100000000000000099";
+   let other_chan = "200000000000000099";
+   let mut h = among_strangers();
+   hear(
+      &mut h,
+      "GUILD_CREATE",
+      json!({
+         "id": other_guild,
+         "channels": [{ "id": other_chan }],
+         "roles": [{ "id": ROLE_HIGH, "name": "Other", "position": 5, "color": BLUE }],
+      }),
+   );
+
+   // Voice states in another server do not ask Discord while GUILD_ID is open.
+   hear(
+      &mut h,
+      "READY_SUPPLEMENTAL",
+      json!({
+         "guilds": [{
+            "id": other_guild,
+            "voice_states": [
+               { "user_id": "11", "channel_id": other_chan },
+               { "user_id": "12", "channel_id": other_chan },
+            ],
+         }],
+         "merged_members": [[]],
+      }),
+   );
+   hear(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": other_guild, "user_id": "13", "channel_id": other_chan }),
+   );
+   // User 12 leaves voice before the server is ever opened.
+   hear(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": other_guild, "user_id": "12", "channel_id": null }),
+   );
+   assert!(h.host().store_reads.is_empty());
+
+   // With voiceUsers off, opening the other server still asks nothing.
+   h.set_setting("voiceUsers", SettingValue::Bool(false));
+   open(&mut h, "channel-list-box", other_guild.parse().ok());
+   assert!(h.host().store_reads.is_empty());
+
+   // Turning voiceUsers back on asks only for users still in voice there.
+   h.set_setting("voiceUsers", SettingValue::Bool(true));
+   assert_eq!(h.host().store_reads.len(), 1);
+   let (req_id, queries) = h.host().store_reads[0].clone();
+   assert_eq!(queries, vec![
+      StoreQuery::Member(other_guild.to_owned(), "11".to_owned()),
+      StoreQuery::User("11".to_owned()),
+      StoreQuery::Member(other_guild.to_owned(), "13".to_owned()),
+      StoreQuery::User("13".to_owned()),
+   ]);
+   h.dispatch_store_response(
+      req_id,
+      Ok(&[
+         StoreSnapshotEntry {
+            query_index:   0,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "user_id": "11", "nick": null, "roles": [ROLE_HIGH] }).to_string(),
+            ),
+         },
+         StoreSnapshotEntry {
+            query_index:   1,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "id": "11", "username": "vera", "global_name": "Vera" }).to_string(),
+            ),
+         },
+      ]),
+   );
+   assert_eq!(in_voice(&mut h, "Vera"), color(BLUE));
+
+   // Opening another server while voiceUsers is already on asks lazily via
+   // on_ui.
+   let third_guild = "100000000000000100";
+   hear(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": third_guild, "user_id": "14", "channel_id": "200000000000000100" }),
+   );
+   assert_eq!(h.host().store_reads.len(), 1);
+   open(&mut h, "channel-list-box", third_guild.parse().ok());
+   assert_eq!(h.host().store_reads.len(), 2);
+   assert_eq!(h.host().store_reads[1].1, vec![
+      StoreQuery::Member(third_guild.to_owned(), "14".to_owned()),
+      StoreQuery::User("14".to_owned()),
+   ]);
+}
+
+#[test]
+fn voice_activity_in_other_servers_does_not_exhaust_open_server_lookups() {
+   let mut h = among_strangers();
+   for i in 0..4_200u64 {
+      let other_guild = 900_000_000_000_000_000 + (i % 100);
+      hear(
+         &mut h,
+         "VOICE_STATE_UPDATE",
+         json!({
+            "guild_id": other_guild.to_string(),
+            "user_id": (10_000 + i).to_string(),
+            "channel_id": "777",
+         }),
+      );
+   }
+   assert!(h.host().store_reads.is_empty());
+
+   // Mentions in another server also stay quiet while GUILD_ID is open.
+   hear(
+      &mut h,
+      "MESSAGE_CREATE",
+      json!({
+         "id": "555",
+         "guild_id": "900000000000000001",
+         "channel_id": "888",
+         "mentions": [{ "id": "88", "username": "off" }],
+      }),
+   );
+   assert!(h.host().store_reads.is_empty());
+
+   // A voice user in the open server is still looked up and colored.
+   hear(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": GUILD_ID, "user_id": USER_ID, "channel_id": CHAN_ID }),
+   );
+   assert_eq!(h.host().store_reads.len(), 1);
+   let (req_id, queries) = h.host().store_reads[0].clone();
+   assert_eq!(queries, vec![
+      StoreQuery::Member(GUILD_ID.to_owned(), USER_ID.to_owned()),
+      StoreQuery::User(USER_ID.to_owned()),
+   ]);
+   h.dispatch_store_response(
+      req_id,
+      Ok(&[
+         StoreSnapshotEntry {
+            query_index:   0,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "user_id": USER_ID, "nick": null, "roles": [ROLE_HIGH] }).to_string(),
+            ),
+         },
+         StoreSnapshotEntry {
+            query_index:   1,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "id": USER_ID, "username": "alice", "global_name": "Alice" }).to_string(),
+            ),
+         },
+      ]),
+   );
+   assert_eq!(in_voice(&mut h, "Alice"), color(BLUE));
+}
+
+#[test]
+fn closed_server_store_answers_do_not_refresh_and_bad_requests_do_not_retry() {
+   let mut h = among_strangers();
+   hear(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": GUILD_ID, "user_id": USER_ID, "channel_id": CHAN_ID }),
+   );
+   let (req_id, _) = h.host().store_reads[0].clone();
+
+   // Switch to another server before the answer arrives: no redundant UI
+   // refresh.
+   open(&mut h, "channel-list-box", Some(999));
+   let refreshes = h.host().v1.refresh_requests;
+   h.dispatch_store_response(
+      req_id,
+      Ok(&[
+         StoreSnapshotEntry {
+            query_index:   0,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "user_id": USER_ID, "nick": null, "roles": [ROLE_HIGH] }).to_string(),
+            ),
+         },
+         StoreSnapshotEntry {
+            query_index:   1,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "id": USER_ID, "username": "alice", "global_name": "Alice" }).to_string(),
+            ),
+         },
+      ]),
+   );
+   assert_eq!(h.host().v1.refresh_requests, refreshes);
+
+   // Switch to DMs before an answer arrives: also no redundant UI refresh.
+   open(&mut h, "channel-list-box", GUILD_ID.parse().ok());
+   hear(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": GUILD_ID, "user_id": "44", "channel_id": CHAN_ID }),
+   );
+   let (dm_req_id, _) = h.host().store_reads[1].clone();
+   open(&mut h, "dm-list-box", None);
+   let dm_refreshes = h.host().v1.refresh_requests;
+   h.dispatch_store_response(
+      dm_req_id,
+      Ok(&[
+         StoreSnapshotEntry {
+            query_index:   0,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "user_id": "44", "nick": null, "roles": [ROLE_HIGH] }).to_string(),
+            ),
+         },
+         StoreSnapshotEntry {
+            query_index:   1,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "id": "44", "username": "dan", "global_name": "Dan" }).to_string(),
+            ),
+         },
+      ]),
+   );
+   assert_eq!(h.host().v1.refresh_requests, dm_refreshes);
+
+   // Permanent host errors drop the bad batch instead of wedging later queries.
+   let mut unknown = Unknown::default();
+   unknown.want((5, 1));
+   unknown.ask(|_| Err(HostError::InvalidArgument));
+   unknown.want((5, 2));
+   let mut asked = Vec::new();
+   unknown.ask(|queries| {
+      asked.extend_from_slice(queries);
+      Ok(1)
+   });
+   assert_eq!(asked, [
+      StoreQuery::Member("5".to_owned(), "2".to_owned()),
+      StoreQuery::User("2".to_owned()),
+   ]);
+}
+
+#[test]
+fn partial_message_edit_without_guild_keeps_colored_chat_author_guild() {
+   let mut host = MockHostV2::for_plugin::<RoleColorEverywhere>();
+   host.v1.set_bool("colorChatMessages", true);
+   host.v1.set_number("messageSaturation", 100.0);
+   let mut h = TestHarnessV2::<RoleColorEverywhere>::with_host(host);
+   h.enable().unwrap();
+   hear(
+      &mut h,
+      "READY",
+      json!({ "guilds": [{
+         "id": GUILD_ID,
+         "roles": [{ "id": ROLE_HIGH, "name": "Trip crew", "position": 5, "color": BLUE }],
+         "members": [{ "user": { "id": USER_ID, "username": "alice" }, "roles": [ROLE_HIGH] }],
+      }] }),
+   );
+   // Message arrives with guild_id, then a partial edit omits guild_id and
+   // channel_id.
+   h.dispatch_incoming(
+      &json!({
+         "id": MSG_ID,
+         "guild_id": GUILD_ID,
+         "author": { "id": USER_ID, "username": "alice" },
+      })
+      .to_string(),
+   );
+   h.dispatch_incoming(
+      &json!({
+         "id": MSG_ID,
+         "author": { "id": USER_ID, "username": "alice" },
+      })
+      .to_string(),
+   );
+   let content = format!("message-content-{MSG_ID}");
+   assert_eq!(
+      at(&mut h, Place::Chat, TextContext::Unknown, "hello", &[
+         "msg", &content
+      ]),
+      color(BLUE)
+   );
+}
+
+#[test]
+fn mentions_in_a_closed_server_are_asked_when_that_server_opens() {
+   let other_guild = "100000000000000099";
+   let other_chan = "200000000000000099";
+   let mut h = among_strangers();
+   hear(
+      &mut h,
+      "GUILD_CREATE",
+      json!({
+         "id": other_guild,
+         "channels": [{ "id": other_chan }],
+         "roles": [{ "id": ROLE_HIGH, "name": "Other", "position": 5, "color": BLUE }],
+      }),
+   );
+
+   // A message arrives in the closed server mentioning unknown users.
+   hear(
+      &mut h,
+      "MESSAGE_CREATE",
+      json!({
+         "id": "555000000000000001",
+         "guild_id": other_guild,
+         "channel_id": other_chan,
+         "mentions": [
+            { "id": "21", "username": "mila" },
+            { "id": "22", "username": "owen" },
+         ],
+      }),
+   );
+   assert!(h.host().store_reads.is_empty());
+
+   // Opening that server with chatMentions off still asks nothing.
+   h.set_setting("chatMentions", SettingValue::Bool(false));
+   open(&mut h, "channel-list-box", other_guild.parse().ok());
+   assert!(h.host().store_reads.is_empty());
+
+   // Re-opening after switching back with chatMentions on asks lazily via
+   // on_ui.
+   open(&mut h, "channel-list-box", GUILD_ID.parse().ok());
+   h.set_setting("chatMentions", SettingValue::Bool(true));
+   assert!(h.host().store_reads.is_empty());
+   open(&mut h, "channel-list-box", other_guild.parse().ok());
+   assert_eq!(h.host().store_reads.len(), 1);
+   let (req_id, queries) = h.host().store_reads[0].clone();
+   assert_eq!(queries, vec![
+      StoreQuery::Member(other_guild.to_owned(), "21".to_owned()),
+      StoreQuery::User("21".to_owned()),
+      StoreQuery::Member(other_guild.to_owned(), "22".to_owned()),
+      StoreQuery::User("22".to_owned()),
+   ]);
+   h.dispatch_store_response(
+      req_id,
+      Ok(&[
+         StoreSnapshotEntry {
+            query_index:   0,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "user_id": "21", "nick": null, "roles": [ROLE_HIGH] }).to_string(),
+            ),
+         },
+         StoreSnapshotEntry {
+            query_index:   1,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "id": "21", "username": "mila", "global_name": "Mila" }).to_string(),
+            ),
+         },
+      ]),
+   );
+   let path = ["msg", "chat-row-555000000000000001.1.0.0.0.r0"];
+   assert_eq!(
+      at(&mut h, Place::Chat, TextContext::Unknown, "@Mila", &path),
+      color(BLUE)
+   );
+}
+
+#[test]
+fn mentions_heard_while_chat_mentions_is_off_are_asked_when_enabled() {
+   let mut h = among_strangers();
+   h.set_setting("chatMentions", SettingValue::Bool(false));
+
+   h.dispatch_incoming(
+      &json!({
+         "id": MSG_ID,
+         "guild_id": GUILD_ID,
+         "channel_id": CHAN_ID,
+         "mentions": [{ "id": "23", "username": "owen" }],
+      })
+      .to_string(),
+   );
+   assert!(h.host().store_reads.is_empty());
+
+   h.set_setting("chatMentions", SettingValue::Bool(true));
+   assert_eq!(h.host().store_reads.len(), 1);
+   let (req_id, queries) = h.host().store_reads[0].clone();
+   assert_eq!(queries, vec![
+      StoreQuery::Member(GUILD_ID.to_owned(), "23".to_owned()),
+      StoreQuery::User("23".to_owned()),
+   ]);
+   h.dispatch_store_response(
+      req_id,
+      Ok(&[
+         StoreSnapshotEntry {
+            query_index:   0,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "user_id": "23", "nick": null, "roles": [ROLE_HIGH] }).to_string(),
+            ),
+         },
+         StoreSnapshotEntry {
+            query_index:   1,
+            found:         true,
+            snapshot_json: Some(
+               json!({ "id": "23", "username": "owen", "global_name": "Owen" }).to_string(),
+            ),
+         },
+      ]),
+   );
+   let path = format!("chat-row-{MSG_ID}.1.0.0.0.r0");
+   assert_eq!(
+      at(&mut h, Place::Chat, TextContext::Unknown, "@Owen", &[
+         "msg", &path
+      ]),
+      color(BLUE)
+   );
+}
+
+#[test]
+fn older_remembered_mentions_in_a_closed_server_are_evicted_by_newer_ones() {
+   let other_guild = "100000000000000099";
+   let mut h = among_strangers();
+   let cap = 64usize;
+   let total = cap + 5;
+   for i in 1..=total {
+      hear(
+         &mut h,
+         "MESSAGE_CREATE",
+         json!({
+            "id": (555_000_000_000_000_000u64 + i as u64).to_string(),
+            "guild_id": other_guild,
+            "channel_id": "200000000000000099",
+            "mentions": [{ "id": i.to_string(), "username": format!("u{i}") }],
+         }),
+      );
+   }
+   assert!(h.host().store_reads.is_empty());
+
+   open(&mut h, "channel-list-box", other_guild.parse().ok());
+   let mut asked_users = Vec::new();
+   let mut next_idx = 0;
+   while next_idx < h.host().store_reads.len() {
+      let (req_id, queries) = h.host().store_reads[next_idx].clone();
+      next_idx += 1;
+      for q in queries {
+         if let StoreQuery::User(id) = q {
+            asked_users.push(id);
+         }
+      }
+      h.dispatch_store_response(req_id, Ok(&[]));
+   }
+   let expected: Vec<String> = (6..=total).map(|i| i.to_string()).collect();
+   assert_eq!(asked_users, expected);
+}

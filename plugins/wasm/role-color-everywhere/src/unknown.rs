@@ -27,6 +27,9 @@ use crate::gateway::{
 const PEOPLE_AT_ONCE: usize = 8;
 const MAX_OPEN: usize = 4;
 const MAX_ASKED: usize = 4_096;
+const MAX_VOICE_GUILDS: usize = 256;
+const MAX_VOICE_USERS_PER_GUILD: usize = 256;
+const MAX_MENTIONS_PER_GUILD: usize = 64;
 
 /// A server and somebody in it.
 type Person = (u64, u64);
@@ -34,13 +37,65 @@ type Person = (u64, u64);
 #[derive(Debug, Default)]
 pub(crate) struct Unknown {
    /// Everybody is asked for once.
-   asked:   BTreeSet<Person>,
-   waiting: VecDeque<Person>,
+   asked:    BTreeSet<Person>,
+   waiting:  VecDeque<Person>,
    /// The questions without an answer yet.
-   open:    BTreeMap<u64, Vec<Person>>,
+   open:     BTreeMap<u64, Vec<Person>>,
+   /// People in voice per server, looked up only when that server is open.
+   in_voice: BTreeMap<u64, BTreeSet<u64>>,
+   /// Mentioned people per server, oldest displaced by newest, looked up when
+   /// that server is open and `chatMentions` is enabled.
+   mentions: BTreeMap<u64, VecDeque<u64>>,
 }
 
 impl Unknown {
+   pub(crate) fn note_voice(&mut self, guild: u64, user: u64, joined: bool) {
+      if joined {
+         if !self.in_voice.contains_key(&guild) && self.in_voice.len() >= MAX_VOICE_GUILDS {
+            return;
+         }
+         let users = self.in_voice.entry(guild).or_default();
+         if users.len() < MAX_VOICE_USERS_PER_GUILD {
+            users.insert(user);
+         }
+      } else if let Some(users) = self.in_voice.get_mut(&guild) {
+         users.remove(&user);
+         if users.is_empty() {
+            self.in_voice.remove(&guild);
+         }
+      }
+   }
+
+   pub(crate) fn note_mention(&mut self, guild: u64, user: u64) {
+      if !self.mentions.contains_key(&guild) && self.mentions.len() >= MAX_VOICE_GUILDS {
+         return;
+      }
+      let users = self.mentions.entry(guild).or_default();
+      if let Some(pos) = users.iter().position(|&id| id == user) {
+         users.remove(pos);
+      } else if users.len() >= MAX_MENTIONS_PER_GUILD {
+         users.pop_front();
+      }
+      users.push_back(user);
+   }
+
+   pub(crate) fn clear_voice(&mut self, guild: u64) {
+      self.in_voice.remove(&guild);
+   }
+
+   pub(crate) fn drop_guild(&mut self, guild: u64) {
+      self.in_voice.remove(&guild);
+      self.mentions.remove(&guild);
+   }
+
+   pub(crate) fn voice_in(&self, guild: u64) -> impl Iterator<Item = u64> + '_ {
+      self.in_voice.get(&guild).into_iter().flatten().copied()
+   }
+
+   pub(crate) fn mentions_in(&self, guild: u64) -> impl Iterator<Item = u64> + '_ {
+      self.mentions.get(&guild).into_iter().flatten().copied()
+   }
+
    pub(crate) fn want(&mut self, person: Person) {
       if self.asked.len() < MAX_ASKED && self.asked.insert(person) {
          self.waiting.push_back(person);
@@ -62,12 +117,13 @@ impl Unknown {
                self.open.insert(question, people);
             },
             // Too many questions at once, the next event asks again.
-            Err(_) => {
+            Err(HostError::LimitExceeded) => {
                for person in people.into_iter().rev() {
                   self.waiting.push_front(person);
                }
                return;
             },
+            Err(_) => return,
          }
       }
    }

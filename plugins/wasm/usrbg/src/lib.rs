@@ -51,7 +51,6 @@ const RATE_LIMIT_BACKOFF_MS: u64 = 15_000;
 const PROFILE_PREFIXES: &[&str] = &["profile-body-", "user-profile-", "member-row-"];
 const BADGE_ID: &str = "usrbg-active";
 
-/// Exact 2 catalog settings from `plugins/catalog/entries_c.rs`.
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct UsrbgSettings {
    #[setting(

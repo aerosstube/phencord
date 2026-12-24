@@ -38,8 +38,6 @@ pub const DEFAULT_WAVE_STICKER_ID: &str = "749054660769218631";
 const TARGET_WAVE_GREET: u16 = 0;
 const MAX_PENDING_REQUESTS: usize = 8;
 
-/// Catalog settings for `GreetStickerPicker` (1-to-1 with
-/// `plugins/catalog/entries_b.rs`).
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct GreetStickerPickerSettings {
    #[setting(

@@ -6,6 +6,8 @@ Phencord comes with 141 built-in plugins. 126 of them do something on at least o
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
+A few Vencord plugins are missing because Discord now does the same on its own, for example pin a DM or save a voice message from the right-click menu. Others are missing because they changed the web page inside the old Discord, and Phoenix has none.
+
 [Reading chat](#reading-chat) ·
 [Writing messages](#writing-messages) ·
 [Emoji, stickers and GIFs](#emoji-stickers-and-gifs) ·
@@ -19,7 +21,6 @@ Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a
 [Notifications](#notifications) ·
 [Tools for moderators and developers](#tools-for-moderators-and-developers) ·
 [Waiting for a fix](#waiting-for-a-fix) ·
-[Shown, but not possible](#shown-but-not-possible) ·
 [Your own plugins](#your-own-plugins)
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
@@ -237,13 +238,6 @@ These 15 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 | **UserMessagesPronouns** | Show people's pronouns next to their names in chat |
 | **ValidReply** | Fetch the original of a reply that Discord has not loaded |
 | **VencordToolbox** | Add a button above the chat with Phencord shortcuts |
-
-## Shown, but not possible
-
-The Plugins page also lists 18 plugins from Vencord that cannot be turned on.
-
-- **Discord now does this on its own:** CopyUserURLs, NoOnboardingDelay, PinDMs, VoiceDownload.
-- **Not possible in Phoenix, mostly because they need the web page inside the old Discord:** AddAttachments, BetterYouTubeEmbeds, ConsoleJanitor, ConsoleShortcuts, CrashHandler, F8Break, FixCodeblockGap, FixSpotifyEmbeds, GifProviderSwitcher, NoDevtoolsWarning, PermissionFreeWill, ReactErrorDecoder, SpotifyCrack, ThemeAttributes.
 
 ## Your own plugins
 

@@ -11,26 +11,16 @@ use std::{
 
 use phencord_common::PhencordConfig;
 
-use super::{
-   api::{
-      HookCaps,
-      NativePlugin,
-      PluginSpec,
-   },
-   catalog,
+use super::api::{
+   HookCaps,
+   NativePlugin,
+   PluginSpec,
 };
 
 /// Returns `true` when the native `NoF1` plugin is currently enabled (always
 /// `false` after WASM cutover).
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn is_no_f1_active() -> bool {
-   false
-}
-
-/// Returns `true` when the hidden `NoMiddleClickPaste` plugin is currently
-/// enabled (always `false` until a Linux middle-click paste backend exists).
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
-pub fn is_no_middle_click_paste_active() -> bool {
    false
 }
 
@@ -87,24 +77,14 @@ pub(super) struct Registry {
    pub(super) by_id:   HashMap<&'static str, usize>,
 }
 
-impl Registry {
-   fn build() -> Self {
-      let plugins: Vec<Box<dyn NativePlugin>> = catalog::plugins();
-
-      let mut by_id = HashMap::with_capacity(plugins.len());
-      for (idx, p) in plugins.iter().enumerate() {
-         let id = p.spec().id;
-         debug_assert!(
-            !by_id.contains_key(id),
-            "duplicate native plugin id registered: {id}"
-         );
-         by_id.insert(id, idx);
-      }
-      Self { plugins, by_id }
+/// Empty: `FakeNitro` has its own switch, and every other plugin is a WASM
+/// component.
+pub(super) static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+   Registry {
+      plugins: Vec::new(),
+      by_id:   HashMap::new(),
    }
-}
-
-pub(super) static REGISTRY: LazyLock<Registry> = LazyLock::new(Registry::build);
+});
 
 /// Returns all registered native plugin specifications (excluding `FakeNitro`,
 /// which is handled alongside them via [`all_specs_including_fakenitro`]).
@@ -190,9 +170,8 @@ pub(super) fn expand_dependencies(seeds: HashSet<&'static str>) -> HashSet<&'sta
 }
 
 /// Resolves the desired active set including transitive `_api/*` dependencies.
-/// Non-Native plugins (NotYetWorking, UnsupportedOnPhoenix, BuiltIntoDiscord,
-/// and UnavailableOnPlatform) never activate so they attach no hooks and do no
-/// work.
+/// Plugins that are unavailable on this platform never activate, so they attach
+/// no hooks and do no work.
 pub(super) fn compute_desired_active(cfg: &PhencordConfig) -> HashSet<&'static str> {
    let mut seeds: HashSet<&'static str> = HashSet::new();
 

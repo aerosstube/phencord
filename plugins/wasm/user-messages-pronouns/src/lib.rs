@@ -60,7 +60,6 @@ const MAX_IN_FLIGHT_HTTP: usize = 2;
 const RATE_LIMIT_BACKOFF_MS: u64 = 15_000;
 const USERNAME_BADGES_PREFIX: &str = "username-badges-";
 
-/// Exact 2 catalog settings from `plugins/catalog/entries_c.rs`.
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct UserMessagesPronounsSettings {
    #[setting(

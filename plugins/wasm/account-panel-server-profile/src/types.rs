@@ -58,7 +58,6 @@ pub(crate) struct PanelSnapshot<'a> {
    pub(crate) active_profile:            Option<&'a CachedGuildProfile>,
 }
 
-/// Settings schema matching `plugins/catalog/entries_a.rs` 1-to-1.
 #[derive(Clone, Debug, Default, PartialEq, Eq, phencord_sdk::Settings)]
 pub struct AccountPanelServerProfileSettings {
    #[setting(

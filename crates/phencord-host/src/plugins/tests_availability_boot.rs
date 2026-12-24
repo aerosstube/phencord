@@ -309,16 +309,15 @@ fn expand_dependencies_skips_non_native_dependencies_and_registry_has_none() {
       match id {
          "gameActivityToggle" => {
             &[
-               "themeAttributes", // UnsupportedOnPhoenix
-               "pinDms",          // BuiltIntoDiscord
-               "vcDoubleClick",   // UnavailableOnPlatform (missing voice_join_guard)
+               "unknownPlugin",
+               "vcDoubleClick", // UnavailableOnPlatform (missing voice_join_guard)
             ]
          },
          _ => &[],
       }
    });
    assert!(expanded.contains("gameActivityToggle"));
-   for blocked in ["themeAttributes", "pinDms", "vcDoubleClick"] {
+   for blocked in ["unknownPlugin", "vcDoubleClick"] {
       assert!(
          !expanded.contains(blocked),
          "expand_dependencies must never activate non-Native dependency '{blocked}'"

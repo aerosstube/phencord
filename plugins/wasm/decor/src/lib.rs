@@ -57,7 +57,6 @@ const ACTION_AUTH: &str = "decor.auth";
 const BADGE_ID: &str = "decor-active";
 const PROFILE_PREFIXES: &[&str] = &["profile-body-", "user-profile-", "member-row-"];
 
-/// Exact 2 catalog settings from `plugins/catalog/entries_a.rs`.
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct DecorSettings {
    #[setting(

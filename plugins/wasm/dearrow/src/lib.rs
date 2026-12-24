@@ -64,7 +64,6 @@ const EMBED_TITLE_PREFIX: &str = "embed-title-";
 /// The card around it is named the same way.
 const EMBED_PREFIX: &str = "embed-article-";
 
-/// Exact 3 catalog settings from `plugins/catalog/entries_a.rs`.
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct DearrowSettings {
    #[setting(

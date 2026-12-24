@@ -7,6 +7,7 @@ use phencord_common::{
    PhencordConfig,
    PhencordPaths,
 };
+use serde_json::json;
 
 #[cfg(unix)]
 use super::net_backup::{
@@ -254,6 +255,35 @@ fn apply_settings_json_preserves_security_fields_validates_backdrop_and_clears_q
    assert!(after_ok.backdrop.enabled);
 
    let _ = fs::remove_dir_all(&tmp_root);
+}
+
+#[test]
+fn old_backup_that_names_removed_plugins_is_restored() {
+   let ids = crate::plugins::tests_inventory::REMOVED_IDS;
+   let root = std::env::temp_dir().join(format!("phencord-old-backup-{}", std::process::id()));
+   let paths = PhencordPaths::from_root(root.clone());
+   paths.ensure_dirs().expect("create temp dirs");
+
+   let mut config = serde_json::to_value(PhencordConfig::default()).unwrap();
+   for &id in ids {
+      config["plugins"][id] = json!(true);
+      config["plugin_settings"][id] = json!({ "provider": "giphy" });
+   }
+   config["plugins"]["petpet"] = json!(true);
+   config["favorite_plugins"] = json!(ids);
+   let backup = json!({ "version": "0.3.6", "exported_at_unix": 123, "config": config });
+   let restored = apply_settings_json(&paths, &backup.to_string());
+   let saved = PhencordConfig::load_or_default(&paths.config_file);
+   let _ = fs::remove_dir_all(&root);
+
+   restored.expect("an old backup must be accepted");
+   let saved = saved.unwrap();
+   assert_eq!(saved.plugins.get("petpet"), Some(&true));
+   for &id in ids {
+      assert_eq!(saved.plugins.get(id), Some(&true), "{id}");
+      assert!(saved.plugin_settings.contains_key(id), "{id}");
+   }
+   assert_eq!(saved.favorite_plugins, ids);
 }
 
 #[test]

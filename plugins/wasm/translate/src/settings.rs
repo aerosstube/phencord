@@ -1,4 +1,4 @@
-//! Settings matching `plugins/catalog/entries_c.rs` for `Translate` (10 keys).
+//! The settings of `Translate`.
 
 #![forbid(unsafe_code)]
 

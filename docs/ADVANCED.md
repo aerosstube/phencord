@@ -225,6 +225,6 @@ A plugin gets only the permissions it lists in `needs`. The [140 built-in WebAss
 | `crates/phencord-processes` | Closes an open Discord Phoenix |
 | `crates/phencord-launcher` | The program `phencord` |
 | `crates/phencord-installer` | The installer window |
-| `plugins/` | `plugins/wasm/` with 140 plugins, `plugins/fakenitro/`, `plugins/catalog/` |
+| `plugins/` | `plugins/wasm/` with 140 plugins, `plugins/fakenitro/` |
 
 [AGENTS.md](../AGENTS.md) goes deeper into how the parts work together.

@@ -15,7 +15,6 @@ pub const MAX_REVIEWS_STORED: usize = 20;
 pub const MAX_COMMENT_BYTES: usize = 200;
 pub const MAX_TOOLTIP_BYTES: usize = 256;
 
-/// Active catalog settings from `plugins/catalog/entries_c.rs`.
 /// `authorize` is redacted in `Debug` and never logged or persisted to KV
 /// store.
 #[derive(Clone, PartialEq, Eq, Settings)]

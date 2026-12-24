@@ -77,7 +77,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
-| **BetterGifAltText** | Gives GIFs a description made from their file name or link | ✓ | ✓ | ✓ | - |
+| **BetterGifAltText** | Gives GIFs a description made from their file name or link. *You see it as text or an ALT badge when Show Image Descriptions is on in Discord's Accessibility settings. On an Intel Mac GIFs from links keep the word GIF.* | ✓ | ✓ | part | - |
 | **BetterGifPicker** | Opens the GIF picker on your favorites | ✓ | ✓ | ✓ | ✓ |
 | **CopyEmojiMarkdown** | Adds a right-click option that copies the emoji of a message as text with their names and IDs. *The emoji picker does not show it.* | ✓ | ✓ | - | - |
 | **ExpressionManager** | Adds options to the right-click menu of a message that clone its emoji to your server and save, rename or delete its emoji and stickers. *Stickers cannot be cloned. You type new names in the plugin settings. The emoji picker does not show these options.* | ✓ | ✓ | - | - |

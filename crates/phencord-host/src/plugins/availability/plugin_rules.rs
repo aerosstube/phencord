@@ -179,6 +179,13 @@ pub(super) fn apply_plugin_scan_rules(
         "dontRoundMyTimestamps" if !s.relative_time => {
             push_unique(scan_missing, "the relative time hooks");
         }
+        "noMosaic" if !s.mosaic_layout => {
+            push_unique(scan_missing, "the mosaic layout hooks");
+        }
+        "noMosaic" if !s.mosaic_targets => partial_notes.push(
+            "Pictures of one message are shown one below the other, but may still be cropped at the edges."
+                .to_owned(),
+        ),
         "pictureInPicture" if !s.media_pip => {
             push_unique(scan_missing, "the floating media player hooks");
         }

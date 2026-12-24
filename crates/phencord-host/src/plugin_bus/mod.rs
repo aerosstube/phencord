@@ -33,6 +33,7 @@ mod mention_avatars_cache;
 mod mention_avatars_hook;
 mod message_gates;
 mod messages;
+mod mosaic_targets_hook;
 mod presence;
 mod presence_loop;
 mod relative_time_hook;

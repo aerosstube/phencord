@@ -383,6 +383,20 @@ fn wasm_availability_ids_resolve_through_cached_support() {
 }
 
 #[test]
+fn picture_plugins_tell_what_they_cannot_do_without_the_preview_hooks() {
+   let _env = TestEnvGuard::acquire();
+   set_platform_for_tests(Some(TargetPlatform::WINDOWS_X64));
+   let told = |id: &str, lose: fn(&mut ScanAvailability)| {
+      let mut scan = ScanAvailability::all_present();
+      lose(&mut scan);
+      set_runtime_scan_for_tests(Some(scan));
+      assert_eq!(plugin_support(id), PluginSupport::Native, "{id}");
+      plugin_partial_notice(id).map_or_else(String::new, |(_, body)| body.to_string())
+   };
+   assert!(told("noMosaic", |s| s.mosaic_targets = false).contains("cropped"));
+}
+
+#[test]
 fn hidden_channels_need_the_list_hooks_and_tell_what_else_is_missing() {
    let _env = TestEnvGuard::acquire();
    const ID: &str = "showHiddenChannels";

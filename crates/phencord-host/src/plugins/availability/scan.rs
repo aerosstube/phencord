@@ -88,6 +88,7 @@ pub struct ScanAvailability {
    pub avatar_dot:                   bool,
    pub media_pip:                    bool,
    pub relative_time:                bool,
+   pub mosaic_targets:               bool,
 }
 
 impl ScanAvailability {
@@ -216,6 +217,7 @@ impl ScanAvailability {
          out.avatar_dot = ph.wave3.has_avatar_render();
          out.media_pip = ph.wave3.has_media_pip();
          out.relative_time = ph.wave3.has_relative_time();
+         out.mosaic_targets = ph.wave3.mosaic_targets_rva.is_some();
       }
       if let Ok(act) = &report.actions {
          out.actions_view_raw = crate::actions::has_view_raw_sigs(act);
@@ -339,6 +341,7 @@ impl ScanAvailability {
          avatar_dot:                   true,
          media_pip:                    true,
          relative_time:                true,
+         mosaic_targets:               true,
       }
    }
 

@@ -252,6 +252,7 @@ pub(super) fn support_entry(
 const WASM_AVAILABILITY_IDS: &[&str] = &[
    "readAllNotificationsButton",
    "betterRoleContext",
+   "noMosaic",
    "permissionsViewer",
    "showHiddenChannels",
 ];

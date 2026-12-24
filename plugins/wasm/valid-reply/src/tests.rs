@@ -192,7 +192,14 @@ fn deleted_originals_and_forwards_are_left_alone() {
    let mut forward = reply("200000000000000002", TARGET_MSG);
    forward["type"] = 0.into();
    forward["message_reference"]["type"] = 1.into();
-   for (id, msg) in [(REPLY_MSG, deleted), ("200000000000000002", forward)] {
+   // The note that a message was pinned refers to that message.
+   let mut pinned = reply("200000000000000004", TARGET_MSG);
+   pinned["type"] = 6.into();
+   for (id, msg) in [
+      (REPLY_MSG, deleted),
+      ("200000000000000002", forward),
+      ("200000000000000004", pinned),
+   ] {
       assert_eq!(read(&mut harness, &msg), Verdict::Pass);
       assert!(harness.dispatch_ui(&line_above(id, 3)).is_empty());
    }

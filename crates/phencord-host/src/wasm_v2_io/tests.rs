@@ -685,9 +685,10 @@ fn one_message_is_taken_out_of_the_list_discord_answers_with() {
          body_json: body_json.to_owned(),
       })
    };
+   let found = answer(200, r#"[{"id":"19"},{"id":"20","content":"hi"}]"#).body_json;
    assert_eq!(
-      answer(200, r#"[{"id":"19"},{"id":"20","content":"hi"}]"#).body_json,
-      r#"{"content":"hi","id":"20"}"#
+      serde_json::from_str::<serde_json::Value>(&found).unwrap(),
+      serde_json::json!({ "id": "20", "content": "hi" })
    );
    // The nearest message stands in for one that is gone.
    assert_eq!(answer(200, r#"[{"id":"19"}]"#).status_code, 404);

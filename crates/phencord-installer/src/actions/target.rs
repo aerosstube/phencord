@@ -7,6 +7,10 @@ use std::{
       Path,
       PathBuf,
    },
+   sync::atomic::{
+      AtomicU64,
+      Ordering,
+   },
 };
 
 use anyhow::{
@@ -394,6 +398,8 @@ pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> 
    found
 }
 
+static LOOKS: AtomicU64 = AtomicU64::new(1);
+
 /// What is installed on this computer. `chosen` is the Discord Phoenix the
 /// window works on, an error says why it cannot be one.
 pub fn collect_snapshot(chosen: Option<&Path>) -> Result<EnvSnapshot> {
@@ -434,6 +440,7 @@ pub(super) fn collect_snapshot_in(
    }
    .map(|install| install.path.clone());
    Ok(EnvSnapshot {
+      number: LOOKS.fetch_add(1, Ordering::Relaxed),
       version: CURRENT_VERSION.to_owned(),
       os: env::consts::OS.to_owned(),
       arch: env::consts::ARCH.to_owned(),

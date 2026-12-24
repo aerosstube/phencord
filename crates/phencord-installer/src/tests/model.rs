@@ -5,6 +5,7 @@ use std::time::{
 
 use super::{
    HERE,
+   NUMBER,
    OTHER,
    install,
    snapshot,
@@ -62,7 +63,7 @@ fn damaged(trouble: &str) -> Model {
 
 fn knows(known: bool, starts: bool) -> News {
    News::Knows {
-      path: HERE.to_owned(),
+      number: NUMBER,
       known,
       starts,
       detail: DETAIL.to_owned(),
@@ -505,21 +506,28 @@ fn it_only_says_that_phencord_was_here_when_that_is_sure() {
 }
 
 #[test]
-fn findings_about_another_discord_do_not_count() {
-   let mut model = with(vec![
-      install(OTHER, InstalledBuild::Current),
-      install(HERE, InstalledBuild::Current),
-   ]);
+fn only_findings_about_the_last_look_count() {
+   let look_again = |model: &mut Model| {
+      let next = snapshot(vec![install(HERE, InstalledBuild::Current)]);
+      hear(
+         model,
+         News::Snapshot(EnvSnapshot {
+            number: NUMBER + 1,
+            ..next
+         }),
+      );
+   };
+   // The first look takes longest, and by then Discord can have been changed.
+   let mut model = one(InstalledBuild::Current);
+   look_again(&mut model);
    hear(&mut model, knows(false, false));
    assert_eq!(model.screen().title, "Phencord is in Discord Phoenix");
 
-   // They are forgotten with the Discord they were about.
-   let mut model = refused();
-   hear(
-      &mut model,
-      News::Snapshot(snapshot(vec![install(OTHER, InstalledBuild::Current)])),
-   );
-   assert_eq!(model.screen().title, "Phencord is in Discord Phoenix");
+   for mut model in [refused(), unknown()] {
+      assert_ne!(model.screen().title, "Phencord is in Discord Phoenix");
+      look_again(&mut model);
+      assert_eq!(model.screen().title, "Phencord is in Discord Phoenix");
+   }
 }
 
 #[test]

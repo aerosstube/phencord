@@ -125,9 +125,9 @@ pub(crate) struct Failure {
 #[derive(Debug)]
 pub(crate) enum News {
    Snapshot(EnvSnapshot),
-   /// Comes a moment after the snapshot.
+   /// Comes a moment after the snapshot with this number.
    Knows {
-      path:   String,
+      number: u64,
       /// This Phencord can work in this Discord.
       known:  bool,
       /// The system does not refuse to start it.

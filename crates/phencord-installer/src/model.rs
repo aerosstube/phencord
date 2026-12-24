@@ -227,22 +227,20 @@ impl Model {
    pub fn hear(&mut self, news: News, now: Instant) {
       match news {
          News::Snapshot(snapshot) => {
-            let before = self.snapshot.as_ref().and_then(|s| s.chosen.as_ref());
-            if before != snapshot.chosen.as_ref() {
-               self.unknown = None;
-               self.refused = false;
-            }
+            // The findings about it come next.
+            self.unknown = None;
+            self.refused = false;
             self.snapshot = Some(snapshot);
          },
          News::Knows {
-            path,
+            number,
             known,
             starts,
             detail,
          } => {
             // The answer takes a while, by then somebody can have chosen
-            // another one.
-            if self.target().is_some_and(|target| target.path == path) {
+            // another Discord or changed this one.
+            if self.snapshot.as_ref().is_some_and(|s| s.number == number) {
                self.unknown = (!known).then_some(detail);
                self.refused = !starts;
             }

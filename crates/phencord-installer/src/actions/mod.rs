@@ -50,6 +50,9 @@ pub struct DetectedInstall {
 
 #[derive(Clone, Debug)]
 pub struct EnvSnapshot {
+   /// Another one for every look at the computer, so that late findings are not
+   /// taken for new ones.
+   pub number:   u64,
    pub version:  String,
    pub os:       String,
    pub arch:     String,

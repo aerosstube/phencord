@@ -31,6 +31,8 @@ static GUARD: Mutex<()> = Mutex::new(());
 
 const HERE: &str = "/here";
 const OTHER: &str = "/other";
+/// Of the snapshots here, and of the findings about them.
+const NUMBER: u64 = 7;
 
 fn install(path: &str, phencord: InstalledBuild) -> DetectedInstall {
    DetectedInstall {
@@ -51,6 +53,7 @@ fn install(path: &str, phencord: InstalledBuild) -> DetectedInstall {
 /// The first one is chosen.
 fn snapshot(installs: Vec<DetectedInstall>) -> EnvSnapshot {
    EnvSnapshot {
+      number: NUMBER,
       version: "0.3.6".to_owned(),
       os: "windows".to_owned(),
       arch: "x86_64".to_owned(),

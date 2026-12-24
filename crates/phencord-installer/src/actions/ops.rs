@@ -63,7 +63,10 @@ fn scan_report(target: &ValidatedPhoenixTarget) -> Result<ScanReport> {
       return Ok(known);
    }
    let report = locate_all(&img);
-   prewarm_sig_cache(&paths, &img, &report);
+   // An uninstall in the meantime has taken the folder away.
+   if paths.cache_dir.exists() {
+      prewarm_sig_cache(&paths, &img, &report);
+   }
    Ok(report)
 }
 

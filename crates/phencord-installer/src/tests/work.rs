@@ -193,11 +193,11 @@ fn in_words(news: &News) -> String {
    match news {
       News::Snapshot(_) => "snapshot".to_owned(),
       News::Knows {
-         path,
+         number,
          known,
          starts,
          detail,
-      } => format!("{path} known {known} starts {starts} {detail}"),
+      } => format!("{number} known {known} starts {starts} {detail}"),
       News::Work(work) => work.label.clone(),
       News::Finished(done) => format!("{done:?}"),
       News::Failed(failure) => format!("{}: {}", failure.title, failure.text),
@@ -253,7 +253,7 @@ fn an_open_discord_is_closed_changed_and_started_again() {
       "Closing Discord",
       "Installing Phencord",
       "snapshot",
-      "/here known true starts true findings",
+      "7 known true starts true findings",
       "Starting Discord",
       "Started",
    ]);
@@ -491,7 +491,7 @@ fn only_a_discord_with_the_phencord_of_this_installer_is_scanned() {
          unsigned,
          ..Fake::default()
       };
-      let found = format!("/here known {} starts {} findings", !unknown, !unsigned);
+      let found = format!("7 known {} starts {} findings", !unknown, !unsigned);
       assert_eq!(run(computer, Command::Look(None)).1, ["snapshot", &found]);
    }
 }

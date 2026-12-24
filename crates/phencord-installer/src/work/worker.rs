@@ -76,7 +76,7 @@ impl<C: Computer> Worker<C> {
          Ok(snap) => snap,
          Err(e) => return self.failed("This Discord cannot be used", "", &e),
       };
-      let to_scan = to_scan(&snap);
+      let (number, to_scan) = (snap.number, to_scan(&snap));
       self.tell(News::Snapshot(snap));
       // Takes a moment for a Discord that is new here, so it comes after.
       let Some(path) = to_scan else {
@@ -84,7 +84,7 @@ impl<C: Computer> Worker<C> {
       };
       if let Ok(found) = self.computer.scan(Path::new(&path)) {
          self.tell(News::Knows {
-            path,
+            number,
             known: found.fits,
             starts: found.starts,
             detail: found.detail,

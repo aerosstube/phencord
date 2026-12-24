@@ -714,7 +714,9 @@ fn a_discord_named_by_the_user_is_on_the_list_and_chosen() {
 
    // Without a word from the page it is one of the usual places, if any, and a
    // wrong path is an error.
+   let before = snap.number;
    let snap = collect_snapshot(None).unwrap();
+   assert!(snap.number > before);
    assert!(snap.installs.iter().all(|i| i.path != path));
    assert_eq!(snap.chosen.is_some(), !snap.installs.is_empty());
    assert!(collect_snapshot(Some(&root.join("nothing"))).is_err());

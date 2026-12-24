@@ -28,6 +28,7 @@ use gpui::{
 use super::{
    GUARD,
    HERE,
+   NUMBER,
    OTHER,
    install,
    screen,
@@ -391,7 +392,7 @@ fn one_of_several_discords_is_chosen_from_the_sheet() {
 fn the_technical_text_can_be_copied() {
    let mut stage = fine();
    stage.tell(News::Knows {
-      path:   HERE.to_owned(),
+      number: NUMBER,
       known:  false,
       starts: true,
       detail: "settings: missing".to_owned(),

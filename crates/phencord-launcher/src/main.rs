@@ -207,10 +207,23 @@ fn cmd_install(
    Ok(())
 }
 
+/// Before v0.3.6 Phencord went into the usual Discord too, and there it can
+/// still be removed. One without Phencord is not even closed.
+fn remove_from(app_path: &Path, remove: impl FnOnce(&Path) -> Result<String>) -> Result<String> {
+   if !patcher::is_patched(app_path) {
+      patcher::refuse_usual_discord(app_path)?;
+   }
+   remove(app_path)
+}
+
 fn cmd_uninstall(paths: &PhencordPaths, app_arg: Option<PathBuf>) -> Result<()> {
    let _lock = paths.lock_for_changes()?;
    let msg = match platform::find_phoenix_app(app_arg) {
-      Ok(app_path) => change_closed(&app_path, || patcher::unpatch_install(&app_path))?,
+      Ok(app_path) => {
+         remove_from(&app_path, |app_path| {
+            change_closed(app_path, || patcher::unpatch_install(app_path))
+         })?
+      },
       Err(_) => {
          "Discord Phoenix binary already removed; cleaned up Phencord registration".to_owned()
       },
@@ -315,6 +328,66 @@ mod tests {
       assert!(!paths.config_file.exists());
 
       drop(first);
+      let _ = fs::remove_dir_all(&root);
+   }
+
+   #[test]
+   fn the_usual_discord_is_left_alone_until_phencord_is_in_it() {
+      let root = env::temp_dir().join(format!("phencord-usual-uninstall-{}", std::process::id()));
+      let _ = fs::remove_dir_all(&root);
+      let (app, exe, resources) = if cfg!(target_os = "macos") {
+         let app = root.join("Discord.app");
+         let exe = app.join("Contents/MacOS/Discord");
+         let resources = app.join("Contents/Resources");
+         (app, exe, resources)
+      } else {
+         let exe = root.join("Discord.exe");
+         (exe.clone(), exe, root.join("resources"))
+      };
+      fs::create_dir_all(exe.parent().unwrap()).unwrap();
+      fs::create_dir_all(&resources).unwrap();
+      let mut program = vec![0; 4096];
+      program[..4].copy_from_slice(&0xFEED_FACFu32.to_le_bytes());
+      fs::write(&exe, &program).unwrap();
+      let asar = resources.join("app.asar");
+      fs::write(&asar, b"").unwrap();
+      // Discord is closed and changed in here, so nothing may get this far.
+      let removal = || {
+         let mut begun = false;
+         let said = remove_from(&app, |path| {
+            assert_eq!(path, app);
+            begun = true;
+            Ok("removed".to_owned())
+         });
+         (begun, said.map_err(|e| e.to_string()))
+      };
+      let (begun, said) = removal();
+      assert!(!begun);
+      let said = said.unwrap_err();
+      assert!(said.starts_with("This is the usual Discord."), "{said}");
+
+      // Phencord from before v0.3.6.
+      #[cfg(unix)]
+      {
+         if cfg!(target_os = "macos") {
+            patcher::macho_inject_load_dylib(&mut program, patcher::MACOS_DYLIB_LOAD_PATH).unwrap();
+            fs::write(&exe, &program).unwrap();
+            fs::write(exe.with_file_name("libphencord.dylib"), b"").unwrap();
+         } else {
+            fs::write(root.join("Discord.exe.phencord-orig"), b"").unwrap();
+         }
+         assert!(patcher::is_patched(&app));
+         assert_eq!(removal(), (true, Ok("removed".to_owned())));
+      }
+
+      // Discord Phoenix, with Phencord in it or without.
+      fs::remove_file(&asar).unwrap();
+      assert_eq!(removal(), (true, Ok("removed".to_owned())));
+      fs::write(&exe, vec![0; 4096]).unwrap();
+      let _ = fs::remove_file(root.join("Discord.exe.phencord-orig"));
+      assert!(!patcher::is_patched(&app));
+      assert_eq!(removal(), (true, Ok("removed".to_owned())));
+
       let _ = fs::remove_dir_all(&root);
    }
 

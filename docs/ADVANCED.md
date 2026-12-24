@@ -63,7 +63,7 @@ To keep Discord Phoenix without Phencord on a Mac, replace the changed copy with
 
 Phencord has two update channels. **Beta** is the usual one and gets the numbered releases. **Nightly** is built from `main` once a day when something changed since the last release, it is for trying things out.
 
-Switch in **User Settings > Phencord > Updater > Release Channel**, or install a nightly from the terminal.
+Switch in **User Settings > Phencord Settings > Updater > Release Channel**, or install a nightly from the terminal.
 
 ```sh
 # macOS and Linux

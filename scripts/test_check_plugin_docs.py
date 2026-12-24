@@ -55,6 +55,12 @@ class PluginDocsTests(unittest.TestCase):
         self.assertEqual(len(wrong(MARKED.replace("| part | - |", "| - | - |"))), 2)
         self.assertEqual(wrong(MARKED.replace("These 1", "These 2")), ["docs/PLUGINS.md: says ['2'] plugins wait for a fix, there are 1"])
 
+    def test_a_way_through_the_settings_starts_with_the_heading_of_the_sidebar(self):
+        right = "Open **User Settings > Phencord Settings > Plugins** or `Phencord Settings > Updater`."
+        self.assertEqual(cpd.wrong_ways("Phencord Settings", {"a.md": right}), [])
+        for way in ("User Settings > Phencord > Plugins", "`Phencord > Updater`"):
+            self.assertEqual(cpd.wrong_ways("Phencord Settings", {"a.md": way}), ["a.md: Phencord > is Phencord Settings > in Discord"])
+
     def test_names_come_out_of_the_plugin_attribute(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -76,6 +82,8 @@ class PluginDocsTests(unittest.TestCase):
         texts = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.COUNTED}
         self.assertEqual(cpd.problems(cpd.built_plugins(cpd.ROOT), texts), [])
         self.assertEqual(cpd.wrong_totals(texts), [])
+        guides = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.GUIDES}
+        self.assertEqual(cpd.wrong_ways(cpd.settings_heading(cpd.ROOT), guides), [])
 
 
 if __name__ == "__main__":

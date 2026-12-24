@@ -208,7 +208,7 @@ Note on Cargo output: upstream `block v0.1.6` (pulled transitively on macOS) emi
 - **Release channels:**
   - `beta` — versioned `v0.x.y` releases via `.github/workflows/release.yml` (`make_latest: true`, default channel; never notifies or updates to Nightly).
   - `nightly` — versioned `v0.x.y-nightly.YYYYMMDD.<run>` prereleases built daily at `03:00 UTC` (when `main` has new changes) or manually via `.github/workflows/nightly.yml` (`prerelease: true`, `make_latest: false`).
-  - Users can switch channels in Discord Settings (`Phencord > Updater > Release Channel`), via `phencord update --channel <beta|nightly>`, or via `PHENCORD_CHANNEL` in `scripts/install.sh` / `scripts/install.ps1`.
+  - Users can switch channels in Discord Settings (`Phencord Settings > Updater > Release Channel`), via `phencord update --channel <beta|nightly>`, or via `PHENCORD_CHANNEL` in `scripts/install.sh` / `scripts/install.ps1`.
 
 ---
 

@@ -1,6 +1,6 @@
 # Built-in plugins
 
-Phencord comes with 141 built-in plugins. [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on after the installation, all others wait until you switch them on in **User Settings > Phencord > Plugins**. Most start right away, and Discord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on after the installation, all others wait until you switch them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Discord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 

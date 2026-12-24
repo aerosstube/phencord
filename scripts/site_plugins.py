@@ -237,7 +237,7 @@ ABOUT = {
     "show-hidden-things.showTimeouts": "Mark timed-out people in the member list",
     "show-hidden-things.showModView": "Add Mod View to the right-click menu of people on every server",
     "show-me-your-name.inReplies": "Also change the names in reply previews",
-    "show-timeout-duration.displayStyle": "Where the time shows. In the Tooltip shows only an icon, without the time",
+    "show-timeout-duration.displayStyle": "Where the time shows. In the Tooltip leaves only a clock in the member list, point at it to see the time",
     "silent-message-toggle.persistState": "Keep the bell on when you open another channel",
     "silent-message-toggle.autoDisable": "Turn the bell off again after one silent message",
     "silent-typing.isEnabled": "Hide that you are typing",

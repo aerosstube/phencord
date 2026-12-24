@@ -215,7 +215,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterRoleContext** | Adds entries to a role's menu that copy its ID, color and permissions. *View Permissions copies the list to the clipboard. It does not open a window.* | ✓ | ✓ | - | - |
 | **Experiments** | Shows Discord's hidden Experiments, Build Overrides and Developer Options pages in settings | ✓ | ✓ | ✓ | ✓ |
 | **PermissionsViewer** | Lists what a member or a role may do, and what @everyone may do in a channel, from the right-click menu. *The pop-up names six permissions. You can copy the full list for a member or channel.* | ✓ | ✓ | - | - |
-| **ShowTimeoutDuration** | Shows the time left beside a timed-out member's name in the member list. *It only knows about timeouts given while Discord is open. The choice In the Tooltip shows only an icon, without the time.* | ✓ | ✓ | - | - |
+| **ShowTimeoutDuration** | Shows how long a timeout still lasts, in the member list and after the name in chat. *Knows the people Discord has listed or told about since it started. With In the Tooltip there is only a clock in the member list, point at it to see the time.* | ✓ | ✓ | - | - |
 | **ViewRaw** | Copies the data behind a message, server, channel or person as JSON text. *Opens no viewer.* | ✓ | ✓ | - | - |
 
 ## Waiting for a fix

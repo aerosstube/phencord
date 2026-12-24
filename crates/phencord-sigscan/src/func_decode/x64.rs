@@ -1,6 +1,9 @@
 //! x86-64 instruction decoder into normalized [`Step`]s.
 
-use super::Step;
+use super::{
+   Change,
+   Step,
+};
 
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
 fn imm_signed(insn: &iced_x86::Instruction, op: u32) -> Option<i64> {
@@ -74,6 +77,77 @@ pub(crate) fn scan_x64_cmp_imm64(start: u64, bytes: &[u8], mut on_cmp: impl FnMu
 pub(crate) fn scan_x64_cmp_imm64(_start: u64, _bytes: &[u8], _on_cmp: impl FnMut(i64)) {}
 
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+fn reg_id(r: iced_x86::Register) -> u8 {
+   use iced_x86::Register;
+   match r {
+      Register::RAX | Register::EAX | Register::AX | Register::AL => 0,
+      Register::RCX | Register::ECX | Register::CX | Register::CL => 1,
+      Register::RDX | Register::EDX | Register::DX | Register::DL => 2,
+      Register::RBX | Register::EBX | Register::BX | Register::BL => 3,
+      Register::RSP | Register::ESP | Register::SP | Register::SPL => 4,
+      Register::RBP | Register::EBP | Register::BP | Register::BPL => 5,
+      Register::RSI | Register::ESI | Register::SI | Register::SIL => 6,
+      Register::RDI | Register::EDI | Register::DI | Register::DIL => 7,
+      Register::R8 | Register::R8D | Register::R8W | Register::R8L => 8,
+      Register::R9 | Register::R9D | Register::R9W | Register::R9L => 9,
+      Register::R10 | Register::R10D | Register::R10W | Register::R10L => 10,
+      Register::R11 | Register::R11D | Register::R11W | Register::R11L => 11,
+      Register::R12 | Register::R12D | Register::R12W | Register::R12L => 12,
+      Register::R13 | Register::R13D | Register::R13W | Register::R13L => 13,
+      Register::R14 | Register::R14D | Register::R14W | Register::R14L => 14,
+      Register::R15 | Register::R15D | Register::R15W | Register::R15L => 15,
+      _ => 255,
+   }
+}
+
+/// What an instruction that has no [`StepOp`](super::StepOp) does to `reg`.
+/// One that is not listed here counts as a change.
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+pub(super) fn change_by_other(va: u64, bytes: &[u8], reg: u8) -> Change {
+   use iced_x86::{
+      Decoder,
+      DecoderOptions,
+      Mnemonic,
+      OpKind,
+   };
+   let insn = Decoder::with_ip(64, bytes, va, DecoderOptions::NONE).decode();
+   let written = reg_id(insn.op0_register());
+   match insn.mnemonic() {
+      Mnemonic::Push | Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Bt | Mnemonic::Nop => Change::No,
+      Mnemonic::Movaps | Mnemonic::Movups | Mnemonic::Xorps => Change::No,
+      Mnemonic::Movzx if written == reg && reg_id(insn.op1_register()) == reg => Change::AboveByte,
+      Mnemonic::Mov
+      | Mnemonic::Movzx
+      | Mnemonic::Movsx
+      | Mnemonic::Movsxd
+      | Mnemonic::Lea
+      | Mnemonic::Pop
+      | Mnemonic::Add
+      | Mnemonic::Sub
+      | Mnemonic::And
+      | Mnemonic::Or
+      | Mnemonic::Xor
+      | Mnemonic::Not
+      | Mnemonic::Neg
+      | Mnemonic::Inc
+      | Mnemonic::Dec
+      | Mnemonic::Shl
+      | Mnemonic::Shr
+      | Mnemonic::Sar
+         if insn.op0_kind() != OpKind::Register || ![reg, 255].contains(&written) =>
+      {
+         Change::No
+      },
+      _ => Change::Yes,
+   }
+}
+
+#[cfg(not(any(target_arch = "x86_64", feature = "all-targets")))]
+pub(super) fn change_by_other(_va: u64, _bytes: &[u8], _reg: u8) -> Change {
+   Change::Yes
+}
+
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
 pub(super) fn decode_x64<F>(start: u64, bytes: &[u8], resolve_got: F) -> Vec<Step>
 where
    F: Fn(u64) -> Option<u64>,
@@ -87,28 +161,6 @@ where
    };
 
    use super::StepOp;
-
-   fn reg_id(r: Register) -> u8 {
-      match r {
-         Register::RAX | Register::EAX | Register::AX | Register::AL => 0,
-         Register::RCX | Register::ECX | Register::CX | Register::CL => 1,
-         Register::RDX | Register::EDX | Register::DX | Register::DL => 2,
-         Register::RBX | Register::EBX | Register::BX | Register::BL => 3,
-         Register::RSP | Register::ESP | Register::SP | Register::SPL => 4,
-         Register::RBP | Register::EBP | Register::BP | Register::BPL => 5,
-         Register::RSI | Register::ESI | Register::SI | Register::SIL => 6,
-         Register::RDI | Register::EDI | Register::DI | Register::DIL => 7,
-         Register::R8 | Register::R8D | Register::R8W | Register::R8L => 8,
-         Register::R9 | Register::R9D | Register::R9W | Register::R9L => 9,
-         Register::R10 | Register::R10D | Register::R10W | Register::R10L => 10,
-         Register::R11 | Register::R11D | Register::R11W | Register::R11L => 11,
-         Register::R12 | Register::R12D | Register::R12W | Register::R12L => 12,
-         Register::R13 | Register::R13D | Register::R13W | Register::R13L => 13,
-         Register::R14 | Register::R14D | Register::R14W | Register::R14L => 14,
-         Register::R15 | Register::R15D | Register::R15W | Register::R15L => 15,
-         _ => 255,
-      }
-   }
 
    fn mem_bytes(sz: iced_x86::MemorySize) -> u8 {
       use iced_x86::MemorySize;

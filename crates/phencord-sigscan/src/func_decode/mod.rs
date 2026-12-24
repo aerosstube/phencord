@@ -147,6 +147,42 @@ pub struct Step {
    pub op:  StepOp,
 }
 
+/// What a step does to a register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+   No,
+   /// Its lowest byte stays.
+   #[cfg_attr(
+      not(any(target_arch = "x86_64", feature = "all-targets")),
+      allow(dead_code)
+   )]
+   AboveByte,
+   Yes,
+}
+
+/// Tells what `step` does to `reg`. When in doubt it is a change.
+pub(crate) fn change_of(img: &BinaryImage<'_>, step: &Step, reg: u8) -> Change {
+   let is_changed = match step.op {
+      StepOp::MovReg { rd: written, .. }
+      | StepOp::MovImm { reg: written, .. }
+      | StepOp::Load { reg: written, .. }
+      | StepOp::Addr { reg: written, .. }
+      | StepOp::AddImm { rd: written, .. } => written == reg,
+      StepOp::Store { .. } | StepOp::Jump { .. } | StepOp::CondBranch { .. } | StepOp::Ret => false,
+      StepOp::Other if img.arch == Arch::X64 => {
+         return img
+            .read_va(step.va, step.len.into())
+            .map_or(Change::Yes, |bytes| {
+               x64::change_by_other(step.va, bytes, reg)
+            });
+      },
+      StepOp::Call { .. } | StepOp::IndirectBranch | StepOp::PreIdxLoad { .. } | StepOp::Other => {
+         true
+      },
+   };
+   if is_changed { Change::Yes } else { Change::No }
+}
+
 /// Decodes all instructions inside `[start, end)` into normalized [`Step`]s.
 pub fn decode_func(img: &BinaryImage<'_>, start: u64, end: u64) -> Vec<Step> {
    let Some(bytes) = img.text.slice_at(start, end.saturating_sub(start) as usize) else {

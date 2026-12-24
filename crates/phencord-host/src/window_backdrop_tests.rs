@@ -204,6 +204,21 @@ fn a_window_whose_handle_is_not_ours_stays_as_it_is() {
 }
 
 #[test]
+fn a_window_without_a_state_stays_as_it_is() {
+   let _alone = alone();
+   let object = [0usize];
+   let w = window(object.as_ptr() as usize, TABLE, INVALIDATOR_OFF + 8);
+   // SAFETY: as in `run`; the object lives on this stack.
+   let outcome = unsafe {
+      apply(Some(&syms_with_layer()), true, &[addr(&w)], || {
+         QuadHook::Attached
+      })
+   };
+   assert_eq!(outcome, Outcome::Unsupported);
+   assert_eq!(calls(), []);
+}
+
+#[test]
 fn a_second_account_window_hides_the_wallpaper() {
    let _alone = alone();
    let (a, b) = (window(0xA0, TABLE, 0x408), window(0xB0, TABLE, 0x408));

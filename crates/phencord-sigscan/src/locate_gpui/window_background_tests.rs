@@ -461,6 +461,10 @@ mod windows {
          ("mov eax, 1", &[0xB8, 1, 0, 0, 0]),
          ("lea rax, [rcx + 8]", &[0x48, 0x8D, 0x41, 0x08]),
          ("lea rax, [rip]", &[0x48, 0x8D, 0x05, 0, 0, 0, 0]),
+         ("add eax, ecx", &[0x01, 0xC8]),
+         ("xor al, 1", &[0x34, 0x01]),
+         ("movzx eax, cl", &[0x0F, 0xB6, 0xC1]),
+         ("cdqe", &[0x48, 0x98]),
          ("call", &[0xE8, 0, 0, 0, 0]),
          ("call [rax]", &[0xFF, 0x10]),
          ("ret", &[0xC3]),
@@ -506,6 +510,56 @@ mod windows {
       ];
       for (what, code) in not_the_handle {
          assert_eq!(with_method(code).0.locate(), NOTHING, "{what}");
+      }
+   }
+
+   #[test]
+   fn the_handle_counts_only_from_the_untouched_state() {
+      let changes: &[(&str, &[u8])] = &[
+         ("add rdx, 0x10", &[0x48, 0x83, 0xC2, 0x10]),
+         ("lea rdx, [rdx + 8]", &[0x48, 0x8D, 0x52, 0x08]),
+         ("mov rdx, [rdx + 0x10]", &[0x48, 0x8B, 0x52, 0x10]),
+         ("mov rdx, r8", &[0x4C, 0x89, 0xC2]),
+         ("add rdx, r8", &[0x4C, 0x01, 0xC2]),
+         ("shl rdx, 1", &[0x48, 0xD1, 0xE2]),
+         ("movzx edx, dl", &[0x0F, 0xB6, 0xD2]),
+         ("xchg rdx, r8", &[0x4C, 0x87, 0xC2]),
+         ("cqo", &[0x48, 0x99]),
+      ];
+      for (what, change) in changes {
+         for code in [[COPY, change, STORE_BYTE, TAKE_HANDLE], [
+            COPY,
+            STORE_BYTE,
+            change,
+            TAKE_HANDLE,
+         ]] {
+            assert_eq!(with_method(&code).0.locate(), NOTHING, "{what}");
+         }
+      }
+      // The state is taken out of something that is not the window any more.
+      let other_window: &[&[u8]] = &[&[0x48, 0x83, 0xC1, 0x08], COPY, STORE_BYTE, TAKE_HANDLE];
+      assert_eq!(with_method(other_window).0.locate(), NOTHING, "add rcx, 8");
+      // `mov rcx, [rdx + 0x1b14]`
+      let odd: &[u8] = &[0x48, 0x8B, 0x8A, 0x14, 0x1B, 0x00, 0x00];
+      assert_eq!(
+         with_method(&[COPY, STORE_BYTE, odd]).0.locate(),
+         NOTHING,
+         "a handle lies on a multiple of eight"
+      );
+   }
+
+   #[test]
+   fn instructions_that_touch_neither_argument_nor_state_may_stand_in_between() {
+      let harmless: &[(&str, &[u8])] = &[
+         ("push rbx", &[0x53]),
+         ("test r8, r8", &[0x4D, 0x85, 0xC0]),
+         ("movzx eax, al", &[0x0F, 0xB6, 0xC0]),
+         ("add r9, r8", &[0x4D, 0x01, 0xC1]),
+         ("movaps [rsp + 0x20], xmm6", &[0x0F, 0x29, 0x74, 0x24, 0x20]),
+      ];
+      for (what, insn) in harmless {
+         let (b, _, want) = with_method(&[insn, COPY, insn, STORE_BYTE, insn, TAKE_HANDLE]);
+         assert_eq!(b.locate(), want, "{what}");
       }
    }
 

@@ -20,6 +20,7 @@ use serde::{
 use crate::{
    func_decode::{
       self,
+      Change,
       Step,
       StepOp,
    },
@@ -215,16 +216,9 @@ fn second_arg_store(img: &BinaryImage<'_>, steps: &[Step]) -> Option<(usize, u8)
          StepOp::MovReg { rd, rm } if copies.contains(&rm) => {
             copies.insert(rd);
          },
-         StepOp::MovReg { rd: reg, .. }
-         | StepOp::MovImm { reg, .. }
-         | StepOp::Load { reg, .. }
-         | StepOp::Addr { reg, .. }
-         | StepOp::AddImm { rd: reg, .. } => {
-            copies.remove(&reg);
-         },
          // The argument registers belong to somebody else from here on.
          StepOp::Call { .. } | StepOp::IndirectBranch | StepOp::Ret => return None,
-         _ => {},
+         _ => copies.retain(|&reg| func_decode::change_of(img, step, reg) != Change::Yes),
       }
    }
    None
@@ -232,34 +226,36 @@ fn second_arg_store(img: &BinaryImage<'_>, steps: &[Step]) -> Option<(usize, u8)
 
 /// Where the state of the window keeps the handle. The method takes the state
 /// out of the window, writes the appearance there and then takes the handle for
-/// its first call.
+/// its first call. The register with the state has to stay the same in between:
+/// the offset counts from the state and from nothing else.
 fn handle_offset(img: &BinaryImage<'_>, method: u64) -> Option<u64> {
    let steps = func_decode::decode_func_at(img, method);
    let (stored, state) = second_arg_store(img, &steps)?;
    let window = func_decode::arg0_reg(img);
    let takes_state = |step: &Step| matches!(step.op, StepOp::Load { reg, base, offset: 0, size: 8 } if reg == state && base == window);
-   if !steps[..stored].iter().any(takes_state) {
+   let taken = steps[..stored].iter().rposition(takes_state)?;
+   let stays = |step: &Step, reg: u8| func_decode::change_of(img, step, reg) == Change::No;
+   if !steps[..taken].iter().all(|step| stays(step, window)) {
       return None;
    }
-   steps[stored..]
-      .iter()
-      .take_while(|step| {
-         !matches!(
-            step.op,
-            StepOp::Call { .. } | StepOp::Jump { .. } | StepOp::IndirectBranch | StepOp::Ret
-         )
-      })
-      .find_map(|step| {
-         match step.op {
-            StepOp::Load {
-               reg,
-               base,
-               offset,
-               size: 8,
-            } if base == state && reg == window => u64::try_from(offset).ok(),
-            _ => None,
-         }
-      })
+   for (i, step) in steps.iter().enumerate().skip(taken + 1) {
+      match step.op {
+         StepOp::Load {
+            reg,
+            base,
+            offset,
+            size: 8,
+         } if i > stored && base == state && reg == window => {
+            return u64::try_from(offset)
+               .ok()
+               .filter(|offset| offset.is_multiple_of(8));
+         },
+         StepOp::Call { .. } | StepOp::Jump { .. } | StepOp::IndirectBranch | StepOp::Ret => break,
+         _ if !stays(step, state) => break,
+         _ => {},
+      }
+   }
+   None
 }
 
 /// Every place in the data that holds the address of one of `funcs`, found in

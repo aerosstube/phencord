@@ -276,12 +276,14 @@ unsafe fn set_background(window: usize, syms: &Syms, appearance: u8) -> bool {
       None => None,
       Some(layer) => {
          // SAFETY: the first field of the platform's window points to its
-         // state, and the offset comes out of the method called below, which
-         // reads the handle the same way.
-         let hwnd = unsafe {
-            let state = *(object as *const *const u8);
-            *state.add(layer.hwnd_off).cast::<*mut c_void>()
-         };
+         // state.
+         let state = unsafe { *(object as *const *const u8) };
+         if state.is_null() {
+            return false;
+         }
+         // SAFETY: the offset comes out of the method called below, which
+         // reads the handle the same way, and is a multiple of eight.
+         let hwnd = unsafe { *state.add(layer.hwnd_off).cast::<*mut c_void>() };
          if !(layer.is_ours)(hwnd) {
             return false;
          }

@@ -9,15 +9,25 @@ use serde_json::{
 use super::*;
 
 const OWLS: &str = "120000000000000001";
+const PINES: &str = "120000000000000002";
 const LATE_SHIFT: &str = "130000000000000009";
 const KAI: &str = "110000000000000005";
 const LEO: &str = "110000000000000003";
 
 fn tell(h: &mut TestHarnessV2<BiggerStreamPreview>, name: &str, payload: Value) {
+   tell_as(h, None, name, payload);
+}
+
+fn tell_as(
+   h: &mut TestHarnessV2<BiggerStreamPreview>,
+   account: Option<&str>,
+   name: &str,
+   payload: Value,
+) {
    h.dispatch_gateway(&GatewayEvent {
       name:            name.to_owned(),
       payload_json:    payload.to_string(),
-      current_user_id: None,
+      current_user_id: account.map(str::to_owned),
    });
 }
 
@@ -125,5 +135,104 @@ fn nothing_stays_after_it_is_switched_off() {
    let mut h = with_kai_streaming();
    h.disable();
    assert!(h.host().menu_contributors.is_empty());
+   assert_eq!(entries(&mut h, KAI), 0);
+}
+
+#[test]
+fn streams_in_unopened_servers_follow_passive_updates_and_guild_changes() {
+   let manifest = BiggerStreamPreview::manifest_v2();
+   assert!(
+      manifest
+         .gateway_events
+         .iter()
+         .any(|e| e == "PASSIVE_UPDATE_V2")
+   );
+   assert!(manifest.gateway_events.iter().any(|e| e == "GUILD_DELETE"));
+
+   let mut h = with_kai_streaming();
+   // Leo starts streaming in a server that is not open; Kai leaves OWLS.
+   tell(
+      &mut h,
+      "PASSIVE_UPDATE_V2",
+      json!({
+         "guild_id": PINES,
+         "updated_voice_states": [
+            { "user_id": LEO, "channel_id": LATE_SHIFT, "self_stream": true },
+         ],
+      }),
+   );
+   tell(
+      &mut h,
+      "PASSIVE_UPDATE_V2",
+      json!({ "guild_id": OWLS, "removed_voice_states": [KAI] }),
+   );
+   assert_eq!((entries(&mut h, KAI), entries(&mut h, LEO)), (0, 1));
+
+   // A late leave from another server does not drop Leo's active stream.
+   tell(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": OWLS, "user_id": LEO, "channel_id": null }),
+   );
+   assert_eq!(entries(&mut h, LEO), 1);
+
+   // Reloading the server without Leo clears his stale stream.
+   tell(
+      &mut h,
+      "GUILD_CREATE",
+      json!({ "id": PINES, "voice_states": [] }),
+   );
+   assert_eq!(entries(&mut h, LEO), 0);
+
+   // Leaving a server drops its streams.
+   tell(
+      &mut h,
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": PINES, "user_id": LEO, "channel_id": LATE_SHIFT, "self_stream": true }),
+   );
+   assert_eq!(entries(&mut h, LEO), 1);
+   tell(&mut h, "GUILD_DELETE", json!({ "id": PINES }));
+   assert_eq!(entries(&mut h, LEO), 0);
+}
+
+#[test]
+fn new_streams_evict_the_oldest_and_accounts_stay_apart() {
+   let mut h = TestHarnessV2::<BiggerStreamPreview>::new();
+   h.enable().unwrap();
+   for i in 0..(MAX_STREAMS + 2) {
+      let user = format!("{}", 200_000_000_000_000_000u64 + i as u64);
+      tell(
+         &mut h,
+         "VOICE_STATE_UPDATE",
+         json!({ "guild_id": OWLS, "user_id": user, "channel_id": LATE_SHIFT, "self_stream": true }),
+      );
+   }
+   let oldest = "200000000000000000";
+   let newest = format!("{}", 200_000_000_000_000_000u64 + MAX_STREAMS as u64 + 1);
+   assert_eq!((entries(&mut h, oldest), entries(&mut h, &newest)), (0, 1));
+
+   // A second signed-in account's READY does not wipe the first account's
+   // stream.
+   let mut h = TestHarnessV2::<BiggerStreamPreview>::new();
+   h.enable().unwrap();
+   tell_as(
+      &mut h,
+      Some("100000000000000001"),
+      "VOICE_STATE_UPDATE",
+      json!({ "guild_id": OWLS, "user_id": KAI, "channel_id": LATE_SHIFT, "self_stream": true }),
+   );
+   tell_as(
+      &mut h,
+      Some("100000000000000002"),
+      "READY",
+      json!({ "guilds": [] }),
+   );
+   assert_eq!(entries(&mut h, KAI), 1);
+   tell_as(
+      &mut h,
+      Some("100000000000000001"),
+      "READY",
+      json!({ "guilds": [] }),
+   );
    assert_eq!(entries(&mut h, KAI), 0);
 }

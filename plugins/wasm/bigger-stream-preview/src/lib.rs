@@ -30,6 +30,7 @@ use phencord_sdk::{
    PluginManifestV2,
    PluginV2,
    ToastKind,
+   json_id_str,
 };
 use serde::Serialize;
 
@@ -45,6 +46,10 @@ struct Stream {
    user_id:    String,
    channel_id: String,
    guild_id:   Option<String>,
+   #[serde(skip)]
+   account:    Option<String>,
+   #[serde(skip)]
+   since:      u64,
 }
 
 #[phencord_sdk::plugin_v2(
@@ -61,8 +66,10 @@ struct Stream {
         "READY",
         "READY_SUPPLEMENTAL",
         "GUILD_CREATE",
+        "GUILD_DELETE",
         "VOICE_STATE_UPDATE",
         "VOICE_STATE_UPDATE_BATCH",
+        "PASSIVE_UPDATE_V2",
     ],
     hooks = [GatewayEvent, MenuContributor],
 )]
@@ -71,33 +78,79 @@ pub struct BiggerStreamPreview {
    enabled: bool,
    /// Everybody who streams right now, by user.
    streams: BTreeMap<String, Stream>,
+   /// The same people by [`Stream::since`].
+   order:   BTreeMap<u64, String>,
 }
 
 impl BiggerStreamPreview {
-   fn see(&mut self, state: VoiceStatePayload, guild_id: Option<&str>) {
+   fn make_room_for(&mut self, user_id: &str) -> u64 {
+      while self.streams.len() >= MAX_STREAMS {
+         let Some((_, oldest)) = self.order.pop_first() else {
+            break;
+         };
+         self.streams.remove(&oldest);
+      }
+      let since = self.order.last_key_value().map_or(0, |(last, _)| last + 1);
+      self.order.insert(since, user_id.to_owned());
+      since
+   }
+
+   /// Whoever left this server may already be streaming elsewhere.
+   fn leave(&mut self, user_id: &str, guild_id: Option<&str>) {
+      let Some(known) = self
+         .streams
+         .get(user_id)
+         .filter(|known| known.guild_id.as_deref() == guild_id)
+      else {
+         return;
+      };
+      self.order.remove(&known.since);
+      self.streams.remove(user_id);
+   }
+
+   fn forget(&mut self, gone: impl Fn(&Stream) -> bool) {
+      let order = &mut self.order;
+      self.streams.retain(|_, stream| {
+         let gone = gone(stream);
+         if gone {
+            order.remove(&stream.since);
+         }
+         !gone
+      });
+   }
+
+   fn see(&mut self, state: VoiceStatePayload, guild_id: Option<&str>, account: Option<&str>) {
       let Some(user_id) = state.user_id else {
          return;
       };
+      let guild_id = state.guild_id.or_else(|| guild_id.map(str::to_owned));
       match state.channel_id {
          Some(channel_id) if state.self_stream => {
-            if self.streams.len() < MAX_STREAMS || self.streams.contains_key(&user_id) {
-               let guild_id = state.guild_id.or_else(|| guild_id.map(str::to_owned));
-               self.streams.insert(user_id.clone(), Stream {
-                  user_id,
-                  channel_id,
-                  guild_id,
-               });
-            }
+            let since = match self.streams.get(&user_id) {
+               Some(known) => known.since,
+               None => self.make_room_for(&user_id),
+            };
+            self.streams.insert(user_id.clone(), Stream {
+               user_id,
+               channel_id,
+               guild_id,
+               account: account.map(str::to_owned),
+               since,
+            });
          },
-         _ => {
-            self.streams.remove(&user_id);
-         },
+         _ => self.leave(&user_id, guild_id.as_deref()),
       }
    }
 
-   fn see_guild(&mut self, guild: GuildPayload) {
-      for state in guild.voice_states.into_iter().flatten() {
-         self.see(state, guild.id.as_deref());
+   fn see_guild(&mut self, guild: GuildPayload, account: Option<&str>) {
+      let Some(states) = guild.voice_states else {
+         return;
+      };
+      if let Some(id) = guild.id.as_deref() {
+         self.forget(|s| s.guild_id.as_deref() == Some(id) && s.account.as_deref() == account);
+      }
+      for state in states {
+         self.see(state, guild.id.as_deref(), account);
       }
    }
 
@@ -135,6 +188,7 @@ impl PluginV2 for BiggerStreamPreview {
    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
       self.enabled = false;
       self.streams.clear();
+      self.order.clear();
       let _ = cx.ui_tap().unregister_menu_contributors();
    }
 
@@ -142,6 +196,7 @@ impl PluginV2 for BiggerStreamPreview {
       if !self.enabled {
          return;
       }
+      let account = event.current_user_id.as_deref();
       let json = &event.payload_json;
       match event.name.as_str() {
          // The second one tells who was in a voice channel when Discord
@@ -149,27 +204,39 @@ impl PluginV2 for BiggerStreamPreview {
          "READY" | "READY_SUPPLEMENTAL" => {
             if let Ok(ready) = serde_json::from_str::<ReadyPayload>(json) {
                if event.name == "READY" {
-                  self.streams.clear();
+                  self.forget(|s| s.account.as_deref() == account);
                }
                for guild in ready.guilds.into_iter().flatten() {
-                  self.see_guild(guild);
+                  self.see_guild(guild, account);
                }
             }
          },
          "GUILD_CREATE" => {
             if let Ok(guild) = serde_json::from_str(json) {
-               self.see_guild(guild);
+               self.see_guild(guild, account);
+            }
+         },
+         "GUILD_DELETE" => {
+            if let Ok(GuildPayload { id: Some(id), .. }) = serde_json::from_str(json) {
+               self.forget(|s| {
+                  s.guild_id.as_deref() == Some(&id) && s.account.as_deref() == account
+               });
             }
          },
          "VOICE_STATE_UPDATE" => {
             if let Ok(state) = serde_json::from_str(json) {
-               self.see(state, None);
+               self.see(state, None, account);
             }
          },
-         "VOICE_STATE_UPDATE_BATCH" => {
+         "VOICE_STATE_UPDATE_BATCH" | "PASSIVE_UPDATE_V2" => {
             if let Ok(batch) = serde_json::from_str::<VoiceStatesPayload>(json) {
+               for user in batch.removed_voice_states.iter().flatten() {
+                  if let Some(user) = json_id_str(Some(user)) {
+                     self.leave(&user, batch.guild_id.as_deref());
+                  }
+               }
                for state in batch.voice_states.into_iter().flatten() {
-                  self.see(state, batch.guild_id.as_deref());
+                  self.see(state, batch.guild_id.as_deref(), account);
                }
             }
          },

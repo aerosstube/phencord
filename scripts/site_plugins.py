@@ -116,7 +116,7 @@ ABOUT = {
     "better-search.showResultActions": "Show a button on each result that copies the message ID",
     "better-sessions.backgroundCheck": "Look for new logins while Discord is open, and tell you about them",
     "better-sessions.checkInterval": "How often to look for new logins",
-    "better-settings.disableFade": "Skip the fade when pop-ups and dialogs open and close",
+    "better-settings.disableFade": "Skip the fade when menus and pop-ups open and close",
     "blur-nsfw.ignoredChannels": "IDs of channels that stay uncovered, separated by spaces or commas",
     "call-timer.format": "How the length of a call is written",
     "character-counter.colorEffects": "Turn the number yellow and then red as you get close to the limit",

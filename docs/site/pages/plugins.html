@@ -11,7 +11,7 @@ sources: docs/PLUGINS.md docs/site/pages/plugins.html
 <label><input type="radio" name="system" value="" checked>Any system</label>
 {{system-choices}}
 </fieldset>
-<output>{{counted}} work on at least one system today, fully or partly. {{waiting}} more <a href="#waiting">are waiting for a fix</a>.</output>
+<output>All {{counted}} work on at least one system, fully or partly.</output>
 </form>
 <nav class="groups" aria-label="Groups of plugins">{{groups}}</nav>
 </section>
@@ -19,14 +19,6 @@ sources: docs/PLUGINS.md docs/site/pages/plugins.html
 <section class="part list">
 {{legend}}
 {{plugin-list}}
-</section>
-
-<section class="part side">
-<div>
-<h2 id="waiting">{{waiting}} are waiting for a fix</h2>
-<p class="soft">They are on the Plugins page and can be turned on, but on Discord Phoenix {{phoenix-version}} they do nothing yet.</p>
-</div>
-<dl class="waiting">{{waiting-list}}</dl>
 </section>
 
 <section class="part">

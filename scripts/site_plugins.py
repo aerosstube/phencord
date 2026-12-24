@@ -173,6 +173,8 @@ ABOUT = {
     "loading-quotes.additionalQuotes": "Your own lines, separated by the character below",
     "loading-quotes.additionalQuotesDelimiter": "The character between your lines",
     "mention-avatars.showAtSymbol": "Keep the @ in front of the name",
+    "message-click-actions.enableDoubleClickToEdit": "Double-click your own message to edit it, on Apple Silicon only for now",
+    "message-click-actions.enableDoubleClickToReply": "Double-click a message to reply to it",
     "message-latency.latency": "Mark messages that took at least this long to arrive",
     "message-latency.detectDiscordKotlin": "Also mark every message from an old Discord app on Android",
     "message-link-embeds.messageBackgroundColor": "Make the stripe at the side of the preview gray instead of blue",
@@ -536,8 +538,7 @@ def read_rows(root):
             group = heading[1]
         if row := docs.ROW.match(line):
             marks = docs.MARKS.match(line)
-            text = line[row.end() : marks.start(1) if marks else len(line)].strip(" |")
-            rows.append((group, row[1], text, marks.groups() if marks else ()))
+            rows.append((group, row[1], line[row.end() : marks.start(1)].strip(" |"), marks.groups()))
     return rows
 
 
@@ -552,24 +553,18 @@ def slug_of(name):
 
 
 def read_plugins(root):
-    """The plugins that do something on at least one system, in the order of docs/PLUGINS.md."""
+    """All plugins, in the order of docs/PLUGINS.md."""
     code = {docs.NATIVE: native_plugin(root), **wasm_plugins(root)}
     plugins = []
     for group, name, text, marks in read_rows(root):
-        if marks:
-            does, limits = CELL.fullmatch(text).groups()
-            systems = {system: MARKS[mark] for system, mark in zip(SYSTEMS, marks)}
-            texts = {"group": group, "does": does.rstrip(".") + ".", "limits": limits or ""}
-            plugins.append(Plugin(name, in_words(name), slug_of(name), marks=systems, **texts, **code[name]))
+        does, limits = CELL.fullmatch(text).groups()
+        systems = {system: MARKS[mark] for system, mark in zip(SYSTEMS, marks)}
+        texts = {"group": group, "does": does.rstrip(".") + ".", "limits": limits or ""}
+        plugins.append(Plugin(name, in_words(name), slug_of(name), marks=systems, **texts, **code[name]))
     return plugins
-
-
-def read_waiting(root):
-    return [(name, text) for _, name, text, marks in read_rows(root) if not marks]
 
 
 def read_totals(root):
     marks = [marks for *_, marks in read_rows(root)]
-    working = [row for row in marks if row]
-    totals = {system: sum(mark != "-" for mark in column) for system, column in zip(SYSTEMS, zip(*working))}
-    return totals | {"all": len(marks), "waiting": len(marks) - len(working)}
+    totals = {system: sum(mark != "-" for mark in column) for system, column in zip(SYSTEMS, zip(*marks))}
+    return totals | {"all": len(marks)}

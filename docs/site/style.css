@@ -162,7 +162,7 @@ figcaption { margin-top: 1.6rem; max-width: 46rem; color: var(--soft); }
 .side { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2rem clamp(2rem, 5vw, 5rem); align-items: center; }
 .side.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
 .side.low { align-items: end; }
-.side:has(.steps, .waiting) { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); align-items: start; }
+.side:has(.steps) { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); align-items: start; }
 .side > div:not(.window, .steps) > p { margin-top: 1.25rem; }
 .go { font: 700 1.25rem/1.4 var(--narrow); }
 .go a { margin-right: 1.5rem; }
@@ -338,9 +338,6 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
 .list td:nth-child(n + 3) { width: 6rem; text-align: center; }
 .list td:nth-child(n + 3) > span { vertical-align: middle; }
 .list td:nth-child(n + 3) > span::before { font-size: 1.125rem; }
-.waiting div { padding: 0.8rem 0; border-top: 2px dashed var(--stitch); }
-.waiting dt { font: 700 1.1875rem/1.3 var(--narrow); }
-.waiting dd { color: var(--soft); }
 
 /* ---- One plugin ---- */
 .plugin { display: grid; grid-template-columns: minmax(0, 1fr) min(22rem, 30vw); gap: 2rem clamp(2rem, 6vw, 6rem); align-items: center; }
@@ -414,7 +411,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .hero .card { position: relative; top: 0; width: var(--button); }
   .hero .also { position: relative; top: 0; width: auto; margin-top: 1.6rem; font-size: 0.9375rem; }
   .compare, .hero + .compare { margin-top: 3.75rem; }
-  .side, .side.flip, .side:has(.steps, .waiting), .questions, .manual, .pair { grid-template-columns: minmax(0, 1fr); }
+  .side, .side.flip, .side:has(.steps), .questions, .manual, .pair { grid-template-columns: minmax(0, 1fr); }
   .side.flip > :first-child { order: 2; }
   .marks { column-gap: 1.5rem; }
   .marks li { min-width: 8.5rem; }

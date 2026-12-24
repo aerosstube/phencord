@@ -355,7 +355,7 @@ def where(totals):
         cells = "".join(f'<td role="cell" data-what="{what}"><span class="{state}">{word(system, state)}</span></td>' for what, state in states)
         rows.append(
             f'<tr role="row"><th scope="row" role="rowheader">{head_of(system)}</th><td role="cell"><div><b>{totals[system]}</b>'
-            f'{cord.thread(totals[system], totals["all"] - totals["waiting"])}</div></td>{cells}</tr>'
+            f'{cord.thread(totals[system], totals["all"])}</div></td>{cells}</tr>'
         )
     names = "".join(f'<th scope="col" role="columnheader">{name}</th>' for name in ("System", "Plugins that work, fully or partly", "Themes", "Wallpaper"))
     return (
@@ -555,7 +555,6 @@ def pages(release=None):
         "groups": groups(plugins),
         "system-choices": "".join(f'<label><input type="radio" name="system" value="{system}">{name}</label>' for system, name in SYSTEMS.items()),
         "plugin-list": plugin_list(plugins, markdown.site_link("plugins/")),
-        "waiting-list": "".join(f"<div><dt>{escape(name)}</dt><dd>{markdown.inline(reason, markdown.site_link('plugins/'))}</dd></div>" for name, reason in site_plugins.read_waiting(ROOT)),
         "manual": manual.body.partition("</ul>")[2],
         "manual-title": escape(manual.title),
         "manual-contents": "".join(f'<a href="#{name}">{escape(text)}</a>' for level, name, text in manual.headings if level == 2),

@@ -194,17 +194,13 @@ class SiteTests(unittest.TestCase):
     def test_numbers_come_from_the_list_of_plugins(self):
         totals = site.site_plugins.read_totals(site.ROOT)
         rows = re.findall(r'<th scope="row" role="rowheader">([^<]+?)(?: <span class="note">[^<]+</span>)?</th><td role="cell"><div><b>(\d+)</b><span class="thread" style="--n:(\d+);--all:(\d+)"', HTML["index.html"])
-        works = totals["all"] - totals["waiting"]
-        self.assertEqual(rows, [(name, *[str(totals[system])] * 2, str(works)) for system, name in site.SYSTEMS.items()])
-        self.assertIn(f"{works} plugins for Discord Phoenix", "".join(PAGES["plugins/index.html"].text))
+        self.assertEqual(rows, [(name, *[str(totals[system])] * 2, str(totals["all"])) for system, name in site.SYSTEMS.items()])
+        self.assertIn(f"{totals['all']} plugins for Discord Phoenix", "".join(PAGES["plugins/index.html"].text))
         for path in ("index.html", "plugins/index.html", "vencord/index.html", "phoenix/index.html"):
             page = " ".join("".join(PAGES[path].text).split())
-            self.assertRegex(page, rf"\b{works} (Vencord-style )?plugins\b", path)
-            self.assertNotRegex(page, rf"\b{totals['all']} (Vencord-style )?plugins\b", path)
-            if path != "index.html":
-                self.assertIn(f"{totals['waiting']} more are ", page.replace("more are waiting", "more are "), path)
+            self.assertRegex(page, rf"\b{totals['all']} (Vencord-style )?plugins\b", path)
         groups = re.findall(r'<a href="#([^"]+)">[^<]+ <span>(\d+)</span></a>', HTML["plugins/index.html"])
-        self.assertEqual(sum(int(count) for _, count in groups), works)
+        self.assertEqual(sum(int(count) for _, count in groups), totals["all"])
         for group, count in groups:
             self.assertEqual(HTML["plugins/index.html"].partition(f'<table id="{group}"')[2].partition("</table>")[0].count("<tr role=\"row\" data-works="), int(count), group)
         works = re.findall(r'<tr role="row" data-works="([^"]*)">', HTML["plugins/index.html"])
@@ -341,13 +337,11 @@ class SiteTests(unittest.TestCase):
         odd = [replace(plugin, name=f"{plugin.name}<i>", group=f"{plugin.group} & <i>") for plugin in plugins]
         with (
             unittest.mock.patch.object(site.site_plugins, "read_plugins", lambda root: odd),
-            unittest.mock.patch.object(site.site_plugins, "read_waiting", lambda root: [("Waits<i>", "For a fix")]),
             unittest.mock.patch.object(site.markdown, "convert", lambda *given: replace(convert(*given), title="Manual<i>")),
         ):
             made = {page.path: page.body for page in site.pages()}
         for path, body in made.items():
             self.assertNotIn("<i>", body.replace('<span class="pull" aria-hidden="true"><i></i></span>', ""), path)
-        self.assertIn("<dt>Waits&lt;i&gt;</dt>", made["plugins/"])
         self.assertIn("<h1>Manual&lt;i&gt;</h1>", made["manual/"])
         self.assertIn("ShowHiddenChannels&lt;i&gt;</a>", made[""])
         group = f"{escape(plugins[0].group)} &amp; &lt;i&gt;"

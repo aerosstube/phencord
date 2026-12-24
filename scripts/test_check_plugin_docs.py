@@ -16,21 +16,17 @@ LIST = """Phencord comes with 3 built-in plugins.
 """
 
 
-TOTALS = "| Plugins that do something today | 2 | 2 | 1 | 0 |\n"
-README = f"""### 2 plugins with the names you know
+TOTALS = "| Plugins that do something today | 2 | 2 | 1 | 1 |\n"
+README = f"""### 3 plugins with the names you know
 
-Of the 3 built-in plugins, 2 work today. The other 1 waits.
+All 3 built-in plugins work.
 
 {TOTALS}"""
-MARKED = f"""2 of them do something, and the other 1 waits.
-
-{TOTALS}
+MARKED = f"""{TOTALS}
 | **ClearURLs** | Cleans links | ✓ | ✓ | part | - |
 | **FakeNitro** | Sends pictures. *Not all.* | part | ✓ | - | - |
 
-These 1 can be turned on, but do nothing yet.
-
-| **oneko** | A cat |
+| **oneko** | A cat | - | - | - | part |
 """
 
 
@@ -62,16 +58,14 @@ class PluginDocsTests(unittest.TestCase):
         self.assertEqual([line[:9] for line in wrong(readme=README.replace(TOTALS, "no table"))], ["README.md"])
         self.assertEqual(len(wrong(MARKED.replace("| part | - |", "| - | - |"))), 2)
 
-    def test_the_plugins_that_work_somewhere_and_those_that_wait_are_counted_from_the_rows(self):
-        list_, waits = "docs/PLUGINS.md: says", "plugins wait for a fix, there are 1"
-        self.assertEqual(wrong(MARKED.replace("These 1", "These 2")), [f"{list_} ['1', '2'] {waits}"])
-        self.assertEqual(wrong(MARKED.replace("the other 1", "the other 4")), [f"{list_} ['4', '1'] {waits}"])
-        self.assertEqual(wrong(MARKED.replace("2 of them", "3 of them")), [f"{list_} ['3'] plugins work, there are 2"])
-        self.assertEqual(wrong(readme=README.replace("2 work today", "3 work today")), ["README.md: says ['2', '3'] plugins work, there are 2"])
-        self.assertEqual(wrong(readme=README.replace("### 2", "### 3")), ["README.md: says ['3', '2'] plugins work, there are 2"])
-        self.assertEqual(wrong(readme=README.replace("other 1", "rest")), [f"README.md: says [] {waits}"])
-        nowhere = MARKED.replace("| ✓ | ✓ | part | - |", "| - | - | - | - |")
-        self.assertIn("docs/PLUGINS.md: says ['2'] plugins work, there are 1", wrong(nowhere))
+    def test_every_plugin_works_on_at_least_one_system(self):
+        nowhere = "docs/PLUGINS.md: oneko works on no system"
+        self.assertIn(nowhere, wrong(MARKED.replace("| - | - | - | part |", "| - | - | - | - |")))
+        self.assertIn(nowhere, wrong(MARKED.replace("| A cat | - | - | - | part |", "| A cat |")))
+
+    def test_the_headline_counts_all_plugins(self):
+        self.assertEqual(wrong(readme=README.replace("### 3", "### 2")), ["README.md: says ['2'] plugins with the names, there are 3"])
+        self.assertEqual(wrong(readme=README.replace("### 3 plugins with", "### Plugins with")), ["README.md: says [] plugins with the names, there are 3"])
 
     def test_a_way_through_the_settings_starts_with_the_heading_of_the_sidebar(self):
         right = "Open **User Settings > Phencord Settings > Plugins** or `Phencord Settings > Updater`."
@@ -102,13 +96,6 @@ class PluginDocsTests(unittest.TestCase):
         self.assertEqual(cpd.wrong_totals(texts), [])
         guides = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.GUIDES}
         self.assertEqual(cpd.wrong_ways(cpd.settings_heading(cpd.ROOT), guides), [])
-
-    def test_a_plugin_that_waits_is_still_of_use(self):
-        """What Discord does itself stands in the list below them."""
-        text = (cpd.ROOT / "docs/PLUGINS.md").read_text(encoding="utf-8")
-        rows = [line for line in text.partition("## Waiting for a fix")[2].partition("\n## ")[0].splitlines() if line.startswith("| **")]
-        self.assertEqual(len([row for row in rows if "**DontRoundMyTimestamps**" in row]), 1)
-        self.assertEqual([row for row in rows if "Discord now does" in row], [])
 
 
 if __name__ == "__main__":

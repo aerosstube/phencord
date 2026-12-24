@@ -18,9 +18,9 @@ LIST = """Text above the list.
 | **LoudDMs** | Makes `a | b` loud. *Not on Linux.* | ✓ | ✓ | part | - |
 | **FakeNitro** | Sends pictures | part | ✓ | ✓ | - |
 
-## Waiting for a fix
+## Look and feel
 
-| **oneko** | Show a [cat](https://example.com) |
+| **oneko** | Show a [cat](https://example.com) | - | - | ✓ | - |
 """
 BY_ATTRIBUTE = """
 #[derive(Settings)]
@@ -104,9 +104,9 @@ class ReadingTests(unittest.TestCase):
     def test_a_page_says_what_the_list_and_the_code_say(self):
         with tempfile.TemporaryDirectory() as folder:
             root = small_repository(folder)
-            loud, native = sp.read_plugins(root)
-            self.assertEqual(sp.read_waiting(root), [("oneko", "Show a [cat](https://example.com)")])
-            self.assertEqual(sp.read_totals(root), {"windows": 2, "apple": 2, "intel": 2, "linux": 0, "all": 3, "waiting": 1})
+            loud, native, cat = sp.read_plugins(root)
+            self.assertEqual(sp.read_totals(root), {"windows": 2, "apple": 2, "intel": 3, "linux": 0, "all": 3})
+        self.assertEqual((cat.group, cat.does), ("Look and feel", "Show a [cat](https://example.com)."))
         self.assertEqual((loud.name, loud.words, loud.slug, loud.source), ("LoudDMs", "Loud DMs", "loud-dms", "plugins/wasm/loud"))
         self.assertEqual((loud.group, loud.does, loud.limits), ("Reading chat", "Makes `a | b` loud.", "Not on Linux."))
         self.assertEqual(loud.marks, {"windows": "yes", "apple": "yes", "intel": "part", "linux": "no"})
@@ -296,12 +296,9 @@ class RepositoryTests(unittest.TestCase):
 
     def test_totals_are_the_counted_plugins(self):
         totals = sp.read_totals(docs.ROOT)
-        waiting = sp.read_waiting(docs.ROOT)
         for system in sp.SYSTEMS:
             self.assertEqual(totals[system], sum(plugin.marks[system] != "no" for plugin in PLUGINS.values()), system)
-        self.assertEqual((totals["all"], totals["waiting"]), (len(docs.built_plugins(docs.ROOT)), len(waiting)))
-        self.assertEqual(len(PLUGINS) + len(waiting), totals["all"])
-        self.assertFalse(set(PLUGINS) & {name for name, _ in waiting})
+        self.assertEqual((totals["all"], len(PLUGINS)), (len(docs.built_plugins(docs.ROOT)),) * 2)
 
 
 if __name__ == "__main__":

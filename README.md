@@ -48,7 +48,7 @@ Windows and Macs with Apple Silicon get everything below. Linux and Intel Macs g
 
 ### 141 plugins with the names you know
 
-Most of the plugins start and stop while Discord is running, and Phencord tells you when one needs a restart. Of the 141 built-in plugins, 141 work today on at least one system, fully or partly. The other 1 are waiting for a fix.
+Most of the plugins start and stop while Discord is running, and Phencord tells you when one needs a restart. All 141 built-in plugins work on at least one system, fully or partly.
 
 - **FakeNitro** sends emoji and stickers from any server. Others see them as pictures.
 - **ShowHiddenChannels** lists channels you cannot open and shows who is in the voice channels. Channel names and messages stay hidden, because Discord does not send them.

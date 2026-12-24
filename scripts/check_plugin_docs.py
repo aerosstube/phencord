@@ -3,8 +3,8 @@
 
 Every plugin in plugins/wasm and the native FakeNitro have one row in docs/PLUGINS.md,
 under the name the Plugins page shows, and every "N built-in plugins" is the right number.
-The numbers for each system are the count of the rows that work there, fully or in part. How many
-plugins work somewhere and how many wait for a fix is counted from the same rows.
+The numbers for each system are the count of the rows that work there, fully or in part. A plugin
+that works on no system does not belong into the program.
 A way through the settings starts with the heading that Discord's sidebar shows.
 """
 
@@ -25,10 +25,10 @@ ROW = re.compile(r"^\| \*\*(.+?)\*\* \|", re.MULTILINE)
 COUNT = re.compile(r"\b(\d+) built-in plugins\b")
 MARKS = re.compile(r"^\| \*\*.+?\*\* \| .* \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \|$", re.MULTILINE)
 TOTALS = re.compile(r"^\| Plugins that do something\b[^|]*\| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$", re.MULTILINE)
+NOWHERE = ("-",) * 4
 SECTION_TEXT = re.compile(r'\bSECTION_TEXT: &CStr = c"([^"]+)"')
 WAY = re.compile(r"\bPhencord(?: \w+)*(?= > )")
-WORKING = re.compile(r"\b(\d+) (?:plugins with the names|work today|of them do something)\b")
-WAITING = re.compile(r"\b(?:These|other) (\d+)\b")
+HEADLINE = re.compile(r"\b(\d+) plugins with the names\b")
 
 
 def built_plugins(root):
@@ -57,20 +57,18 @@ def problems(names, texts):
 
 
 def wrong_totals(texts):
-    """The number of plugins for each system, of all that work somewhere, and of those that wait for a fix."""
+    """The number of plugins for each system and of all, and plugins that work nowhere."""
     marks = MARKS.findall(texts[LIST])
-    working = sum(set(row) != {"-"} for row in marks)
-    waiting = len(ROW.findall(texts[LIST])) - len(marks)
     expected = [tuple(str(sum(mark != "-" for mark in column)) for column in zip(*marks))]
     found = [
         f"{path}: says {totals} plugins for the four systems, the rows of {LIST} give {expected}"
         for path in ("README.md", LIST)
         if (totals := TOTALS.findall(texts[path])) != expected
     ]
-    for path in ("README.md", LIST):
-        for numbers, right, what in ((WORKING, working, "work"), (WAITING, waiting, "wait for a fix")):
-            if set(said := numbers.findall(texts[path])) != {str(right)}:
-                found.append(f"{path}: says {said} plugins {what}, there are {right}")
+    rows = [line for line in texts[LIST].splitlines() if ROW.match(line)]
+    found += [f"{LIST}: {ROW.match(line)[1]} works on no system" for line in rows if set(MARKS.findall(line) or [NOWHERE]) == {NOWHERE}]
+    if (said := HEADLINE.findall(texts["README.md"])) != [str(len(rows))]:
+        found.append(f"README.md: says {said} plugins with the names, there are {len(rows)}")
     return found
 
 

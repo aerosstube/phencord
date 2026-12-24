@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 141 of them do something on at least one system today, and the other 1 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins, and each of them works on at least one system. [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -20,7 +20,6 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 [Look and feel](#look-and-feel) ·
 [Notifications](#notifications) ·
 [Tools for moderators and developers](#tools-for-moderators-and-developers) ·
-[Waiting for a fix](#waiting-for-a-fix) ·
 [Your own plugins](#your-own-plugins)
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
@@ -231,13 +230,6 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **PermissionsViewer** | Lists what a member or a role may do, and what @everyone may do in a channel, from the right-click menu. *The pop-up names the first few and says how many more there are. Copy Permissions gives the full list for a member or channel. A role has its own menu only with Developer Mode on.* | ✓ | ✓ | - | - |
 | **ShowTimeoutDuration** | Shows how long a timeout still lasts, in the member list and after the name in chat. *Knows the people Discord has listed or told about since it started. With In the Tooltip there is only a clock in the member list, point at it to see the time.* | ✓ | ✓ | - | - |
 | **ViewRaw** | Copies the data behind a message, server, channel or person as JSON text. *Opens no viewer.* | ✓ | ✓ | - | - |
-
-## Waiting for a fix
-
-These 1 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
-
-| Plugin | What it is meant for |
-|---|---|
 
 ## Your own plugins
 

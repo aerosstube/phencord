@@ -161,7 +161,7 @@ fn fetches_presets_users_badges_oauth_and_cleans_up() {
    let (user_id_req, u_req) = h.host().http_requests[1].clone();
    assert_eq!(
       u_req.url,
-      "https://decor.fieryflames.dev/api/users?ids=110000000000000001"
+      r"https://decor.fieryflames.dev/api/users?ids=%5B%22110000000000000001%22%5D"
    );
 
    h.dispatch_http_response(&HttpResponseEvent {

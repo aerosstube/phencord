@@ -1,6 +1,7 @@
 name: Site
 
 # Puts the site from docs/site on GitHub Pages after a release, so it describes what people download.
+# Started by hand it takes the branch that was chosen there, for a correction between two releases.
 # It is skipped until the variable SITE_URL holds the address, https://aerosstube.github.io/phencord/ for example.
 
 on:
@@ -18,8 +19,31 @@ concurrency:
   group: site
 
 jobs:
-  site:
+  release:
     if: vars.SITE_URL != '' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.latest.outputs.commit }}
+    steps:
+      # A prerelease and a skipped run of Release leave the latest release as it was. Then the site stays as well.
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -n "$RELEASED" ]; then
+            LATEST="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .target_commitish)"
+            if [ "$RELEASED" != "$LATEST" ]; then
+              echo "The latest release is still the one from $LATEST."
+              exit 0
+            fi
+          fi
+          echo "commit=${RELEASED:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+  site:
+    needs: release
+    if: needs.release.outputs.commit != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -30,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.release.outputs.commit }}
           fetch-depth: 0 # The dates in the sitemap come from the history.
           persist-credentials: false
 

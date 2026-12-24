@@ -39,6 +39,10 @@ use crate::{
    },
 };
 
+/// Components around the line that says who is typing. Their numbers are the
+/// open channel and its server, zero without one.
+const TYPING_IN: [&str; 2] = ["chat-typing-channel", "chat-typing-guild"];
+
 const MAX_ID_PATH_LEN: usize = 32;
 const MAX_MATCH_ANCESTORS: usize = 64;
 const MAX_TEXT_SNAPSHOT_BYTES: usize = 4 * 1024;
@@ -151,6 +155,11 @@ fn place_of(text: &UiText<'_>, ctx: TextContext) -> (WitTextContext, Vec<String>
    };
    if let (Some(prefix), Some(message)) = (prefix, text.ancestor_message_id()) {
       id_path.push(format!("{prefix}{message}"));
+   }
+   for name in TYPING_IN {
+      if let Some(number) = text.ancestor_number(name).filter(|&n| n != 0) {
+         id_path.push(format!("{name}:{number}"));
+      }
    }
    (context, id_path)
 }
@@ -474,6 +483,38 @@ mod tests {
       ]);
       assert_eq!(context, WitTextContext::ReplyAuthor);
       assert_eq!(path.last().unwrap(), "el");
+   }
+
+   #[test]
+   fn the_line_about_typing_tells_the_channel_and_the_server() {
+      for (server, last) in [
+         (120, vec![
+            "chat-typing-channel:130",
+            "chat-typing-guild:120",
+         ]),
+         // A direct message has no server.
+         (0, vec!["chat-typing-channel:130"]),
+      ] {
+         let path = [
+            (Some("chat-typing-channel"), Some(130)),
+            (Some("chat-typing-guild"), Some(server)),
+            (Some("typing-row"), None),
+            (Some("{}/text"), Some(3)),
+         ];
+         let divs = [(Some("typing-row"), None)];
+         let line = "Mia is typing...";
+         with_test_ui_text(line, &path, &divs, TextContext::default(), |text| {
+            let (context, path) = place_of(text, TextContext::default());
+            assert_eq!(context, WitTextContext::TypingBar);
+            assert_eq!(path[..4], [
+               "chat-typing-channel",
+               "chat-typing-guild",
+               "typing-row",
+               "{}/text"
+            ]);
+            assert_eq!(path[4..], last);
+         });
+      }
    }
 
    #[test]

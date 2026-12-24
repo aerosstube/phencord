@@ -228,6 +228,9 @@ pub struct Wave3HookSigs {
    /// Builds the GIF picker that the message box opens since `2.0.102043`:
    /// `(sret; config, init, cx)` (`BetterGifPicker`).
    pub gif_view_new_rva:                   Option<u64>,
+   /// Asks for the GIFs of its page: `(&mut picker, Option<Query>, &mut cx)`.
+   /// `None` loads the home page, an empty query the favorites.
+   pub gif_view_load_rva:                  Option<u64>,
    /// Size of that picker (`0x488` on `2.0.102043`).
    pub gif_view_struct_len:                Option<usize>,
    /// The page it starts on, one byte: `0xFF` home, `1` Favorites (`0x480` on
@@ -275,7 +278,7 @@ pub struct Wave3HookSigs {
 }
 
 impl Wave3HookSigs {
-   pub const TOTAL_FIELDS: usize = 78;
+   pub const TOTAL_FIELDS: usize = 79;
    pub const TOTAL_OFFSET_FIELDS: usize = 17;
 
    /// Returns every scalar Wave 3/4 RVA field paired with its optional RVA.
@@ -400,6 +403,7 @@ impl Wave3HookSigs {
          ("announce_games_rva", self.announce_games_rva),
          ("leaves_channel_rva", self.leaves_channel_rva),
          ("gif_view_new_rva", self.gif_view_new_rva),
+         ("gif_view_load_rva", self.gif_view_load_rva),
          ("emoji_view_new_rva", self.emoji_view_new_rva),
          (
             "emoji_view_sends_burst_rva",
@@ -475,6 +479,7 @@ impl Wave3HookSigs {
    /// Whether everything about the GIF picker of `2.0.102043` resolved.
    pub const fn has_gif_view(&self) -> bool {
       self.gif_view_new_rva.is_some()
+         && self.gif_view_load_rva.is_some()
          && self.gif_view_struct_len.is_some()
          && self.gif_view_page_off.is_some()
    }

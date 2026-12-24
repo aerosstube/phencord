@@ -3,6 +3,7 @@
 //! of their own, `discord-desktop-expression-picker-view`:
 //! - `gif_view_new_rva` builds the GIF picker, one byte of it is the page it
 //!   starts on (`BetterGifPicker`)
+//! - `gif_view_load_rva` fills this page
 //! - `emoji_view_new_rva` builds the emoji picker, one byte of it is the "Super
 //!   Reactions" switch (`SuperReactionTweaks`)
 //! - `emoji_view_sends_burst_rva` tells whether a pick in it goes out as a
@@ -108,6 +109,8 @@ pub(crate) fn populate_expression_view(
 ) {
    if let Some((new, len, page)) = locate_gif_view(img, anchors, all_refs) {
       out.gif_view_new_rva = Some(img.va_to_rva(new.0));
+      out.gif_view_load_rva =
+         locate_gif_load(img, anchors, all_refs, new).map(|load| img.va_to_rva(load.0));
       out.gif_view_struct_len = Some(len);
       out.gif_view_page_off = Some(page);
    }
@@ -142,6 +145,35 @@ fn locate_gif_view(
       }
    }
    only(found)
+}
+
+/// `load(&mut picker, Option<Query>, cx)` asks for the GIFs of the page on
+/// screen. The constructor calls two functions of `gif.rs`, this one is known
+/// by two places of the file in it, the other one has a single place.
+fn locate_gif_load(
+   img: &BinaryImage<'_>,
+   anchors: &ExpressionViewAnchors,
+   all_refs: &[CodeRef],
+   new: Func,
+) -> Option<Func> {
+   let called: HashSet<u64> = func_calls(img, new.0, new.1)
+      .into_iter()
+      .map(|(_, to)| to)
+      .collect();
+   let places = |f: Func| {
+      all_refs
+         .iter()
+         .filter(|at| (f.0..f.1).contains(&at.insn_va) && anchors.gif_rs.contains(&at.target_va))
+         .map(|at| at.target_va)
+         .collect::<BTreeSet<_>>()
+         .len()
+   };
+   unique(
+      owner_funcs_all(img, all_refs, &[&anchors.gif_rs])
+         .into_iter()
+         .filter(|&f| called.contains(&f.0) && places(f) >= 2)
+         .collect(),
+   )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -301,6 +301,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             announce_games_rva: Some(0x920),
             leaves_channel_rva: Some(0x930),
             gif_view_new_rva: Some(0x940),
+            gif_view_load_rva: Some(0x948),
             gif_view_struct_len: Some(0x488),
             gif_view_page_off: Some(0x480),
             mosaic_targets_rva: Some(0x9B0),

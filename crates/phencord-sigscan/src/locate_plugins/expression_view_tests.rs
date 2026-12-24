@@ -83,9 +83,23 @@ fn pickers(gif: &'static str, emoji: &'static str) -> Prog {
       (
          "gif_new",
          body(&[&[Op::Loc(gif), Op::Pad(0x200)], &HOME_PAGE, &COPY_GIF, &[
+            Op::Call("gif_load"),
+            Op::Call("gif_search"),
             Op::Call("copy"),
          ]]),
       ),
+      ("gif_load", vec![
+         Op::Loc(gif),
+         Op::Loc2(gif),
+         Op::Pad(0x100),
+      ]),
+      ("gif_search", vec![Op::Loc(gif), Op::Pad(0x100)]),
+      // Not called by the constructor.
+      ("gif_next_page", vec![
+         Op::Loc(gif),
+         Op::Loc2(gif),
+         Op::Pad(0x100),
+      ]),
       // Goes back to the home page, copies nothing.
       (
          "gif_show_home",
@@ -147,6 +161,7 @@ fn finds_both_pickers_and_the_bytes_that_start_them() {
       for (gif, emoji) in [(GIF, EMOJI), (GIF_WIN, EMOJI_WIN)] {
          let (sigs, names) = scan(target, &pickers(gif, emoji));
          assert_eq!(sigs.gif_view_new_rva, names.at("gif_new"), "{target:?}");
+         assert_eq!(sigs.gif_view_load_rva, names.at("gif_load"), "{target:?}");
          assert_eq!(sigs.gif_view_struct_len, Some(0x488), "{target:?}");
          assert_eq!(sigs.gif_view_page_off, Some(0x480), "{target:?}");
          assert_eq!(sigs.emoji_view_new_rva, names.at("emoji_new"), "{target:?}");
@@ -178,6 +193,21 @@ fn a_second_match_finds_nothing() {
          assert_eq!(sigs.has_gif_view(), of != "gif_new", "{target:?}/{of}");
          assert_eq!(sigs.has_emoji_view(), of != "emoji_new", "{target:?}/{of}");
       }
+   }
+}
+
+#[test]
+fn an_unclear_loader_is_no_gif_picker() {
+   for target in targets() {
+      let mut program = pickers(GIF, EMOJI);
+      let search = program
+         .iter_mut()
+         .find(|(n, _)| *n == "gif_search")
+         .unwrap();
+      search.1.push(Op::Loc2(GIF));
+      let (sigs, _) = scan(target, &program);
+      assert_eq!(sigs.gif_view_load_rva, None, "{target:?}");
+      assert!(!sigs.has_gif_view() && sigs.has_emoji_view(), "{target:?}");
    }
 }
 

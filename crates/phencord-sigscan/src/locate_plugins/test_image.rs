@@ -28,6 +28,8 @@ pub(super) enum Op {
    Call(&'static str),
    /// Use of a `core::panic::Location` of this source file.
    Loc(&'static str),
+   /// Another place of this source file.
+   Loc2(&'static str),
    /// Address of this text.
    Str(&'static str),
    /// Address of one of the tables of the program.
@@ -73,7 +75,7 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
    match (arch, op) {
       (Arch::Arm64, Op::Call(_)) => words(&[branch(0x9400_0000)]),
       // adrp x9, page; add x9, x9, #off
-      (Arch::Arm64, Op::Loc(_) | Op::Str(_) | Op::Table(_)) => {
+      (Arch::Arm64, Op::Loc(_) | Op::Loc2(_) | Op::Str(_) | Op::Table(_)) => {
          let pages = ((target >> 12) as i64 - (pc >> 12) as i64) as u32;
          words(&[
             0x9000_0009 | ((pages & 3) << 29) | (((pages >> 2) & 0x7_FFFF) << 5),
@@ -84,7 +86,7 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
       (Arch::Arm64, Op::Pad(n)) => words(&vec![0xD503_201F; n / 4]),
       (Arch::X64, Op::Call(_)) => [&[0xE8][..], &rel32(5)].concat(),
       // lea rax, [rip + ...]
-      (Arch::X64, Op::Loc(_) | Op::Str(_) | Op::Table(_)) => {
+      (Arch::X64, Op::Loc(_) | Op::Loc2(_) | Op::Str(_) | Op::Table(_)) => {
          [&[0x48, 0x8D, 0x05][..], &rel32(7)].concat()
       },
       (Arch::X64, Op::X64(code)) => code.to_vec(),
@@ -150,7 +152,7 @@ pub(super) fn with_tables<R>(
    }
    let mut spots: Vec<(Op, u64)> = Vec::new();
    for op in program.iter().flat_map(|(_, ops)| ops) {
-      let (Op::Loc(text) | Op::Str(text)) = op else {
+      let (Op::Loc(text) | Op::Loc2(text) | Op::Str(text)) = op else {
          continue;
       };
       if spots.iter().any(|(k, _)| k == op) {
@@ -177,7 +179,7 @@ pub(super) fn with_tables<R>(
       for op in ops {
          let target = match op {
             Op::Call(name) | Op::Table(name) => names.at(name).unwrap(),
-            Op::Loc(_) | Op::Str(_) => spots.iter().find(|(k, _)| k == op).unwrap().1,
+            Op::Loc(_) | Op::Loc2(_) | Op::Str(_) => spots.iter().find(|(k, _)| k == op).unwrap().1,
             _ => pc,
          };
          let bytes = encode(format, arch, *op, pc, target);

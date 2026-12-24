@@ -13,6 +13,20 @@ use super::{
 const LEN: usize = 0x40;
 const PAGE: usize = 0x38;
 
+static LOADED: AtomicUsize = AtomicUsize::new(0);
+const CX: usize = 0x77;
+
+/// Counts the requests for the favorites of the picker that was just built.
+unsafe extern "C" fn load(picker: *mut u8, query: *mut Query, cx: *mut c_void) {
+   assert_eq!(cx as usize, CX);
+   // SAFETY: The detour hands over the picker and a query of its own.
+   let (page, query) = unsafe { (picker.add(PAGE).read(), &*query) };
+   assert_eq!(page, PAGE_FAVORITES, "the page is there first");
+   assert_eq!((query.cap, query.len, query.report), (0, 0, false));
+   assert!(!query.ptr.is_null());
+   LOADED.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Builds what its second argument shows, as Discord does with its config.
 unsafe extern "C" fn build(
    out: *mut u8,
@@ -31,11 +45,15 @@ impl Drop for Reset {
    fn drop(&mut self) {
       ORIG_GIF_VIEW_NEW.store(0, Ordering::Release);
       GIF_VIEW_PAGE_OFF.store(0, Ordering::Release);
+      GIF_VIEW_LOAD_FN.store(0, Ordering::Release);
+      LOADED.store(0, Ordering::Relaxed);
       reset_policy_state();
    }
 }
 
-fn page_of(start: u8) -> u8 {
+/// The page a picker opens on and how often its favorites were asked for.
+fn opened(start: u8) -> (u8, usize) {
+   LOADED.store(0, Ordering::Relaxed);
    let mut fresh = [0x55u8; LEN];
    fresh[PAGE] = start;
    let mut out = [0u8; LEN];
@@ -46,14 +64,14 @@ fn page_of(start: u8) -> u8 {
          out.as_mut_ptr(),
          fresh.as_ptr().cast(),
          null,
-         null.cast_mut(),
+         CX as *mut c_void,
       )
    };
    assert_eq!(ret, out.as_mut_ptr());
    let page = out[PAGE];
    out[PAGE] = start;
    assert_eq!(out, fresh, "nothing but the page changes");
-   page
+   (page, LOADED.load(Ordering::Relaxed))
 }
 
 #[test]
@@ -65,12 +83,13 @@ fn gif_picker_opens_on_favorites_only_while_the_plugin_is_on() {
    reset_policy_state();
    ORIG_GIF_VIEW_NEW.store(build as *const () as usize, Ordering::Release);
    GIF_VIEW_PAGE_OFF.store(PAGE, Ordering::Release);
+   GIF_VIEW_LOAD_FN.store(load as *const () as usize, Ordering::Release);
 
-   assert_eq!(page_of(PAGE_HOME), PAGE_HOME);
+   assert_eq!(opened(PAGE_HOME), (PAGE_HOME, 0));
    set_policy_state(POLICY_BETTER_GIF_PICKER, 200, 0);
-   assert_eq!(page_of(PAGE_HOME), PAGE_FAVORITES);
+   assert_eq!(opened(PAGE_HOME), (PAGE_FAVORITES, 1));
    // Opened with a search already typed.
-   assert_eq!(page_of(4), 4);
+   assert_eq!(opened(4), (4, 0));
    reset_policy_state();
-   assert_eq!(page_of(PAGE_HOME), PAGE_HOME);
+   assert_eq!(opened(PAGE_HOME), (PAGE_HOME, 0));
 }

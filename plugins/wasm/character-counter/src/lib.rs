@@ -91,8 +91,17 @@ pub fn character_counter_targets() -> Vec<UiTarget> {
    })]
 }
 
-/// Builds the native character-counter badge, or `None` when empty.
-pub fn character_counter_badge(count: usize, color_effects: bool) -> Option<UiElement> {
+/// Discord leaves out the GIF and sticker buttons when the message box is
+/// narrow. More buttons than these mean that there is room.
+const BUTTONS_WHEN_NARROW: u32 = 3;
+
+/// Builds the native character-counter badge, or `None` when empty. A `short`
+/// one leaves out the limit.
+pub fn character_counter_badge(
+   count: usize,
+   color_effects: bool,
+   short: bool,
+) -> Option<UiElement> {
    if count == 0 {
       return None;
    }
@@ -108,7 +117,11 @@ pub fn character_counter_badge(count: usize, color_effects: bool) -> Option<UiEl
    };
    let bold = matches!(diag.tier, "over_limit" | "danger");
    Some(UiElement::Leaf(UiLeafElement::Text(UiTextSpec {
-      text: format!("{count} / {DISCORD_CHAR_LIMIT}"),
+      text: if short {
+         count.to_string()
+      } else {
+         format!("{count} / {DISCORD_CHAR_LIMIT}")
+      },
       color: Some(color),
       font_size_px: Some(11.0),
       bold,
@@ -202,9 +215,13 @@ impl PluginV2 for CharacterCounter {
       }
       self.ask_for_text(cx);
       let color_effects = cx.settings().color_effects;
-      character_counter_badge(self.last_char_count, color_effects)
-         .map(|element| vec![UiOp::InsertElement(UiInsert { index: 0, element })])
-         .unwrap_or_default()
+      character_counter_badge(
+         self.last_char_count,
+         color_effects,
+         node.child_count <= BUTTONS_WHEN_NARROW,
+      )
+      .map(|element| vec![UiOp::InsertElement(UiInsert { index: 0, element })])
+      .unwrap_or_default()
    }
 
    fn on_composer_text(

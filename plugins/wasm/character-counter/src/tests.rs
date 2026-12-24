@@ -212,9 +212,9 @@ fn renders_badge_tiers_and_tracks_live_composer_text() {
       }
    )]);
 
-   assert_eq!(character_counter_badge(0, true), None);
+   assert_eq!(character_counter_badge(0, true, false), None);
    assert_eq!(
-      character_counter_badge(42, true),
+      character_counter_badge(42, true, false),
       Some(text_badge(
          "42 / 2000",
          UiColor::SemanticToken("muted".to_owned()),
@@ -222,15 +222,15 @@ fn renders_badge_tiers_and_tracks_live_composer_text() {
       ))
    );
    assert_eq!(
-      character_counter_badge(1550, true),
+      character_counter_badge(1550, true, false),
       Some(text_badge("1550 / 2000", UiColor::Rgba(0xFAA6_1AFF), false))
    );
    assert_eq!(
-      character_counter_badge(1900, true),
+      character_counter_badge(1900, true, false),
       Some(text_badge("1900 / 2000", UiColor::Rgba(0xF047_47FF), true))
    );
    assert_eq!(
-      character_counter_badge(2050, false),
+      character_counter_badge(2050, false, false),
       Some(text_badge(
          "2050 / 2000",
          UiColor::SemanticToken("muted".to_owned()),
@@ -320,4 +320,21 @@ fn a_missing_box_and_a_late_answer_do_no_harm() {
    plugin.on_composer_text(&mut CxV2::new(&mut host), late, Some("late"));
    assert_eq!(plugin.last_observed_char_count(), 0);
    assert!(host.ui_targets.is_empty());
+}
+
+#[test]
+fn a_narrow_message_box_gets_the_number_alone() {
+   let mut host = TestHostV2::new();
+   let mut plugin = CharacterCounter::default();
+   plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+   shown(&mut plugin, &mut host);
+   plugin.on_composer_text(&mut CxV2::new(&mut host), 1, Some("hey"));
+   // Discord takes the GIF and sticker buttons out.
+   let mut narrow = buttons();
+   narrow.child_count = 3;
+   let ops = plugin.on_ui(&mut CxV2::new(&mut host), &narrow);
+   assert_eq!(ops, vec![UiOp::InsertElement(UiInsert {
+      index:   0,
+      element: text_badge("3", UiColor::SemanticToken("muted".to_owned()), false),
+   })]);
 }

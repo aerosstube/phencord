@@ -27,6 +27,8 @@ pub const MAX_MEMBERS_PER_GUILD: usize = 512;
 pub const MAX_LIST_OPS: usize = 256;
 pub const MAX_LIST_ITEMS_PER_OP: usize = 128;
 pub const MAX_MENTIONS_PER_MSG: usize = 100;
+pub const MAX_EMBEDS_PER_MSG: usize = 10;
+pub const MAX_FIELDS_PER_EMBED: usize = 25;
 pub const MAX_INTERCEPT_MESSAGES: usize = 100;
 
 /// Deserializes at most `CAP` elements from a JSON array (or `null`), skipping
@@ -173,7 +175,34 @@ pub struct RefMessageUsersPayload {
 }
 
 #[derive(Debug, Default, Deserialize)]
+pub struct EmbedField {
+   #[serde(default)]
+   pub value: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Embed {
+   #[serde(default)]
+   pub description: Option<String>,
+   #[serde(
+      default,
+      deserialize_with = "deserialize_bounded_vec::<_, EmbedField, MAX_FIELDS_PER_EMBED>"
+   )]
+   pub fields:      Vec<EmbedField>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub struct MessageUsersPayload {
+   #[serde(default, deserialize_with = "deserialize_opt_id")]
+   pub id:                 Option<String>,
+   /// Not there when an update leaves the text alone.
+   #[serde(default)]
+   pub content:            Option<String>,
+   #[serde(
+      default,
+      deserialize_with = "deserialize_bounded_vec::<_, Embed, MAX_EMBEDS_PER_MSG>"
+   )]
+   pub embeds:             Vec<Embed>,
    #[serde(default)]
    pub author:             Option<WireUser>,
    #[serde(
@@ -186,6 +215,22 @@ pub struct MessageUsersPayload {
 }
 
 impl MessageUsersPayload {
+   /// The texts that can have mentions, with the number of their embed.
+   pub fn texts(&self) -> impl Iterator<Item = (Option<u32>, &str)> {
+      let embeds = (0..).zip(&self.embeds).flat_map(|(number, embed)| {
+         let fields = embed.fields.iter().map(|field| &field.value);
+         std::iter::once(&embed.description)
+            .chain(fields)
+            .flatten()
+            .map(move |text| (Some(number), text.as_str()))
+      });
+      self
+         .content
+         .iter()
+         .map(|text| (None, text.as_str()))
+         .chain(embeds)
+   }
+
    pub fn apply(&self, state: &mut UserState) {
       if let Some(author) = self.author.as_ref() {
          author.apply(state);

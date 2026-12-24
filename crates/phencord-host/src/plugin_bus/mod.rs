@@ -27,6 +27,7 @@ mod image_zoom_hook;
 #[cfg(test)] mod image_zoom_hook_tests;
 mod install;
 mod install_plugin_hooks;
+mod lossless_preview_hook;
 mod mac_notifications;
 mod media_pip_hook;
 mod mention_avatars_cache;

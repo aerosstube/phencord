@@ -54,7 +54,6 @@ pub const EXPECTED_V1_PLUGIN_IDS: &[&str] = &[
    "clientTheme",
    "customCommands",
    "disableCallIdle",
-   "fixImagesQuality",
    "iLoveSpam",
    "messageLatency",
    "messageLogger",

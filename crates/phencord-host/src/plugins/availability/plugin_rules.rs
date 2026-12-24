@@ -186,6 +186,18 @@ pub(super) fn apply_plugin_scan_rules(
             "Pictures of one message are shown one below the other, but may still be cropped at the edges."
                 .to_owned(),
         ),
+        "fixImagesQuality" => match (s.incoming_message, s.lossy_preview) {
+            (true, true) => {}
+            (true, false) => partial_notes.push(
+                "Pictures over 2000 x 1200 pixels still load compressed.".to_owned(),
+            ),
+            (false, true) => partial_notes.push(
+                "Original files are not loaded here, only previews without compression.".to_owned(),
+            ),
+            (false, false) => {
+                push_unique(scan_missing, "the incoming message and picture preview hooks");
+            }
+        },
         "pictureInPicture" if !s.media_pip => {
             push_unique(scan_missing, "the floating media player hooks");
         }

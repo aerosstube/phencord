@@ -24,7 +24,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 139 | 140 | 70 | 50 |
+| Plugins that do something useful today | 140 | 140 | 70 | 51 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -101,7 +101,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **CopyFileContents** | Puts a button on text and code files that copies everything inside. *Works only for files up to 256 KB.* | ✓ | ✓ | - | - |
 | **Dearrow** | Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back. *Pictures change only in messages that load while it is on.* | ✓ | ✓ | part | - |
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |
-| **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless copies of larger ones. *Uses more data. Pictures that are already loaded stay as they are.* | ✓ | ✓ | ✓ | - |
+| **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless previews of larger ones. *Uses more data. Pictures that are already loaded stay as they are. On Linux only the previews are better.* | ✓ | ✓ | ✓ | part |
 | **HideMedia** | Adds a button that hides the pictures, files, stickers and embeds of one message | ✓ | ✓ | - | ✓ |
 | **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat. | ✓ | ✓ | - | part |
 | **ImageLink** | Keeps the address visible when a message holds nothing but a picture link | ✓ | ✓ | ✓ | part |

@@ -304,6 +304,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             gif_view_struct_len: Some(0x488),
             gif_view_page_off: Some(0x480),
             mosaic_targets_rva: Some(0x9B0),
+            lossy_preview_rva: Some(0x9B8),
             relative_time_rva: Some(0x9A0),
             relative_time_next_rva: Some(0x9A8),
             media_pip_gate_1_rva: Some(0x980),
@@ -1065,7 +1066,12 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
       (
          "sizes of the tiles",
          |r| r.plugin_hooks.as_mut().unwrap().wave3.mosaic_targets_rva = None,
-         |s| !s.mosaic_targets && s.mosaic_layout,
+         |s| !s.mosaic_targets && s.mosaic_layout && s.lossy_preview,
+      ),
+      (
+         "compressed previews",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.lossy_preview_rva = None,
+         |s| !s.lossy_preview && s.mosaic_targets,
       ),
       (
          "media pip drawing",

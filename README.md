@@ -86,7 +86,7 @@ Set a picture as the background of the whole window and choose how much of it sh
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something today, of 141 | 139 | 140 | 70 | 50 |
+| Plugins that do something today, of 141 | 140 | 140 | 70 | 51 |
 | Themes | ✓ | ✓ | - | ✓ |
 | Wallpaper | ✓ | ✓ | - | - |
 

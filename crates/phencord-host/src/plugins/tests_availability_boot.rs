@@ -394,6 +394,8 @@ fn picture_plugins_tell_what_they_cannot_do_without_the_preview_hooks() {
       plugin_partial_notice(id).map_or_else(String::new, |(_, body)| body.to_string())
    };
    assert!(told("noMosaic", |s| s.mosaic_targets = false).contains("cropped"));
+   assert!(told("fixImagesQuality", |s| s.lossy_preview = false).contains("still load compressed"));
+   assert!(told("fixImagesQuality", |s| s.incoming_message = false).contains("only previews"));
 }
 
 #[test]

@@ -194,6 +194,13 @@ pub(super) unsafe fn install_part2(
          outcome,
          only_active,
       );
+      super::lossless_preview_hook::install_lossless_preview_hook(
+         &mut summary,
+         base_live,
+         sigs,
+         outcome,
+         only_active,
+      );
       super::relative_time_hook::install_relative_time_hooks(
          &mut summary,
          base_live,

@@ -61,6 +61,7 @@ pub const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
    "USER_UPDATE",
    "SESSIONS_REPLACE",
    "TYPING_START",
+   "MESSAGE_ACK",
 ];
 
 /// Fine-grained capabilities added in ABI v2 (bits 16..=51 of `GrantSet`).

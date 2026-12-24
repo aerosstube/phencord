@@ -61,6 +61,7 @@ pub(crate) const ALLOWED_GATEWAY_EVENTS: &[&str] = &[
    "USER_UPDATE",
    "SESSIONS_REPLACE",
    "TYPING_START",
+   "MESSAGE_ACK",
 ];
 
 pub(crate) fn parse_grant_v2_variant(name: &str) -> Option<&'static str> {

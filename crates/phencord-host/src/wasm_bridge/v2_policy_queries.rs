@@ -454,6 +454,7 @@ pub(crate) fn gateway_event_bit(event: &str) -> Option<u64> {
       "GUILD_MEMBER_ADD" => 34,
       "USER_UPDATE" => 35,
       "PASSIVE_UPDATE_V2" => 36,
+      "MESSAGE_ACK" => 37,
       _ => return None,
    };
    Some(1u64 << idx)

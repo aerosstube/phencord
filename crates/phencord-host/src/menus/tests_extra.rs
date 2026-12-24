@@ -17,7 +17,11 @@ use std::{
 use super::{
    extras::{
       SEARCH_INCLUDE_NSFW_OFF,
+      SEARCH_OFFSET_OFF,
       SEARCH_SORT_OFF,
+      SEARCH_TEXT_LEN_OFF,
+      SEARCH_TEXT_OFF,
+      SEARCH_TEXT_PTR_OFF,
       SearchQueryRestoreGuard,
       apply_search_query_policy,
    },
@@ -266,6 +270,40 @@ fn member_menu_prefix_and_explicit_nsfw_flag_are_handled_accurately() {
       assert_eq!(saved2.1, 2);
       assert_eq!(query[SEARCH_INCLUDE_NSFW_OFF], 1);
    }
+}
+
+#[test]
+fn an_order_picked_by_hand_stays_for_this_search() {
+   let _g = MenuTestGuard::new();
+   let policy = SearchQueryPolicy {
+      include_nsfw: None,
+      sort:         SearchSortMode::Oldest,
+   };
+   // What Discord is asked for when it wants `sort` for `text`.
+   let asked = |text: &str, sort: u8| {
+      let mut query = [0u8; 0x160];
+      query[SEARCH_TEXT_PTR_OFF..SEARCH_TEXT_LEN_OFF]
+         .copy_from_slice(&(text.as_ptr() as usize).to_le_bytes());
+      query[SEARCH_TEXT_LEN_OFF..SEARCH_OFFSET_OFF].copy_from_slice(&text.len().to_le_bytes());
+      if text.is_empty() {
+         query[SEARCH_TEXT_OFF..SEARCH_TEXT_PTR_OFF].fill(0xFF);
+      }
+      query[SEARCH_SORT_OFF] = sort;
+      // SAFETY: `query` has `0x160` bytes, and `text` lives longer.
+      let saved = unsafe { apply_search_query_policy(query.as_mut_ptr(), policy) };
+      assert_eq!(saved.0, sort);
+      query[SEARCH_SORT_OFF]
+   };
+   let (newest, oldest, relevant) = (0, 1, 2);
+   // Every page of a new search.
+   assert_eq!(
+      [asked("cabin", newest), asked("cabin", newest)],
+      [oldest; 2]
+   );
+   assert_eq!(asked("cabin", relevant), relevant);
+   assert_eq!(asked("cabin", newest), newest);
+   assert_eq!(asked("tents", newest), oldest);
+   assert_eq!(asked("", newest), oldest);
 }
 
 #[test]

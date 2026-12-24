@@ -510,6 +510,57 @@ fn auto_dnd_gives_the_status_back_after_discord_was_closed_during_a_game() {
 }
 
 #[test]
+fn auto_dnd_leaves_nothing_behind_when_it_changes_or_goes_off_during_a_game() {
+   use v2_policy_state::{
+      auto_dnd_on_presence_game as presence,
+      set_auto_dnd_policy as set,
+   };
+
+   const ID: &str = "autoDnd";
+   const IDLE: u8 = 1;
+   const DND: u8 = 2;
+   const INVISIBLE: u8 = 3;
+   let _g = TestGuard::acquire();
+   let home = TempHome::new("auto-dnd-off");
+   let paths = home.paths();
+   LoaderHostBackend::new(Arc::new(RwLock::new(Arc::new(PhencordConfig::default()))))
+      .set_paths(&paths);
+   let wait_for_disk = |status: Option<UserStatus>| {
+      let until = Instant::now() + Duration::from_secs(10);
+      while v2_policy_state::kept(&paths, ID) != status {
+         assert!(Instant::now() < until, "{status:?} is not on the disk");
+         std::thread::sleep(Duration::from_millis(20));
+      }
+   };
+   let policy = |exclude_invisible| {
+      AutoDndPolicy {
+         enabled: true,
+         exclude_invisible,
+         target_status: UserStatus::Dnd,
+      }
+   };
+
+   set(ID, Some(&policy(true)));
+   assert_eq!(presence(true, INVISIBLE), None, "nobody may see them");
+   assert_eq!(presence(false, INVISIBLE), None);
+
+   assert_eq!(presence(true, IDLE), Some(UserStatus::Dnd));
+   wait_for_disk(Some(UserStatus::Idle));
+   set(ID, Some(&policy(false)));
+   assert_eq!(presence(false, DND), Some(UserStatus::Idle));
+   wait_for_disk(None);
+   assert_eq!(presence(false, DND), None, "picked by hand after the game");
+
+   assert_eq!(presence(true, IDLE), Some(UserStatus::Dnd));
+   wait_for_disk(Some(UserStatus::Idle));
+   let effects = v2_policy_state::revoke_plugin(ID);
+   assert_eq!(effects.restore_status, Some(UserStatus::Idle));
+   wait_for_disk(None);
+   set(ID, Some(&policy(true)));
+   assert_eq!(presence(true, IDLE), Some(UserStatus::Dnd), "on again");
+}
+
+#[test]
 fn client_ui_policies_experiments_input_badge_panels_and_rpc_lifecycle() {
    let _g = TestGuard::acquire();
    let backend = LoaderHostBackend::new(Arc::new(RwLock::new(Arc::new(PhencordConfig::default()))));

@@ -374,6 +374,28 @@ fn is_installed_up_to_date(
    actual_count == expected_entries.len()
 }
 
+/// How many of the unpacked built-in plugins are not as they were delivered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuiltinPluginsCheck {
+   pub all: usize,
+   pub bad: usize,
+}
+
+/// Compares every unpacked built-in plugin with the list that came with it.
+/// `None` when there is no such list, so no built-in plugin can start.
+pub fn check_builtin_plugins(paths: &PhencordPaths) -> Option<BuiltinPluginsCheck> {
+   let dir = paths.builtin_plugins_dir();
+   let list = read_regular_capped(&dir.join(WASM_MANIFEST_ASSET_NAME), MAX_WASM_MANIFEST_BYTES)?;
+   let manifest = parse_and_validate_manifest(&list).ok()?;
+   let good = |plugin: &&BuiltinPluginEntry| {
+      read_regular_capped(&dir.join(&plugin.file), MAX_WASM_COMPONENT_BYTES)
+         .is_some_and(|bytes| sha256_hex(&bytes) == plugin.sha256.to_ascii_lowercase())
+   };
+   let all = manifest.plugins.len();
+   let bad = all - manifest.plugins.iter().filter(good).count();
+   Some(BuiltinPluginsCheck { all, bad })
+}
+
 /// Verifies a built-in WASM plugin bundle and returns its components by plugin
 /// id.
 pub fn read_builtin_plugins(bundle_bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {

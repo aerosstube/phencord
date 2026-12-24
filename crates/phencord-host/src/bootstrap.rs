@@ -422,7 +422,9 @@ pub(crate) fn bootstrap_entry() {
    }
 
    log::info!(
-      "phencord loader initialized (os={}, arch={}, safe_mode={safe_mode})",
+      "phencord loader initialized ({}, os={}, arch={}, safe_mode={safe_mode})",
+      // The installer finds this text in the library (`find_build_stamp`).
+      phencord_updater::BUILD_STAMP,
       env::consts::OS,
       env::consts::ARCH,
    );

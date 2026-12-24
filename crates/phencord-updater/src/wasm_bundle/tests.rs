@@ -901,3 +901,37 @@ fn bundle_over_the_size_limit_is_not_read() {
    let err = read_builtin_plugins(&vec![0; MAX_WASM_BUNDLE_BYTES + 1]).unwrap_err();
    assert!(err.to_string().contains("safety limit"), "{err}");
 }
+
+#[test]
+fn a_check_counts_missing_and_changed_built_in_plugins() {
+   let root = temp_dir("check");
+   let paths = PhencordPaths::from_root(root.clone());
+   assert_eq!(check_builtin_plugins(&paths), None);
+
+   let plugins: Vec<(&str, &str, Vec<u8>)> = ["a", "b", "c", "d"]
+      .into_iter()
+      .zip(["a.wasm", "b.wasm", "c.wasm", "d.wasm"])
+      .map(|(id, file)| (id, file, fake_component(id.as_bytes())))
+      .collect();
+   let (bundle, _) = build_valid_bundle(&plugins, false);
+   sync_builtin_plugins_from_bundle(&paths, &bundle, None, None, false).unwrap();
+   let check = |bad| Some(BuiltinPluginsCheck { all: 4, bad });
+   assert_eq!(check_builtin_plugins(&paths), check(0));
+
+   // Missing, cut, and changed without another length.
+   let dir = paths.builtin_plugins_dir();
+   fs::remove_file(dir.join("a.wasm")).unwrap();
+   assert_eq!(check_builtin_plugins(&paths), check(1));
+   fs::write(dir.join("b.wasm"), b"\0asm").unwrap();
+   assert_eq!(check_builtin_plugins(&paths), check(2));
+   fs::write(dir.join("c.wasm"), fake_component(b"x")).unwrap();
+   assert_eq!(check_builtin_plugins(&paths), check(3));
+
+   // Repair brings them back, and without the list nothing can start.
+   sync_builtin_plugins_from_bundle(&paths, &bundle, None, None, true).unwrap();
+   assert_eq!(check_builtin_plugins(&paths), check(0));
+   fs::write(dir.join(WASM_MANIFEST_ASSET_NAME), b"{").unwrap();
+   assert_eq!(check_builtin_plugins(&paths), None);
+
+   let _ = fs::remove_dir_all(&root);
+}

@@ -410,12 +410,26 @@ pub fn download_and_install_phoenix(
    manifest: &PhoenixManifest,
    managed_dir: &Path,
 ) -> Result<PathBuf> {
+   download_and_install_phoenix_with_progress(manifest, managed_dir, |_, _| {})
+}
+
+/// [`download_and_install_phoenix`] that also calls
+/// `on_progress(downloaded, expected_total)` while streaming.
+#[cfg(feature = "phoenix-download")]
+pub fn download_and_install_phoenix_with_progress<F>(
+   manifest: &PhoenixManifest,
+   managed_dir: &Path,
+   on_progress: F,
+) -> Result<PathBuf>
+where
+   F: FnMut(u64, Option<u64>),
+{
    #[cfg(target_os = "macos")]
    {
-      macos_install::download_and_install_macos(manifest, managed_dir)
+      macos_install::download_and_install_macos(manifest, managed_dir, on_progress)
    }
    #[cfg(not(target_os = "macos"))]
    {
-      download_and_extract_phoenix(manifest, managed_dir)
+      download_and_extract_phoenix_with_progress(manifest, managed_dir, on_progress)
    }
 }

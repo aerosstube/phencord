@@ -48,7 +48,6 @@ const WASM_COMPONENT_MAGIC: [u8; 8] = [0x00, b'a', b's', b'm', 0x0D, 0x00, 0x01,
 
 pub const EXPECTED_V1_PLUGIN_IDS: &[&str] = &[
    "betterGifAltText",
-   "biggerStreamPreview",
    "blurNsfw",
    "callTimer",
    "clearURLs",
@@ -60,9 +59,7 @@ pub const EXPECTED_V1_PLUGIN_IDS: &[&str] = &[
    "messageLatency",
    "messageLinkEmbeds",
    "messageLogger",
-   "noReplyMention",
    "notificationVolume",
-   "onePingPerDM",
    "relationshipNotifier",
    "secretRingTone",
    "showMeYourName",

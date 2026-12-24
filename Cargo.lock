@@ -4565,6 +4565,8 @@ name = "phencord-plugin-bigger-stream-preview"
 version = "0.3.6"
 dependencies = [
  "phencord-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

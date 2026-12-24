@@ -17,13 +17,16 @@ use phencord_sdk::{
       SettingValue,
       SoundDecision,
       SoundPlayEvent,
-      UiActionEvent,
       Verdict,
       VoiceDecision,
       VoiceEvent,
       VoiceJoinCheck,
    },
-   types_v2_ui::UiNodeSnapshot,
+   types_v2_ui::{
+      MenuKind,
+      MenuTarget,
+      UiNodeSnapshot,
+   },
 };
 use phencord_wasm_host::{
    MockHostBackend,
@@ -100,7 +103,7 @@ fn zero_wasmtime_discovery_loads_all_140_plugins_and_schemas() {
    assert!(host.active_grants().is_empty());
 
    let v1_set: BTreeSet<&str> = EXPECTED_V1_PLUGIN_IDS.iter().copied().collect();
-   assert_eq!(v1_set.len(), 25);
+   assert_eq!(v1_set.len(), 22);
    let mut v1_count = 0usize;
    let mut v2_count = 0usize;
    for id in EXPECTED_PILOT_IDS {
@@ -120,7 +123,7 @@ fn zero_wasmtime_discovery_loads_all_140_plugins_and_schemas() {
          v2_count += 1;
       }
    }
-   assert_eq!((v1_count, v2_count), (25, 115));
+   assert_eq!((v1_count, v2_count), (22, 118));
 
    // These raise the restart banner, so they have to work only after one.
    let mut marked = Vec::new();
@@ -655,28 +658,42 @@ fn call_timer_e2e() {
 
 #[test]
 fn bigger_stream_preview_e2e() {
-   let (mut host, backend) = host_with_pilot("biggerStreamPreview");
-   host.enable_plugin("biggerStreamPreview").expect("enable");
+   const ID: &str = "biggerStreamPreview";
+   let (mut host, backend) = host_with_pilot(ID);
+   host.enable_plugin(ID).expect("enable");
+   let user = |id: &str| {
+      MenuTarget {
+         kind:       MenuKind::User,
+         guild_id:   None,
+         channel_id: None,
+         message_id: None,
+         user_id:    Some(id.to_owned()),
+         role_id:    None,
+         query_text: None,
+         url:        None,
+      }
+   };
+   let voice = |stream: bool| {
+      let state = json!({
+         "user_id": "5", "channel_id": "9", "guild_id": "1", "self_stream": stream
+      });
+      gw("VOICE_STATE_UPDATE", state, Some("7"))
+   };
+   assert!(host.dispatch_build_menu_items(ID, &user("5")).is_empty());
+   host.dispatch_gateway_event(&voice(true));
+   assert!(host.dispatch_build_menu_items(ID, &user("6")).is_empty());
+   let entries = host.dispatch_build_menu_items(ID, &user("5"));
+   assert_eq!(entries.len(), 1);
+   assert_eq!(entries[0].label, "Enlarge Stream Preview");
 
-   let snap = backend.snapshot();
-   let css = snap.css.get("biggerStreamPreview").expect("css emitted");
-   assert!(css.contains("--phencord-stream-preview-enlarge: 1"));
+   host.dispatch_menu_click(ID, &entries[0].item_id, &user("5"));
+   let panels = &backend.snapshot().v2.panel_snapshots[ID];
+   let stream: Value = serde_json::from_str(&panels["biggerStreamPreview:open"]).unwrap();
    assert_eq!(
-      snap.menu_items["biggerStreamPreview"]["bigger-stream-preview:enlarge"].label,
-      "Enlarge Stream Preview"
+      stream,
+      json!({ "userId": "5", "channelId": "9", "guildId": "1" })
    );
 
-   host.dispatch_ui_action(&UiActionEvent {
-      action_id:    "biggerStreamPreview.enlarge".to_owned(),
-      target_id:    Some(
-         "https://media.discordapp.net/stream/preview.jpg?width=320&format=webp".to_owned(),
-      ),
-      payload_json: None,
-   });
-   assert!(host.is_active("biggerStreamPreview"));
-
-   host.disable_plugin("biggerStreamPreview");
-   let after = backend.snapshot();
-   assert!(!after.menu_items.contains_key("biggerStreamPreview"));
-   assert_eq!(after.css.get("biggerStreamPreview"), None);
+   host.dispatch_gateway_event(&voice(false));
+   assert!(host.dispatch_build_menu_items(ID, &user("5")).is_empty());
 }

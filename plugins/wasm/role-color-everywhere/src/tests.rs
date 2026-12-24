@@ -12,10 +12,10 @@ use phencord_sdk::{
    TextRunColor,
    TextRunSpan,
    UiColor,
-   UiLeafTarget,
-   UiTarget,
+   UiNodeSnapshot,
    UiTextOp,
    UiTextSnapshot,
+   Verdict,
    testing::{
       MockHostV2,
       TestHarnessV2,
@@ -26,7 +26,6 @@ use super::{
    RoleColorEverywhere,
    RoleColorEverywhereSettings,
    apply_saturation,
-   build_css,
    gateway::{
       GuildPayload,
       MAX_GUILD_CHANNELS,
@@ -44,6 +43,7 @@ use super::{
       MessageCreatePayload,
       ReadyPayload,
    },
+   places::Place,
    role_color_targets,
    role_color_text_scopes,
 };
@@ -69,11 +69,14 @@ fn manifest_and_settings_match_catalog() {
    assert_eq!(m.base.tags, vec!["Roles", "Appearance"]);
    assert!(!m.base.default_enabled);
    assert!(!m.base.requires_restart);
-   assert_eq!(m.base.needs, vec![Grant::Gateway, Grant::DynamicTheme]);
+   assert_eq!(m.base.needs, vec![Grant::Gateway, Grant::IncomingMessage]);
    assert_eq!(m.needs_v2, vec![GrantV2::UiTapLayout, GrantV2::UiTapText]);
    assert_eq!(
       m.hooks,
-      ImplementedHooks::GATEWAY_EVENT | ImplementedHooks::UI_LAYOUT | ImplementedHooks::UI_TEXT
+      ImplementedHooks::GATEWAY_EVENT
+         | ImplementedHooks::INCOMING_MESSAGE
+         | ImplementedHooks::UI_LAYOUT
+         | ImplementedHooks::UI_TEXT
    );
    assert!(!m.gateway_events.contains(&"GUILD_MEMBER_ADD".to_owned()));
    assert!(m.gateway_events.contains(&"GUILD_MEMBER_UPDATE".to_owned()));
@@ -92,24 +95,10 @@ fn manifest_and_settings_match_catalog() {
       "colorChatMessages",
       "messageSaturation",
    ]);
-   let defaults = RoleColorEverywhereSettings {
-      chat_mentions:       true,
-      member_list:         true,
-      voice_users:         true,
-      reactors_list:       true,
-      poll_results:        true,
-      color_chat_messages: false,
-      message_saturation:  30.0,
-   };
-   assert_eq!(role_color_targets(defaults), vec![
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation("channel-list-box".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix("chat-rows-".to_owned())),
-   ]);
-   assert!(role_color_text_scopes(defaults).len() <= 16);
 }
 
 #[test]
-fn saturation_scaling_and_css_toggles() {
+fn saturation_scaling_and_places() {
    let pure_red = 0xFF0000;
    assert_eq!(apply_saturation(pure_red, 100.0), 0xFF0000);
    assert_eq!(apply_saturation(pure_red, 0.0), 0x808080);
@@ -126,13 +115,148 @@ fn saturation_scaling_and_css_toggles() {
       color_chat_messages: false,
       message_saturation:  40.0,
    };
-   assert!(build_css(s).is_none());
    assert!(role_color_targets(s).is_empty());
+   assert!(role_color_text_scopes(s).is_empty());
    s.member_list = true;
-   let css = build_css(s).unwrap();
-   assert!(css.contains("membersGroup"));
-   assert!(!css.contains("voiceUser"));
-   assert!(!css.contains("poll"));
+   assert_eq!(role_color_targets(s).len(), 2);
+   let places: Vec<Place> = role_color_text_scopes(s).iter().map(|(p, _)| *p).collect();
+   assert_eq!(places, [Place::MemberList, Place::Typing]);
+}
+
+/// What the plugin makes of a text at one of its places.
+fn at(
+   h: &mut TestHarnessV2<RoleColorEverywhere>,
+   place: Place,
+   context: TextContext,
+   text: &str,
+   id_path: &[&str],
+) -> Vec<UiTextOp> {
+   let index = h.plugin().places.iter().position(|&p| p == place);
+   h.dispatch_ui_text(&UiTextSnapshot {
+      matched_scope_idx: index.map_or(u16::MAX, |i| i as u16),
+      text: text.to_owned(),
+      context,
+      has_plain_color: true,
+      id_path: id_path.iter().map(|&id| id.to_owned()).collect(),
+      ancestor_divs: 2,
+      runs: Vec::new(),
+   })
+}
+
+fn color(rgb: u32) -> Vec<UiTextOp> {
+   vec![UiTextOp::SetColor(UiColor::Rgba((rgb << 8) | 0xFF))]
+}
+
+fn open(h: &mut TestHarnessV2<RoleColorEverywhere>, id_name: &str, id_number: Option<u64>) {
+   let ops = h.dispatch_ui(&UiNodeSnapshot {
+      node_handle: 0,
+      matched_target_idx: 0,
+      id_name: Some(id_name.to_owned()),
+      id_number,
+      automation_id: None,
+      label: None,
+      child_count: 2,
+      background_rgba: None,
+      view_id: None,
+      nearest_id: None,
+      ancestors: Vec::new(),
+   });
+   assert!(ops.is_empty());
+}
+
+#[test]
+fn groups_people_in_voice_and_loaded_messages_get_their_colors() {
+   let mut host = MockHostV2::for_plugin::<RoleColorEverywhere>();
+   host.v1.set_bool("colorChatMessages", true);
+   host.v1.set_number("messageSaturation", 100.0);
+   let mut h = TestHarnessV2::<RoleColorEverywhere>::with_host(host);
+   h.enable().unwrap();
+   h.dispatch_gateway(&GatewayEvent {
+      name:            "GUILD_CREATE".to_owned(),
+      payload_json:    format!(
+         r#"{{"id":"{GUILD_ID}","channels":[{{"id":"{CHAN_ID}"}}],
+            "roles":[{{"id":"{ROLE_HIGH}","name":"Trip crew","position":5,"color":3447003}}],
+            "members":[{{"user":{{"id":"{USER_ID}","username":"alice","global_name":"Alice"}},"roles":["{ROLE_HIGH}"]}}]}}"#
+      ),
+      current_user_id: None,
+   });
+   open(&mut h, "channel-list-box", GUILD_ID.parse().ok());
+   let blue = color(0x3498DB);
+   let unknown = TextContext::Unknown;
+
+   // The heading of a group is two texts.
+   let group = "mh.0.kmember-list-rows.k9115549238062480617.0";
+   let list = Place::MemberList;
+   assert_eq!(
+      at(&mut h, list, unknown, "Trip crew", &["member-list", group]),
+      blue
+   );
+   assert_eq!(
+      at(&mut h, list, unknown, " — 4", &["member-list", group]),
+      blue
+   );
+   let online = "mh.0.kmember-list-rows.k5807747959187354547.0";
+   assert!(at(&mut h, list, unknown, "Online", &["member-list", online]).is_empty());
+   assert!(at(&mut h, list, unknown, " — 4", &["member-list", online]).is_empty());
+   let name = format!("mh.0.kmember-list-rows.k{USER_ID}.kmb-{USER_ID}.1.0.0");
+   let member = ["member-list", "member", &name];
+   assert_eq!(
+      at(&mut h, list, TextContext::MemberList, "Ali", &member),
+      blue
+   );
+   let status = ["member-list", "member", "el"];
+   assert!(at(&mut h, list, TextContext::MemberList, "Alice", &status).is_empty());
+
+   // These come without the ids around them.
+   assert_eq!(at(&mut h, Place::Voice, unknown, "Alice", &[]), blue);
+   assert!(at(&mut h, Place::Voice, unknown, "Muted", &[]).is_empty());
+
+   // Who reacted and who voted, each with the username below the name.
+   let reactor = [
+      "mana-modal-content",
+      "el",
+      "{}/scroller",
+      "{}",
+      "{}/reveal",
+      "el",
+      "el",
+   ];
+   let voter = ["el", "el", "el", "{}/scroller", "{}", "el", "el"];
+   for (row, setting) in [(reactor, "reactorsList"), (voter, "pollResults")] {
+      assert_eq!(at(&mut h, Place::Dialog, unknown, "Alice", &row), blue);
+      assert!(at(&mut h, Place::Dialog, unknown, "alice", &row).is_empty());
+      assert!(at(&mut h, Place::Dialog, unknown, "Alice", &["modal", "el"]).is_empty());
+      h.set_setting(setting, SettingValue::Bool(false));
+      assert!(at(&mut h, Place::Dialog, unknown, "Alice", &row).is_empty());
+      h.set_setting(setting, SettingValue::Bool(true));
+   }
+
+   // A message of the past does not name its server.
+   let message = format!(
+      r#"{{"id":"{MSG_ID}","channel_id":"{CHAN_ID}","author":{{"id":"{USER_ID}","username":"alice"}}}}"#
+   );
+   assert_eq!(h.dispatch_incoming(&message), Verdict::Pass);
+   let content = format!("message-content-{MSG_ID}");
+   assert_eq!(
+      at(&mut h, Place::Chat, unknown, "hello", &["msg", &content]),
+      blue
+   );
+   assert!(
+      at(&mut h, Place::Chat, unknown, "hello", &[
+         "msg",
+         "message-content-1"
+      ])
+      .is_empty()
+   );
+
+   // Nobody has a role in direct messages.
+   open(&mut h, "dm-list-box", None);
+   assert!(
+      at(&mut h, Place::Chat, TextContext::MessageAuthor, "Alice", &[
+         "msg"
+      ])
+      .is_empty()
+   );
 }
 
 #[test]
@@ -189,41 +313,30 @@ fn highest_nonzero_role_resolution_and_ui_tinting() {
         ),
         current_user_id: None,
     });
-
-   // Member list header & mention & voice & reactor & poll & chat message body
-   // all tint cleanly.
-   let header_ops = h.dispatch_ui_text(&UiTextSnapshot {
-      matched_scope_idx: 0,
-      text:              "Admin — 3".to_owned(),
-      context:           TextContext::MemberList,
-      has_plain_color:   true,
-      id_path:           vec![format!("chat-rows-{CHAN_ID}"), "role-header-1".to_owned()],
-      ancestor_divs:     2,
-      runs:              Vec::new(),
-   });
-   assert_eq!(header_ops, vec![UiTextOp::SetColor(UiColor::Rgba(
-      0x2ECC_71FF
-   ))]);
-
-   let mention_ops = h.dispatch_ui_text(&UiTextSnapshot {
-      matched_scope_idx: 0,
-      text:              "@Alice".to_owned(),
-      context:           TextContext::Unknown,
-      has_plain_color:   true,
-      id_path:           vec![format!("chat-rows-{CHAN_ID}")],
-      ancestor_divs:     1,
-      runs:              Vec::new(),
-   });
-   assert_eq!(mention_ops, vec![UiTextOp::SetColor(UiColor::Rgba(
-      0x2ECC_71FF
-   ))]);
-
+   open(&mut h, "channel-list-box", Some(gid));
+   let unknown = TextContext::Unknown;
+   assert_eq!(
+      at(&mut h, Place::Chat, unknown, "@Alice", &["msg"]),
+      color(0x2ECC71)
+   );
+   assert_eq!(
+      at(&mut h, Place::Chat, TextContext::ReplyAuthor, "@Alice", &[
+         "msg"
+      ]),
+      color(0x2ECC71)
+   );
+   let content = format!("message-content-{MSG_ID}");
+   assert_eq!(
+      at(&mut h, Place::Chat, unknown, "hello", &["msg", &content]),
+      color(apply_saturation(0x2ECC71, 30.0))
+   );
+   let typing = h.plugin().places.iter().position(|&p| p == Place::Typing);
    let typing_ops = h.dispatch_ui_text(&UiTextSnapshot {
-      matched_scope_idx: 0,
+      matched_scope_idx: typing.unwrap() as u16,
       text:              "Alice is typing...".to_owned(),
       context:           TextContext::TypingBar,
       has_plain_color:   true,
-      id_path:           vec![format!("chat-rows-{CHAN_ID}"), "typing-row".to_owned()],
+      id_path:           vec!["typing-row".to_owned()],
       ancestor_divs:     2,
       runs:              vec![TextRunSpan {
          run_index:  0,
@@ -237,38 +350,13 @@ fn highest_nonzero_role_resolution_and_ui_tinting() {
       color:     UiColor::Rgba(0x2ECC_71FF),
    })]);
 
-   let msg_body_ops = h.dispatch_ui_text(&UiTextSnapshot {
-      matched_scope_idx: 0,
-      text:              "hello".to_owned(),
-      context:           TextContext::Unknown,
-      has_plain_color:   true,
-      id_path:           vec![
-         format!("chat-rows-{CHAN_ID}"),
-         format!("message-content-{MSG_ID}"),
-      ],
-      ancestor_divs:     2,
-      runs:              Vec::new(),
-   });
-   let expected_rgb = apply_saturation(0x2ECC71, 30.0);
-   assert_eq!(msg_body_ops, vec![UiTextOp::SetColor(UiColor::Rgba(
-      (expected_rgb << 8) | 0xFF
-   ))]);
-
-   // Toggling voiceUsers off disables voice tinting and refreshes scopes.
+   // Without the lists of names there is one place less.
+   assert_eq!(
+      at(&mut h, Place::Voice, unknown, "Alice", &[]),
+      color(0x2ECC71)
+   );
    h.set_setting("voiceUsers", SettingValue::Bool(false));
-   let voice_ops = h.dispatch_ui_text(&UiTextSnapshot {
-      matched_scope_idx: 0,
-      text:              "Alice".to_owned(),
-      context:           TextContext::Unknown,
-      has_plain_color:   true,
-      id_path:           vec![
-         format!("chat-rows-{CHAN_ID}"),
-         format!("voice-user-{USER_ID}"),
-      ],
-      ancestor_divs:     2,
-      runs:              Vec::new(),
-   });
-   assert!(voice_ops.is_empty());
+   assert!(at(&mut h, Place::Voice, unknown, "Alice", &[]).is_empty());
 
    // Role delete falls back to ROLE_LOW (#e74c3c).
    h.dispatch_gateway(&GatewayEvent {
@@ -281,7 +369,6 @@ fn highest_nonzero_role_resolution_and_ui_tinting() {
    h.disable();
    assert!(h.host().ui_targets.is_empty());
    assert!(h.host().ui_text_scopes.is_empty());
-   assert!(h.host().v1.css.is_none());
 }
 
 #[test]
@@ -323,7 +410,7 @@ fn role_tie_break_nick_eviction_and_inline_mention_runs() {
       text:              "OldNick saw @OldNick".to_owned(),
       context:           TextContext::Unknown,
       has_plain_color:   true,
-      id_path:           vec![format!("chat-rows-{CHAN_ID}")],
+      id_path:           vec!["msg".to_owned()],
       ancestor_divs:     1,
       runs:              vec![
          TextRunSpan {
@@ -360,7 +447,7 @@ fn role_tie_break_nick_eviction_and_inline_mention_runs() {
          text:              "@OldNick".to_owned(),
          context:           TextContext::Unknown,
          has_plain_color:   true,
-         id_path:           vec![format!("chat-rows-{CHAN_ID}")],
+         id_path:           vec!["msg".to_owned()],
          ancestor_divs:     1,
          runs:              Vec::new(),
       })
@@ -372,7 +459,7 @@ fn role_tie_break_nick_eviction_and_inline_mention_runs() {
          text:              "@NewNick".to_owned(),
          context:           TextContext::Unknown,
          has_plain_color:   true,
-         id_path:           vec![format!("chat-rows-{CHAN_ID}")],
+         id_path:           vec!["msg".to_owned()],
          ancestor_divs:     1,
          runs:              Vec::new(),
       }),

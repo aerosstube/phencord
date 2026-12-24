@@ -4,16 +4,13 @@
 #![deny(unsafe_code)]
 
 mod color;
-mod css;
 mod gateway;
+mod places;
 mod roles;
 
+use std::collections::BTreeMap;
+
 pub use color::apply_saturation;
-pub use css::{
-   build_css,
-   role_color_targets,
-   role_color_text_scopes,
-};
 use gateway::{
    GuildDeletePayload,
    GuildPayload,
@@ -42,12 +39,36 @@ use phencord_sdk::{
    UiColor,
    UiNodeSnapshot,
    UiOp,
+   UiTarget,
    UiTextOp,
    UiTextSnapshot,
+   Verdict,
+};
+use places::{
+   CHANNEL_LIST_ID,
+   DM_LIST_ID,
+   is_name_in_dialog,
+};
+pub use places::{
+   Place,
+   role_color_targets,
+   role_color_text_scopes,
 };
 use roles::RoleCache;
 
 const MAX_RUN_OPS: usize = 8;
+/// Groups of the member list whose color is remembered.
+const MAX_GROUPS: usize = 64;
+
+/// What is open on the left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Open {
+   #[default]
+   Unknown,
+   /// Direct messages and groups, nobody has a role there.
+   Dms,
+   Guild(u64),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Settings)]
 pub struct RoleColorEverywhereSettings {
@@ -140,6 +161,12 @@ fn rgba(rgb: u32) -> UiColor {
    UiColor::Rgba(((rgb & 0x00FF_FFFF) << 8) | 0xFF)
 }
 
+fn paint(rgb: Option<u32>) -> Vec<UiTextOp> {
+   rgb.map(|rgb| UiTextOp::SetColor(rgba(rgb)))
+      .into_iter()
+      .collect()
+}
+
 #[phencord_sdk::plugin_v2(
     id = "roleColorEverywhere",
     name = "RoleColorEverywhere",
@@ -148,7 +175,7 @@ fn rgba(rgb: u32) -> UiColor {
     tags = ["Roles", "Appearance"],
     default_enabled = false,
     requires_restart = false,
-    needs = [Gateway, DynamicTheme],
+    needs = [Gateway, IncomingMessage],
     needs_v2 = [UiTapLayout, UiTapText],
     gateway_events = [
         "READY",
@@ -162,13 +189,18 @@ fn rgba(rgb: u32) -> UiColor {
         "MESSAGE_CREATE",
         "TYPING_START",
     ],
-    hooks = [GatewayEvent, UiLayout, UiText],
+    hooks = [GatewayEvent, IncomingMessage, UiLayout, UiText],
 )]
 #[derive(Debug, Default)]
 pub struct RoleColorEverywhere {
-   enabled:         bool,
-   cache:           RoleCache,
-   active_guild_id: Option<u64>,
+   enabled:      bool,
+   cache:        RoleCache,
+   open:         Open,
+   /// Where each of the text scopes is.
+   places:       Vec<Place>,
+   /// The name of a group in the member list and its number of people are two
+   /// texts. This is the color of the first one by the id both stand in.
+   group_colors: BTreeMap<String, u32>,
 }
 
 impl RoleColorEverywhere {
@@ -180,30 +212,107 @@ impl RoleColorEverywhere {
       self.cache.role_header_color(guild_id, header_text)
    }
 
-   fn sync_ui(&self, cx: &mut CxV2<'_, RoleColorEverywhereSettings>) {
+   fn sync_ui(
+      &mut self,
+      cx: &mut CxV2<'_, RoleColorEverywhereSettings>,
+   ) -> Result<(), PluginError> {
       let s = *cx.settings();
-      match build_css(s) {
-         Some(css) => {
-            let _ = cx.ui().set_css(&css);
-         },
-         None => {
-            let _ = cx.ui().clear_css();
-         },
-      }
-      let _ = cx.ui_tap().set_ui_targets(&role_color_targets(s));
-      let _ = cx.ui_tap().set_ui_text_scopes(&role_color_text_scopes(s));
+      let (places, scopes): (Vec<Place>, Vec<UiTarget>) =
+         role_color_text_scopes(s).into_iter().unzip();
+      self.places = places;
+      cx.ui_tap().set_ui_targets(&role_color_targets(s))?;
+      cx.ui_tap().set_ui_text_scopes(&scopes)?;
+      Ok(())
    }
 
-   fn resolve_guild_from_path(&self, path: &[String]) -> Option<u64> {
-      if let Some(gid) = find_path_id(path, &["guild-", "rail-guild-"]) {
-         return Some(gid);
+   fn open_guild(&self) -> Option<u64> {
+      match self.open {
+         Open::Guild(gid) => Some(gid),
+         Open::Unknown | Open::Dms => None,
       }
-      if let Some(cid) = find_path_id(path, &["chat-rows-", "chat-rows#", "chat-rows:"]) {
-         if let Some(gid) = self.cache.guild_for_channel(cid) {
-            return Some(gid);
+   }
+
+   fn color_name(&self, name: &str) -> Vec<UiTextOp> {
+      paint(self.cache.color_for_name(self.open_guild(), name))
+   }
+
+   /// Leaves the username under a name as it is.
+   fn color_shown_name(&self, name: &str) -> Vec<UiTextOp> {
+      paint(
+         self
+            .open_guild()
+            .and_then(|gid| self.cache.color_for_shown_name(gid, name)),
+      )
+   }
+
+   fn color_in_member_list(&mut self, snap: &UiTextSnapshot) -> Vec<UiTextOp> {
+      // `mh.0.kmember-list-rows.k<group>.0` around the heading of a group,
+      // `mh.0.kmember-list-rows.k<user>.kmb-<user>.1.0.0` around a name.
+      let Some(around) = snap.id_path.last().filter(|id| id.starts_with("mh.")) else {
+         return Vec::new();
+      };
+      if let Some((_, user)) = around.split_once(".kmb-") {
+         let uid = user.split('.').next().and_then(|id| id.parse().ok());
+         return paint(
+            self
+               .open_guild()
+               .zip(uid)
+               .and_then(|(gid, uid)| self.cache.member_color(gid, uid)),
+         );
+      }
+      let is_count = snap.text.trim_start().starts_with('—');
+      if is_count {
+         return paint(self.group_colors.get(around).copied());
+      }
+      let color = self.cache.role_header_color(self.open_guild(), &snap.text);
+      match color {
+         Some(rgb) => {
+            if self.group_colors.len() >= MAX_GROUPS {
+               self.group_colors.clear();
+            }
+            self.group_colors.insert(around.clone(), rgb);
+         },
+         None => {
+            self.group_colors.remove(around);
+         },
+      }
+      paint(color)
+   }
+
+   fn color_in_chat(&self, s: RoleColorEverywhereSettings, snap: &UiTextSnapshot) -> Vec<UiTextOp> {
+      let gid = self.open_guild();
+      if matches!(
+         snap.context,
+         TextContext::MessageAuthor | TextContext::ReplyAuthor
+      ) {
+         let author = find_path_id(&snap.id_path, &[
+            "message-row-",
+            "message-header-",
+            "message-author-",
+         ])
+         .and_then(|mid| self.cache.message_author_color(gid, mid));
+         return match author {
+            Some(rgb) => paint(Some(rgb)),
+            None => self.color_name(&snap.text),
+         };
+      }
+      if s.color_chat_messages && path_has_prefix(&snap.id_path, "message-content-") {
+         let author = find_path_id(&snap.id_path, &["message-content-", "message-row-"])
+            .and_then(|mid| self.cache.message_author_color(gid, mid));
+         if let Some(rgb) = author {
+            return paint(Some(apply_saturation(rgb, s.message_saturation)));
          }
       }
-      self.active_guild_id
+      if s.chat_mentions {
+         let ops = self.tint_mention_runs(gid, snap, true);
+         if !ops.is_empty() {
+            return ops;
+         }
+         if snap.text.starts_with('@') {
+            return self.color_name(&snap.text);
+         }
+      }
+      Vec::new()
    }
 
    fn tint_mention_runs(
@@ -255,22 +364,17 @@ impl PluginV2 for RoleColorEverywhere {
 
    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
       self.enabled = true;
-      let s = *cx.settings();
-      if let Some(css) = build_css(s) {
-         cx.ui().set_css(&css)?;
-      }
-      cx.ui_tap().set_ui_targets(&role_color_targets(s))?;
-      cx.ui_tap().set_ui_text_scopes(&role_color_text_scopes(s))?;
-      Ok(())
+      self.sync_ui(cx)
    }
 
    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
       self.enabled = false;
       self.cache.clear_all();
-      self.active_guild_id = None;
+      self.group_colors.clear();
+      self.places.clear();
+      self.open = Open::Unknown;
       let _ = cx.ui_tap().set_ui_targets(&[]);
       let _ = cx.ui_tap().set_ui_text_scopes(&[]);
-      let _ = cx.ui().clear_css();
    }
 
    fn on_setting_changed_v2(
@@ -282,7 +386,7 @@ impl PluginV2 for RoleColorEverywhere {
       if !self.enabled {
          return;
       }
-      self.sync_ui(cx);
+      let _ = self.sync_ui(cx);
       let _ = cx.ui().request_refresh();
    }
 
@@ -365,36 +469,24 @@ impl PluginV2 for RoleColorEverywhere {
       }
    }
 
-   fn on_ui(&mut self, _cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
-      if !self.enabled {
-         return Vec::new();
+   fn on_incoming_message_v2(
+      &mut self,
+      _cx: &mut CxV2<'_, Self::Settings>,
+      payload_json: &str,
+   ) -> Verdict {
+      if self.enabled {
+         if let Ok(msg) = serde_json::from_str::<MessageCreatePayload>(payload_json) {
+            self.cache.ingest_message(&msg);
+         }
       }
-      // Learn active guild from layout snapshots without injecting intrusive
-      // child widgets.
-      for cand in node
-         .id_name
-         .as_deref()
-         .into_iter()
-         .chain(node.automation_id.as_deref())
-         .chain(node.ancestors.iter().flat_map(|a| {
-            a.id_name
-               .as_deref()
-               .into_iter()
-               .chain(a.automation_id.as_deref())
-         }))
-      {
-         if let Some(gid) =
-            parse_prefixed_u64(cand, "guild-").or_else(|| parse_prefixed_u64(cand, "rail-guild-"))
-         {
-            self.active_guild_id = Some(gid);
-            break;
-         }
-         if let Some(cid) = parse_prefixed_u64(cand, "chat-rows-") {
-            if let Some(gid) = self.cache.guild_for_channel(cid) {
-               self.active_guild_id = Some(gid);
-               break;
-            }
-         }
+      Verdict::Pass
+   }
+
+   fn on_ui(&mut self, _cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
+      match (node.id_name.as_deref(), node.id_number) {
+         (Some(CHANNEL_LIST_ID), Some(gid)) => self.open = Open::Guild(gid),
+         (Some(DM_LIST_ID), _) => self.open = Open::Dms,
+         _ => {},
       }
       Vec::new()
    }
@@ -404,139 +496,18 @@ impl PluginV2 for RoleColorEverywhere {
       cx: &mut CxV2<'_, Self::Settings>,
       snap: &UiTextSnapshot,
    ) -> Vec<UiTextOp> {
-      if !self.enabled {
+      if !self.enabled || self.open == Open::Dms {
          return Vec::new();
       }
-      let s = *cx.settings();
-      let gid = self.resolve_guild_from_path(&snap.id_path);
-      match snap.context {
-         TextContext::RolePill => {
-            if !s.member_list {
-               return Vec::new();
-            }
-            self
-               .cache
-               .role_header_color(gid, &snap.text)
-               .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-               .unwrap_or_default()
+      match self.places.get(usize::from(snap.matched_scope_idx)) {
+         Some(Place::Chat) => self.color_in_chat(*cx.settings(), snap),
+         Some(Place::MemberList) => self.color_in_member_list(snap),
+         Some(Place::Voice) => self.color_shown_name(&snap.text),
+         Some(Place::Dialog) if is_name_in_dialog(*cx.settings(), &snap.id_path) => {
+            self.color_shown_name(&snap.text)
          },
-         TextContext::MemberList => {
-            if !s.member_list {
-               return Vec::new();
-            }
-            if path_has_prefix(&snap.id_path, "role-header-") {
-               return self
-                  .cache
-                  .role_header_color(gid, &snap.text)
-                  .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-                  .unwrap_or_default();
-            }
-            if let (Some(g), Some(uid)) = (
-               gid,
-               find_path_id(&snap.id_path, &["member-row-", "member-styled-name-"]),
-            ) {
-               if let Some(rgb) = self.cache.member_color(g, uid) {
-                  return vec![UiTextOp::SetColor(rgba(rgb))];
-               }
-            }
-            self
-               .cache
-               .color_for_name(gid, &snap.text)
-               .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-               .unwrap_or_default()
-         },
-         TextContext::TypingBar => {
-            if !s.chat_mentions && !s.voice_users && !s.member_list {
-               return Vec::new();
-            }
-            if !snap.runs.is_empty() {
-               return self.tint_mention_runs(gid, snap, false);
-            }
-            self
-               .cache
-               .color_for_name(gid, &snap.text)
-               .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-               .unwrap_or_default()
-         },
-         TextContext::MessageAuthor | TextContext::ReplyAuthor => {
-            if !s.chat_mentions && !s.color_chat_messages {
-               return Vec::new();
-            }
-            if let Some(mid) = find_path_id(&snap.id_path, &[
-               "message-row-",
-               "message-header-",
-               "message-author-",
-            ]) {
-               if let Some(rgb) = self.cache.message_author_color(mid) {
-                  return vec![UiTextOp::SetColor(rgba(rgb))];
-               }
-            }
-            self
-               .cache
-               .color_for_name(gid, &snap.text)
-               .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-               .unwrap_or_default()
-         },
-         TextContext::Unknown => {
-            if path_has_prefix(&snap.id_path, "role-header-") {
-               return s
-                  .member_list
-                  .then(|| self.cache.role_header_color(gid, &snap.text))
-                  .flatten()
-                  .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-                  .unwrap_or_default();
-            }
-            if path_has_prefix(&snap.id_path, "voice-user-") {
-               return s
-                  .voice_users
-                  .then(|| self.cache.color_for_name(gid, &snap.text))
-                  .flatten()
-                  .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-                  .unwrap_or_default();
-            }
-            if path_has_prefix(&snap.id_path, "reactor-") {
-               return s
-                  .reactors_list
-                  .then(|| self.cache.color_for_name(gid, &snap.text))
-                  .flatten()
-                  .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-                  .unwrap_or_default();
-            }
-            if path_has_prefix(&snap.id_path, "poll-") {
-               return s
-                  .poll_results
-                  .then(|| self.cache.color_for_name(gid, &snap.text))
-                  .flatten()
-                  .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-                  .unwrap_or_default();
-            }
-            if s.color_chat_messages && path_has_prefix(&snap.id_path, "message-content-") {
-               if let Some(mid) = find_path_id(&snap.id_path, &["message-content-", "message-row-"])
-               {
-                  if let Some(base_rgb) = self.cache.message_author_color(mid) {
-                     let scaled = apply_saturation(base_rgb, s.message_saturation);
-                     return vec![UiTextOp::SetColor(rgba(scaled))];
-                  }
-               }
-            }
-            if s.chat_mentions {
-               if !snap.runs.is_empty() {
-                  let ops = self.tint_mention_runs(gid, snap, true);
-                  if !ops.is_empty() {
-                     return ops;
-                  }
-               }
-               if snap.text.starts_with('@') {
-                  return self
-                     .cache
-                     .color_for_name(gid, &snap.text)
-                     .map(|rgb| vec![UiTextOp::SetColor(rgba(rgb))])
-                     .unwrap_or_default();
-               }
-            }
-            Vec::new()
-         },
-         TextContext::ProfileHeader | TextContext::ChannelName => Vec::new(),
+         Some(Place::Typing) => self.tint_mention_runs(self.open_guild(), snap, false),
+         Some(Place::Dialog) | None => Vec::new(),
       }
    }
 }

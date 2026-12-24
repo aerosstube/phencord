@@ -199,7 +199,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoF1** | Stops the F1 key from opening Discord's help | ✓ | ✓ | ✓ | - |
 | **NoTypingAnimation** | Freezes the moving dots shown while someone types | ✓ | ✓ | ✓ | - |
 | **oneko** | Adds a small cat that runs after your mouse pointer in the Discord window | ✓ | ✓ | ✓ | - |
-| **RoleColorEverywhere** | Colors mentions in chat and names in reaction and poll lists by role. *Names in voice channels and role headings in the member list stay as they are.* | part | part | - | - |
+| **RoleColorEverywhere** | Colors names in voice channels, reactions, polls and the member list, role headings, mentions and, if you turn it on, messages by role. *In a message with a mention the plain words around it keep their color.* | ✓ | ✓ | - | - |
 
 ## Notifications
 

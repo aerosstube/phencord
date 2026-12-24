@@ -95,7 +95,6 @@ OWN_POWERS = {
 WITHOUT_EFFECT = {
     "call-timer": ("showInHoverCard",),
     "fake-profile-themes": ("nitroFirst",),
-    "role-color-everywhere": ("memberList", "voiceUsers"),
     "show-hidden-things": ("showInvitesPaused",),
     "show-me-your-name": ("friendNicknames",),
     "usrbg": ("voiceBackground",),

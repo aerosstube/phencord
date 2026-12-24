@@ -7,6 +7,7 @@ use super::*;
 
 const TABLE: usize = 0x5000_1000;
 const INVALIDATOR_OFF: usize = 0x400;
+const REFRESHING_OFF: usize = 0x7FA;
 const WINDOW_WORDS: usize = 0x800 / 8;
 
 const HWND_OFF: usize = 0x30;
@@ -36,6 +37,7 @@ fn syms() -> Syms {
       table:           TABLE,
       set_background:  record as *const () as usize,
       invalidator_off: INVALIDATOR_OFF,
+      refreshing_off:  Some(REFRESHING_OFF),
       base_layer:      None,
    }
 }
@@ -141,6 +143,43 @@ fn the_field_is_found_by_the_method_table_and_only_near_the_invalidator() {
       assert_eq!(run(true, &[addr(&w)]), Outcome::Unsupported);
       assert_eq!(calls(), []);
       assert_eq!(backdrop::shown_in(), 0);
+   }
+}
+
+#[test]
+fn the_search_ends_where_the_window_may_end() {
+   let _alone = alone();
+   for (refreshing, field, is_found) in [
+      // As far as the search goes.
+      (Some(0x300), 0xF8, true),
+      (Some(0x300), 0x100, false),
+      // The window may end right after `refreshing`.
+      (Some(0x52), 0x40, true),
+      (Some(0x4A), 0x40, false),
+      (Some(0x0A), 0x08, false),
+      // Nothing tells how long the window is.
+      (None, 0x08, true),
+      (None, 0x10, false),
+      (Some(-0x200), 0x08, true),
+      (Some(-0x200), 0x10, false),
+   ] {
+      let at = |off: isize| INVALIDATOR_OFF.strict_add_signed(off);
+      let w = window(0xA0, TABLE, at(field));
+      let syms = Syms {
+         refreshing_off: refreshing.map(at),
+         ..syms()
+      };
+      // SAFETY: as in `run`.
+      let outcome = unsafe { apply(Some(&syms), true, &[addr(&w)], || QuadHook::Attached) };
+      let expected = if is_found {
+         Outcome::Shown
+      } else {
+         Outcome::Unsupported
+      };
+      assert_eq!(outcome, expected, "{refreshing:x?} {field:#x}");
+      // What lies in front of the invalidator is always looked at.
+      let first = field_places(syms.invalidator_off, syms.refreshing_off).next();
+      assert_eq!(first, Some(at(-0x100)));
    }
 }
 

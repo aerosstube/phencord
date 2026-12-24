@@ -61,6 +61,8 @@ struct Syms {
    table:           usize,
    set_background:  usize,
    invalidator_off: usize,
+   /// `Window::refreshing`, a field far behind the ones looked at.
+   refreshing_off:  Option<usize>,
    base_layer:      Option<BaseLayer>,
 }
 
@@ -109,6 +111,7 @@ pub(crate) fn init(base: usize, report: &ScanReport) {
       table: base.wrapping_add(table as usize),
       set_background: base.wrapping_add(set_background as usize),
       invalidator_off,
+      refreshing_off: settings.window_refreshing_off,
       base_layer,
    });
 }
@@ -250,6 +253,23 @@ unsafe fn apply(
    outcome
 }
 
+/// Where in `gpui::Window` the platform's window may start, up to
+/// [`SEARCH_RADIUS`] around the invalidator. `Window` reaches at least to
+/// `refreshing`, so nothing is read from there on. When that field does not
+/// tell where to stop, the last place is the one right behind the invalidator.
+fn field_places(
+   invalidator_off: usize,
+   refreshing_off: Option<usize>,
+) -> impl Iterator<Item = usize> {
+   const FIELD: usize = size_of::<[usize; 2]>();
+   let behind = invalidator_off + size_of::<usize>();
+   let end = match refreshing_off {
+      Some(off) if off > invalidator_off => off.min(behind + SEARCH_RADIUS),
+      _ => behind + FIELD,
+   };
+   ((invalidator_off - SEARCH_RADIUS) & !7..end.saturating_sub(FIELD - 1)).step_by(8)
+}
+
 /// Calls `set_background_appearance` on the platform's window of `window` and
 /// takes the solid layer away or allows it again. `false` and no change when
 /// `window` does not hold one of the known kind.
@@ -257,15 +277,14 @@ unsafe fn apply(
 /// # Safety
 /// As for [`apply`].
 unsafe fn set_background(window: usize, syms: &Syms, appearance: u8) -> bool {
-   let first = (window + syms.invalidator_off - SEARCH_RADIUS) & !7;
    // `Window::platform_window` is a `Box<dyn PlatformWindow>`: the object, then
    // its method table. The table is known, so finding its address in the window
    // proves the field without a fixed offset.
-   let object = (0..SEARCH_RADIUS / 4).find_map(|i| {
-      let at = (first + i * 8) as *const [usize; 2];
-      // SAFETY: `invalidator_off` lies `SEARCH_RADIUS` or more behind the start
-      // of `gpui::Window` and thousands of bytes before its end
-      // (`window_refreshing_off`).
+   let object = field_places(syms.invalidator_off, syms.refreshing_off).find_map(|off| {
+      let at = (window + off) as *const [usize; 2];
+      // SAFETY: `field_places` stays between the start of `gpui::Window` and
+      // another field of it. Without that field it ends with the place the
+      // platform's window has today, which is far from the end.
       let [object, table] = unsafe { at.read() };
       (table == syms.table && object != 0).then_some(object)
    });

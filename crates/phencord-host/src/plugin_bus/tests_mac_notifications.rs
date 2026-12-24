@@ -217,12 +217,12 @@ fn macos_os_notification_sound_enforces_one_ping_and_notification_volume() {
    // Enqueue DM alert + guild alert concurrently, then resolve out of order via
    // threadIdentifier.
    record_alert(900000000000000001, 1);
-   record_alert(500, 10);
+   record_alert(500000000000000001, 10);
    record_alert(900000000000000001, 2);
 
    // Guild channel 500 finishes first: not muted, scaled to 50%.
    assert_eq!(
-      evaluate_os_notification_sound(Some("500"), Some(staged)),
+      evaluate_os_notification_sound(Some("500000000000000001"), Some(staged)),
       OsNotificationSoundAction::ReplaceWithScaled { volume: 0.5 }
    );
    // DM 900000000000000001 msg 1 finishes next: muted by MessageAlertPolicy.
@@ -238,17 +238,17 @@ fn macos_os_notification_sound_enforces_one_ping_and_notification_volume() {
 
    // At 0% notificationVolume, even guild notifications are suppressed.
    crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(0.0));
-   record_alert(500, 11);
+   record_alert(500000000000000001, 11);
    assert_eq!(
-      evaluate_os_notification_sound(Some("500"), Some(staged)),
+      evaluate_os_notification_sound(Some("500000000000000001"), Some(staged)),
       OsNotificationSoundAction::Suppress
    );
 
    // At 100% notificationVolume, unmuted pings pass through untouched.
    crate::wasm_bridge::voice_hooks::set_notification_volume_scale("notificationVolume", Some(1.0));
-   record_alert(500, 12);
+   record_alert(500000000000000001, 12);
    assert_eq!(
-      evaluate_os_notification_sound(Some("500"), Some(staged)),
+      evaluate_os_notification_sound(Some("500000000000000001"), Some(staged)),
       OsNotificationSoundAction::PassThrough
    );
    // Muted channel 900000000000000001 ping still suppressed even at 100%

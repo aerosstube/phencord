@@ -239,16 +239,18 @@ fn ring(name: &'static str, volume: f32) -> Cmd {
    cmd
 }
 
-/// Sends `cmd`, optionally right after the alert of `(channel, message)`;
-/// returns what Discord got.
+/// Sends `cmd`, optionally right after the alert of `(channel, message)`, whose
+/// ids come behind references as in Discord `2.0.102043`; returns what Discord
+/// got.
 fn play(cmd: &mut Cmd, alert: Option<(u64, u64)>) -> (u8, f32) {
    let mut sret = [0u8; 16];
    let sret = sret.as_mut_ptr().cast::<c_void>();
    if let Some((channel, message)) = alert {
+      let env = [&raw const channel, &raw const message];
       // SAFETY: `ORIG_MESSAGE_ALERT` holds `fake_alert`, which only returns
-      // `sret`.
+      // `sret`; `env` and the ids it points at outlive the call.
       unsafe {
-         detour_message_alert(sret, sret, channel, message, sret, 0);
+         detour_message_alert(sret, sret, env.as_ptr() as u64, 0, sret, 0);
       }
    }
    SENT.with(|s| s.set(None));

@@ -177,6 +177,9 @@ pub(super) fn apply_plugin_scan_rules(
         "characterCounter" if !s.actions_composer_text => {
             push_unique(scan_missing, "the Discord composer text action hooks");
         }
+        "betterGifPicker" if !s.gif_picker_new => {
+            push_unique(scan_missing, "the GIF picker hook");
+        }
         "gifPaste" => {
             if !s.gif_picker_send {
                 push_unique(scan_missing, "the GIF picker send hook");

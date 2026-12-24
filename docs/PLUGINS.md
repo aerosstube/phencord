@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 129 | 130 | 63 | 44 |
+| Plugins that do something useful today | 129 | 130 | 64 | 44 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -76,7 +76,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
 | **BetterGifAltText** | Gives GIFs a description made from their file name or link | ✓ | ✓ | ✓ | - |
-| **BetterGifPicker** | Opens the GIF picker on your favorites | ✓ | ✓ | - | ✓ |
+| **BetterGifPicker** | Opens the GIF picker on your favorites | ✓ | ✓ | ✓ | ✓ |
 | **CopyEmojiMarkdown** | Adds a right-click option that copies an emoji as text with its name and ID, in messages and in the picker | ✓ | ✓ | - | - |
 | **ExpressionManager** | Adds right-click options that clone emoji to your server and save, rename or delete emoji and stickers. *Stickers cannot be cloned. You type new names in the plugin settings.* | ✓ | ✓ | - | - |
 | **FakeNitro** | Sends emoji and stickers from any server as pictures and unlocks Nitro themes, app icons and stream quality. *Other people get a picture or a link, not a real emoji.* | ✓ | ✓ | ✓ | part |

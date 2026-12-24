@@ -17,6 +17,7 @@ mod audio_voice;
 mod client_actions;
 pub(crate) mod composer_hooks;
 mod gif_picker_hook;
+mod gif_view_hook;
 #[forbid(unsafe_code)] mod hidden_channels;
 mod hidden_channels_hooks;
 #[cfg(test)] mod hidden_channels_tests;

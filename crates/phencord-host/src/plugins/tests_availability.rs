@@ -297,6 +297,9 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             channel_list_update_rva: Some(0x910),
             announce_games_rva: Some(0x920),
             leaves_channel_rva: Some(0x930),
+            gif_view_new_rva: Some(0x940),
+            gif_view_struct_len: Some(0x488),
+            gif_view_page_off: Some(0x480),
             ..Wave3HookSigs::default()
          },
          ..PluginHookSigs::default()
@@ -790,6 +793,11 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          "composer gif_send",
          |r| r.plugin_hooks.as_mut().unwrap().composer.gif_picker_send = None,
          |s| !s.gif_picker_send,
+      ),
+      (
+         "gif view",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.gif_view_new_rva = None,
+         |s| !s.gif_picker_new && s.gif_picker_send,
       ),
       (
          "composer sticker_send",

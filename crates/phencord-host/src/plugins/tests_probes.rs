@@ -40,6 +40,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
             .union(HookCaps::LOCAL_STORE)
       },
       "betterGifAltText" => HookCaps::INCOMING_MESSAGE,
+      "betterGifPicker" => HookCaps::NONE,
       "betterRoleContext" => HookCaps::NONE,
       "betterRoleDot" => HookCaps(HookCaps::UI.0 | HookCaps::DYNAMIC_THEME.0),
       "betterSearch" => HookCaps::UI.union(HookCaps::DYNAMIC_THEME),

@@ -190,6 +190,13 @@ pub(super) unsafe fn install_part2(
          outcome,
          only_active,
       );
+      super::gif_view_hook::install_gif_view_hook(
+         &mut summary,
+         base_live,
+         sigs,
+         outcome,
+         only_active,
+      );
    }
 
    summary

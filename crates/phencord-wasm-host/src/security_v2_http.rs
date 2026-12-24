@@ -683,6 +683,18 @@ mod tests {
    }
 
    #[test]
+   fn a_plugin_may_ask_for_a_part_of_a_file() {
+      let url = "https://usrbg.is-hardly.online/usrbg/v2/110000000000000001";
+      let mut part = req(HttpFetchMethod::Get, url);
+      part.headers.push(HttpHeader {
+         name:  "Range".to_owned(),
+         value: "bytes=0-0".to_owned(),
+      });
+      let sent = validate_http_request(&part, &[]).expect("allowed").headers;
+      assert_eq!((&*sent[0].name, &*sent[0].value), ("range", "bytes=0-0"));
+   }
+
+   #[test]
    fn headers_body_methods_auth_and_discord_tokens_validate_strictly() {
       for bad_header in [
          "cookie",

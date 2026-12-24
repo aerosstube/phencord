@@ -698,6 +698,31 @@ fn plugin_switched_on_later_knows_the_messages_on_the_screen() {
    }
 }
 
+/// `showTimeoutDuration` asks for nothing about the account itself.
+#[test]
+fn plugin_that_hears_only_of_members_gets_the_list_that_is_open() {
+   const ID: &str = "showTimeoutDuration";
+   let (mut host, backend) = host_with_pilot(ID);
+   // December 2026.
+   backend.set_unix_ms(1_798_000_000_000);
+   for (event, payload) in account() {
+      if matches!(event, "READY" | "GUILD_MEMBER_LIST_UPDATE") {
+         hear(&host, event, &payload);
+      }
+   }
+   switch_on(&mut host, &BTreeSet::from([ID.to_owned()]));
+   let draw = |name: &str, number: u64| {
+      let node = UiNodeSnapshot {
+         id_name: Some(name.to_owned()),
+         id_number: Some(number),
+         ..element()
+      };
+      host.dispatch_ui(ID, &node, &mut 0).len()
+   };
+   draw("channel-list-box", 200_000_000_000_000_000);
+   assert_eq!([draw("member", ME + 5), draw("member", ME + 6)], [1, 0]);
+}
+
 #[test]
 fn hook_call_does_not_wait_until_old_messages_are_read() {
    let (mut host, ..) = plugins_that_hear(Grant::IncomingMessage);

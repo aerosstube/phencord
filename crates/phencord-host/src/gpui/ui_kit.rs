@@ -13,7 +13,10 @@ use std::{
 
 use super::{
    actions::Action,
-   builder::Builder,
+   builder::{
+      Builder,
+      UI_IMG_ELEMENT_ID,
+   },
    raw_div::{
       RawAnyElement,
       RawButton,
@@ -285,6 +288,14 @@ impl Builder {
                s.justify_content(JUSTIFY_CENTER);
             });
             self.push_button(wrap, btn)
+         },
+         Ui::Avatar { url, size } => {
+            let px = if size.is_finite() {
+               size.clamp(4.0, 256.0)
+            } else {
+               20.0
+            };
+            self.new_img_div(UI_IMG_ELEMENT_ID, url, px, px / 2.0)?
          },
          Ui::IconButton {
             icon,

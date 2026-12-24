@@ -124,6 +124,27 @@ pub(crate) fn allowlisted_icon_name(name: &str) -> Option<&'static str> {
    })
 }
 
+/// The address of the picture a guest means with the icon name
+/// `avatar:<user id>/<hash>`, or `avatar:<user id>` for a person without one.
+pub(crate) fn avatar_url(name: &str) -> Option<String> {
+   let (id, hash) = match name.strip_prefix("avatar:")?.split_once('/') {
+      Some((id, hash)) => (id, Some(hash)),
+      None => (name.strip_prefix("avatar:")?, None),
+   };
+   if id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+      return None;
+   }
+   let id: u64 = id.parse().ok()?;
+   let Some(hash) = hash else {
+      return Some(format!(
+         "https://cdn.discordapp.com/embed/avatars/{}.png",
+         (id >> 22) % 6
+      ));
+   };
+   ((1..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+      .then(|| format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=32"))
+}
+
 /// Converts a WIT v0.2 `UiColor` into a host `plugins::api::UiColor`.
 pub(crate) fn convert_ui_color(color: &WitUiColor) -> HostUiColor {
    match color {
@@ -207,6 +228,12 @@ fn convert_leaf(plugin_id: &str, leaf: &UiLeafElement) -> Option<Ui> {
             color:  t.color.as_ref().map(convert_ui_color),
             size:   t.font_size_px,
             weight: t.bold.then_some(600.0),
+         }
+      },
+      UiLeafElement::Icon(i) if i.icon_name.starts_with("avatar:") => {
+         Ui::Avatar {
+            url:  avatar_url(&i.icon_name)?,
+            size: i.size_px.unwrap_or(16.0),
          }
       },
       UiLeafElement::Icon(i) => {

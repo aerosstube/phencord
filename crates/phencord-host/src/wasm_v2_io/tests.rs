@@ -1406,6 +1406,44 @@ fn parent_of_child_helper_and_wasm_ui_table_indexing() {
 }
 
 #[test]
+fn a_plugin_names_a_person_and_gets_only_pictures_of_discord() {
+   let picture = |name: &str| {
+      let icon = UiElement::Leaf(UiLeafElement::Icon(UiIconSpec {
+         icon_name: name.into(),
+         size_px:   Some(20.0),
+         color:     None,
+         tooltip:   None,
+      }));
+      match ui_bridge::convert_ui_element("typingTweaks", &icon) {
+         Some(Ui::Avatar { url, size: 20.0 }) => Some(url),
+         None => None,
+         other => panic!("{other:?}"),
+      }
+   };
+   assert_eq!(
+      picture("avatar:110000000000000002/a_0af9").as_deref(),
+      Some("https://cdn.discordapp.com/avatars/110000000000000002/a_0af9.png?size=32")
+   );
+   // (110000000000000002 >> 22) % 6
+   assert_eq!(
+      picture("avatar:110000000000000002").as_deref(),
+      Some("https://cdn.discordapp.com/embed/avatars/3.png")
+   );
+   for name in [
+      "avatar:",
+      "avatar:1/",
+      "avatar:1/../../x",
+      "avatar:1/a.png?x=",
+      "avatar:1/a/b",
+      "avatar:+1/a",
+      "avatar:x/a",
+      "avatar:99999999999999999999999/a",
+   ] {
+      assert_eq!(picture(name), None, "{name}");
+   }
+}
+
+#[test]
 fn color_state_and_padding_of_an_element_reach_the_window() {
    let _g = ResetGuard::new();
    let button = |color: Option<WitUiColor>, active| {

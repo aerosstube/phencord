@@ -293,13 +293,14 @@ impl Builder {
             });
             self.push_button(wrap, btn)
          },
-         Ui::Avatar { url, size } => {
+         Ui::Picture { url, size, round } => {
             let px = if size.is_finite() {
                size.clamp(4.0, 256.0)
             } else {
                20.0
             };
-            self.new_img_div(UI_IMG_ELEMENT_ID, url, px, px / 2.0)?
+            let radius = if *round { px / 2.0 } else { 0.0 };
+            self.new_img_div(UI_IMG_ELEMENT_ID, url, px, radius)?
          },
          Ui::IconButton {
             icon,

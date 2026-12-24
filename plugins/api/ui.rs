@@ -177,8 +177,13 @@ pub enum Ui {
       size:  f32,
       color: Option<UiColor>,
    },
-   /// The round picture of a person, from an address of Discord's own.
-   Avatar { url: String, size: f32 },
+   /// The picture of a person, which is round, or of a role, from an address
+   /// of Discord's own.
+   Picture {
+      url:   String,
+      size:  f32,
+      round: bool,
+   },
    /// Discord's icon button with a hover tooltip. `icon` is a Mana icon name
    /// such as `Language`, `Copy` or `Bell`; an unknown name shows `fallback`
    /// text instead.

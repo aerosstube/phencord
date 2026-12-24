@@ -1436,7 +1436,7 @@ fn parent_of_child_helper_and_wasm_ui_table_indexing() {
 }
 
 #[test]
-fn a_plugin_names_a_person_and_gets_only_pictures_of_discord() {
+fn a_plugin_names_a_person_or_a_role_and_gets_only_pictures_of_discord() {
    let picture = |name: &str| {
       let icon = UiElement::Leaf(UiLeafElement::Icon(UiIconSpec {
          icon_name: name.into(),
@@ -1445,7 +1445,14 @@ fn a_plugin_names_a_person_and_gets_only_pictures_of_discord() {
          tooltip:   None,
       }));
       match ui_bridge::convert_ui_element("typingTweaks", &icon) {
-         Some(Ui::Avatar { url, size: 20.0 }) => Some(url),
+         Some(Ui::Picture {
+            url,
+            size: 20.0,
+            round,
+         }) => {
+            assert_eq!(round, name.starts_with("avatar:"), "{name}");
+            Some(url)
+         },
          None => None,
          other => panic!("{other:?}"),
       }
@@ -1459,7 +1466,14 @@ fn a_plugin_names_a_person_and_gets_only_pictures_of_discord() {
       picture("avatar:110000000000000002").as_deref(),
       Some("https://cdn.discordapp.com/embed/avatars/3.png")
    );
+   assert_eq!(
+      picture("role-icon:140000000000000002/0af9").as_deref(),
+      Some("https://cdn.discordapp.com/role-icons/140000000000000002/0af9.png?size=32")
+   );
    for name in [
+      "role-icon:140000000000000002",
+      "role-icon:1/../../x",
+      "icon:1/a",
       "avatar:",
       "avatar:1/",
       "avatar:1/../../x",

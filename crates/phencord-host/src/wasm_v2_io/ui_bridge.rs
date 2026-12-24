@@ -125,25 +125,34 @@ pub(crate) fn allowlisted_icon_name(name: &str) -> Option<&'static str> {
    })
 }
 
-/// The address of the picture a guest means with the icon name
-/// `avatar:<user id>/<hash>`, or `avatar:<user id>` for a person without one.
-pub(crate) fn avatar_url(name: &str) -> Option<String> {
-   let (id, hash) = match name.strip_prefix("avatar:")?.split_once('/') {
+/// The picture a guest means with an icon name, `avatar:<user id>/<hash>`,
+/// `avatar:<user id>` for a person without one, or `role-icon:<role
+/// id>/<hash>`.
+fn named_picture(name: &str, size: f32) -> Option<Ui> {
+   let (kind, rest) = name.split_once(':')?;
+   let (folder, round) = match kind {
+      "avatar" => ("avatars", true),
+      "role-icon" => ("role-icons", false),
+      _ => return None,
+   };
+   let (id, hash) = match rest.split_once('/') {
       Some((id, hash)) => (id, Some(hash)),
-      None => (name.strip_prefix("avatar:")?, None),
+      None => (rest, None),
    };
    if id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
       return None;
    }
    let id: u64 = id.parse().ok()?;
-   let Some(hash) = hash else {
-      return Some(format!(
-         "https://cdn.discordapp.com/embed/avatars/{}.png",
-         (id >> 22) % 6
-      ));
+   let is_hash = |hash: &str| {
+      (1..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
    };
-   ((1..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-      .then(|| format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=32"))
+   let path = match hash {
+      Some(hash) if is_hash(hash) => format!("{folder}/{id}/{hash}.png?size=32"),
+      None if round => format!("embed/avatars/{}.png", (id >> 22) % 6),
+      _ => return None,
+   };
+   let url = format!("https://cdn.discordapp.com/{path}");
+   Some(Ui::Picture { url, size, round })
 }
 
 /// Converts a WIT v0.2 `UiColor` into a host `plugins::api::UiColor`.
@@ -231,11 +240,8 @@ fn convert_leaf(plugin_id: &str, leaf: &UiLeafElement) -> Option<Ui> {
             weight: t.bold.then_some(600.0),
          }
       },
-      UiLeafElement::Icon(i) if i.icon_name.starts_with("avatar:") => {
-         Ui::Avatar {
-            url:  avatar_url(&i.icon_name)?,
-            size: i.size_px.unwrap_or(16.0),
-         }
+      UiLeafElement::Icon(i) if i.icon_name.contains(':') => {
+         named_picture(&i.icon_name, i.size_px.unwrap_or(16.0))?
       },
       UiLeafElement::Icon(i) => {
          let icon = allowlisted_icon_name(&i.icon_name)?;

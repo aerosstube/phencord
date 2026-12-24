@@ -153,7 +153,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **EditUsers** | Gives people a nickname, tag and name color that only you see. *Set them with the /edituser command and the person's ID.* | ✓ | ✓ | - | part |
 | **FakeProfileThemes** | Turns two colors into invisible text for your bio with the /fakeprofiletheme command. *Profiles in Phencord stay uncolored. Only other client mods can show the colors.* | part | part | part | - |
 | **FriendInvites** | Makes, lists and cancels friend invite links through commands typed in the message box. *Type the whole command yourself, for example /friendinvite create.* | ✓ | ✓ | - | - |
-| **ImplicitRelationships** | Ranks people you interact with often but have not added as friends. *Open it with /implicit-relationships. It may stop working once it tracks more than about 60 people.* | ✓ | ✓ | - | - |
+| **ImplicitRelationships** | Shows how much you have to do with people who are not your friends. The member list gets a score, and /implicit-relationships names the closest ones. *It counts messages from the moment Discord starts.* | ✓ | ✓ | - | - |
 | **MutualGroupDMs** | Lists the group chats you share with someone on their small profile, and opens them from the right-click menu. *The profile names up to five, the menu four.* | ✓ | ✓ | - | - |
 | **NoProfileThemes** | Shows profiles in the normal Discord colors instead of their Nitro ones. *Your own profile loses its colors on your screen too.* | ✓ | ✓ | - | - |
 | **PlatformIndicators** | Shows whether people use Discord on a computer, a phone or in a browser, in the member list, on profiles and after names in chat. *Not for yourself.* | ✓ | ✓ | - | - |

@@ -9,13 +9,10 @@ use phencord_sdk::{
    ImplementedHooks,
    SettingKind,
    SettingValue,
-   UiActionEvent,
    UiElement,
    UiLeafElement,
-   UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
-   UiTarget,
    Verdict,
    testing::TestHarnessV2,
 };
@@ -28,7 +25,6 @@ use crate::{
    ImplicitRelationships,
    MAX_RELATIONSHIPS,
    MAX_TRACKED_USERS,
-   PANEL_ID,
    extract_user_id_from_node,
    implicit_ui_targets,
 };
@@ -75,10 +71,6 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "implicitRelationships");
    assert_eq!(m.base.name, "ImplicitRelationships");
-   assert_eq!(
-      m.base.description,
-      "Shows your implicit relationships in the Friends tab."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Friends", "Servers"]);
    assert!(!m.base.default_enabled);
@@ -95,15 +87,11 @@ fn manifest_matches_catalog_exactly() {
    assert!(!s.requires_restart);
    assert!(m.base.needs.contains(&Grant::Gateway));
    assert!(m.base.needs.contains(&Grant::OutgoingMessage));
-   assert!(m.base.needs.contains(&Grant::UiSurface));
-   assert!(m.base.needs.contains(&Grant::Time));
    assert!(m.gateway_events.iter().any(|e| e == "RELATIONSHIP_UPDATE"));
    assert!(m.needs_v2.contains(&GrantV2::UiTapLayout));
-   assert!(m.needs_v2.contains(&GrantV2::SettingsPanelSnapshot));
    assert!(m.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
    assert!(m.hooks.contains(ImplementedHooks::OUTGOING_MESSAGE));
    assert!(m.hooks.contains(ImplementedHooks::UI_LAYOUT));
-   assert!(m.hooks.contains(ImplementedHooks::UI_ACTION));
 }
 
 #[test]
@@ -145,18 +133,18 @@ fn computes_affinity_and_excludes_self_friends_and_blocked() {
 
    // Zoe (ALICE_ID): 1 DM (50) + 1 guild (10) = 60
    // bob (BOB_ID): 1 group DM (20) = 20
-   // carol (CAROL_ID): incoming req (not friend/blocked) + 1 guild (10) = 10
+   // carol (CAROL_ID): incoming req (not friend/blocked) + 1 guild (10),
+   // but nothing that she and we did together
    let sorted = h.plugin().tracker().ranked_implicit(true);
    let ids: Vec<&str> = sorted.iter().map(|c| c.user_id.as_str()).collect();
-   assert_eq!(ids, vec![ALICE_ID, BOB_ID, CAROL_ID]);
+   assert_eq!(ids, vec![ALICE_ID, BOB_ID]);
    assert_eq!(sorted[0].score, 60);
    assert_eq!(sorted[1].score, 20);
-   assert_eq!(sorted[2].score, 10);
 
-   // Non-affinity mode sorts alphabetically by display name (bob, carol, Zoe).
+   // Non-affinity mode sorts alphabetically by display name (bob, Zoe).
    let alpha = h.plugin().tracker().ranked_implicit(false);
    let alpha_names: Vec<&str> = alpha.iter().map(|c| c.display_name.as_str()).collect();
-   assert_eq!(alpha_names, vec!["bob", "carol", "Zoe"]);
+   assert_eq!(alpha_names, vec!["bob", "Zoe"]);
 
    // Adding a message + mention in guild boosts CAROL above BOB.
    h.dispatch_gateway(&gw(
@@ -213,92 +201,110 @@ fn computes_affinity_and_excludes_self_friends_and_blocked() {
    assert_eq!(h.plugin().tracker().score_for(BOB_ID), Some(30));
 }
 
+fn toast_for(h: &mut TestHarnessV2<ImplicitRelationships>, command: &str) -> String {
+   let payload = json!({ "content": command, "channel_id": GUILD_CH_1 }).to_string();
+   assert_eq!(h.dispatch_outgoing(&payload), Verdict::Block);
+   let (text, ..) = h.host().typed_toasts.last().expect("toast");
+   text.clone()
+}
+
+fn message(id: &str, name: &str) -> GatewayEvent {
+   gw(
+      "MESSAGE_CREATE",
+      json!({
+          "channel_id": GUILD_CH_1,
+          "guild_id": GUILD_1,
+          "author": { "id": id, "username": name }
+      }),
+   )
+}
+
 #[test]
-fn slash_command_and_ui_surfaces_and_disable_cleanup() {
+fn the_command_names_people_in_a_toast() {
+   let mut h = TestHarnessV2::<ImplicitRelationships>::new();
+   h.enable().expect("enable");
+   for other in ["hello world", "/help", "/implicit-relationships-x"] {
+      let payload = json!({ "content": other, "channel_id": GUILD_CH_1 }).to_string();
+      assert_eq!(h.dispatch_outgoing(&payload), Verdict::Pass);
+   }
+   assert_eq!(
+      toast_for(&mut h, "/implicit-relationships"),
+      "You have not talked to anyone but friends yet"
+   );
+   for (id, name, count) in [
+      (ALICE_ID, "zoe", 3),
+      (BOB_ID, "bob", 2),
+      (CAROL_ID, "eve", 1),
+   ] {
+      for _ in 0..count {
+         h.dispatch_gateway(&message(id, name));
+      }
+   }
+   assert_eq!(
+      toast_for(&mut h, "/implicit-relationships"),
+      "zoe (19), bob (16), eve (13)"
+   );
+   assert_eq!(
+      toast_for(&mut h, "/implicit-relationships 1"),
+      "zoe (19) and 2 more"
+   );
+   h.set_setting("sortByAffinity", SettingValue::Bool(false));
+   assert_eq!(
+      toast_for(&mut h, "/implicit-relationships"),
+      "bob (16), eve (13), zoe (19)"
+   );
+}
+
+#[test]
+fn a_toast_stays_short_with_many_people() {
+   let mut h = TestHarnessV2::<ImplicitRelationships>::new();
+   h.enable().expect("enable");
+   for i in 0..300u64 {
+      let id = (500_000_000_000_000_000 + i).to_string();
+      h.dispatch_gateway(&message(&id, "somebody with a rather long name"));
+   }
+   let text = toast_for(&mut h, "/implicit-relationships 300");
+   assert!(text.ends_with(" and 299 more"), "{text}");
+   assert!(text.chars().count() <= 66, "{text}");
+}
+
+#[test]
+fn rows_of_the_member_list_show_the_score() {
    let mut h = TestHarnessV2::<ImplicitRelationships>::new();
    h.enable().expect("enable");
    assert_eq!(h.host().ui_targets, implicit_ui_targets());
-   assert!(
-      implicit_ui_targets().contains(&UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
-         "friends-row-".to_owned()
-      )))
-   );
-
    h.dispatch_gateway(&gw(
-      "CHANNEL_CREATE",
-      json!({
-          "id": DM_CH_1,
-          "type": 1,
-          "recipients": [{ "id": ALICE_ID, "username": "alice" }]
-      }),
+      "GUILD_CREATE",
+      json!({ "id": GUILD_1, "members": [
+          { "user": { "id": ALICE_ID, "username": "alice" } },
+          { "user": { "id": BOB_ID, "username": "bob" } }
+      ] }),
    ));
-
-   // Normal message passes untouched.
+   h.dispatch_gateway(&message(ALICE_ID, "alice"));
+   let row = |id: &str| {
+      UiNodeSnapshot {
+         id_number: id.parse().ok(),
+         ..node("member")
+      }
+   };
+   let ops = h.dispatch_ui(&row(ALICE_ID));
+   assert!(matches!(
+       ops.as_slice(),
+       [UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t)))] if t.text == "Affinity 13"
+   ));
+   // A server in common alone says nothing.
+   assert!(h.dispatch_ui(&row(BOB_ID)).is_empty());
    assert_eq!(
-      h.dispatch_outgoing(
-         &json!({ "content": "hello world", "channel_id": GUILD_CH_1 }).to_string()
-      ),
-      Verdict::Pass
+      extract_user_id_from_node(&node(&format!("member-row-{ALICE_ID}-0"))).as_deref(),
+      Some(ALICE_ID)
    );
-   // Unrelated slash command passes untouched.
-   assert_eq!(
-      h.dispatch_outgoing(&json!({ "content": "/help", "channel_id": GUILD_CH_1 }).to_string()),
-      Verdict::Pass
-   );
-   // Command blocks and emits local notice.
-   assert_eq!(
-      h.dispatch_outgoing(
-         &json!({ "content": "/implicit-relationships 5", "channel_id": GUILD_CH_1 }).to_string()
-      ),
-      Verdict::Block
-   );
-   assert_eq!(h.host().v1.local_notices.len(), 1);
-   assert!(h.host().v1.local_notices[0].1.contains("alice"));
-   assert!(h.host().v1.local_notices[0].1.contains("score 50"));
-
-   // No channel_id falls back to typed toast.
-   assert_eq!(
-      h.dispatch_outgoing(&json!({ "content": "/implicit-relationships" }).to_string()),
-      Verdict::Block
-   );
-   assert!(!h.host().typed_toasts.is_empty());
-
-   // Setting change republishes panel snapshot.
-   h.set_setting("sortByAffinity", SettingValue::Bool(false));
-   let snap = h
-      .host()
-      .panel_snapshots
-      .get(PANEL_ID)
-      .expect("panel snapshot");
-   assert!(snap.contains("\"sortByAffinity\":false"));
-
-   // on_ui renders badge on matching row and ignores member-row-host-*.
    assert_eq!(
       extract_user_id_from_node(&node(&format!("member-row-host-{ALICE_ID}-0"))),
       None
    );
-   let ops = h.dispatch_ui(&node(&format!("rail-dm-{DM_CH_1}-{ALICE_ID}")));
-   assert_eq!(ops.len(), 1);
-   assert!(matches!(
-       &ops[0],
-       UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t))) if t.text == "Affinity 50"
-   ));
 
-   // Clicking panel item fires typed toast.
-   let toast_before = h.host().typed_toasts.len();
-   h.dispatch_ui_action(&UiActionEvent {
-      action_id:    "implicit-relationships-show-list".to_owned(),
-      target_id:    None,
-      payload_json: None,
-   });
-   assert_eq!(h.host().typed_toasts.len(), toast_before + 1);
-
-   // Disable clears all registrations and state.
    h.disable();
    assert!(h.host().ui_targets.is_empty());
-   assert!(h.host().panel_snapshots.is_empty());
-   assert!(h.host().v1.badges.is_empty());
-   assert!(h.host().v1.panel_items.is_empty());
    assert_eq!(h.plugin().tracker().tracked_signal_count(), 0);
 }
 
@@ -358,57 +364,4 @@ fn bounds_caches_and_ignores_bots_and_invalid_payloads() {
       .find(|c| c.user_id == BOB_ID)
       .expect("bob");
    assert!(bob.display_name.len() <= 128);
-}
-
-#[test]
-fn throttles_message_create_surface_syncs_and_flushes_after_interval() {
-   let mut h = TestHarnessV2::<ImplicitRelationships>::new();
-   h.host_mut().v1.unix_ms = 10_000;
-   h.enable().expect("enable");
-   // Advance past the initial 5s window started by enable_v2 so the first
-   // message syncs.
-   h.host_mut().v1.unix_ms = 15_000;
-   h.dispatch_gateway(&gw(
-      "MESSAGE_CREATE",
-      json!({
-          "channel_id": GUILD_CH_1,
-          "guild_id": GUILD_1,
-          "author": { "id": ALICE_ID, "username": "alice" }
-      }),
-   ));
-   let snap_first = h.host().panel_snapshots.get(PANEL_ID).expect("snapshot");
-   assert!(snap_first.contains("\"score\":13"));
-
-   // Within 5s window: tracker still increments score, but panel snapshot is
-   // not rewritten.
-   h.host_mut().v1.unix_ms = 16_000;
-   h.dispatch_gateway(&gw(
-      "MESSAGE_CREATE",
-      json!({
-          "channel_id": GUILD_CH_1,
-          "guild_id": GUILD_1,
-          "author": { "id": ALICE_ID, "username": "alice" }
-      }),
-   ));
-   assert_eq!(h.plugin().tracker().score_for(ALICE_ID), Some(16)); // 10 guild + 2*3 msgs
-   let snap_throttled = h
-      .host()
-      .panel_snapshots
-      .get(PANEL_ID)
-      .expect("snapshot")
-      .clone();
-   assert!(snap_throttled.contains("\"score\":13"));
-
-   // After interval elapses, next MESSAGE_CREATE flushes panel snapshot.
-   h.host_mut().v1.unix_ms = 21_000;
-   h.dispatch_gateway(&gw(
-      "MESSAGE_CREATE",
-      json!({
-          "channel_id": GUILD_CH_1,
-          "guild_id": GUILD_1,
-          "author": { "id": ALICE_ID, "username": "alice" }
-      }),
-   ));
-   let snap_flushed = h.host().panel_snapshots.get(PANEL_ID).expect("snapshot");
-   assert!(snap_flushed.contains("\"score\":19"));
 }

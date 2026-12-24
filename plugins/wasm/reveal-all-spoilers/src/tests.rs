@@ -162,6 +162,13 @@ fn enable_arms_policy_without_revealing_and_disable_clears() {
       "enable must NOT emit any reveal command"
    );
    assert_eq!(h.host().ui_targets.len(), 3);
+   assert_eq!(
+      h.host().ui_targets[2],
+      UiTarget::ParentOf(ParentTarget {
+         child: UiLeafTarget::Id("mh-upper".to_owned()),
+         depth: 2,
+      })
+   );
 
    h.disable();
    assert!(!h.plugin().is_active());
@@ -287,4 +294,16 @@ fn enable_rolls_back_policy_when_ui_tap_grant_missing() {
    assert!(h.enable().is_err());
    assert!(!h.plugin().is_active());
    assert_eq!(h.host().wave3_client_policy, Some((0, None, None)));
+}
+
+#[test]
+fn the_host_is_told_the_channel_for_messages_that_were_not_drawn() {
+   let mut h = TestHarnessV2::<RevealAllSpoilersPlugin>::new();
+   h.enable().unwrap();
+   h.dispatch_ui_mouse_action(&UiMouseEvent {
+      payload_json: Some(CHANNEL.to_string()),
+      ..mouse_ev(Some("1"), MouseButton::Left, true, true, false)
+   });
+   let channel = format!(r#"{{"channel_id":"{CHANNEL}"}}"#);
+   assert_eq!(told(&h), Some(channel.as_str()));
 }

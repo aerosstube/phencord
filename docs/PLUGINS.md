@@ -97,7 +97,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 |---|---|:--:|:--:|:--:|:--:|
 | **AlwaysTrust** | Opens risky file downloads without the warning Discord normally shows first | ✓ | ✓ | - | - |
 | **AnonymiseFileNames** | Replaces the names of files you upload with random characters, a fixed word or a timestamp | ✓ | ✓ | part | ✓ |
-| **BetterUploadButton** | Opens the file picker when you click the plus button. Shift-click opens the menu. | - | ✓ | - | - |
+| **BetterUploadButton** | Opens the file picker when you click the plus button. Shift-click opens the menu. | ✓ | ✓ | - | - |
 | **CopyFileContents** | Puts a button on text and code files that copies everything inside. *Works only for files up to 256 KB.* | ✓ | ✓ | - | - |
 | **Dearrow** | Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back. *Pictures change only in messages that load while it is on.* | ✓ | ✓ | part | - |
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |

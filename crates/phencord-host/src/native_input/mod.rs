@@ -63,6 +63,12 @@ pub fn ensure_ui_thread_hook() {
    windows::ensure_attached_on_ui_thread();
 }
 
+/// Presses Discord's shortcut for choosing files. On the UI thread only.
+#[cfg(target_os = "windows")]
+pub fn press_upload_shortcut() -> bool {
+   windows::upload_shortcut::press()
+}
+
 /// Applies a `NoF1` plugin toggle to the Windows message hook (macOS checks the
 /// plugin per event).
 #[cfg_attr(test, allow(dead_code))]

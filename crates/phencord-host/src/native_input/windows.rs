@@ -7,6 +7,7 @@ pub mod no_f1;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_ui_tap;
 pub mod ui_tap;
+pub mod upload_shortcut;
 
 use std::{
    cell::Cell,
@@ -273,6 +274,10 @@ unsafe extern "system" fn subclass_proc(
    }
    if msg == WM_PHENCORD_SYNC_NO_F1 {
       let _ = std::panic::catch_unwind(no_f1::sync);
+      return 0;
+   }
+   if msg == upload_shortcut::WM_PHENCORD_KEYS_UP {
+      upload_shortcut::let_go();
       return 0;
    }
    if hwnd as usize != actions::actions_hwnd() {

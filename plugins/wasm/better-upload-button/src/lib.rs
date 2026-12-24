@@ -3,7 +3,7 @@
 //! Attaches capture-phase mouse listeners on Discord Phoenix's verified
 //! `"composer-attach"` `+` button anchor (not the `"channel-attach"` popup
 //! menu ID). On left-click, returns `stop_propagation: true` so the owner-gated
-//! host bridge dispatches the zero-sized `nav::UploadFile` action (or falls
+//! host bridge runs Discord's `nav::UploadFile` action (or falls
 //! back to letting the native click propagate if native dispatch is
 //! unavailable). Hold Shift/Ctrl/Alt/Meta while left-clicking to pass through
 //! to Discord's native attach popover (`channel_attach_open_rva`'s ABI is not

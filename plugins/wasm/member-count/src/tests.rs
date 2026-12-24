@@ -281,6 +281,21 @@ fn member_count_takes_voice_from_supplemental_and_online_from_member_list() {
 }
 
 #[test]
+fn a_server_that_comes_back_keeps_how_many_are_online() {
+   let mut h = start();
+   let mut server =
+      json!({ "id": "1", "name": "Lab", "member_count": 100, "approximate_presence_count": 37 });
+   h.dispatch_gateway(&gw("GUILD_CREATE", server.clone()));
+   server["member_count"] = json!(101);
+   server["approximate_presence_count"] = Value::Null;
+   h.dispatch_gateway(&gw("GUILD_CREATE", server));
+   assert_eq!(
+      row(&h),
+      "37 Online \u{2022} 101 Members \u{2022} 0 In Voice"
+   );
+}
+
+#[test]
 fn streaming_presences_ignores_unrelated_events_and_bounds_caches() {
    let mut h = start();
    // Unrelated event with invalid JSON is filtered before Deserialize.

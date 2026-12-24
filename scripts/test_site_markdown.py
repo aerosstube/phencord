@@ -142,7 +142,7 @@ class PageTests(unittest.TestCase):
             '<div class="table" tabindex="0" role="region" aria-label="Voice">\n<table role="table">\n'
             f'<thead role="rowgroup"><tr role="row"><td role="cell"></td>{columns}</tr></thead>\n'
             '<tbody role="rowgroup">\n<tr role="row"><th scope="row" role="rowheader"><strong>A</strong></th>'
-            '<td role="cell" class="yes">Yes</td><td role="cell" class="part">In part</td><td role="cell" class="no">No</td>'
+            '<td role="cell"><span class="yes">Yes</span></td><td role="cell"><span class="part">In part</span></td><td role="cell"><span class="no">No</span></td>'
             '<td role="cell">a | <code>b|c</code></td></tr>\n</tbody>\n</table>\n</div>\n<p>Next</p>',
         )
         self.assertIn('<td role="cell">works - in part</td>', body("| a | b |\n|---|---|\n| c | works - in part |"))

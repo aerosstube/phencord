@@ -229,7 +229,7 @@ def _cells(number, line):
 def _cell(number, text, link):
     if text in MARKS:
         name, word = MARKS[text]
-        return f'<td role="cell" class="{name}">{word}</td>'
+        return f'<td role="cell"><span class="{name}">{word}</span></td>'
     return f'<td role="cell">{_line(number, text, link)}</td>'
 
 

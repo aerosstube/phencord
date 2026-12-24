@@ -246,6 +246,19 @@ fn tells_the_gifs_of_one_message_apart() {
    assert_eq!(second.as_deref(), Some("GIF - fox jumping snow"));
 }
 
+/// Discord shows a link to a file as a picture, without "GIF" below it.
+#[test]
+fn a_gif_file_behind_a_link_takes_no_line() {
+   let mut h = TestHarnessV2::<BetterGifAltText>::new();
+   h.enable().expect("enable");
+   let mut msg: Value = serde_json::from_str(&gifs("1001", &[CAT])).unwrap();
+   let picture = json!({ "type": "image", "url": "https://example.com/a-red-fox.gif" });
+   msg["embeds"].as_array_mut().unwrap().insert(0, picture);
+   h.dispatch_incoming(&msg.to_string());
+   let only = line(&mut h, "GIF", "chat-row-1001.3.0.0.1");
+   assert_eq!(only.as_deref(), Some("GIF - cat sleeping tired"));
+}
+
 #[test]
 fn forgets_old_messages() {
    let mut h = TestHarnessV2::<BetterGifAltText>::new();

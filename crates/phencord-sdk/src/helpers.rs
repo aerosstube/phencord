@@ -16,6 +16,17 @@ use serde::de::{
 };
 use serde_json::Value;
 
+/// How the JSON of a message begins that Discord read before the plugin was
+/// switched on.
+pub const READ_BEFORE: &str = r#"{"phencord_read_before":true,"#;
+
+/// Whether Discord read the message that `on_incoming_message_v2` got before
+/// the plugin was switched on. Then it may be on the screen already, and a
+/// changed one comes too late.
+pub fn was_read_before(message_json: &str) -> bool {
+   message_json.starts_with(READ_BEFORE)
+}
+
 /// Extracts a non-empty snowflake ID string from a JSON string or unsigned
 /// integer field.
 pub fn json_id_str(value: Option<&Value>) -> Option<String> {

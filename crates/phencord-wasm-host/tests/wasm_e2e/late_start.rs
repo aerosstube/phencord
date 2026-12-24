@@ -19,6 +19,7 @@ use phencord_sdk::{
    types_v2_ui::{
       MenuKind,
       MenuTarget,
+      UiAncestorInfo,
       UiNodeSnapshot,
    },
 };
@@ -706,5 +707,47 @@ fn frame_is_laid_out_again_once_a_plugin_knows_old_messages() {
          usize::from(draws),
          "{id}"
       );
+   }
+}
+
+#[test]
+fn plugin_draws_what_comes_too_late_for_an_old_message() {
+   let known = message(1);
+   let mut linking = message(2);
+   linking["content"] = json!(format!(
+      "https://discord.com/channels/200000000000000000/200000000000000002/{}",
+      known["id"].as_str().expect("an id")
+   ));
+   let around = |name: &str, number| {
+      UiAncestorInfo {
+         id_name:       Some(name.to_owned()),
+         id_number:     Some(number),
+         automation_id: None,
+         label:         None,
+      }
+   };
+   let parts = UiNodeSnapshot {
+      ancestors: vec![
+         around("chat-visit-{}", 3),
+         around("msg", 900_000_000_000_000_002),
+      ],
+      ..element()
+   };
+   for later in [false, true] {
+      let (mut host, backend, _) = plugins_that_hear(Grant::IncomingMessage);
+      let on = BTreeSet::from(["messageLinkEmbeds".to_owned()]);
+      if !later {
+         switch_on(&mut host, &on);
+      }
+      for message in [&known, &linking] {
+         read(&host, message);
+      }
+      if later {
+         switch_on(&mut host, &on);
+      }
+      // Discord draws the card of a message it reads now.
+      host.dispatch_ui("messageLinkEmbeds", &parts, &mut 0);
+      let asks = backend.snapshot().v2.store_reads.len();
+      assert_eq!(asks, usize::from(later), "later: {later}");
    }
 }

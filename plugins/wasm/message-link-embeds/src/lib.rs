@@ -46,6 +46,7 @@ use phencord_sdk::{
    UiOp,
    UiTarget,
    Verdict,
+   helpers::was_read_before,
 };
 use serde_json::{
    Value,
@@ -310,7 +311,8 @@ impl PluginV2 for MessageLinkEmbeds {
             .cache
             .get(&link.channel_id, &link.message_id)
             .and_then(|t| Some((t, is_in_named_guild(t, &source, &link, channel)?)));
-         let Some((t, in_named_guild)) = known else {
+         // Discord takes no card for a message it shows already.
+         let Some((t, in_named_guild)) = known.filter(|_| !was_read_before(payload_json)) else {
             unknown.push(link);
             continue;
          };

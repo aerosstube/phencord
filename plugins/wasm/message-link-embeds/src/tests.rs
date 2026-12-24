@@ -16,6 +16,7 @@ use phencord_sdk::{
    UiNodeSnapshot,
    UiOp,
    Verdict,
+   helpers::READ_BEFORE,
    testing::TestHarnessV2,
 };
 use serde_json::{
@@ -529,6 +530,32 @@ fn asks_discord_for_a_message_it_does_not_know() {
    assert_eq!(h.host().rest_requests.len(), 1);
    h.disable();
    assert!(h.host().ui_targets.is_empty());
+}
+
+#[test]
+fn draws_the_preview_itself_below_a_message_that_is_open_already() {
+   let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   h.enable().expect("enable messageLinkEmbeds");
+   let mut before = |message: Value| {
+      let fields = message.to_string().split_off(1);
+      let verdict = h.dispatch_incoming(&format!("{READ_BEFORE}{fields}"));
+      assert!(matches!(verdict, Verdict::Pass));
+   };
+   before(json!({
+       "id": TARGET,
+       "channel_id": THERE,
+       "guild_id": GUILD,
+       "author": { "id": "800000000000000008", "username": "b", "global_name": "Bea" },
+       "content": "from this morning"
+   }));
+   before(linker(&link(GUILD, THERE)));
+   assert!(draw(&mut h).is_empty());
+   answer_channel(
+      &mut h,
+      Some(json!({ "id": THERE, "guild_id": GUILD, "name": "rust" })),
+   );
+   assert_eq!(draw(&mut h), ["Bea in #rust", "from this morning"]);
+   assert!(h.host().rest_requests.is_empty());
 }
 
 #[test]

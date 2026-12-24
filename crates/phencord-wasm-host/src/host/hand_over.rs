@@ -11,6 +11,7 @@ use std::sync::{
 };
 
 use super::{
+   heard::marked,
    inbox::{
       Message,
       Waiting,
@@ -118,6 +119,7 @@ impl LivePlugins {
          },
          Message::Heard(message) => {
             // Discord shows it already, whatever the plugin says.
+            let message = marked(&message);
             self.invoke(slot, instance, |inst, wd| {
                inst.call_on_incoming_message(wd, &message)
             });

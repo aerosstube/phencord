@@ -1,4 +1,6 @@
-# More about Phencord
+# Phencord manual
+
+[Install Phencord](../README.md#install) · [All plugins](PLUGINS.md)
 
 - [Files and folders](#files-and-folders)
 - [Themes](#themes)
@@ -13,7 +15,7 @@
 
 ## Files and folders
 
-Phencord keeps everything of its own in one folder.
+Phencord keeps its settings, themes, plugins and log in one folder.
 
 | System | Folder |
 |---|---|
@@ -21,36 +23,37 @@ Phencord keeps everything of its own in one folder.
 | macOS | `~/Library/Application Support/Phencord` |
 | Linux | `~/.local/share/phencord`, or `$XDG_DATA_HOME/phencord` |
 
-| In it | What it is |
+| In this folder | What it is |
 |---|---|
 | `config.json` | All settings. Phencord reads it again as soon as it changes |
 | `themes` | Your `.theme.css` files |
 | `plugins` | Your own `.wasm` plugins. The built-in ones are in `plugins/builtin` |
-| `logs/phencord.log` | What Phencord did, the newest lines at the end |
+| `logs/phencord.log` | What Phencord did, with the newest lines at the end |
 | `phoenix` | The Discord that the installer downloaded, on Windows and Linux. On macOS it is `Discord Development.app` in Applications |
 
 The Phencord, Plugins and Themes pages in the settings have buttons that open these folders.
 
 ## Themes
 
-A theme shows up under **Themes > Local Themes** when its `.theme.css` file is in the `themes` folder. **Sync Online Themes** downloads the links you saved under **Online Themes** into the same folder. One theme is on at a time, and changes to its file show at once.
+A theme shows up under **Themes > Local Themes** when its `.theme.css` file is in the `themes` folder, which the button **Open Themes Folder** opens. **Sync Online Themes** downloads the links you saved under **Online Themes** into the same folder. On Linux you cannot type in Phencord's text fields yet, so use the folder there. Only one theme can be on at a time, and changes to its file show up right away.
 
-- **The file has to hold the whole theme.** `@import` is skipped. If a file only imports another one, use the address after `@import`.
+- **The file has to hold the whole theme.** `@import` is skipped. If a file only imports another one, use the address from that line.
 - **Fonts never come from the web.** A theme can use one that is on your computer, named in `@font-face` with `src: local("Inter")`. On a Mac with Apple Silicon a TTF, OTF or TTC file in the `themes` folder works too, with `src: url("Inter.ttf")`.
 
 ## When something goes wrong
 
-- **Phencord is broken.** Open the installer. It looks whether all files are there and whether it knows this build of Discord, then it says what is wrong and offers the repair. An open Discord is closed for that and started again.
-- **Phencord is gone after a Discord update.** Open the installer and install it again. Your settings are still there.
-- **Discord does not start or looks wrong.** Open the installer and choose **More**, then **Start without plugins**. If Discord is fine this way, a plugin, a theme or the wallpaper is to blame. The pages of Phencord are missing too this time, so close Discord and open `config.json` in the [folder of Phencord](#files-and-folders). Write `false` next to a plugin under `plugins`, or `null` next to `active_theme`. FakeNitro and the wallpaper have their own `enabled` under `fake_nitro` and `backdrop`. Then start Discord as usual.
-- **A plugin does nothing.** Look it up in [the list](PLUGINS.md), it says what works on which system.
-- **Something else.** [Open an issue](https://github.com/aerosstube/phencord/issues/new) with your system and the lines around the time of the problem from `logs/phencord.log`. Read them before you post them.
+- **Phencord is broken.** Open the installer. It checks whether all files are there and whether it recognizes this build of Discord. Then it tells you what is wrong and offers to repair it. If Discord is open, the installer closes it for the repair and starts it again.
+- **Phencord is gone after a Discord update.** Open the installer and click **Install Phencord**. Your settings are still there.
+- **Discord does not start or looks wrong.** In the installer, choose **More**, then **Start without plugins**. If Discord is fine this way, a plugin, a theme or the wallpaper is to blame. In this mode Phencord's own pages are missing too, so close Discord and open `config.json` in the [Phencord folder](#files-and-folders). Under `plugins`, change the value of a plugin to `false`, or change `active_theme` to `null`. FakeNitro and the wallpaper each have their own `enabled` setting, under `fake_nitro` and `backdrop`. Then start Discord as usual.
+- **The wallpaper is gone.** While windows of several accounts are open, Phencord hides it. It comes back when only one is left.
+- **A plugin does nothing.** Look it up in [the list](PLUGINS.md), which says what works on which system.
+- **Something else.** [Open an issue](https://github.com/aerosstube/phencord/issues/new/choose). Name your system and add the lines from `logs/phencord.log` around the time of the problem. Read them before you post them.
 
 ## Remove everything
 
-1. Open the installer and choose **More**, then **Uninstall**. This takes Phencord out of Discord Phoenix.
-2. Delete the [folder of Phencord](#files-and-folders). It holds your settings, themes, own plugins and the log, on Windows and Linux also the downloaded Discord Phoenix.
-3. On macOS move **Discord Development** and **Phencord Installer** from Applications to the Trash. Then open **Keychain Access** and delete the certificate **Phencord Local Signer** with its key.
+1. In the installer, choose **More**, then **Uninstall**. This takes Phencord out of Discord Phoenix. On Windows it also takes Discord Development out of the Start menu and the list of installed apps.
+2. Delete the [Phencord folder](#files-and-folders). It holds your settings, your themes, your own plugins and the log. On Windows and Linux it also holds the downloaded Discord Phoenix.
+3. On macOS, move **Discord Development** and **Phencord Installer** from Applications to the Trash. Then open **Keychain Access** and delete the certificate **Phencord Local Signer** with its key.
 4. If you used the terminal command, delete the shortcuts **Phencord** and **Phencord (Safe Mode)** from the Start menu on Windows, or the folder `~/.local/opt/phencord` on Linux.
 
 To keep Discord Phoenix without Phencord on a Mac, replace the changed copy with a fresh one from Discord after the first step.
@@ -61,7 +64,7 @@ To keep Discord Phoenix without Phencord on a Mac, replace the changed copy with
 
 ## Beta and nightly
 
-Phencord has two update channels. **Beta** is the usual one and gets the numbered releases. **Nightly** is built from `main` once a day when something changed since the last release, it is for trying things out.
+Phencord has two update channels. **Beta** is the default and gets the numbered releases. **Nightly** is built from `main` once a day if something has changed since the last release. It is for trying things out.
 
 Switch in **User Settings > Phencord Settings > Updater > Release Channel**, or install a nightly from the terminal.
 
@@ -77,9 +80,9 @@ $env:PHENCORD_CHANNEL = "nightly"; irm https://raw.githubusercontent.com/aerosst
 
 ## Command line
 
-Everything the installer does works without its window too, with the program `phencord`. It is not on the `PATH`, so call it by its place.
+Everything the installer does also works without its window, through the `phencord` program. It is not on the `PATH`, so use its full path.
 
-| System | Place |
+| System | Path |
 |---|---|
 | Windows | `%LOCALAPPDATA%\Phencord\bin\phencord.exe` |
 | macOS | `/Applications/Phencord Installer.app/Contents/MacOS/phencord` |
@@ -87,7 +90,7 @@ Everything the installer does works without its window too, with the program `ph
 
 ```sh
 phencord download-phoenix           # Download Discord Phoenix from Discord and check it
-phencord install                    # Put Phencord into it, an open Discord restarts
+phencord install                    # Add Phencord to it and restart Discord if it is open
 phencord run                        # Start Discord with Phencord
 phencord safe                       # Start with plugins and themes off
 phencord uninstall                  # Take Phencord out again
@@ -98,7 +101,7 @@ phencord init                       # Create the folders and a default config
 
 ## Check a download
 
-Every release has a file `checksums.sha256` with the SHA-256 of all others. It finds a damaged download. The terminal commands and the updater inside Discord compare it by themselves.
+Every release includes a file named `checksums.sha256` with the SHA-256 of every other file. Use it to check that a download is not damaged. The terminal commands and the updater inside Discord do this automatically.
 
 ```powershell
 # Windows, PowerShell
@@ -125,7 +128,7 @@ tar -czf phencord-plugins-wasm.tar.gz plugins-manifest.json *.wasm
 cd ../..
 ```
 
-In PowerShell write `(Get-ChildItem *.wasm).Name` instead of `*.wasm`. On a Mac leave the `tar` line out, `package-macos.sh` packs the plugins itself. Then the script for your system builds the rest and leaves the installer in `dist/`. Without the steps above it packs an installer with FakeNitro only.
+In PowerShell, write `(Get-ChildItem *.wasm).Name` instead of `*.wasm`. On a Mac, leave out the `tar` line, because `package-macos.sh` packs the plugins itself. After that, the script for your system builds the rest and puts the installer in `dist/`. If you skip the steps above, the installer contains only FakeNitro.
 
 | System | Script |
 |---|---|
@@ -133,11 +136,11 @@ In PowerShell write `(Get-ChildItem *.wasm).Name` instead of `*.wasm`. On a Mac 
 | macOS | `./scripts/package-macos.sh` |
 | Linux | `./scripts/package-linux.sh` |
 
-Before a pull request run the checks from [CONTRIBUTING.md](../CONTRIBUTING.md).
+Before a pull request, run the checks from [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Write a plugin
 
-Plugins are written in Rust and built into one `.wasm` file. This one writes `brb` out in full. In a clone of this repository make a folder `plugins/wasm/brb` with two files.
+Plugins are written in Rust and built into one `.wasm` file. The example below writes `brb` out in full. In a clone of the Phencord repository, create a folder `plugins/wasm/brb` with two files.
 
 `Cargo.toml`
 
@@ -196,19 +199,19 @@ impl Plugin for Brb {
 }
 ```
 
-Build it and copy `brb.wasm` into the `plugins` folder of Phencord. It appears on the Plugins page, switched off.
+Build it and copy `brb.wasm` into Phencord's `plugins` folder. It appears on the Plugins page, turned off.
 
 ```sh
 cargo run --release -p phencord-wasm-build -- --plugin brb --out my-plugins
 ```
 
-A plugin gets nothing it does not ask for in `needs`. The [140 built-in WebAssembly plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
+A plugin gets only the permissions it lists in `needs`. The [140 built-in WebAssembly plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
 
 ## Repository layout
 
 | Path | What lives there |
 |---|---|
-| `crates/phencord-loader` | The thin library that Discord loads, it hands over to `phencord-host` |
+| `crates/phencord-loader` | The thin library that Discord loads. It hands over to `phencord-host` |
 | `crates/phencord-host` | Settings pages, hooks, events, plugins, everything that runs inside Discord |
 | `crates/phencord-wasm-host` | The sandbox of the WebAssembly plugins, their limits and permissions |
 | `crates/phencord-wasm-build` | Builds the plugins and `plugins-manifest.json` |

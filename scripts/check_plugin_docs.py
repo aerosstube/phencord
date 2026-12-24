@@ -3,7 +3,8 @@
 
 Every plugin in plugins/wasm and the native FakeNitro have one row in docs/PLUGINS.md,
 under the name the Plugins page shows, and every "N built-in plugins" is the right number.
-The numbers for each system are the count of the rows that work there, fully or in part.
+The numbers for each system are the count of the rows that work there, fully or in part. How many
+plugins work somewhere and how many wait for a fix is counted from the same rows.
 A way through the settings starts with the heading that Discord's sidebar shows.
 """
 
@@ -26,7 +27,8 @@ MARKS = re.compile(r"^\| \*\*.+?\*\* \| .* \| (✓|part|-) \| (✓|part|-) \| (�
 TOTALS = re.compile(r"^\| Plugins that do something\b[^|]*\| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$", re.MULTILINE)
 SECTION_TEXT = re.compile(r'\bSECTION_TEXT: &CStr = c"([^"]+)"')
 WAY = re.compile(r"\bPhencord(?: \w+)*(?= > )")
-WAITING = re.compile(r"^These (\d+) can be switched on", re.MULTILINE)
+WORKING = re.compile(r"\b(\d+) (?:plugins with the names|work today|of them do something)\b")
+WAITING = re.compile(r"\b(?:These|other) (\d+)\b")
 
 
 def built_plugins(root):
@@ -55,8 +57,9 @@ def problems(names, texts):
 
 
 def wrong_totals(texts):
-    """The number of plugins for each system, and of those that wait for a fix."""
+    """The number of plugins for each system, of all that work somewhere, and of those that wait for a fix."""
     marks = MARKS.findall(texts[LIST])
+    working = sum(set(row) != {"-"} for row in marks)
     waiting = len(ROW.findall(texts[LIST])) - len(marks)
     expected = [tuple(str(sum(mark != "-" for mark in column)) for column in zip(*marks))]
     found = [
@@ -64,8 +67,10 @@ def wrong_totals(texts):
         for path in ("README.md", LIST)
         if (totals := TOTALS.findall(texts[path])) != expected
     ]
-    if (said := WAITING.findall(texts[LIST])) != [str(waiting)]:
-        found.append(f"{LIST}: says {said} plugins wait for a fix, there are {waiting}")
+    for path in ("README.md", LIST):
+        for numbers, right, what in ((WORKING, working, "work"), (WAITING, waiting, "wait for a fix")):
+            if set(said := numbers.findall(texts[path])) != {str(right)}:
+                found.append(f"{path}: says {said} plugins {what}, there are {right}")
     return found
 
 

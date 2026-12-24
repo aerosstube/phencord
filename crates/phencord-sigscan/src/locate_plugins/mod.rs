@@ -26,6 +26,8 @@ mod composer_hooks;
 mod composer_offsets;
 mod expression_view;
 #[cfg(test)] mod expression_view_tests;
+mod media_address;
+#[cfg(test)] mod media_address_tests;
 mod media_pip;
 mod message_gates;
 mod presence;

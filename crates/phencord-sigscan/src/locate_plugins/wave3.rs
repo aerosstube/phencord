@@ -78,6 +78,7 @@ pub(crate) struct Wave3Anchors {
    channel_list:           super::channel_list::ChannelListAnchors,
    expression_view:        super::expression_view::ExpressionViewAnchors,
    relative_time:          super::relative_time::RelativeTimeAnchors,
+   media_address:          super::media_address::MediaAddressAnchors,
 }
 
 pub(super) fn direct_and_slots(img: &BinaryImage<'_>, needle: &[u8]) -> HashSet<u64> {
@@ -115,6 +116,7 @@ impl Wave3Anchors {
          channel_list:           super::channel_list::ChannelListAnchors::collect(img),
          expression_view:        super::expression_view::ExpressionViewAnchors::collect(img),
          relative_time:          super::relative_time::RelativeTimeAnchors::collect(img),
+         media_address:          super::media_address::MediaAddressAnchors::collect(img),
       }
    }
 
@@ -143,6 +145,7 @@ impl Wave3Anchors {
       self.channel_list.extend_targets(out);
       self.expression_view.extend_targets(out);
       self.relative_time.extend_targets(out);
+      self.media_address.extend_targets(out);
    }
 }
 
@@ -297,6 +300,7 @@ pub(crate) fn locate_wave3_with_gpui(
       &mut sigs,
    );
    super::channel_list::populate_channel_list(img, &anchors.channel_list, all_refs, &mut sigs);
+   super::media_address::populate_media_address(img, &anchors.media_address, all_refs, &mut sigs);
    super::relative_time::populate_relative_time(img, &anchors.relative_time, all_refs, &mut sigs);
    super::expression_view::populate_expression_view(
       img,

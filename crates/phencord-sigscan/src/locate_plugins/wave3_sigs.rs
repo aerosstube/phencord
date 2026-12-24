@@ -253,6 +253,13 @@ pub struct Wave3HookSigs {
    /// At which second that text changes next: `(seconds: u64, precise: bool) ->
    /// u64` (`DontRoundMyTimestamps`).
    pub relative_time_next_rva:             Option<u64>,
+   /// Tiles of the pictures of one message: `(sret; count, max_width: f64) ->
+   /// Vec<(width: f64, height: f64, is_cut: bool, kind: u8)>` (`NoMosaic`).
+   pub mosaic_targets_rva:                 Option<u64>,
+   /// Address of the compressed preview for the one of a lossless preview:
+   /// `(sret; url) -> Option<String>`, `None` leaves the address as it is
+   /// (`FixImagesQuality`).
+   pub lossy_preview_rva:                  Option<u64>,
    /// Draws an avatar with its status dot: `(sret; &mut props, window, cx)`
    /// (`ColorSighted`).
    pub avatar_render_rva:                  Option<u64>,
@@ -268,7 +275,7 @@ pub struct Wave3HookSigs {
 }
 
 impl Wave3HookSigs {
-   pub const TOTAL_FIELDS: usize = 76;
+   pub const TOTAL_FIELDS: usize = 78;
    pub const TOTAL_OFFSET_FIELDS: usize = 17;
 
    /// Returns every scalar Wave 3/4 RVA field paired with its optional RVA.
@@ -400,6 +407,8 @@ impl Wave3HookSigs {
          ),
          ("relative_time_rva", self.relative_time_rva),
          ("relative_time_next_rva", self.relative_time_next_rva),
+         ("mosaic_targets_rva", self.mosaic_targets_rva),
+         ("lossy_preview_rva", self.lossy_preview_rva),
          ("avatar_render_rva", self.avatar_render_rva),
       ]
    }

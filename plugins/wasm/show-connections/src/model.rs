@@ -8,6 +8,7 @@ use std::collections::{
 };
 
 use phencord_sdk::{
+   BoundedCache,
    UiAncestorInfo,
    UiNodeSnapshot,
 };
@@ -48,18 +49,40 @@ pub struct UserConnections {
    pub accounts:     Vec<ConnectionEntry>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ConnectionsCache {
    entries:      BTreeMap<String, UserConnections>,
    order:        VecDeque<String>,
    last_user_id: Option<String>,
+   /// Everybody whose profile has been read, also those without accounts.
+   known:        BoundedCache<()>,
+}
+
+impl Default for ConnectionsCache {
+   fn default() -> Self {
+      Self {
+         entries:      BTreeMap::new(),
+         order:        VecDeque::new(),
+         last_user_id: None,
+         known:        BoundedCache::new(MAX_CACHED_USERS),
+      }
+   }
 }
 
 impl ConnectionsCache {
+   pub fn is_known(&self, user_id: &str) -> bool {
+      self.known.contains_key(user_id)
+   }
+
+   pub fn mark_known(&mut self, user_id: &str) {
+      self.known.insert(user_id.to_owned(), ());
+   }
+
    pub fn clear(&mut self) {
       self.entries.clear();
       self.order.clear();
       self.last_user_id = None;
+      self.known.clear();
    }
 
    pub fn len(&self) -> usize {
@@ -82,6 +105,7 @@ impl ConnectionsCache {
    pub(crate) fn record_profile(&mut self, profile: &UserProfileResponse) -> Option<String> {
       let user = profile.user.as_ref()?;
       let uid = user.id.as_deref().filter(|s| is_valid_snowflake(s))?;
+      self.mark_known(uid);
       let display_name = user
          .global_name
          .as_deref()
@@ -156,11 +180,9 @@ impl ConnectionsCache {
       Some(uid.to_owned())
    }
 
-   pub fn panel_snapshot_json(&self, icon_size_px: f32, icon_spacing_px: f32) -> String {
+   pub fn panel_snapshot_json(&self, icon_spacing_px: f32) -> String {
       #[derive(Serialize)]
       struct Snapshot<'a> {
-         #[serde(rename = "iconSize")]
-         icon_size:    f32,
          #[serde(rename = "iconSpacing")]
          icon_spacing: f32,
          #[serde(rename = "cachedUsers")]
@@ -168,7 +190,6 @@ impl ConnectionsCache {
          active:       Option<&'a UserConnections>,
       }
       let snap = Snapshot {
-         icon_size:    icon_size_px,
          icon_spacing: icon_spacing_px,
          cached_users: self.entries.len(),
          active:       self.last_user(),
@@ -178,7 +199,6 @@ impl ConnectionsCache {
          .filter(|s| s.len() <= MAX_PANEL_JSON_BYTES)
          .unwrap_or_else(|| {
             serde_json::json!({
-                "iconSize": icon_size_px,
                 "iconSpacing": icon_spacing_px,
                 "cachedUsers": self.entries.len(),
                 "active": serde_json::Value::Null
@@ -236,7 +256,8 @@ fn ancestor_user_id(ancestors: &[UiAncestorInfo]) -> Option<String> {
             return Some(uid);
          }
       }
-      if let Some(num) = a.id_number {
+      // Elements without a name of their own have a number that means nobody.
+      if let Some(num) = a.id_number.filter(|_| a.id_name.as_deref() != Some("el")) {
          let s = num.to_string();
          if is_valid_snowflake(&s) {
             return Some(s);

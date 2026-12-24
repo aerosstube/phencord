@@ -30,6 +30,17 @@ use crate::{
 const MAX: &str = "110000000000000001";
 const IVY: &str = "110000000000000002";
 
+fn around(id_name: &str, id_number: Option<u64>) -> UiAncestorInfo {
+   UiAncestorInfo {
+      id_name: Some(id_name.to_owned()),
+      id_number,
+      automation_id: None,
+      label: None,
+   }
+}
+
+/// The body of a profile that pops up, as Discord 2.0.102043 nests it. The
+/// number of the element without a name means nobody.
 fn profile_node(uid: &str) -> UiNodeSnapshot {
    UiNodeSnapshot {
       node_handle:        1,
@@ -42,12 +53,12 @@ fn profile_node(uid: &str) -> UiNodeSnapshot {
       background_rgba:    None,
       view_id:            None,
       nearest_id:         None,
-      ancestors:          vec![UiAncestorInfo {
-         id_name:       Some(format!("user-profile-{uid}")),
-         id_number:     None,
-         automation_id: None,
-         label:         None,
-      }],
+      ancestors:          vec![
+         around("el", Some(17_180_508_343_642_240_374)),
+         around("profile", None),
+         around("profile-popout", None),
+         around("profile-loading", uid.parse().ok()),
+      ],
    }
 }
 
@@ -179,4 +190,38 @@ fn profiles_with_wrong_types_are_read() {
       parse_profile_banner(&profile.to_string()),
       Some(("110000000000000009".to_owned(), true))
    );
+}
+
+#[test]
+fn the_profile_beside_a_direct_message_is_marked_too() {
+   let mut h = TestHarnessV2::<Usrbg>::new();
+   h.enable().unwrap();
+   let beside_dm = UiNodeSnapshot {
+      ancestors: vec![around("el", Some(17_180_508_343_642_240_374))],
+      ..profile_node(MAX)
+   };
+   assert!(h.dispatch_ui(&beside_dm).is_empty());
+   assert!(
+      h.host().http_requests.is_empty(),
+      "nobody knows whose it is"
+   );
+
+   let before = h.host().v1.refresh_requests;
+   let name = UiNodeSnapshot {
+      id_name: Some(format!("profile-open-username-{IVY}")),
+      automation_id: None,
+      ..beside_dm.clone()
+   };
+   for _ in 0..2 {
+      assert!(h.dispatch_ui(&name).is_empty());
+   }
+   assert_eq!(h.host().v1.refresh_requests, before + 1);
+   assert!(h.dispatch_ui(&beside_dm).is_empty());
+   assert!(h.host().http_requests[0].1.url.ends_with(IVY));
+   answer(&mut h, 206, None);
+   let ops = h.dispatch_ui(&beside_dm);
+   let [UiOp::PushElement(UiElement::Row(row))] = &ops[..] else {
+      panic!("{ops:?}");
+   };
+   assert_eq!(row.padding_px, Some(12.0), "it keeps off the edge");
 }

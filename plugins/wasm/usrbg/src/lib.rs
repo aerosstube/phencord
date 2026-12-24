@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 
 use banner::{
    banner_url,
-   is_snowflake,
    parse_profile_banner,
 };
 use phencord_sdk::{
@@ -32,21 +31,23 @@ use phencord_sdk::{
    SettingValue,
    Settings,
    UiBadge,
+   UiBoxSpec,
    UiColor,
    UiElement,
    UiLeafElement,
-   UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
    UiSurfaceKind,
-   UiTarget,
    UiTextSpec,
    Verdict,
+   profile::{
+      OpenProfile,
+      Profile,
+   },
 };
 
 const MAX_PEOPLE: usize = 1_024;
 const BACKOFF_MS: u64 = 15_000;
-const PROFILE_PREFIXES: &[&str] = &["profile-body-", "user-profile-", "member-row-"];
 const BADGE_ID: &str = "usrbg-active";
 
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
@@ -71,44 +72,6 @@ pub struct UsrbgSettings {
       requires_restart = false
    )]
    pub voice_background: bool,
-}
-
-/// Single verified `"profile-body"` anchor (no nested duplicate targets).
-pub fn usrbg_ui_targets() -> Vec<UiTarget> {
-   vec![UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
-      "profile-body".to_owned(),
-   ))]
-}
-
-fn resolve_profile_user_id(node: &UiNodeSnapshot) -> Option<String> {
-   if let Some(n) = node.id_number.filter(|&n| n != 0) {
-      let s = n.to_string();
-      if is_snowflake(&s) {
-         return Some(s);
-      }
-   }
-   for anc in &node.ancestors {
-      for raw in [anc.id_name.as_deref(), anc.automation_id.as_deref()]
-         .into_iter()
-         .flatten()
-      {
-         for prefix in PROFILE_PREFIXES {
-            if let Some(rest) = raw.strip_prefix(prefix) {
-               let head = rest.split(['-', '.']).next().unwrap_or("");
-               if is_snowflake(head) {
-                  return Some(head.to_owned());
-               }
-            }
-         }
-      }
-      if let Some(n) = anc.id_number.filter(|&n| n != 0) {
-         let s = n.to_string();
-         if is_snowflake(&s) {
-            return Some(s);
-         }
-      }
-   }
-   None
 }
 
 fn build_css(settings: &UsrbgSettings) -> String {
@@ -148,6 +111,7 @@ pub struct Usrbg {
    nitro_banners:    BoundedCache<bool>,
    pending_http:     BTreeMap<u64, String>,
    backoff_until_ms: Option<u64>,
+   profile:          OpenProfile,
 }
 
 impl Default for Usrbg {
@@ -158,6 +122,7 @@ impl Default for Usrbg {
          nitro_banners:    BoundedCache::new(MAX_PEOPLE),
          pending_http:     BTreeMap::new(),
          backoff_until_ms: None,
+         profile:          OpenProfile::default(),
       }
    }
 }
@@ -216,7 +181,7 @@ impl PluginV2 for Usrbg {
       self.backoff_until_ms = None;
       cx.rest()
          .subscribe_rest_responses(&[RestInterceptClass::UserProfile])?;
-      cx.ui_tap().set_ui_targets(&usrbg_ui_targets())?;
+      cx.ui_tap().set_ui_targets(&OpenProfile::targets())?;
       let css = build_css(cx.settings());
       let _ = cx.ui().set_css(&css);
       Ok(())
@@ -231,6 +196,7 @@ impl PluginV2 for Usrbg {
       self.pending_http.clear();
       self.banners.clear();
       self.nitro_banners.clear();
+      self.profile = OpenProfile::default();
       self.backoff_until_ms = None;
       let _ = cx.rest().subscribe_rest_responses(&[]);
       let _ = cx.ui_tap().set_ui_targets(&[]);
@@ -270,11 +236,17 @@ impl PluginV2 for Usrbg {
       if !self.enabled {
          return Vec::new();
       }
-      let anchor = node.id_name.as_deref().or(node.automation_id.as_deref());
-      if anchor != Some("profile-body") {
+      if let Some(changed) = self.profile.name(node) {
+         if changed {
+            let _ = cx.ui().request_refresh();
+         }
          return Vec::new();
       }
-      let Some(uid) = resolve_profile_user_id(node) else {
+      let Some(Profile {
+         user_id: uid,
+         beside_dm,
+      }) = self.profile.body(node)
+      else {
          return Vec::new();
       };
       let nitro_first = cx.settings().nitro_first != "false";
@@ -298,15 +270,22 @@ impl PluginV2 for Usrbg {
          tooltip:   Some(tip.clone()),
          color_hex: Some("#5865F2".to_owned()),
       });
-      vec![UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(
-         UiTextSpec {
-            text:         "USRBG Banner".to_owned(),
-            color:        Some(UiColor::SemanticToken("muted".to_owned())),
-            font_size_px: Some(11.0),
-            bold:         false,
-            tooltip:      Some(tip),
-         },
-      )))]
+      let mark = UiLeafElement::Text(UiTextSpec {
+         text:         "USRBG Banner".to_owned(),
+         color:        Some(UiColor::SemanticToken("muted".to_owned())),
+         font_size_px: Some(11.0),
+         bold:         false,
+         tooltip:      Some(tip),
+      });
+      vec![UiOp::PushElement(if beside_dm {
+         UiElement::Row(UiBoxSpec {
+            gap_px:     None,
+            padding_px: Some(12.0),
+            children:   vec![mark],
+         })
+      } else {
+         UiElement::Leaf(mark)
+      })]
    }
 
    fn on_http_response(&mut self, cx: &mut CxV2<'_, Self::Settings>, ev: &HttpResponseEvent) {

@@ -127,6 +127,7 @@ fn sample_action_sigs_full() -> ActionSigs {
          mark_guilds_read_spawn_rva:   Some(0x960),
          mark_guilds_read_detach_rva:  Some(0x964),
          mark_guilds_read_fut_size:    Some(0x48),
+         mark_guilds_read_fn_rva:      None,
          pick_status_rva:              Some(0x968),
          status_label_rva:             Some(0x96C),
       },

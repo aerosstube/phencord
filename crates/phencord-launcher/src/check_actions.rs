@@ -14,7 +14,7 @@ use phencord_sigscan::{
 };
 
 /// Formats the `actions` section of `phencord check`, showing core (`n/25`) and
-/// total (`m/83`) counts (or ELF REST-only status) plus per-field `[OK]`,
+/// total (`m/84`) counts (or ELF REST-only status) plus per-field `[OK]`,
 /// `[SKIP]`, or `[FAIL]` lines.
 pub(crate) fn format_actions_report(
    format: BinaryFormat,
@@ -320,14 +320,14 @@ mod tests {
       sigs.store.read_lock_rva = Some(0x9ABC);
       sigs.ops.pick_status_rva = Some(0xDEF0);
       let text = format_actions_report(BinaryFormat::MachO, &Ok(sigs));
-      assert!(text.starts_with("[FAIL] actions      -> (1/25 core, 5/83 total)\n"));
+      assert!(text.starts_with("[FAIL] actions      -> (1/25 core, 5/84 total)\n"));
       assert!(text.contains("[OK]   app_borrow_mut_rva                 = 0x1234\n"));
       assert!(text.contains("[OK]   entity_map_off                     = 0x28\n"));
       assert!(text.contains("[OK]   rest.request_rva                   = 0x5678\n"));
       assert!(text.contains("[OK]   store.read_lock_rva                = 0x9abc\n"));
       assert!(text.contains("[OK]   ops.pick_status_rva                = 0xdef0\n"));
       assert!(text.contains("[FAIL] toast_rva                          = NONE\n"));
-      // 1 summary line + 83 field lines.
+      // 1 summary line + 84 field lines.
       assert_eq!(text.lines().count(), 1 + ActionSigs::TOTAL_FIELDS);
    }
 
@@ -448,13 +448,14 @@ mod tests {
             mark_guilds_read_spawn_rva:   Some(75),
             mark_guilds_read_detach_rva:  Some(76),
             mark_guilds_read_fut_size:    Some(77),
+            mark_guilds_read_fn_rva:      Some(80),
             pick_status_rva:              Some(78),
             status_label_rva:             Some(79),
          },
          ..ActionSigs::default()
       };
       let text = format_actions_report(BinaryFormat::MachO, &Ok(sigs));
-      assert!(text.starts_with("[OK]   actions      -> (25/25 core, 82/83 total)\n"));
+      assert!(text.starts_with("[OK]   actions      -> (25/25 core, 83/84 total)\n"));
       assert!(
          text.contains("[SKIP] rest.inner_attempt_poll_rva        = optional (not resolved)\n")
       );

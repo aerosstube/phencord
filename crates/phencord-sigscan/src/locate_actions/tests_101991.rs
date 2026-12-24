@@ -437,13 +437,16 @@ fn channel_map_plus_0x50_rejects_contains_key_x64_and_mark_guilds_read_fallback_
    let detach_fn = add_x64(&mut text, &mut starts, text_va, &[], 0x60);
    // Caller invokes spawn_fn then detach_fn.
    let caller_pc = text_va + text.len() as u64;
-   let mut caller_code = vec![0xE8];
-   caller_code
-      .extend_from_slice(&((spawn_fn as i64 - (caller_pc + 5) as i64) as i32).to_le_bytes());
-   caller_code.push(0xE8);
-   caller_code
-      .extend_from_slice(&((detach_fn as i64 - (caller_pc + 10) as i64) as i32).to_le_bytes());
-   let _caller_fn = add_x64(&mut text, &mut starts, text_va, &caller_code, 0x80);
+   // mov r12, r9; mov rbx, r8; mov r14, rdx; mov rsi, rcx
+   let mut caller_code = vec![
+      0x4D, 0x89, 0xCC, 0x4C, 0x89, 0xC3, 0x49, 0x89, 0xD6, 0x48, 0x89, 0xCE,
+   ];
+   for callee in [spawn_fn, detach_fn] {
+      let next = caller_pc + caller_code.len() as u64 + 5;
+      caller_code.push(0xE8);
+      caller_code.extend_from_slice(&((callee as i64 - next as i64) as i32).to_le_bytes());
+   }
+   let caller_fn = add_x64(&mut text, &mut starts, text_va, &caller_code, 0x80);
    starts.push(text_va + text.len() as u64);
 
    let img = BinaryImage {
@@ -496,8 +499,52 @@ fn channel_map_plus_0x50_rejects_contains_key_x64_and_mark_guilds_read_fallback_
       .locate_all_actions(&img, &refs, None, None, None, None, None, None)
       .expect("PE x64 actions scan succeeds");
    assert_eq!(sigs.store.user_get_rva, Some(img.va_to_rva(user_get)));
-   // `2.0.101991`'s `0x118` B `mark_guilds_read` future shifts layout, so it
-   // must stay fail-closed (`None`).
+   // `2.0.101991`'s `0x118` B `mark_guilds_read` future shifts layout, so the
+   // function that fills it is called instead.
+   assert_eq!(
+      sigs.ops.mark_guilds_read_fn_rva,
+      Some(img.va_to_rva(caller_fn))
+   );
+   // A second function names the vtable too, as on macOS, and leads nowhere.
+   let mut text_mac = text.clone();
+   let mut starts_mac = img.function_starts.clone();
+   let other_pc = text_va + text_mac.len() as u64;
+   let mut lea_vt = vec![0x48, 0x8D, 0x05];
+   lea_vt.extend_from_slice(&((vt_va as i64 - (other_pc + 7) as i64) as i32).to_le_bytes());
+   starts_mac.pop();
+   add_x64(&mut text_mac, &mut starts_mac, text_va, &lea_vt, 0x200);
+   starts_mac.push(text_va + text_mac.len() as u64);
+   let img_mac = BinaryImage {
+      text: Section {
+         name:       ".text".to_owned(),
+         va:         text_va,
+         bytes:      &text_mac,
+         executable: true,
+      },
+      rodata: vec![Section {
+         name:       ".rdata".to_owned(),
+         va:         ro_va,
+         bytes:      &rodata,
+         executable: false,
+      }],
+      data: vec![Section {
+         name:       ".data".to_owned(),
+         va:         data_va,
+         bytes:      &data,
+         executable: false,
+      }],
+      function_starts: starts_mac,
+      relocs: Vec::new(),
+      build_id: None,
+      ..img
+   };
+   let sigs_mac = anchors
+      .locate_all_actions(&img_mac, &refs, None, None, None, None, None, None)
+      .expect("PE x64 actions scan succeeds");
+   assert_eq!(
+      sigs_mac.ops.mark_guilds_read_fn_rva,
+      Some(img.va_to_rva(caller_fn))
+   );
    assert_eq!(sigs.ops.mark_guilds_read_fut_size, None);
    assert_eq!(sigs.ops.mark_guilds_read_spawn_rva, None);
    assert_eq!(sigs.ops.mark_guilds_read_detach_rva, None);
@@ -533,6 +580,7 @@ fn channel_map_plus_0x50_rejects_contains_key_x64_and_mark_guilds_read_fallback_
       .locate_all_actions(&img_101686, &refs, None, None, None, None, None, None)
       .expect("PE x64 0x48 mark_guilds_read fallback resolves");
    assert_eq!(sigs_101686.ops.mark_guilds_read_fut_size, Some(0x48));
+   assert_eq!(sigs_101686.ops.mark_guilds_read_fn_rva, None);
    assert_eq!(
       sigs_101686.ops.mark_guilds_read_spawn_rva,
       Some(img_101686.va_to_rva(spawn_fn))

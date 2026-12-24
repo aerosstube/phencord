@@ -82,7 +82,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **FakeNitro** | Sends emoji and stickers from any server as pictures and unlocks Nitro themes, app icons and stream quality. *Other people get a picture or a link, not a real emoji.* | ✓ | ✓ | ✓ | part |
 | **FavoriteEmojiFirst** | Lists your favorite emoji on top when you type a colon and a name | ✓ | ✓ | ✓ | ✓ |
 | **GifPaste** | Puts a chosen GIF's link in the message box so you can add text | ✓ | ✓ | - | - |
-| **GreetStickerPicker** | Sends a greeting sticker when you right-click Discord's wave button or type /greet. *There is no list to pick from. To send a different sticker, add its ID after /greet.* | part | part | - | - |
+| **GreetStickerPicker** | Lets you pick one of six greeting stickers when you right-click a wave button, like Wave to say hi! *The stickers are listed by name, without pictures. You can also type /greet, or /greet and a sticker ID.* | ✓ | ✓ | - | - |
 | **MoreQuickReactions** | Lets you choose how many quick reactions appear over a message, up to 42 | ✓ | ✓ | ✓ | - |
 | **NoServerEmojis** | Leaves only standard emoji in the suggestions shown while you type. *The option for emoji from the current server gives wrong results.* | ✓ | ✓ | ✓ | ✓ |
 | **petpet** | Saves a petting GIF of an avatar or image to Downloads with /petpet. *Takes only PNG images from Discord and does not send the GIF. An Intel Mac shows no message when it is saved.* | ✓ | ✓ | part | - |

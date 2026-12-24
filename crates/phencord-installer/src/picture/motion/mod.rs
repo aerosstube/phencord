@@ -393,17 +393,18 @@ impl Motion {
    // ---- The pointer ----
 
    /// Every stretch between two points is plucked, like the strings of a harp.
-   pub fn pluck(&mut self, from: Point, to: Point) {
+   /// Says whether anything moves now.
+   pub fn pluck(&mut self, from: Point, to: Point) -> bool {
       let way = distance(from, to);
       if self.calm || self.scene.lift > 0.0 || !(0.4..=260.0).contains(&way) {
-         return;
+         return false;
       }
-      if let Some(cord) = &mut self.scene.cord {
-         cord.brush(from, to);
-      }
-      self.scene.pluck(from, to, way);
+      let cord = self.scene.cord.as_mut();
+      let mut met = cord.is_some_and(|cord| cord.brush(from, to));
+      met |= self.scene.pluck(from, to, way);
       for looped in &mut self.scene.loops {
-         looped.brush(from, to);
+         met |= looped.brush(from, to);
       }
+      met
    }
 }

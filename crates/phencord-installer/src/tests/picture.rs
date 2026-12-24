@@ -392,7 +392,9 @@ fn a_still_picture_is_not_painted_again() {
 #[test]
 fn a_plucked_string_comes_to_rest() {
    let mut motion = settled(PLUGGED, "plugged");
-   motion.pluck([100.0, 100.0], [100.0, 300.0]);
+   // Beside the bird is nothing to pluck.
+   assert!(!motion.pluck([400.0, 560.0], [404.0, 560.0]));
+   assert!(motion.pluck([100.0, 100.0], [100.0, 300.0]));
    assert!(seen(&motion.scene).trembles);
    assert!(motion.advance(FRAME));
    settle(&mut motion, "plucked");
@@ -401,7 +403,7 @@ fn a_plucked_string_comes_to_rest() {
    let mut calm = Motion::new(true);
    calm.show_first(PLUGGED);
    while calm.advance(FRAME) {}
-   calm.pluck([100.0, 100.0], [100.0, 300.0]);
+   assert!(!calm.pluck([100.0, 100.0], [100.0, 300.0]));
    assert!(!seen(&calm.scene).trembles);
 }
 

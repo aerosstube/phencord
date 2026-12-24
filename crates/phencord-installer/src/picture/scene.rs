@@ -300,7 +300,9 @@ impl Scene {
 
    /// Plucks every stretch between two points, `way` is the distance between
    /// them.
-   pub(super) fn pluck(&mut self, from: Point, to: Point, way: f64) {
+   /// Says whether a stretch was met.
+   pub(super) fn pluck(&mut self, from: Point, to: Point, way: f64) -> bool {
+      let mut met = false;
       let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
       for i in (0..self.resting)
          .filter(|&i| !self.hangs(i))
@@ -326,7 +328,9 @@ impl Scene {
             // It starts to the side to which the pointer goes.
             let side = if cross < 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 };
             self.beat[i] = side - self.clock * self.pitch[i];
+            met = true;
          }
       }
+      met
    }
 }

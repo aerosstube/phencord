@@ -1,5 +1,8 @@
 use std::{
-   cell::RefCell,
+   cell::{
+      Cell,
+      RefCell,
+   },
    path::PathBuf,
    rc::Rc,
    sync::PoisonError,
@@ -408,6 +411,29 @@ fn a_long_version_does_not_run_out_of_the_window() {
    assert_eq!(stage.click([535.0, 601.0]), []);
    assert!(stage.read(|installer| installer.model.has_dyed));
    assert_eq!(stage.click([615.0, 601.0]), [Command::SelfUpdate]);
+}
+
+#[test]
+fn a_pointer_that_meets_nothing_does_not_paint() {
+   let mut stage = fine();
+   let installer = stage.window.downcast::<Installer>().unwrap();
+   let installer = stage.cx.read(|cx| installer.entity(cx).unwrap());
+   let told = Rc::new(Cell::new(0));
+   let count = told.clone();
+   stage.cx.update(|_, cx| {
+      cx.observe(&installer, move |_, _| count.set(count.get() + 1))
+         .detach();
+   });
+   let mut go = |[x, y]: [f32; 2]| {
+      let at = point(px(x), px(y));
+      stage.cx.simulate_mouse_move(at, None, Modifiers::default());
+      stage.cx.run_until_parked();
+      told.replace(0)
+   };
+   go(NOWHERE);
+   assert_eq!(go([NOWHERE[0] + 4.0, NOWHERE[1]]), 0);
+   assert!(go(WING) > 0, "it is over the bird");
+   assert!(go([WING[0], WING[1] + 60.0]) > 0, "and over its strings");
 }
 
 #[test]

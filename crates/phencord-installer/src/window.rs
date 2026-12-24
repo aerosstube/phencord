@@ -399,11 +399,13 @@ impl Installer {
 
    pub fn move_pointer(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
       let to = self.on_stage(event.position);
-      if let Some(from) = self.pointer.replace(to) {
-         self.motion.pluck(from, to);
+      let from = self.pointer.replace(to);
+      let has_plucked = from.is_some_and(|from| self.motion.pluck(from, to));
+      let is_over_bird = self.screen.dyeable && self.motion.scene.is_over_bird(to);
+      if has_plucked || is_over_bird != self.is_over_bird {
+         self.is_over_bird = is_over_bird;
+         cx.notify();
       }
-      self.is_over_bird = self.screen.dyeable && self.motion.scene.is_over_bird(to);
-      cx.notify();
    }
 
    /// The pointer is over paper or outside.

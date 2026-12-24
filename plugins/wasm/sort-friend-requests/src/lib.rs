@@ -93,17 +93,24 @@ fn node_user_id(node: &UiNodeSnapshot) -> Option<String> {
       })
 }
 
-/// Declarative settings matching the `sortFriendRequests` catalog entry 1-to-1.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Settings)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Settings)]
 pub struct SortFriendRequestsSettings {
    #[setting(
       key = "showDates",
       label = "Show Dates",
       description = "Show dates on friend requests",
-      default = false,
+      default = true,
       requires_restart = false
    )]
    pub show_dates: bool,
+}
+
+/// From 2.0.102043 on Discord sorts them itself, the dates are what the plugin
+/// adds.
+impl Default for SortFriendRequestsSettings {
+   fn default() -> Self {
+      Self { show_dates: true }
+   }
 }
 
 /// Sorts incoming friend requests by receipt timestamp and optionally pushes

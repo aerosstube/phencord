@@ -105,7 +105,7 @@ fn manifest_matches_catalog_and_grants() {
    assert_eq!(s.label, "Show Dates");
    assert_eq!(s.description, "Show dates on friend requests");
    assert!(!s.requires_restart);
-   assert_eq!(s.kind, SettingKind::Bool(false));
+   assert_eq!(s.kind, SettingKind::Bool(true));
 }
 
 #[test]
@@ -125,13 +125,15 @@ fn since_chip_formatting_validates_dates_and_leap_years() {
 
 #[test]
 fn policy_ready_cache_store_fallback_and_disable() {
-   let mut h = TestHarnessV2::<SortFriendRequestsPlugin>::new();
+   let mut host = MockHostV2::for_plugin::<SortFriendRequestsPlugin>();
+   host.v1.set_bool("showDates", false);
+   let mut h = TestHarnessV2::<SortFriendRequestsPlugin>::with_host(host);
    h.enable().unwrap();
    assert_eq!(
       h.host().wave3_client_policy,
       Some((POLICY_SORT_FRIEND_REQUESTS, None, Some(FRIEND_SORT_DESC)))
    );
-   // showDates defaults to false: zero UI targets registered.
+   // Without the dates no elements are asked for.
    assert!(h.host().ui_targets.is_empty());
 
    // READY caches incoming pending requests (type 3) only.

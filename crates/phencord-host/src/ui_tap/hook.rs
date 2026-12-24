@@ -288,7 +288,7 @@ unsafe fn before_div_with(
       slots,
       outer_depth,
       has_anon_frame,
-      up,
+      mut up,
       frame_snaps,
    ) = STACK.with_borrow_mut(|s| {
       let outer = s
@@ -392,6 +392,15 @@ unsafe fn before_div_with(
    } else {
       None
    };
+   if parent_key.is_none() {
+      if let Some(around) = path.map(IdPath::without_last).or(live_stack) {
+         // SAFETY: `around` is live for the layout of `div` and `i < len`.
+         let ids = (0..around.len())
+            .rev()
+            .filter_map(|i| unsafe { around.get(i) });
+         up = frames::keys_from_path(ids.map(|i| (i.name, i.number)));
+      }
+   }
    let stack_len = path
       .map(IdPath::len)
       .or_else(|| live_stack.map(IdPath::len))

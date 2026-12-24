@@ -3,7 +3,8 @@
 //!
 //! Discord keeps the new status in the account, also when it is closed or the
 //! plugin goes off before the game ends. The status from before the game waits
-//! for that among the ones that come back with the plugin, and on the disk.
+//! for that among the ones that come back with the plugin, and on the disk. It
+//! is forgotten as soon as somebody picks a status during the game.
 
 #![forbid(unsafe_code)]
 
@@ -31,10 +32,20 @@ use super::{
 
 const BEFORE_GAME: &str = "statusBeforeGame";
 
+/// A game that runs, and what Discord says about the status meanwhile.
+#[derive(Debug)]
+struct Game {
+   /// The status as long as nobody picks another one.
+   expected:   UserStatus,
+   /// Whether Discord has said so since. Until then it may still repeat the
+   /// status from before.
+   is_settled: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct AutoDnd {
    pub(super) policies: BTreeMap<String, AutoDndPolicy>,
-   playing:             bool,
+   game:                Option<Game>,
    /// What the account had before a game during which Discord was closed.
    left_behind:         Option<UserStatus>,
    paths:               Option<PhencordPaths>,
@@ -43,7 +54,7 @@ pub(super) struct AutoDnd {
 impl AutoDnd {
    fn stop_without_policy(&mut self) {
       if !self.policies.values().any(|policy| policy.enabled) {
-         self.playing = false;
+         self.game = None;
          self.left_behind = None;
       }
    }
@@ -136,13 +147,27 @@ pub(crate) fn auto_dnd_status_override(has_playing_game: bool, current_status: u
 }
 
 /// The status the account gets now, if a game began or ended.
+///
+/// `is_inactive` means that nobody has touched the computer for a while. Then
+/// Discord says "idle" for somebody who is online.
 pub(crate) fn auto_dnd_on_presence_game(
    has_playing_game: bool,
    raw_status_code: u8,
+   is_inactive: bool,
 ) -> Option<UserStatus> {
    if !AUTO_DND_ACTIVE.load(Ordering::Acquire) {
       return None;
    }
+   let status = status_of_code(raw_status_code)?;
+   // Discord leaves out the games of somebody who is invisible, so nobody knows
+   // whether one runs.
+   let is_invisible = status == UserStatus::Invisible;
+   let has_playing_game = has_playing_game && !is_invisible;
+   let is = |other| {
+      status == other || other == UserStatus::Online && status == UserStatus::Idle && is_inactive
+   };
+   // The status of every account comes by here, and nothing tells whose it is.
+   let is_only_account = crate::plugins::signed_in_accounts().len() < 2;
    let mut guard = STORE.write().unwrap_or_else(PoisonError::into_inner);
    let V2PolicyStore {
       auto_dnd,
@@ -152,20 +177,31 @@ pub(crate) fn auto_dnd_on_presence_game(
    let mut policies = auto_dnd.policies.iter();
    let (plugin_id, policy) = policies.find(|(_, policy)| policy.enabled)?;
    let (plugin_id, target) = (plugin_id.clone(), policy.target_status);
-   let is_hidden = policy.exclude_invisible && raw_status_code == 3;
-   if auto_dnd.playing {
-      if has_playing_game {
+   if let Some(game) = &mut auto_dnd.game {
+      let before = restore_statuses.get(&plugin_id).copied();
+      let is_repeated = !game.is_settled && before.is_some_and(is);
+      game.is_settled |= is(game.expected);
+      let is_picked = !is(game.expected) && !is_repeated && (is_only_account || is_invisible);
+      let is_over = !has_playing_game && !is_invisible;
+      if is_over {
+         auto_dnd.game = None;
+      }
+      if !is_over && !is_picked {
          return None;
       }
-      auto_dnd.playing = false;
       let before = restore_statuses.remove(&plugin_id)?;
       auto_dnd.keep(&plugin_id, None);
-      return Some(before);
+      return (!is_picked).then_some(before);
    }
-   let status = status_of_code(raw_status_code)?;
-   auto_dnd.playing = has_playing_game;
+   // An account that is invisible to Discord itself would never say that the
+   // game is over. So it becomes invisible only in what others get to see.
+   let stays = target == UserStatus::Invisible;
+   auto_dnd.game = has_playing_game.then_some(Game {
+      expected:   if stays { status } else { target },
+      is_settled: stays || is(target),
+   });
    let left_behind = auto_dnd.left_behind.take();
-   if has_playing_game && status == target {
+   if has_playing_game && is(target) {
       // The game may run since before Discord was started again.
       restore_statuses.extend(left_behind.map(|before| (plugin_id, before)));
       return None;
@@ -175,9 +211,9 @@ pub(crate) fn auto_dnd_on_presence_game(
    }
    if !has_playing_game {
       // By now somebody may have chosen another status elsewhere.
-      return left_behind.filter(|_| status == target);
+      return left_behind.filter(|_| is(target));
    }
-   if is_hidden {
+   if stays {
       return None;
    }
    auto_dnd.keep(&plugin_id, Some(status));

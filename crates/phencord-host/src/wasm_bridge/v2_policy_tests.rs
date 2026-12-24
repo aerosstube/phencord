@@ -385,15 +385,15 @@ fn typing_message_alert_presence_autodnd_and_idle_policies_and_revoke() {
    assert_eq!(v2_policy_state::auto_dnd_status_override(true, 3), None);
    assert_eq!(v2_policy_state::auto_dnd_status_override(true, 0), Some(2));
    assert_eq!(
-      v2_policy_state::auto_dnd_on_presence_game(true, 0),
+      v2_policy_state::auto_dnd_on_presence_game(true, 0, false),
       Some(UserStatus::Dnd)
    );
    assert_eq!(
-      v2_policy_state::auto_dnd_on_presence_game(false, 2),
+      v2_policy_state::auto_dnd_on_presence_game(false, 2, false),
       Some(UserStatus::Online)
    );
    assert_eq!(
-      v2_policy_state::auto_dnd_on_presence_game(true, 1),
+      v2_policy_state::auto_dnd_on_presence_game(true, 1, false),
       Some(UserStatus::Dnd)
    );
 
@@ -451,8 +451,8 @@ fn typing_message_alert_presence_autodnd_and_idle_policies_and_revoke() {
 
 #[test]
 fn auto_dnd_gives_the_status_back_after_discord_was_closed_during_a_game() {
-   use v2_policy_state::auto_dnd_on_presence_game as presence;
-
+   let presence =
+      |has_game, status| v2_policy_state::auto_dnd_on_presence_game(has_game, status, false);
    const ONLINE: u8 = 0;
    const IDLE: u8 = 1;
    const DND: u8 = 2;
@@ -511,12 +511,12 @@ fn auto_dnd_gives_the_status_back_after_discord_was_closed_during_a_game() {
 
 #[test]
 fn auto_dnd_leaves_nothing_behind_when_it_changes_or_goes_off_during_a_game() {
-   use v2_policy_state::{
-      auto_dnd_on_presence_game as presence,
-      set_auto_dnd_policy as set,
-   };
+   use v2_policy_state::set_auto_dnd_policy as set;
 
+   let presence =
+      |has_game, status| v2_policy_state::auto_dnd_on_presence_game(has_game, status, false);
    const ID: &str = "autoDnd";
+   const ONLINE: u8 = 0;
    const IDLE: u8 = 1;
    const DND: u8 = 2;
    const INVISIBLE: u8 = 3;
@@ -558,6 +558,185 @@ fn auto_dnd_leaves_nothing_behind_when_it_changes_or_goes_off_during_a_game() {
    wait_for_disk(None);
    set(ID, Some(&policy(true)));
    assert_eq!(presence(true, IDLE), Some(UserStatus::Dnd), "on again");
+
+   // Another one picked during the game.
+   wait_for_disk(Some(UserStatus::Idle));
+   assert_eq!(presence(true, DND), None);
+   assert_eq!(presence(true, ONLINE), None);
+   wait_for_disk(None);
+}
+
+/// The status `AutoDNDWhilePlaying` gives and takes back, by its codes.
+struct Playing;
+
+impl Playing {
+   const DND: u8 = 2;
+   const ID: &'static str = "autoDnd";
+   const IDLE: u8 = 1;
+   const INVISIBLE: u8 = 3;
+   const ONLINE: u8 = 0;
+
+   fn choose(target_status: UserStatus) {
+      let policy = AutoDndPolicy {
+         enabled: true,
+         exclude_invisible: true,
+         target_status,
+      };
+      v2_policy_state::set_auto_dnd_policy(Self::ID, Some(&policy));
+   }
+
+   /// What Discord says, while somebody uses the computer.
+   fn says(has_game: bool, status: u8) -> Option<UserStatus> {
+      v2_policy_state::auto_dnd_on_presence_game(has_game, status, false)
+   }
+
+   /// The same after nobody has touched it for a while.
+   fn says_inactive(has_game: bool, status: u8) -> Option<UserStatus> {
+      v2_policy_state::auto_dnd_on_presence_game(has_game, status, true)
+   }
+
+   /// Begins a game online, and Discord has taken Do Not Disturb over.
+   fn begin() {
+      reset_for_tests();
+      Self::choose(UserStatus::Dnd);
+      assert_eq!(Self::says(true, Self::ONLINE), Some(UserStatus::Dnd));
+      // It has not heard of the new one yet.
+      assert_eq!(Self::says(true, Self::ONLINE), None);
+      assert_eq!(Self::says(true, Self::DND), None);
+   }
+
+   fn comes_back_with_the_plugin_off() -> Option<UserStatus> {
+      v2_policy_state::revoke_plugin(Self::ID).restore_status
+   }
+}
+
+#[test]
+fn a_status_picked_during_a_game_stays_after_it() {
+   let _g = TestGuard::acquire();
+   Playing::begin();
+   assert_eq!(
+      Playing::says(false, Playing::DND),
+      Some(UserStatus::Online),
+      "nobody has picked one"
+   );
+   assert_eq!(Playing::says(false, Playing::DND), None);
+
+   Playing::begin();
+   assert_eq!(Playing::says(true, Playing::IDLE), None);
+   assert_eq!(Playing::says(false, Playing::IDLE), None);
+   assert_eq!(
+      Playing::says(true, Playing::IDLE),
+      Some(UserStatus::Dnd),
+      "the next game"
+   );
+   assert_eq!(Playing::says(false, Playing::DND), Some(UserStatus::Idle));
+
+   Playing::begin();
+   assert_eq!(Playing::says(false, Playing::IDLE), None, "at its very end");
+
+   Playing::begin();
+   assert_eq!(Playing::says(true, Playing::ONLINE), None);
+   assert_eq!(Playing::says(true, Playing::DND), None);
+   assert_eq!(
+      Playing::says(false, Playing::DND),
+      None,
+      "by hand this time"
+   );
+
+   Playing::begin();
+   assert_eq!(Playing::says(true, Playing::IDLE), None);
+   assert_eq!(Playing::comes_back_with_the_plugin_off(), None);
+}
+
+#[test]
+fn a_status_nobody_has_picked_is_not_taken_for_one() {
+   const UNKNOWN: u8 = 4;
+   let _g = TestGuard::acquire();
+   // The status of the setting from before, and none while Discord connects.
+   Playing::begin();
+   Playing::choose(UserStatus::Idle);
+   assert_eq!(Playing::says(true, Playing::DND), None);
+   assert_eq!(Playing::says(false, UNKNOWN), None);
+   assert_eq!(Playing::says(false, Playing::DND), Some(UserStatus::Online));
+
+   // Somebody who is online turns idle without a hand on the mouse.
+   let begin_online = || {
+      reset_for_tests();
+      Playing::choose(UserStatus::Online);
+      let set = Playing::says(true, Playing::DND);
+      assert_eq!(set, Some(UserStatus::Online));
+      assert_eq!(Playing::says(true, Playing::ONLINE), None);
+      assert_eq!(Playing::says_inactive(true, Playing::IDLE), None);
+   };
+   begin_online();
+   assert_eq!(Playing::says(false, Playing::ONLINE), Some(UserStatus::Dnd));
+   begin_online();
+   let back = Playing::says_inactive(false, Playing::IDLE);
+   assert_eq!(back, Some(UserStatus::Dnd));
+   begin_online();
+   assert_eq!(Playing::says(true, Playing::IDLE), None, "picked by hand");
+   assert_eq!(Playing::says(false, Playing::IDLE), None);
+}
+
+/// Discord leaves the game out as soon as somebody is invisible.
+#[test]
+fn somebody_who_turns_invisible_during_a_game_stays_so() {
+   let _g = TestGuard::acquire();
+   Playing::begin();
+   assert_eq!(Playing::says(false, Playing::INVISIBLE), None);
+   assert_eq!(Playing::says(false, Playing::INVISIBLE), None);
+   assert_eq!(Playing::comes_back_with_the_plugin_off(), None);
+
+   // Seen again during the same game, by their own choice.
+   Playing::begin();
+   assert_eq!(Playing::says(false, Playing::INVISIBLE), None);
+   assert_eq!(Playing::says(true, Playing::ONLINE), None);
+   assert_eq!(Playing::says(false, Playing::ONLINE), None);
+
+   // Before Discord has taken the status of the game over.
+   reset_for_tests();
+   Playing::choose(UserStatus::Dnd);
+   assert_eq!(Playing::says(true, Playing::ONLINE), Some(UserStatus::Dnd));
+   assert_eq!(Playing::says(false, Playing::INVISIBLE), None);
+   assert_eq!(Playing::says(false, Playing::DND), None);
+}
+
+#[test]
+fn a_game_that_makes_invisible_never_shows_the_account() {
+   let _g = TestGuard::acquire();
+   Playing::choose(UserStatus::Invisible);
+   let shown = v2_policy_state::auto_dnd_status_override;
+   // Discord itself keeps the old status, or it would not tell when the game is
+   // over.
+   for _ in 0..2 {
+      assert_eq!(Playing::says(true, Playing::ONLINE), None);
+      assert_eq!(shown(true, Playing::ONLINE), Some(Playing::INVISIBLE));
+   }
+   assert_eq!(Playing::says(false, Playing::ONLINE), None);
+   assert_eq!(shown(false, Playing::ONLINE), None);
+   assert_eq!(Playing::comes_back_with_the_plugin_off(), None);
+}
+
+/// Discord says the status of every account, but not whose it is.
+#[test]
+fn the_status_of_another_account_is_not_taken_for_a_choice() {
+   let _g = TestGuard::acquire();
+   let begin = || {
+      Playing::begin();
+      for account in [1, 2] {
+         crate::plugins::note_ready_account(account, account as u64 * 10);
+      }
+   };
+   begin();
+   assert_eq!(Playing::says(true, Playing::IDLE), None);
+   assert_eq!(
+      Playing::says(false, Playing::IDLE),
+      Some(UserStatus::Online)
+   );
+   // Whoever it is that turned invisible, nobody becomes visible for it.
+   begin();
+   assert_eq!(Playing::says(false, Playing::INVISIBLE), None);
+   assert_eq!(Playing::says(false, Playing::DND), None);
 }
 
 #[test]

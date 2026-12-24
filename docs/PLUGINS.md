@@ -173,7 +173,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
-| **AutoDNDWhilePlaying** | Switches you to Do Not Disturb during games and restores your old status afterwards. *On an Intel Mac, others see the new status, but your own Discord keeps showing the old one.* | ✓ | ✓ | part | - |
+| **AutoDNDWhilePlaying** | Switches you to Do Not Disturb during games and restores your old status afterwards, unless you picked another one while playing. *On an Intel Mac, and when set to Invisible, others see the new status, but your own Discord keeps showing the old one.* | ✓ | ✓ | part | - |
 | **CustomIdle** | Sets after how many minutes without input you go idle, or keeps you online all the time | ✓ | ✓ | ✓ | ✓ |
 | **CustomRPC** | Shows an activity you write yourself, with your own text, pictures and two buttons. *Needs the ID of your own application from the Discord Developer Portal.* | ✓ | ✓ | ✓ | ✓ |
 | **GameActivityToggle** | Puts a button beside your microphone that hides the game you are playing. *Others stop seeing the game with your next status update. A second switch, for Spotify, is on the Phencord page. An Intel Mac has only the two switches there.* | ✓ | ✓ | part | - |

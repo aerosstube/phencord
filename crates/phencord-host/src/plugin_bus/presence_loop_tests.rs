@@ -131,7 +131,7 @@ fn custom_idle_never_rewrites_a_presence_packet() {
       crate::wasm_bridge::set_custom_idle_policy("customIdle", Some(&policy)).unwrap();
       for status in 0..=5 {
          assert_eq!(
-            super::super::transform_outbound_presence_status(status, false),
+            super::super::transform_outbound_presence_status(status, false, false),
             status
          );
       }

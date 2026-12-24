@@ -21,7 +21,6 @@ use phencord_sdk::{
    ParentTarget,
    PluginV2,
    RestInterceptClass,
-   RestInterceptEvent,
    SettingReader,
    ThemeToken,
    UiAncestorInfo,
@@ -253,25 +252,19 @@ fn manifest_matches_catalog_and_least_privilege() {
    assert!(m.base.settings.is_empty());
    assert_eq!(m.base.needs, vec![
       Grant::Gateway,
+      Grant::IncomingMessage,
       Grant::Time,
-      Grant::DynamicTheme,
-      Grant::UiSurface,
    ]);
    assert_eq!(m.needs_v2, vec![
       GrantV2::UiTapLayout,
-      GrantV2::DiscordRestIntercept,
       GrantV2::LocalTimezone,
    ]);
-   assert_eq!(m.gateway_events, vec![
-      "MESSAGE_CREATE",
-      "MESSAGE_UPDATE",
-      "MESSAGE_DELETE"
-   ]);
+   assert_eq!(m.gateway_events, vec!["MESSAGE_DELETE"]);
    assert_eq!(
       m.hooks,
       ImplementedHooks::GATEWAY_EVENT
+         | ImplementedHooks::INCOMING_MESSAGE
          | ImplementedHooks::UI_LAYOUT
-         | ImplementedHooks::ASYNC_CALLBACKS
    );
    assert_eq!(reply_targets().len(), 1);
 }
@@ -312,7 +305,7 @@ fn civil_dates_snowflake_and_dst_formatting() {
 }
 
 #[test]
-fn gateway_rest_intercept_ui_injection_and_cleanup() {
+fn a_reply_shows_when_its_original_was_written() {
    let ref_ms = 1_741_482_000_000u64;
    let msg_ms = ref_ms + 60_000;
    let ref_sf = make_snowflake(ref_ms, 1);
@@ -323,24 +316,14 @@ fn gateway_rest_intercept_ui_injection_and_cleanup() {
    host.local_utc_offset_secs = Some(0);
    let mut h = TestHarnessV2::<ReplyTimestamp>::with_host(host);
    h.enable().unwrap();
-   assert_eq!(h.host().rest_intercept_subs, vec![
-      RestInterceptClass::ChannelMessages
-   ]);
    assert_eq!(h.host().ui_targets, [UiTarget::ParentOf(ParentTarget {
       child: UiLeafTarget::IdOrAutomation("reply-glyph".to_owned()),
       depth: 1,
    })]);
 
-   // Gateway MESSAGE_CREATE caches reply ref and emits a MessageHeader badge.
-   h.dispatch_gateway(&GatewayEvent {
-      name:            "MESSAGE_CREATE".to_owned(),
-      payload_json:    format!(
-         r#"{{"id":"{msg_sf}","message_reference":{{"message_id":"{ref_sf}"}}}}"#
-      ),
-      current_user_id: None,
-   });
+   let payload = format!(r#"{{"id":"{msg_sf}","message_reference":{{"message_id":"{ref_sf}"}}}}"#);
+   assert_eq!(h.dispatch_incoming(&payload), Verdict::Pass);
    assert_eq!(h.plugin().reply_ref_count(), 1);
-   assert!(h.host().v1.badges.contains_key(&format!("rt-{msg_sf}")));
 
    // The line of the quote gets the time at its end.
    let node = quote_line(&msg_sf, "Mia replying to Leo , Me , 7:50 PM");
@@ -352,19 +335,6 @@ fn gateway_rest_intercept_ui_injection_and_cleanup() {
       },
       other => panic!("unexpected ops: {other:?}"),
    }
-
-   // REST intercept caches an array of messages without modifying payload.
-   let rest_ref = make_snowflake(ref_ms - 86_400_000, 9);
-   let rest_msg = make_snowflake(ref_ms + 30_000, 10);
-   let verdict = h.dispatch_rest_intercept(&RestInterceptEvent {
-      class:       RestInterceptClass::ChannelMessages,
-      status_code: 200,
-      channel_id:  Some("100000000000000001".to_owned()),
-      guild_id:    None,
-      body_json:   format!(r#"[{{"id":"{rest_msg}","referenced_message":{{"id":"{rest_ref}"}}}}]"#),
-   });
-   assert_eq!(verdict, Verdict::Pass);
-   assert_eq!(h.plugin().reply_ref_count(), 2);
 
    // The offset of the time zone is asked for once a minute.
    let mut dst_inner = MockHostV2::for_plugin::<ReplyTimestamp>();
@@ -380,13 +350,8 @@ fn gateway_rest_intercept_ui_injection_and_cleanup() {
    };
    let mut p = ReplyTimestamp::default();
    p.enable_v2(&mut CxV2::new(&mut dst_host)).unwrap();
-   let _ = p.on_rest_intercept(&mut CxV2::new(&mut dst_host), &RestInterceptEvent {
-      class:       RestInterceptClass::ChannelMessages,
-      status_code: 200,
-      channel_id:  None,
-      guild_id:    None,
-      body_json:   format!(r#"[{{"id":"{msg_sf}","referenced_message":{{"id":"{ref_sf}"}}}}]"#),
-   });
+   let quoted = format!(r#"{{"id":"{msg_sf}","referenced_message":{{"id":"{ref_sf}"}}}}"#);
+   let _ = p.on_incoming_message_v2(&mut CxV2::new(&mut dst_host), &quoted);
    let direct_node = quote_line(&msg_sf, "Mia replying to Leo , Me , 19:50");
    let direct_ops = p.on_ui(&mut CxV2::new(&mut dst_host), &direct_node);
    match direct_ops.as_slice() {
@@ -414,31 +379,25 @@ fn gateway_rest_intercept_ui_injection_and_cleanup() {
    }
    assert_eq!(*offset_calls.borrow(), 4);
 
-   // MESSAGE_DELETE removes cache entry and badge.
+   // Of a deleted message nothing is left.
    h.dispatch_gateway(&GatewayEvent {
       name:            "MESSAGE_DELETE".to_owned(),
       payload_json:    format!(r#"{{"id":"{msg_sf}"}}"#),
       current_user_id: None,
    });
-   assert!(!h.host().v1.badges.contains_key(&format!("rt-{msg_sf}")));
+   assert!(h.dispatch_ui(&node).is_empty());
 
    // Cache remains bounded.
    for i in 0..(MAX_REPLY_REFS + 32) {
       let m = make_snowflake(ref_ms + i as u64, 1);
       let r = make_snowflake(ref_ms + i as u64, 2);
-      let _ = h.dispatch_rest_intercept(&RestInterceptEvent {
-         class:       RestInterceptClass::ChannelMessages,
-         status_code: 200,
-         channel_id:  None,
-         guild_id:    None,
-         body_json:   format!(r#"{{"id":"{m}","message_reference":{{"message_id":"{r}"}}}}"#),
-      });
+      let _ = h.dispatch_incoming(&format!(
+         r#"{{"id":"{m}","message_reference":{{"message_id":"{r}"}}}}"#
+      ));
    }
    assert_eq!(h.plugin().reply_ref_count(), MAX_REPLY_REFS);
 
    h.disable();
-   assert!(h.host().rest_intercept_subs.is_empty());
    assert!(h.host().ui_targets.is_empty());
-   assert!(h.host().v1.badges.is_empty());
-   assert!(h.host().v1.css.is_none());
+   assert_eq!(h.plugin().reply_ref_count(), 0);
 }

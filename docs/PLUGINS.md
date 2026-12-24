@@ -45,7 +45,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **MessageLogger** | Shows the crossed-out old text above messages that other people edited. *Keeps edits, not deleted messages, and forgets them after a restart.* | ✓ | ✓ | ✓ | - |
 | **NoBlockedMessages** | Hides chat messages from people you have blocked or ignored. *On an Intel Mac only Ignore Messages works, and it leaves empty messages.* | ✓ | ✓ | part | - |
 | **NoUnblockToJump** | Takes you straight to messages from blocked or ignored people, without a warning window | ✓ | ✓ | ✓ | ✓ |
-| **ReplyTimestamp** | Shows above a reply when the original message was written. *Only for messages Discord loads while it is on.* | ✓ | ✓ | - | - |
+| **ReplyTimestamp** | Shows above a reply when the original message was written. | ✓ | ✓ | - | - |
 | **RevealAllSpoilers** | Reveals every spoiler in a message when you Ctrl-click. Add Shift for the whole channel. | ✓ | ✓ | - | - |
 | **ShikiCodeblocks** | Colors code in chat like a code editor, with ten themes or your own. *Only for code blocks that name their language.* | ✓ | ✓ | - | ✓ |
 | **ShowAllMessageButtons** | Shows the full row of buttons when you hover over a message, without holding Shift | ✓ | ✓ | ✓ | - |
@@ -99,11 +99,11 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **AnonymiseFileNames** | Replaces the names of files you upload with random characters, a fixed word or a timestamp | ✓ | ✓ | part | ✓ |
 | **BetterUploadButton** | Opens the file picker when you click the plus button. Shift-click opens the menu. | - | ✓ | - | - |
 | **CopyFileContents** | Puts a button on text and code files that copies everything inside. *Works only for files up to 256 KB.* | ✓ | ✓ | - | - |
-| **Dearrow** | Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back. *Changes only messages that load while it is on.* | ✓ | ✓ | part | - |
+| **Dearrow** | Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back. *Pictures change only in messages that load while it is on.* | ✓ | ✓ | part | - |
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |
 | **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless copies of larger ones. *Uses more data. Pictures that are already loaded stay as they are.* | ✓ | ✓ | ✓ | - |
 | **HideMedia** | Adds a button that hides the pictures, files, stickers and embeds of one message | ✓ | ✓ | - | ✓ |
-| **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat. *Only in messages loaded while it is on.* | ✓ | ✓ | - | part |
+| **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat. | ✓ | ✓ | - | part |
 | **ImageLink** | Keeps the address visible when a message holds nothing but a picture link | ✓ | ✓ | ✓ | part |
 | **ImageZoom** | Zooms in on images in the viewer up to 50x, with adjustable scroll speed | ✓ | ✓ | ✓ | ✓ |
 | **NoMosaic** | Shows the pictures in a message one below the other, uncropped, instead of tiling them | ✓ | ✓ | - | ✓ |
@@ -111,7 +111,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **PictureInPicture** | Keeps a playing video or sound in a small floating player when you scroll away or change the channel | ✓ | ✓ | ✓ | ✓ |
 | **ReplaceGoogleSearch** | Opens Google search links in another engine, such as DuckDuckGo or your own. *Changes nothing until you choose an engine in the settings.* | ✓ | ✓ | ✓ | - |
 | **ReverseImageSearch** | Adds Google Lens, TinEye, Yandex and three more searches to the image menu | ✓ | ✓ | - | - |
-| **UnsuppressEmbeds** | Adds a message button that hides link previews or brings them back. *On other people's messages it works only where you are allowed to manage messages. It brings back previews only in messages loaded while it is on.* | ✓ | ✓ | - | - |
+| **UnsuppressEmbeds** | Adds a message button that hides link previews or brings them back. *On other people's messages it works only where you are allowed to manage messages.* | ✓ | ✓ | - | - |
 
 ## Voice and sound
 

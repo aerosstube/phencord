@@ -9,18 +9,14 @@ use std::collections::{
 
 use phencord_sdk::UiAncestorInfo;
 
+pub use crate::decode::MAX_MEDIA_PER_MSG;
 use crate::decode::{
    AttachmentPayload,
    EmbedPayload,
    MessagePayload,
 };
-pub use crate::decode::{
-   MAX_MEDIA_PER_MSG,
-   MAX_MESSAGES_PER_BATCH,
-};
 
 pub const MAX_CACHED_MESSAGES: usize = 512;
-pub const MAX_REST_BODY_BYTES: usize = 1024 * 1024;
 const MAX_FILENAME_BYTES: usize = 128;
 const MAX_URL_BYTES: usize = 256;
 pub const MAX_LABEL_BYTES: usize = 384;
@@ -289,30 +285,18 @@ impl MediaCache {
       self.entries.insert(msg_id, media);
    }
 
-   pub(crate) fn remove(&mut self, msg_id: u64) -> bool {
-      if self.entries.remove(&msg_id).is_none() {
-         return false;
+   fn remove(&mut self, msg_id: u64) {
+      if self.entries.remove(&msg_id).is_some() {
+         self.order.retain(|&id| id != msg_id);
       }
-      if let Some(pos) = self.order.iter().position(|&id| id == msg_id) {
-         self.order.remove(pos);
-      }
-      true
    }
 
-   pub(crate) fn ingest_message(&mut self, msg: &MessagePayload, is_update: bool) -> bool {
-      let Some((msg_id, media)) = extract_message_media(msg) else {
-         return false;
-      };
-      if media.is_empty() {
-         // Partial MESSAGE_UPDATE events without attachments/embeds keep
-         // existing cache; explicit empty replacement clears stale entries.
-         if is_update && msg.attachments.is_some() && msg.embeds.is_some() {
-            return self.remove(msg_id);
-         }
-         return false;
+   pub(crate) fn ingest_message(&mut self, msg: &MessagePayload) {
+      match extract_message_media(msg) {
+         Some((msg_id, media)) if media.is_empty() => self.remove(msg_id),
+         Some((msg_id, media)) => self.insert(msg_id, media),
+         None => {},
       }
-      self.insert(msg_id, media);
-      true
    }
 }
 

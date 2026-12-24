@@ -6,13 +6,10 @@
 mod cache;
 pub mod snowflake;
 
-use std::collections::VecDeque;
-
 use cache::{
    FormatCache,
    MessagePayload,
    ReplyTimestampCache,
-   parse_rest_messages,
 };
 use phencord_sdk::{
    Cx,
@@ -25,17 +22,13 @@ use phencord_sdk::{
    PluginManifest,
    PluginManifestV2,
    PluginV2,
-   RestInterceptClass,
-   RestInterceptEvent,
    UiAncestorInfo,
-   UiBadge,
    UiColor,
    UiElement,
    UiLeafElement,
    UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
-   UiSurfaceKind,
    UiTarget,
    UiTextSpec,
    Verdict,
@@ -49,15 +42,6 @@ pub use snowflake::{
    format_reply_timestamp,
    parse_snowflake_u64,
 };
-
-const MAX_BADGES: usize = 128;
-const DYNAMIC_CSS: &str = "\
-.phencord-reply-timestamp {\n\
-    opacity: 0.7;\n\
-    font-size: 0.75rem;\n\
-    margin-left: 6px;\n\
-    font-variant-numeric: tabular-nums;\n\
-}\n";
 
 /// The line above a reply that quotes the original, by the bent line at its
 /// start.
@@ -85,10 +69,10 @@ fn row_around(node: &UiNodeSnapshot) -> Option<&UiAncestorInfo> {
     tags = ["Chat", "Appearance"],
     default_enabled = false,
     requires_restart = false,
-    needs = [Gateway, Time, DynamicTheme, UiSurface],
-    needs_v2 = [UiTapLayout, DiscordRestIntercept, LocalTimezone],
-    gateway_events = ["MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE"],
-    hooks = [GatewayEvent, UiLayout, AsyncCallbacks],
+    needs = [Gateway, IncomingMessage, Time],
+    needs_v2 = [UiTapLayout, LocalTimezone],
+    gateway_events = ["MESSAGE_DELETE"],
+    hooks = [GatewayEvent, IncomingMessage, UiLayout],
 )]
 #[derive(Debug, Default)]
 pub struct ReplyTimestamp {
@@ -96,7 +80,6 @@ pub struct ReplyTimestamp {
    clock:        Clock,
    cache:        ReplyTimestampCache,
    format_cache: FormatCache,
-   badge_ids:    VecDeque<String>,
 }
 
 impl ReplyTimestamp {
@@ -110,9 +93,6 @@ impl ReplyTimestamp {
 
    pub fn apply_enable(&mut self, cx: &mut CxV2<'_, NoSettings>) -> Result<(), PluginError> {
       self.enabled = true;
-      cx.ui().set_css(DYNAMIC_CSS)?;
-      cx.rest()
-         .subscribe_rest_responses(&[RestInterceptClass::ChannelMessages])?;
       cx.ui_tap().set_ui_targets(&reply_targets())?;
       Ok(())
    }
@@ -121,12 +101,7 @@ impl ReplyTimestamp {
       self.enabled = false;
       self.cache.clear();
       self.format_cache.clear();
-      while let Some(badge_id) = self.badge_ids.pop_front() {
-         let _ = cx.ui().remove_badge(&badge_id);
-      }
-      let _ = cx.rest().subscribe_rest_responses(&[]);
       let _ = cx.ui_tap().set_ui_targets(&[]);
-      let _ = cx.ui().clear_css();
    }
 
    fn format_for_cx(&mut self, cx: &mut CxV2<'_, NoSettings>, target_ms: u64) -> (String, String) {
@@ -163,36 +138,6 @@ impl ReplyTimestamp {
          .insert(target_secs, now_minute, short.clone(), tooltip.clone());
       (short, tooltip)
    }
-
-   fn push_badge(&mut self, cx: &mut CxV2<'_, NoSettings>, msg_id: u64, ref_ts_ms: u64) {
-      let badge_id = format!("rt-{msg_id}");
-      if !self.badge_ids.iter().any(|existing| existing == &badge_id) {
-         while self.badge_ids.len() >= MAX_BADGES {
-            let Some(old) = self.badge_ids.pop_front() else {
-               break;
-            };
-            let _ = cx.ui().remove_badge(&old);
-         }
-         self.badge_ids.push_back(badge_id.clone());
-      }
-      let (short, tooltip) = self.format_for_cx(cx, ref_ts_ms);
-      let _ = cx.ui().upsert_badge(&UiBadge {
-         id:        badge_id,
-         target_id: msg_id.to_string(),
-         surface:   UiSurfaceKind::MessageHeader,
-         text:      short,
-         tooltip:   Some(tooltip),
-         color_hex: None,
-      });
-   }
-
-   fn remove_badge_for(&mut self, cx: &mut CxV2<'_, NoSettings>, msg_id: u64) {
-      let badge_id = format!("rt-{msg_id}");
-      if let Some(pos) = self.badge_ids.iter().position(|id| id == &badge_id) {
-         self.badge_ids.remove(pos);
-         let _ = cx.ui().remove_badge(&badge_id);
-      }
-   }
 }
 
 impl Plugin for ReplyTimestamp {
@@ -220,45 +165,25 @@ impl PluginV2 for ReplyTimestamp {
       self.apply_disable(cx);
    }
 
-   fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
-      if !self.enabled {
+   fn on_gateway_event_v2(&mut self, _cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+      if !self.enabled || event.name != "MESSAGE_DELETE" {
          return;
       }
-      match event.name.as_str() {
-         "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
-            let Ok(msg) = serde_json::from_str::<MessagePayload>(&event.payload_json) else {
-               return;
-            };
-            if let Some((msg_id, _ref_id, ref_ts_ms)) = self.cache.ingest_message(&msg) {
-               self.push_badge(cx, msg_id, ref_ts_ms);
-            }
-         },
-         "MESSAGE_DELETE" => {
-            let Ok(msg) = serde_json::from_str::<MessagePayload>(&event.payload_json) else {
-               return;
-            };
-            if let Some(msg_id) = msg.id.as_deref().and_then(parse_snowflake_u64) {
-               self.cache.remove_message(msg_id);
-               self.remove_badge_for(cx, msg_id);
-            }
-         },
-         _ => {},
+      let deleted = serde_json::from_str::<MessagePayload>(&event.payload_json).ok();
+      if let Some(id) = deleted.and_then(|msg| parse_snowflake_u64(msg.id.as_deref()?)) {
+         self.cache.remove_message(id);
       }
    }
 
-   fn on_rest_intercept(
+   fn on_incoming_message_v2(
       &mut self,
       _cx: &mut CxV2<'_, Self::Settings>,
-      ev: &RestInterceptEvent,
+      payload_json: &str,
    ) -> Verdict {
-      if !self.enabled
-         || ev.class != RestInterceptClass::ChannelMessages
-         || !(200..300).contains(&ev.status_code)
-      {
-         return Verdict::Pass;
-      }
-      for msg in parse_rest_messages(&ev.body_json) {
-         let _ = self.cache.ingest_message(&msg);
+      if self.enabled {
+         if let Ok(msg) = serde_json::from_str::<MessagePayload>(payload_json) {
+            self.cache.ingest_message(&msg);
+         }
       }
       Verdict::Pass
    }

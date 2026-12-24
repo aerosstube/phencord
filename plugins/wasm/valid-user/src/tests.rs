@@ -52,12 +52,10 @@ fn mention(text: &str, place: &str) -> UiTextSnapshot {
    }
 }
 
-fn message(payload: serde_json::Value) -> GatewayEvent {
-   GatewayEvent {
-      name:            "MESSAGE_CREATE".to_owned(),
-      payload_json:    payload.to_string(),
-      current_user_id: None,
-   }
+/// What Discord hands over for every message it reads, new, loaded or edited.
+fn hear(harness: &mut TestHarnessV2<ValidUser>, message: serde_json::Value) {
+   let verdict = harness.dispatch_incoming(&message.to_string());
+   assert_eq!(verdict, Verdict::Pass);
 }
 
 /// A harness that knows Alice, Bob and Carol and has read one message.
@@ -65,11 +63,14 @@ fn after(payload: serde_json::Value) -> TestHarnessV2<ValidUser> {
    let mut harness = TestHarnessV2::<ValidUser>::new();
    harness.enable().expect("enable");
    for (id, name) in [(U1, "Alice"), (U2, "Bob"), (U3, "Carol")] {
-      harness.dispatch_gateway(&message(json!({
-          "author": { "id": id, "username": "somebody", "global_name": name }
-      })));
+      hear(
+         &mut harness,
+         json!({
+             "author": { "id": id, "username": "somebody", "global_name": name }
+         }),
+      );
    }
-   harness.dispatch_gateway(&message(payload));
+   hear(&mut harness, payload);
    harness
 }
 
@@ -98,6 +99,7 @@ fn manifest_matches_catalog_and_only_uses_allowlisted_events() {
    assert!(m.base.settings.is_empty());
    assert_eq!(m.base.needs, vec![
       Grant::Gateway,
+      Grant::IncomingMessage,
       Grant::Time,
       Grant::UiSurface
    ]);
@@ -112,24 +114,22 @@ fn manifest_matches_catalog_and_only_uses_allowlisted_events() {
       "GUILD_CREATE",
       "GUILD_MEMBER_UPDATE",
       "GUILD_MEMBER_LIST_UPDATE",
-      "MESSAGE_CREATE",
-      "MESSAGE_UPDATE",
    ]);
    assert!(m.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
+   assert!(m.hooks.contains(ImplementedHooks::INCOMING_MESSAGE));
    assert!(!m.hooks.contains(ImplementedHooks::UI_LAYOUT));
    assert!(m.hooks.contains(ImplementedHooks::UI_TEXT));
    assert!(m.hooks.contains(ImplementedHooks::ASYNC_CALLBACKS));
 }
 
 #[test]
-fn ingests_users_from_typed_gateway_and_rest_intercept_events() {
+fn learns_people_from_events_profiles_and_messages() {
    let mut harness = TestHarnessV2::<ValidUser>::new();
    harness.enable().expect("enable");
    assert!(harness.host().ui_targets.is_empty());
    assert_eq!(harness.host().ui_text_scopes, valid_user_scopes());
    assert_eq!(harness.host().rest_intercept_subs, vec![
-      RestInterceptClass::UserProfile,
-      RestInterceptClass::ChannelMessages,
+      RestInterceptClass::UserProfile
    ]);
 
    harness.dispatch_gateway(&GatewayEvent {
@@ -172,21 +172,9 @@ fn ingests_users_from_typed_gateway_and_rest_intercept_events() {
    assert_eq!(harness.plugin_mut().lookup_display_name(u4), Some("Dave"));
 
    let u5 = "100000000000000005";
-   assert_eq!(
-      harness.dispatch_rest_intercept(&RestInterceptEvent {
-         class:       RestInterceptClass::ChannelMessages,
-         status_code: 200,
-         channel_id:  None,
-         guild_id:    None,
-         body_json:   json!([
-             {
-                 "author": { "id": u5, "username": "eve" },
-                 "mentions": []
-             }
-         ])
-         .to_string(),
-      }),
-      Verdict::Pass
+   hear(
+      &mut harness,
+      json!({ "author": { "id": u5, "username": "eve" }, "mentions": [] }),
    );
    assert_eq!(harness.plugin_mut().lookup_display_name(u5), Some("eve"));
 }
@@ -274,15 +262,11 @@ fn a_message_that_is_read_late_is_drawn_again() {
    let mut harness = after(json!({ "id": U3, "content": "hi" }));
    assert_eq!(written(&mut harness, UNKNOWN, "1.0.0.0.r0"), None);
    assert_eq!(harness.host().v1.refresh_requests, 0);
-   let payload = json!([{ "id": M1, "content": format!("<@{U1}>") }]);
    for _ in 0..2 {
-      harness.dispatch_rest_intercept(&RestInterceptEvent {
-         class:       RestInterceptClass::ChannelMessages,
-         status_code: 200,
-         channel_id:  None,
-         guild_id:    None,
-         body_json:   payload.to_string(),
-      });
+      hear(
+         &mut harness,
+         json!({ "id": M1, "content": format!("<@{U1}>") }),
+      );
       assert_eq!(harness.host().v1.refresh_requests, 1);
    }
    assert_eq!(
@@ -297,7 +281,10 @@ fn queries_store_deduped_and_respects_negative_cache() {
    harness.host_mut().v1.now_ms = 5_000;
    harness.enable().expect("enable");
    let id = "100000000000000009";
-   harness.dispatch_gateway(&message(json!({ "id": M1, "content": format!("<@{id}>") })));
+   hear(
+      &mut harness,
+      json!({ "id": M1, "content": format!("<@{id}>") }),
+   );
 
    // Repeated renders for the same unknown mention issue only one store read.
    assert_eq!(written(&mut harness, UNKNOWN, "1.0.0.0.r0"), None);

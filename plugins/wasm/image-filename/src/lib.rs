@@ -10,8 +10,6 @@ pub use cache::{
    MAX_CACHED_MESSAGES,
    MAX_LABEL_BYTES,
    MAX_MEDIA_PER_MSG,
-   MAX_MESSAGES_PER_BATCH,
-   MAX_REST_BODY_BYTES,
    MediaEntry,
    format_media_label,
    sanitize_filename,
@@ -22,21 +20,15 @@ use cache::{
    ancestor_message_id,
    clamp_utf8,
 };
-use decode::{
-   MessagePayload,
-   MessagesBatch,
-};
+use decode::MessagePayload;
 use phencord_sdk::{
    Cx,
    CxV2,
-   GatewayEvent,
    Plugin,
    PluginError,
    PluginManifest,
    PluginManifestV2,
    PluginV2,
-   RestInterceptClass,
-   RestInterceptEvent,
    Settings,
    UiBoxSpec,
    UiColor,
@@ -132,10 +124,9 @@ fn caption<'a>(entries: impl Iterator<Item = &'a MediaEntry>, full_url: bool) ->
     tags = ["Media", "Utility"],
     default_enabled = false,
     requires_restart = false,
-    needs = [Gateway],
-    needs_v2 = [UiTapLayout, DiscordRestIntercept],
-    gateway_events = ["MESSAGE_CREATE", "MESSAGE_UPDATE"],
-    hooks = [GatewayEvent, UiLayout, AsyncCallbacks],
+    needs = [IncomingMessage],
+    needs_v2 = [UiTapLayout],
+    hooks = [IncomingMessage, UiLayout],
 )]
 #[derive(Debug, Default)]
 pub struct ImageFilename {
@@ -158,8 +149,6 @@ impl ImageFilename {
    ) -> Result<(), PluginError> {
       self.enabled = true;
       cx.ui_tap().set_ui_targets(&image_filename_targets())?;
-      cx.rest()
-         .subscribe_rest_responses(&[RestInterceptClass::ChannelMessages])?;
       Ok(())
    }
 
@@ -167,7 +156,6 @@ impl ImageFilename {
       self.enabled = false;
       self.cache.clear();
       let _ = cx.ui_tap().set_ui_targets(&[]);
-      let _ = cx.rest().subscribe_rest_responses(&[]);
    }
 }
 
@@ -196,44 +184,15 @@ impl PluginV2 for ImageFilename {
       self.apply_disable(cx);
    }
 
-   fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
-      if !self.enabled {
-         return;
-      }
-      let is_update = match event.name.as_str() {
-         "MESSAGE_CREATE" => false,
-         "MESSAGE_UPDATE" => true,
-         _ => return,
-      };
-      let Ok(msg) = serde_json::from_str::<MessagePayload>(&event.payload_json) else {
-         return;
-      };
-      if self.cache.ingest_message(&msg, is_update) {
-         let _ = cx.ui().request_refresh();
-      }
-   }
-
-   fn on_rest_intercept(
+   fn on_incoming_message_v2(
       &mut self,
-      cx: &mut CxV2<'_, Self::Settings>,
-      ev: &RestInterceptEvent,
+      _cx: &mut CxV2<'_, Self::Settings>,
+      payload_json: &str,
    ) -> Verdict {
-      if !self.enabled
-         || ev.class != RestInterceptClass::ChannelMessages
-         || !(200..300).contains(&ev.status_code)
-         || ev.body_json.len() > MAX_REST_BODY_BYTES
-      {
-         return Verdict::Pass;
-      }
-      let Ok(batch) = serde_json::from_str::<MessagesBatch>(&ev.body_json) else {
-         return Verdict::Pass;
-      };
-      let mut updated = false;
-      for msg in &batch.0 {
-         updated |= self.cache.ingest_message(msg, false);
-      }
-      if updated {
-         let _ = cx.ui().request_refresh();
+      if self.enabled {
+         if let Ok(msg) = serde_json::from_str::<MessagePayload>(payload_json) {
+            self.cache.ingest_message(&msg);
+         }
       }
       Verdict::Pass
    }

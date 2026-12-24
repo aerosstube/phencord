@@ -33,7 +33,6 @@ use parse::{
    UserProfilePayload,
    WireMember,
    WireUser,
-   parse_bounded_channel_messages,
 };
 use phencord_sdk::{
    Cx,
@@ -72,17 +71,15 @@ pub fn valid_user_scopes() -> Vec<UiTarget> {
     tags = ["Chat", "Utility"],
     default_enabled = false,
     requires_restart = false,
-    needs = [Gateway, Time, UiSurface],
+    needs = [Gateway, IncomingMessage, Time, UiSurface],
     needs_v2 = [UiTapText, DiscordRestIntercept, DiscordStoreRead, DiscordRestRead],
     gateway_events = [
         "READY",
         "GUILD_CREATE",
         "GUILD_MEMBER_UPDATE",
         "GUILD_MEMBER_LIST_UPDATE",
-        "MESSAGE_CREATE",
-        "MESSAGE_UPDATE",
     ],
-    hooks = [GatewayEvent, UiText, AsyncCallbacks],
+    hooks = [GatewayEvent, IncomingMessage, UiText, AsyncCallbacks],
 )]
 #[derive(Debug, Default)]
 pub struct ValidUser {
@@ -204,10 +201,8 @@ impl PluginV2 for ValidUser {
       self.state.clear();
       self.mentions.clear();
       cx.ui_tap().set_ui_text_scopes(&valid_user_scopes())?;
-      cx.rest().subscribe_rest_responses(&[
-         RestInterceptClass::UserProfile,
-         RestInterceptClass::ChannelMessages,
-      ])?;
+      cx.rest()
+         .subscribe_rest_responses(&[RestInterceptClass::UserProfile])?;
       Ok(())
    }
 
@@ -219,7 +214,7 @@ impl PluginV2 for ValidUser {
       let _ = cx.rest().subscribe_rest_responses(&[]);
    }
 
-   fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+   fn on_gateway_event_v2(&mut self, _cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
       if !self.enabled {
          return;
       }
@@ -280,41 +275,37 @@ impl PluginV2 for ValidUser {
                }
             }
          },
-         "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
-            if let Ok(msg) = serde_json::from_str::<MessageUsersPayload>(&event.payload_json) {
-               if self.read_message(&msg) {
-                  let _ = cx.ui().request_refresh();
-               }
-            }
-         },
          _ => {},
       }
    }
 
-   fn on_rest_intercept(
+   fn on_incoming_message_v2(
       &mut self,
       cx: &mut CxV2<'_, Self::Settings>,
-      ev: &RestInterceptEvent,
+      payload_json: &str,
    ) -> Verdict {
-      if !self.enabled || !(200..300).contains(&ev.status_code) {
-         return Verdict::Pass;
-      }
-      match ev.class {
-         RestInterceptClass::UserProfile => {
-            if let Ok(profile) = serde_json::from_str::<UserProfilePayload>(&ev.body_json) {
-               profile.apply(&mut self.state);
-            }
-         },
-         RestInterceptClass::ChannelMessages => {
-            let mut awaited = false;
-            for msg in parse_bounded_channel_messages(&ev.body_json) {
-               awaited |= self.read_message(&msg);
-            }
-            if awaited {
+      if self.enabled {
+         if let Ok(msg) = serde_json::from_str::<MessageUsersPayload>(payload_json) {
+            if self.read_message(&msg) {
                let _ = cx.ui().request_refresh();
             }
-         },
-         _ => {},
+         }
+      }
+      Verdict::Pass
+   }
+
+   fn on_rest_intercept(
+      &mut self,
+      _cx: &mut CxV2<'_, Self::Settings>,
+      ev: &RestInterceptEvent,
+   ) -> Verdict {
+      if self.enabled
+         && ev.class == RestInterceptClass::UserProfile
+         && (200..300).contains(&ev.status_code)
+      {
+         if let Ok(profile) = serde_json::from_str::<UserProfilePayload>(&ev.body_json) {
+            profile.apply(&mut self.state);
+         }
       }
       Verdict::Pass
    }

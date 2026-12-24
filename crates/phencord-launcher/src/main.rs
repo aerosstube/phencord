@@ -175,6 +175,51 @@ fn cmd_update(channel_override: Option<&str>) -> Result<()> {
    Ok(())
 }
 
+fn cmd_install(
+   paths: &PhencordPaths,
+   app_arg: Option<PathBuf>,
+   dylib_arg: Option<PathBuf>,
+) -> Result<()> {
+   let _lock = paths.lock_for_changes()?;
+   ensure_starter_assets(paths)?;
+   let app_path = platform::find_phoenix_app(app_arg)?;
+   patcher::refuse_usual_discord(&app_path)?;
+   let loader_lib = resolve_loader_library(dylib_arg)?;
+   // Pre-warm before patching so a patched Linux wrapper never hides
+   // the ELF binary and the first Discord launch skips a cold scan.
+   if let Ok(exe_path) = platform::resolve_executable(&app_path) {
+      phencord_sigscan::prewarm_executable(paths, &exe_path);
+   }
+   let msg = change_closed(&app_path, || patcher::patch_install(&app_path, &loader_lib))?;
+   #[cfg(target_os = "windows")]
+   if let Ok(exe_path) = platform::resolve_executable(&app_path) {
+      let self_exe = env::current_exe().ok();
+      if let Err(e) = phencord_common::windows_shell::register_windows_installation(
+         &exe_path,
+         paths,
+         CURRENT_VERSION,
+         self_exe.as_deref(),
+      ) {
+         eprintln!("Warning: Windows Control Panel/Start Menu registration skipped: {e}");
+      }
+   }
+   println!("{msg}");
+   Ok(())
+}
+
+fn cmd_uninstall(paths: &PhencordPaths, app_arg: Option<PathBuf>) -> Result<()> {
+   let _lock = paths.lock_for_changes()?;
+   let msg = match platform::find_phoenix_app(app_arg) {
+      Ok(app_path) => change_closed(&app_path, || patcher::unpatch_install(&app_path))?,
+      Err(_) => {
+         "Discord Phoenix binary already removed; cleaned up Phencord registration".to_owned()
+      },
+   };
+   platform::uninstall(paths)?;
+   println!("{msg}");
+   Ok(())
+}
+
 fn main() -> Result<()> {
    let args: Vec<String> = env::args().skip(1).collect();
    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
@@ -238,45 +283,8 @@ fn main() -> Result<()> {
       "check" => check::cmd_check(app_arg, json_out),
       "run" | "safe" => cmd_run(app_arg, dylib_arg, safe_mode),
       "update" => cmd_update(channel_arg.as_deref()),
-      "install" | "install-app" => {
-         let paths = PhencordPaths::resolve()?;
-         ensure_starter_assets(&paths)?;
-         let app_path = platform::find_phoenix_app(app_arg)?;
-         patcher::refuse_usual_discord(&app_path)?;
-         let loader_lib = resolve_loader_library(dylib_arg)?;
-         // Pre-warm before patching so a patched Linux wrapper never hides
-         // the ELF binary and the first Discord launch skips a cold scan.
-         if let Ok(exe_path) = platform::resolve_executable(&app_path) {
-            phencord_sigscan::prewarm_executable(&paths, &exe_path);
-         }
-         let msg = change_closed(&app_path, || patcher::patch_install(&app_path, &loader_lib))?;
-         #[cfg(target_os = "windows")]
-         if let Ok(exe_path) = platform::resolve_executable(&app_path) {
-            let self_exe = env::current_exe().ok();
-            if let Err(e) = phencord_common::windows_shell::register_windows_installation(
-               &exe_path,
-               &paths,
-               CURRENT_VERSION,
-               self_exe.as_deref(),
-            ) {
-               eprintln!("Warning: Windows Control Panel/Start Menu registration skipped: {e}");
-            }
-         }
-         println!("{msg}");
-         Ok(())
-      },
-      "uninstall" => {
-         let paths = PhencordPaths::resolve()?;
-         let msg = match platform::find_phoenix_app(app_arg) {
-            Ok(app_path) => change_closed(&app_path, || patcher::unpatch_install(&app_path))?,
-            Err(_) => {
-               "Discord Phoenix binary already removed; cleaned up Phencord registration".to_owned()
-            },
-         };
-         platform::uninstall(&paths)?;
-         println!("{msg}");
-         Ok(())
-      },
+      "install" | "install-app" => cmd_install(&PhencordPaths::resolve()?, app_arg, dylib_arg),
+      "uninstall" => cmd_uninstall(&PhencordPaths::resolve()?, app_arg),
       other => {
          bail!("unknown command '{other}'. Run `phencord --help`.");
       },
@@ -286,6 +294,29 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[test]
+   fn nothing_is_changed_while_another_installer_works() {
+      let root = env::temp_dir().join(format!("phencord-two-installers-{}", std::process::id()));
+      let _ = fs::remove_dir_all(&root);
+      // Without a Discord in it neither command would get far.
+      let app = root.join("app");
+      fs::create_dir_all(&app).unwrap();
+      let paths = PhencordPaths::from_root(root.join("home"));
+      let first = paths.lock_for_changes().unwrap();
+      assert!(first.is_some());
+      for refused in [
+         cmd_install(&paths, Some(app.clone()), None),
+         cmd_uninstall(&paths, Some(app.clone())),
+      ] {
+         let said = refused.unwrap_err().to_string();
+         assert!(said.contains("still working"), "{said}");
+      }
+      assert!(!paths.config_file.exists());
+
+      drop(first);
+      let _ = fs::remove_dir_all(&root);
+   }
 
    #[test]
    fn a_discord_that_macos_refuses_stays_closed() {

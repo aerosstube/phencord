@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -107,6 +108,30 @@ class InstallPs1Tests(unittest.TestCase):
         condition = [line.strip() for line in before if line.strip().startswith("if (")][-1]
         for part in ('$env:PHENCORD_NO_OPEN -ne "1"', "[Environment]::UserInteractive", "Test-Path $Installer"):
             self.assertIn(part, condition)
+
+    def test_without_the_window_there_are_commands(self):
+        """There is no PowerShell to run it here, so this reads the lines in their order."""
+        text = (SCRIPTS / "install.ps1").read_text(encoding="utf-8")
+        part = text[text.index("$Installer = Join-Path") : text.index("} finally {")]
+        code = "\n".join(line for line in part.splitlines() if not line.strip().startswith("#"))
+        steps = (
+            r"\$Opened = \$false\n",
+            r"if \(\$env:PHENCORD_NO_OPEN .*\{\n",
+            # An error of Start-Process would end the whole script.
+            r"try \{\n",
+            r"\$Window = Start-Process -FilePath \$Installer -PassThru\n",
+            r"\$null = \$Window\.Handle\n",
+            # A window that is open already ends the second one with 0, and a lost exit code is no failure either.
+            r"\$Opened = -not \(\$Window\.WaitForExit\(3000\) -and \$Window\.ExitCode\)\n",
+            r"\} catch \{\n",
+            r"if \(-not \$Opened\) \{ Write-Host \"The window cannot be shown on this computer\.\" \}\n",
+            r"    \}\n    if \(-not \$Opened\) \{\n",
+            r"phencord\.exe`\" download-phoenix",
+            r"phencord\.exe`\" install",
+        )
+        self.assertRegex(code, re.compile(".*".join(steps), re.DOTALL))
+        self.assertEqual(code.count("$Opened = "), 2)
+        self.assertNotIn(" -Wait", code)
 
 
 if __name__ == "__main__":

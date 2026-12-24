@@ -130,11 +130,22 @@ try {
 
     Write-Host "Copied Phencord to $Dest and added it to the Start Menu."
     $Installer = Join-Path $Dest "phencord-installer.exe"
+    $Opened = $false
     # Over SSH nobody would see the window.
     if ($env:PHENCORD_NO_OPEN -ne "1" -and [Environment]::UserInteractive -and (Test-Path $Installer -PathType Leaf)) {
         Write-Host "Opening Phencord Installer. Click its button to go on."
-        Start-Process -FilePath $Installer
-    } else {
+        # Without a graphics driver the window ends at once with an error. Then commands do the same work.
+        try {
+            $Window = Start-Process -FilePath $Installer -PassThru
+            # Windows PowerShell loses the exit code when nobody has asked for the handle.
+            $null = $Window.Handle
+            $Opened = -not ($Window.WaitForExit(3000) -and $Window.ExitCode)
+        } catch {
+            Write-Host $_.Exception.Message
+        }
+        if (-not $Opened) { Write-Host "The window cannot be shown on this computer." }
+    }
+    if (-not $Opened) {
         Write-Host "To finish, run these two commands. They download Discord Phoenix and put Phencord into it."
         Write-Host "  & `"$Dest\phencord.exe`" download-phoenix"
         Write-Host "  & `"$Dest\phencord.exe`" install"

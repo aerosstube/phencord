@@ -521,3 +521,15 @@ fn nothing_stays_after_the_plugin_is_turned_off() {
          .is_empty()
    );
 }
+
+#[test]
+fn a_row_that_shows_another_channel_follows_it() {
+   let mut lab = Lab::new();
+   lab.lay_out(&name_in_row(7, "kch-130000000000000071.2"));
+   lab.lay_out(&name_in_row(7, "kch-130000000000000002.2"));
+   let refreshed = lab.host.refresh_requests;
+   lab.send(typing(GENERAL, MIA));
+   // Nothing else would draw the dots.
+   assert_eq!(lab.host.refresh_requests, refreshed + 1);
+   assert!(!lab.lay_out(&row(7)).is_empty());
+}

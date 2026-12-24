@@ -86,11 +86,11 @@ def release_notes(tag, channel, previous, commits, files, phoenix, commit, built
 
     if others:
         out += folded("Archives, plugins and checksums", [f"- [{name}]({base}/{name})" for name in others])
-    made = [f"Made for Discord Phoenix `{phoenix}`"] if phoenix else []
-    made += [f"channel `{channel}`", f"commit `{commit[:7]}`"]
-    if built:
-        made.append(f"built {built} UTC")
-    out.append(", ".join(made) + ".")
+    # Every installed Phencord reads these two lines, so both keep their first words.
+    if phoenix:
+        out.append(f"- Discord Phoenix: `{phoenix}`")
+    built = f", built {built} UTC" if built else ""
+    out.append(f"- Commit: `{commit[:7]}`, channel `{channel}`{built}")
     return "\n".join(out) + "\n"
 
 

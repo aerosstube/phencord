@@ -1,3 +1,4 @@
+import re
 import unittest
 
 import release_notes as rn
@@ -22,6 +23,29 @@ def notes(**changes):
         "commit": "41d720aa1b2c3d4e5f",
     }
     return rn.release_notes(**{**given, **changes})
+
+
+def phoenix_version_read_by_the_updater(body):
+    """extract_supported_phoenix_version of crates/phencord-updater, the same since v0.1.0."""
+    for line in body.splitlines():
+        line = line.strip().lstrip("-*•").strip()
+        label = re.match(r"(?:(?:supported )?discord |supported )?phoenix:", line, re.IGNORECASE)
+        if label:
+            token = next((t for t in re.split(r"[\s`,;()]", line[label.end() :]) if t), "")
+            if re.fullmatch(r"[vV]*\d{1,10}(?:\.\d{1,10}){1,3}", token):
+                return token.lstrip("vV")
+    return None
+
+
+def commit_read_by_the_updater(body):
+    """The part of extract_nightly_commit that reads the text of a release."""
+    for line in body.splitlines():
+        label = re.match(r"(?:Commit|commit|- Commit):", line.strip())
+        if label:
+            token = re.match(r"[0-9a-fA-F]*", line.strip()[label.end() :].strip().strip("`"))[0]
+            if 7 <= len(token) <= 40:
+                return token[:7].lower()
+    return None
 
 
 class ReleaseNotesTests(unittest.TestCase):
@@ -65,6 +89,17 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("PHENCORD_CHANNEL=nightly sh", text)
         self.assertIn("built 2026-12-24 UTC", text)
         self.assertNotIn("/releases/latest)", notes())
+
+    def test_installed_versions_find_the_supported_discord(self):
+        for channel in ("beta", "nightly"):
+            self.assertEqual(phoenix_version_read_by_the_updater(notes(channel=channel)), "2.0.102043")
+        self.assertIsNone(phoenix_version_read_by_the_updater(notes(phoenix=None)))
+
+    def test_installed_versions_find_the_commit_of_a_nightly(self):
+        # A hash of digits only is not taken from the name of the release, the text is the one place left.
+        for commit in ("41d720aa1b2c3d4e5f", "4172035918273645"):
+            text = notes(channel="nightly", commit=commit, built="2026-12-24")
+            self.assertEqual(commit_read_by_the_updater(text), commit[:7])
 
     def test_a_release_without_commits_says_so(self):
         self.assertIn("No changes in the code", notes(commits=[]))

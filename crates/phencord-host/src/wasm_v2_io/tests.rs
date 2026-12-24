@@ -1661,3 +1661,47 @@ fn deferred_io_side_effects_mark_dirty_and_flush_cleanly() {
       !rest_drainer::is_drainer_running()
    }));
 }
+
+#[test]
+fn plugins_learn_why_discord_refused_a_request() {
+   use serde_json::json;
+
+   use crate::plugins::api::actions::{
+      RestError,
+      RestResponse as ApiResponse,
+   };
+   let answer = |res| {
+      backend::rest_answer(res).map(|answer| {
+         let body: serde_json::Value = serde_json::from_str(&answer.body_json).unwrap();
+         (answer.status_code, body)
+      })
+   };
+   let refused = RestError::Api {
+      code:    50013,
+      message: "Missing Permissions".to_owned(),
+      status:  403,
+   };
+   assert_eq!(
+      answer(Err(refused)),
+      Ok((
+         403,
+         json!({ "code": 50013, "message": "Missing Permissions" })
+      ))
+   );
+   assert_eq!(
+      answer(Err(RestError::Status(502, "Bad Gateway".to_owned()))),
+      Ok((502, json!({ "message": "Bad Gateway" })))
+   );
+   assert_eq!(
+      answer(Err(RestError::RateLimited { retry_after: 1.5 })),
+      Ok((429, json!({ "retry_after": 1.5 })))
+   );
+   assert_eq!(
+      answer(Ok(ApiResponse {
+         status: 200,
+         body:   b"{}".to_vec(),
+      })),
+      Ok((200, json!({})))
+   );
+   assert_eq!(answer(Err(RestError::Transport)), Err(HostError::Internal));
+}

@@ -5509,7 +5509,6 @@ name = "phencord-plugin-valid-reply"
 version = "0.3.6"
 dependencies = [
  "phencord-sdk",
- "serde",
  "serde_json",
 ]
 

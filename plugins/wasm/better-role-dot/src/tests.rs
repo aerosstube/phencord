@@ -236,3 +236,23 @@ fn names_take_the_color_of_the_dot_next_to_them() {
    assert!(h.host().ui_targets.is_empty());
    assert!(h.host().ui_text_scopes.is_empty());
 }
+
+/// The dot and the name were laid out before its circle.
+#[test]
+fn a_new_color_is_drawn_at_once_and_a_known_one_is_left_alone() {
+   let mut h = TestHarnessV2::<BetterRoleDot>::new();
+   h.enable().unwrap();
+   h.set_setting("bothStyles", SettingValue::Bool(true));
+   let mut drawn = h.host().v1.refresh_requests;
+   for (color, is_new) in [
+      (TEAL, true),
+      (TEAL, false),
+      (0xFFB3_7AFF, true),
+      (0xFFB3_7AFF, false),
+   ] {
+      dot(&mut h, color, &IN_CHAT);
+      let now = h.host().v1.refresh_requests;
+      assert_eq!(now > drawn, is_new, "{color:08x}");
+      drawn = now;
+   }
+}

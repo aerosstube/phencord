@@ -189,6 +189,11 @@ pub(crate) fn failure(title: &str, hint: &str, error: &Error) -> Failure {
           again."
             .to_owned(),
       )
+   } else if all.contains("open in another user account") {
+      (
+         "Discord is open in another account",
+         "Somebody else on this computer has it open. Close it there, then try again.".to_owned(),
+      )
    } else if all.contains("codesign (persistent local signer) failed") {
       (
          "macOS did not let Phencord use the key",

@@ -724,6 +724,17 @@ fn an_error_says_what_to_do_and_keeps_the_technical_text() {
    assert_eq!(told.title, "macOS did not let Phencord use the key");
    assert!(told.text.contains("click Always Allow"));
 
+   // The new Discord was there already, so the internet is not to blame.
+   let other = "Discord is open in another user account on this computer (close it there first)";
+   let told = failure(
+      "No download",
+      "Check your internet connection.",
+      &anyhow!(other),
+   );
+   assert_eq!(told.title, "Discord is open in another account");
+   assert!(told.text.contains("Close it there"));
+   assert_eq!(told.detail, other);
+
    let net = anyhow!("Dns Failed").context("failed to fetch");
    let told = failure("No download", "Check your internet connection.", &net);
    assert_eq!(told.title, "No download");

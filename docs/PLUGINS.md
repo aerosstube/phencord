@@ -58,7 +58,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
-| **CharacterCounter** | Shows how many of the 2000 characters you have used, in red near the limit. *Always counts to 2000, even with Nitro.* | ✓ | ✓ | - | - |
+| **CharacterCounter** | Shows in the message box how many of the 2000 characters you have used, in red near the limit. *Always counts to 2000, even with Nitro.* | ✓ | ✓ | - | - |
 | **CustomCommands** | Turns short commands like /hello into text you saved, even when you edit a message. *Write a command as name=text in the plugin settings first.* | ✓ | ✓ | ✓ | ✓ |
 | **NoMaskedUrlPaste** | Pastes a link over selected text as is, without making the text clickable | ✓ | ✓ | ✓ | - |
 | **NoReplyMention** | Turns off the ping in every reply, except for people and roles you list. *Click @ OFF above the message box to ping anyway. On an Intel Mac Discord goes on showing @ ON there.* | ✓ | ✓ | ✓ | ✓ |

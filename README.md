@@ -123,7 +123,7 @@ The files are not signed, because a certificate costs money every year. This is 
 
 - **Windows** says "Windows protected your PC". Click **More info**, then **Run anyway**. If Smart App Control is on, Windows does not run unsigned programs at all.
 - **macOS** says that it cannot check the app for malware. Allow it in **System Settings > Privacy & Security > Open Anyway**, or use the terminal command above. During the installation macOS also asks whether codesign may use a key named privateKey. Phencord makes this key on your Mac to sign the changed Discord, which would not start otherwise. Enter your Mac password and click **Always Allow**.
-- **Linux** needs `chmod +x` for the downloaded file and WebKitGTK 4.1, which is part of Ubuntu since 24.04. Where it is missing, the terminal command prints three more commands that finish the job without the window.
+- **Linux** needs `chmod +x` for the downloaded file and a graphics driver with Vulkan. Where the window cannot open, the terminal command prints three more commands that finish the job without it.
 
 Do not switch off your antivirus for Phencord. If it complains, please [tell us](https://github.com/aerosstube/phencord/issues/new).
 

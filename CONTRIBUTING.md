@@ -58,7 +58,7 @@ Suggested scopes: `sigscan`, `loader`, `hook`, `installer`, `launcher`, `updater
 Examples:
 - `feat(sigscan): add reversible PE32+ import table patcher for Windows`
 - `fix(installer): prevent double mutation during rapid clicks`
-- `build(deps): update tao and wry to resolve advisories`
+- `build(deps): update wasmtime to resolve advisories`
 - `docs: add macOS Gatekeeper quick install note`
 
 ## Pull Request Standard

@@ -112,7 +112,7 @@ sha256sum PhencordInstaller-linux-x86_64              # Linux
 
 ## Build from source
 
-You need the `stable` Rust toolchain from [rustup](https://rustup.rs/) with the target for the plugins. On Linux the installer also needs `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`.
+You need the `stable` Rust toolchain from [rustup](https://rustup.rs/) with the target for the plugins. On Linux the installer also needs `libfontconfig1-dev`, `libxkbcommon-dev` and `libxkbcommon-x11-dev`.
 
 ```sh
 git clone https://github.com/aerosstube/phencord.git

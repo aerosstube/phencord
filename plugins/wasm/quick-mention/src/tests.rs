@@ -6,6 +6,7 @@
 use phencord_sdk::{
    Cx,
    CxV2,
+   GetMessageRoute,
    Grant,
    GrantV2,
    HostApi,
@@ -14,9 +15,14 @@ use phencord_sdk::{
    ImplementedHooks,
    Plugin,
    PluginV2,
+   RestResponse,
+   RestRoute,
    SettingReader,
    UiActionEvent,
    UiAncestorInfo,
+   UiElement,
+   UiInsert,
+   UiLeafElement,
    UiNodeSnapshot,
    UiOp,
    UiTarget,
@@ -36,6 +42,8 @@ struct TestHostV2 {
    inner:      MockHost,
    ui_targets: Vec<UiTarget>,
    mentions:   Vec<(String, String)>,
+   asked:      Vec<RestRoute>,
+   cancelled:  Vec<u64>,
 }
 
 impl TestHostV2 {
@@ -44,6 +52,8 @@ impl TestHostV2 {
          inner:      MockHost::for_plugin::<QuickMention>(),
          ui_targets: Vec::new(),
          mentions:   Vec::new(),
+         asked:      Vec::new(),
+         cancelled:  Vec::new(),
       }
    }
 }
@@ -164,11 +174,56 @@ impl HostApiV2 for TestHostV2 {
       self.ui_targets = targets.to_vec();
       Ok(())
    }
+   fn rest_send(&mut self, route: &RestRoute) -> Result<u64, HostError> {
+      self.asked.push(route.clone());
+      Ok(self.asked.len() as u64)
+   }
+   fn cancel_request(&mut self, req_id: u64) -> Result<(), HostError> {
+      self.cancelled.push(req_id);
+      Ok(())
+   }
    fn composer_mention(&mut self, channel_id: &str, user_id: &str) -> Result<(), HostError> {
       self
          .mentions
          .push((channel_id.to_owned(), user_id.to_owned()));
       Ok(())
+   }
+}
+
+/// What Discord 2.0.102043 draws over a message, seen in a live window. `at`
+/// is `0` for the box around a button and `1` for the bar.
+fn bar_node(message: u64, at: usize) -> UiNodeSnapshot {
+   let el = |label: Option<&str>| {
+      UiAncestorInfo {
+         id_name:       Some("el".to_owned()),
+         id_number:     Some(7),
+         automation_id: None,
+         label:         label.map(str::to_owned),
+      }
+   };
+   let around = [
+      el(None),
+      el(Some("Message Actions")),
+      el(None),
+      UiAncestorInfo {
+         id_name:       Some("msg".to_owned()),
+         id_number:     Some(message),
+         automation_id: Some(format!("chat-messages-130000000000000002-{message}")),
+         label:         Some("Mia , hi , 7:06 PM".to_owned()),
+      },
+   ];
+   UiNodeSnapshot {
+      node_handle:        1,
+      matched_target_idx: u16::try_from(at).unwrap(),
+      id_name:            Some("el".to_owned()),
+      id_number:          Some(8),
+      automation_id:      None,
+      label:              None,
+      child_count:        [2, 8][at],
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          around[at..].to_vec(),
    }
 }
 
@@ -180,19 +235,21 @@ fn renders_hover_button_invokes_action_and_clears_cache_on_disable() {
    assert_eq!(m.base.needs, vec![Grant::IncomingMessage, Grant::UiSurface]);
    assert_eq!(m.needs_v2, vec![
       GrantV2::UiTapLayout,
-      GrantV2::ComposerWrite
+      GrantV2::ComposerWrite,
+      GrantV2::DiscordRestRead
    ]);
    assert_eq!(
       m.hooks,
       ImplementedHooks::INCOMING_MESSAGE
          | ImplementedHooks::UI_LAYOUT
          | ImplementedHooks::UI_ACTION
+         | ImplementedHooks::ASYNC_CALLBACKS
    );
 
    let mut host = TestHostV2::new();
    let mut plugin = QuickMention::default();
    plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
-   assert_eq!(host.ui_targets.len(), 1);
+   assert_eq!(host.ui_targets.len(), 3);
 
    let incoming = json!({
        "id": "1582313115750498358",
@@ -209,52 +266,17 @@ fn renders_hover_button_invokes_action_and_clears_cache_on_disable() {
       Some((130000000000000002, 110000000000000002))
    );
 
-   // Inserts before More (index = 4 - 1 = 3) using `message-row-<id>`
-   // automation_id.
-   let node = UiNodeSnapshot {
-      node_handle:        1,
-      matched_target_idx: 0,
-      id_name:            None,
-      id_number:          None,
-      automation_id:      None,
-      label:              None,
-      child_count:        4,
-      background_rgba:    None,
-      view_id:            None,
-      nearest_id:         None,
-      ancestors:          vec![UiAncestorInfo {
-         id_name:       None,
-         id_number:     None,
-         automation_id: Some("message-row-1582313115750498358".to_owned()),
-         label:         None,
-      }],
-   };
+   // The button comes before More, and only once.
+   let node = bar_node(1582313115750498358, 1);
    let ops = plugin.on_ui(&mut CxV2::new(&mut host), &node);
-   assert_eq!(ops.len(), 1);
-   match &ops[0] {
-      UiOp::InsertElement(ins) => {
-         assert_eq!(ins.index, 3);
-         assert_eq!(
-            ins.element,
-            quick_mention_button_element(1582313115750498358)
-         );
-      },
-      other => panic!("expected InsertElement, got {other:?}"),
-   }
-
-   // Unknown message ID produces no button.
-   let unknown_node = UiNodeSnapshot {
-      ancestors: vec![UiAncestorInfo {
-         id_name:       Some("msg".to_owned()),
-         id_number:     Some(999_999),
-         automation_id: None,
-         label:         None,
-      }],
-      ..node
-   };
+   assert_eq!(ops, vec![UiOp::InsertElement(UiInsert {
+      index:   7,
+      element: quick_mention_button_element(1582313115750498358, 130000000000000002),
+   })]);
+   let button_box = bar_node(1582313115750498358, 0);
    assert!(
       plugin
-         .on_ui(&mut CxV2::new(&mut host), &unknown_node)
+         .on_ui(&mut CxV2::new(&mut host), &button_box)
          .is_empty()
    );
 
@@ -341,4 +363,67 @@ fn rejects_non_snowflake_ids_before_caching_and_mentioning() {
       payload_json: None,
    });
    assert!(host.mentions.is_empty());
+}
+
+#[test]
+fn mentions_the_author_of_a_message_from_before_it_was_on() {
+   let message = 1_582_313_115_750_498_358;
+   let mut host = TestHostV2::new();
+   let mut plugin = QuickMention::default();
+   plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+   let ops = plugin.on_ui(&mut CxV2::new(&mut host), &bar_node(message, 1));
+   let [
+      UiOp::InsertElement(UiInsert {
+         element: UiElement::Leaf(UiLeafElement::IconButton(button)),
+         ..
+      }),
+   ] = ops.as_slice()
+   else {
+      panic!("no button, {ops:?}");
+   };
+   let click = UiActionEvent {
+      action_id:    button.action_id.clone(),
+      target_id:    button.target_id.clone(),
+      payload_json: button.payload_json.clone(),
+   };
+   plugin.on_ui_action_v2(&mut CxV2::new(&mut host), &click);
+   assert_eq!(host.asked, vec![RestRoute::GetMessage(GetMessageRoute {
+      channel_id: "130000000000000002".to_owned(),
+      message_id: message.to_string(),
+   })]);
+   let answer = |status_code: u16| {
+      RestResponse {
+         status_code,
+         body_json: json!({
+             "id": message.to_string(),
+             "channel_id": "130000000000000002",
+             "author": { "id": "110000000000000002" }
+         })
+         .to_string(),
+      }
+   };
+   plugin.on_rest_response(&mut CxV2::new(&mut host), 99, Ok(&answer(200)));
+   assert!(host.mentions.is_empty(), "somebody else's answer");
+   plugin.on_rest_response(&mut CxV2::new(&mut host), 1, Ok(&answer(200)));
+   let mention = (
+      "130000000000000002".to_owned(),
+      "110000000000000002".to_owned(),
+   );
+   assert_eq!(host.mentions, vec![mention.clone()]);
+
+   // The author is known from now on.
+   plugin.on_ui_action_v2(&mut CxV2::new(&mut host), &click);
+   assert_eq!(host.asked.len(), 1);
+   assert_eq!(host.mentions, vec![mention.clone(), mention]);
+
+   // A request that is still open ends with the plugin.
+   let other = UiActionEvent {
+      target_id: Some((message + 1).to_string()),
+      ..click
+   };
+   plugin.on_ui_action_v2(&mut CxV2::new(&mut host), &other);
+   plugin.apply_disable(&mut CxV2::new(&mut host));
+   assert_eq!(host.cancelled, vec![2]);
+   plugin.on_rest_response(&mut CxV2::new(&mut host), 2, Ok(&answer(200)));
+   assert_eq!(host.mentions.len(), 2);
 }

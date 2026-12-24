@@ -78,18 +78,25 @@ function copyButton(code, words) {
   button.className = 'copy';
   button.textContent = words;
   button.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(code.textContent.trim());
-    button.textContent = 'Copied';
+    try {
+      await navigator.clipboard.writeText(code.textContent.trim());
+      button.textContent = 'Copied';
+    } catch {
+      button.textContent = 'Not copied';
+    }
     setTimeout(() => (button.textContent = words), 2000);
   });
   return button;
 }
 
-// In the manual these are the commands, not the examples of files.
-for (const code of document.querySelectorAll('.steps pre code, .manual pre code:is(.language-sh, .language-powershell)')) code.parentElement.after(copyButton(code, 'Copy'));
-for (const code of document.querySelectorAll('.addresses code')) {
-  code.after(copyButton(code, 'Copy address'));
-  code.closest('.addresses').classList.add('copied');
+// Browsers have no clipboard for a page from http. There the addresses stay in sight on phones too.
+if (navigator.clipboard) {
+  // In the manual these are the commands, not the examples of files.
+  for (const code of document.querySelectorAll('.steps pre code, .manual pre code:is(.language-sh, .language-powershell)')) code.parentElement.after(copyButton(code, 'Copy'));
+  for (const code of document.querySelectorAll('.addresses code')) {
+    code.after(copyButton(code, 'Copy address'));
+    code.closest('.addresses').classList.add('copied');
+  }
 }
 
 const filter = document.querySelector('.filter');

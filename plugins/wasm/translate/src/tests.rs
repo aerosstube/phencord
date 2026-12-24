@@ -714,3 +714,29 @@ fn streaming_parsers_stay_aligned_on_wrong_types() {
    assert_eq!(msg_weird2.id.as_deref(), Some("140000000000000042"));
    assert_eq!(msg_weird2.content, "");
 }
+
+#[test]
+fn a_translation_goes_on_after_the_pause() {
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   incoming(&mut h, MID, "bonjour");
+   // Phencord has just said that it is too early.
+   h.plugin_mut().jobs.timer = Some(7);
+   h.dispatch_menu_click("translate.msg", &menu_of(MID));
+   assert!(h.host().http_requests.is_empty());
+   h.dispatch_timer(7, 0);
+   assert_eq!(h.host().http_requests.len(), 1);
+}
+
+#[test]
+fn a_long_translation_keeps_its_lines() {
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   let long = ["a", "b"].map(|letter| letter.repeat(1_000)).join("\n");
+   incoming(&mut h, MID, &long);
+   h.dispatch_menu_click("translate.msg", &menu_of(MID));
+   for part in ["one", "two"] {
+      answer(&mut h, part, "fr");
+   }
+   assert_eq!(h.plugin().cached_translation(MID), Some("one\ntwo"));
+}

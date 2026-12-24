@@ -48,7 +48,10 @@ use phencord_common::health::{
    self,
    HookState,
 };
-use phencord_hook::InlineHook;
+use phencord_hook::{
+   HookError,
+   InlineHook,
+};
 use phencord_sigscan::ThemePaintSigs;
 use phencord_themes::{
    ElementRules,
@@ -256,42 +259,55 @@ pub(crate) fn sync(rules: Option<Arc<ElementRules>>) -> bool {
    sync_locked(rules)
 }
 
+/// The `paint_quad` hook as the wallpaper finds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuadHook {
+   Attached,
+   /// A thread of Discord stood in the function. Nothing is broken, the next
+   /// try will do.
+   Busy,
+   /// This build has no such function, or the hook failed.
+   Missing,
+}
+
 /// Attaches the `paint_quad` hook for the wallpaper. Runs on Discord's UI
-/// thread; `false` when this build has no such hook or it failed.
+/// thread.
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
-pub(crate) fn attach_for_backdrop() -> bool {
+pub(crate) fn attach_for_backdrop() -> QuadHook {
    let _guard = SYNC_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
    attach_for_backdrop_with(|addr, detour, slot| {
       // SAFETY: `addr` is verified by sigscan; trampoline is published before
       // patching.
-      unsafe { InlineHook::attach_into(addr, detour, slot) }
-         .map(|h| {
-            let _ = h.leak();
-         })
-         .map_err(|err| err.to_string())
+      unsafe { InlineHook::attach_into(addr, detour, slot) }.map(|h| {
+         let _ = h.leak();
+      })
    })
 }
 
 fn attach_for_backdrop_with(
-   attach: impl FnOnce(usize, usize, &AtomicUsize) -> Result<(), String>,
-) -> bool {
+   attach: impl FnOnce(usize, usize, &AtomicUsize) -> Result<(), HookError>,
+) -> QuadHook {
    if cfg!(all(target_os = "macos", target_arch = "x86_64")) || is_poisoned() {
-      return false;
+      return QuadHook::Missing;
    }
    if ORIG_PAINT_QUAD.load(Ordering::Acquire) != 0 {
-      return true;
+      return QuadHook::Attached;
    }
    let Some((addr, detour)) = current_syms().and_then(|s| Surface::Quad.target(&s)) else {
-      return false;
+      return QuadHook::Missing;
    };
    match attach(addr, detour, &ORIG_PAINT_QUAD) {
       Ok(()) => {
          log::info!("theme_paint: attached paint_quad hook for the wallpaper");
-         true
+         QuadHook::Attached
+      },
+      Err(HookError::Busy { .. }) => {
+         log::warn!("theme_paint: paint_quad busy, will retry");
+         QuadHook::Busy
       },
       Err(err) => {
          trip_breaker(&format!("paint_quad hook failed: {err}"));
-         false
+         QuadHook::Missing
       },
    }
 }

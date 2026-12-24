@@ -18,6 +18,7 @@ use std::{
 };
 
 use phencord_common::health;
+use phencord_hook::HookError;
 use phencord_sigscan::ThemePaintSigs;
 use phencord_themes::{
    Color,
@@ -42,6 +43,7 @@ use super::{
    ORIG_PAINT_SVG,
    POISONED,
    PaintSyms,
+   QuadHook,
    RULES,
    RestoreOpacityGuard,
    SYMS,
@@ -1023,28 +1025,41 @@ fn quad_detour_lets_the_wallpaper_through_in_its_window_only() {
 fn the_wallpaper_attaches_the_quad_hook_once_and_without_rules() {
    let _guard = TestGuard::acquire();
    let never = |_: usize, _: usize, _: &AtomicUsize| panic!("attached");
-   assert!(!attach_for_backdrop_with(never), "no address in this build");
+   assert_eq!(
+      attach_for_backdrop_with(never),
+      QuadHook::Missing,
+      "no address in this build"
+   );
 
    store_syms(sample_syms());
+   let busy = |addr: usize, _: usize, _: &AtomicUsize| Err(HookError::Busy { addr });
+   for _ in 0..2 {
+      assert_eq!(attach_for_backdrop_with(busy), QuadHook::Busy);
+      assert!(!is_poisoned(), "a busy function is not a broken one");
+   }
+
    let attached = attach_for_backdrop_with(|addr, detour, slot| {
       assert_eq!(Some(addr), sample_syms().paint_quad);
       assert_eq!(detour, paint_quad_detour as *const () as usize);
       slot.store(0x1234, Ordering::Release);
       Ok(())
    });
-   assert!(attached);
+   assert_eq!(attached, QuadHook::Attached);
    assert!(
       !ACTIVE_QUAD.load(Ordering::Acquire),
       "no element rules came with it"
    );
-   assert!(attach_for_backdrop_with(never), "attached already");
+   assert_eq!(attach_for_backdrop_with(never), QuadHook::Attached);
 
    ORIG_PAINT_QUAD.store(0, Ordering::Release);
-   assert!(!attach_for_backdrop_with(|_, _, _| {
-      Err("denied".to_owned())
-   }));
+   let denied = |addr: usize, _: usize, _: &AtomicUsize| Err(HookError::InvalidTarget { addr });
+   assert_eq!(attach_for_backdrop_with(denied), QuadHook::Missing);
    assert!(is_poisoned());
-   assert!(!attach_for_backdrop_with(never), "not tried again");
+   assert_eq!(
+      attach_for_backdrop_with(never),
+      QuadHook::Missing,
+      "not tried again"
+   );
 }
 
 #[test]

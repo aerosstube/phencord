@@ -75,7 +75,7 @@ fn alone() -> MutexGuard<'static, ()> {
 
 fn run(wanted: bool, windows: &[usize]) -> Outcome {
    // SAFETY: the windows are the buffers above and outlive the call.
-   unsafe { apply(Some(&syms()), wanted, windows, || true) }
+   unsafe { apply(Some(&syms()), wanted, windows, || QuadHook::Attached) }
 }
 
 #[test]
@@ -148,11 +148,15 @@ fn the_field_is_found_by_the_method_table_and_only_near_the_invalidator() {
 fn the_window_stays_opaque_when_nothing_would_paint_it_right() {
    let _alone = alone();
    let w = window(0xA0, TABLE, INVALIDATOR_OFF + 8);
-   // SAFETY: as in `run`.
-   let without_hook = unsafe { apply(Some(&syms()), true, &[addr(&w)], || false) };
-   // SAFETY: as in `run`.
-   let without_syms = unsafe { apply(None, true, &[addr(&w)], || true) };
-   assert_eq!([without_hook, without_syms], [Outcome::Unsupported; 2]);
+   for (syms, hook, expected) in [
+      (Some(&syms()), QuadHook::Missing, Outcome::Unsupported),
+      (Some(&syms()), QuadHook::Busy, Outcome::Busy),
+      (None, QuadHook::Attached, Outcome::Unsupported),
+   ] {
+      // SAFETY: as in `run`.
+      let outcome = unsafe { apply(syms, true, &[addr(&w)], || hook) };
+      assert_eq!(outcome, expected);
+   }
    assert_eq!(calls(), []);
    assert_eq!(backdrop::shown_in(), 0);
 }
@@ -167,7 +171,11 @@ fn the_solid_layer_goes_after_the_window_is_see_through_and_may_return() {
    let object = object.as_ptr() as usize;
    let w = window(object, TABLE, INVALIDATOR_OFF + 8);
    // SAFETY: as in `run`; the object and its state live on this stack.
-   let run = |wanted| unsafe { apply(Some(&syms_with_layer()), wanted, &[addr(&w)], || true) };
+   let run = |wanted| unsafe {
+      apply(Some(&syms_with_layer()), wanted, &[addr(&w)], || {
+         QuadHook::Attached
+      })
+   };
 
    assert_eq!(run(true), Outcome::Shown);
    assert_eq!(calls(), [(object, TRANSPARENT), (0x77, 0x11)]);
@@ -184,7 +192,11 @@ fn a_window_whose_handle_is_not_ours_stays_as_it_is() {
       let object = [state.as_ptr() as usize];
       let w = window(object.as_ptr() as usize, TABLE, INVALIDATOR_OFF + 8);
       // SAFETY: as in `run`; the object and its state live on this stack.
-      let outcome = unsafe { apply(Some(&syms_with_layer()), true, &[addr(&w)], || true) };
+      let outcome = unsafe {
+         apply(Some(&syms_with_layer()), true, &[addr(&w)], || {
+            QuadHook::Attached
+         })
+      };
       assert_eq!(outcome, Outcome::Unsupported, "{hwnd:#x}");
       assert_eq!(calls(), [], "{hwnd:#x}");
       assert_eq!(backdrop::shown_in(), 0);
@@ -224,7 +236,22 @@ fn every_outcome_but_off_is_told_in_the_health_report() {
    assert!(Outcome::Off.health().is_none());
    assert_eq!(Outcome::Shown.health().unwrap().0, HookState::Active);
    assert_eq!(Outcome::NoWindow.health().unwrap().0, HookState::Active);
+   assert_eq!(Outcome::Busy.health().unwrap().0, HookState::Pending);
    for hidden in [Outcome::SeveralWindows, Outcome::Unsupported] {
       assert_eq!(hidden.health().unwrap().0, HookState::Failed);
    }
+}
+
+#[test]
+fn only_what_can_change_by_itself_is_tried_again() {
+   let tried_again = [
+      Outcome::Off,
+      Outcome::Shown,
+      Outcome::Unsupported,
+      Outcome::NoWindow,
+      Outcome::SeveralWindows,
+      Outcome::Busy,
+   ]
+   .map(Outcome::can_change);
+   assert_eq!(tried_again, [false, false, false, true, true, true]);
 }

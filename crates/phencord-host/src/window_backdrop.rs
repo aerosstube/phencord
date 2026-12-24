@@ -37,6 +37,7 @@ use phencord_sigscan::ScanReport;
 
 use crate::theme_paint::{
    self,
+   QuadHook,
    backdrop,
 };
 
@@ -48,7 +49,7 @@ const TRANSPARENT: u8 = 1;
 /// Today it is the field right after it.
 const SEARCH_RADIUS: usize = 0x100;
 
-/// Pause between tries while Discord has no account window to switch yet.
+/// Pause between tries while the window cannot be switched yet.
 const RETRY_PAUSE: Duration = Duration::from_millis(500);
 
 type SetBackgroundFn = unsafe extern "C" fn(*const c_void, u8);
@@ -75,7 +76,7 @@ struct BaseLayer {
 
 static SYMS: OnceLock<Syms> = OnceLock::new();
 static WANTED: AtomicBool = AtomicBool::new(false);
-/// The wallpaper waits for the one window it can show in.
+/// The wallpaper waits for the one window it can show in, or for its hook.
 static WAITING: AtomicBool = AtomicBool::new(false);
 static NEXT_TRY: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -128,7 +129,7 @@ pub(crate) fn sync(wanted: bool) {
    }
 }
 
-/// Tries again while there is not exactly one account window, at most once per
+/// Tries again while the window cannot be switched yet, at most once per
 /// [`RETRY_PAUSE`]. Runs on the UI thread with every read of the theme.
 pub(crate) fn on_theme_read() {
    if !WAITING.load(Ordering::Relaxed) {
@@ -158,8 +159,7 @@ fn post(repaint: bool) -> bool {
       let hook = theme_paint::attach_for_backdrop;
       // SAFETY: runs on Discord's UI thread; the windows are open now.
       let outcome = unsafe { apply(SYMS.get(), WANTED.load(Ordering::Acquire), windows, hook) };
-      let waits = matches!(outcome, Outcome::NoWindow | Outcome::SeveralWindows);
-      WAITING.store(waits, Ordering::Release);
+      WAITING.store(outcome.can_change(), Ordering::Release);
       if let Some((state, detail)) = outcome.health() {
          health::set_subsystem("backdrop", state, detail);
       }
@@ -176,10 +176,17 @@ enum Outcome {
    NoWindow,
    /// The wallpaper lies behind one window, and nothing tells behind which.
    SeveralWindows,
+   /// The function that paints was in use, see [`QuadHook::Busy`].
+   Busy,
    Unsupported,
 }
 
 impl Outcome {
+   /// Another try may end differently, without anybody changing the wallpaper.
+   fn can_change(self) -> bool {
+      matches!(self, Self::NoWindow | Self::SeveralWindows | Self::Busy)
+   }
+
    fn health(self) -> Option<(HookState, &'static str)> {
       match self {
          Self::Off => None,
@@ -196,6 +203,7 @@ impl Outcome {
                "hidden while more than one account window is open",
             ))
          },
+         Self::Busy => Some((HookState::Pending, "retrying busy paint_quad hook")),
          Self::Unsupported => {
             Some((
                HookState::Failed,
@@ -214,7 +222,7 @@ unsafe fn apply(
    syms: Option<&Syms>,
    wanted: bool,
    windows: &[usize],
-   attach_paint_hook: impl FnOnce() -> bool,
+   attach_paint_hook: impl FnOnce() -> QuadHook,
 ) -> Outcome {
    let set = |window: usize, appearance: u8| {
       // SAFETY: forwarded contract.
@@ -223,10 +231,15 @@ unsafe fn apply(
    let (outcome, target) = match windows {
       _ if !wanted => (Outcome::Off, 0),
       [] => (Outcome::NoWindow, 0),
-      // The call is repeated for a window that is see-through already: a new
-      // window may have taken the address of the closed one.
-      &[window] if attach_paint_hook() && set(window, TRANSPARENT) => (Outcome::Shown, window),
-      [_] => (Outcome::Unsupported, 0),
+      &[window] => {
+         match attach_paint_hook() {
+            // The call is repeated for a window that is see-through already: a
+            // new window may have taken the address of the closed one.
+            QuadHook::Attached if set(window, TRANSPARENT) => (Outcome::Shown, window),
+            QuadHook::Busy => (Outcome::Busy, 0),
+            _ => (Outcome::Unsupported, 0),
+         }
+      },
       _ => (Outcome::SeveralWindows, 0),
    };
    let before = backdrop::shown_in();

@@ -524,3 +524,56 @@ fn reviews_say_their_day_and_leave_out_the_warning_of_reviewdb() {
       .collect();
    assert_eq!(texts, ["ReviewDB • 1 review", "Mia, Feb 29, 2000: Fun"]);
 }
+
+#[test]
+fn a_nameless_element_is_not_taken_for_the_person() {
+   let owner = "110000000000000004";
+   let around = |id_name: &str, id_number| {
+      UiAncestorInfo {
+         id_name: Some(id_name.to_owned()),
+         id_number,
+         automation_id: None,
+         label: None,
+      }
+   };
+   let mut h = TestHarnessV2::<ReviewDb>::new();
+   h.enable().unwrap();
+   // As Discord 2.0.102043 nests a profile.
+   let mut body = profile_node(owner);
+   body.ancestors = vec![
+      around("el", Some(17_180_508_343_642_240_374)),
+      around("profile-popout", None),
+      around("profile-loading", owner.parse().ok()),
+   ];
+   h.dispatch_ui(&body);
+   let (_, request) = &h.host().http_requests[0];
+   assert!(request.url.contains(owner), "{}", request.url);
+}
+
+#[test]
+fn many_authors_are_asked_about_in_questions_the_host_takes() {
+   let owner = "110000000000000004";
+   let mut h = TestHarnessV2::<ReviewDb>::new();
+   h.enable().unwrap();
+   h.dispatch_ui(&profile_node(owner));
+   let reviews: Vec<_> = (0..MAX_REVIEWS_STORED)
+      .map(|n| json!({ "sender": { "discordID": format!("1200000000000000{n:02}"), "username": "x" }, "comment": "hi" }))
+      .collect();
+   let (req_id, _) = h.host().http_requests[0].clone();
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id,
+      status: 200,
+      headers: Vec::new(),
+      body: json!({ "reviewCount": reviews.len(), "reviews": reviews })
+         .to_string()
+         .into_bytes(),
+      error: None,
+   });
+   let asked: Vec<usize> = h
+      .host()
+      .store_reads
+      .iter()
+      .map(|(_, about)| about.len())
+      .collect();
+   assert_eq!(asked, [16, 4]);
+}

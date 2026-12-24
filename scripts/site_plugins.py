@@ -86,6 +86,7 @@ OWN_POWERS = {
     "music-rich-presence": "Send the username and API key you enter to ws.audioscrobbler.com, or the username to api.listenbrainz.org or a ListenBrainz server you choose, to learn which song is playing",
     "review-db": "Send your own ID, the IDs of people whose profiles you open and your ReviewDB key, if you enter one, to manti.vendicated.dev",
     "shiki-codeblocks": "Load your own theme from raw.githubusercontent.com, unpkg.com or cdn.jsdelivr.net",
+    "user-messages-pronouns": "Send the IDs of people whose messages you load to pronoundb.org",
     "usrbg": "Load its list of banners from usrbg.is-hardly.online",
 }
 

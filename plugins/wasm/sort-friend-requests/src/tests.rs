@@ -315,3 +315,22 @@ fn ready_bounds_retained_and_scanned_relationships() {
    assert_eq!(h.plugin().cached_count(), 0);
    assert_eq!(h.plugin().cached_date(ALICE), None);
 }
+
+#[test]
+fn friends_have_the_same_row_and_get_no_date() {
+   let mut h = TestHarnessV2::<SortFriendRequestsPlugin>::new();
+   h.enable().unwrap();
+   assert!(h.dispatch_ui(&friend_row(BOB)).is_empty());
+   let (request, _) = h.host().store_reads[0].clone();
+   let friend = format!(r#"{{"user_id":"{BOB}","kind":1,"since":"2025-01-01T00:00:00Z"}}"#);
+   h.dispatch_store_response(
+      request,
+      Ok(&[StoreSnapshotEntry {
+         query_index:   0,
+         found:         true,
+         snapshot_json: Some(friend),
+      }]),
+   );
+   assert!(h.dispatch_ui(&friend_row(BOB)).is_empty());
+   assert_eq!(h.host().store_reads.len(), 1);
+}

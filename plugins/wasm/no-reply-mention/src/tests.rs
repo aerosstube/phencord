@@ -2,11 +2,14 @@
 
 use phencord_sdk::{
    Grant,
+   GrantV2,
+   SettingKind,
    SettingValue,
+   TextContext,
    Verdict,
    testing::{
-      MockHost,
-      TestHarness,
+      MockHostV2,
+      TestHarnessV2,
    },
 };
 use serde_json::{
@@ -18,7 +21,7 @@ use super::*;
 
 #[test]
 fn manifest_matches_native_spec_and_settings() {
-   let manifest = NoReplyMention::manifest();
+   let manifest = NoReplyMention::manifest_v2().base;
    assert_eq!(manifest.id, "noReplyMention");
    assert_eq!(manifest.name, "NoReplyMention");
    assert_eq!(manifest.description, "Disables reply pings by default");
@@ -30,6 +33,18 @@ fn manifest_matches_native_spec_and_settings() {
       Grant::OutgoingMessage,
       Grant::IncomingMessage
    ]);
+   assert_eq!(NoReplyMention::manifest_v2().needs_v2, vec![
+      GrantV2::UiTapLayout,
+      GrantV2::UiTapText
+   ]);
+   // No made-up person or role to begin with.
+   assert_eq!(NoReplyMentionSettings::default().user_list.len(), 0);
+   for def in &manifest.settings[..2] {
+      let SettingKind::String(spec) = &def.kind else {
+         panic!("{def:?}");
+      };
+      assert_eq!(spec.default_val, "");
+   }
    let keys: Vec<&str> = manifest.settings.iter().map(|s| s.key.as_str()).collect();
    assert_eq!(keys, vec!["userList", "roleList", "shouldPingListed"]);
    assert!(
@@ -52,7 +67,7 @@ fn no_reply_mention_keeps_text_mentions_and_uses_the_lists() {
       .to_string()
    };
 
-   let mut harness = TestHarness::<NoReplyMention>::new();
+   let mut harness = TestHarnessV2::<NoReplyMention>::new();
    harness.enable().expect("enable");
 
    let from_42 = json!({
@@ -94,10 +109,10 @@ fn no_reply_mention_keeps_text_mentions_and_uses_the_lists() {
 
    // "Only ping the listed": listed author or author role keeps Discord's ping.
    for (key, list) in [("userList", "42, 1234"), ("roleList", "500")] {
-      let mut host = MockHost::for_plugin::<NoReplyMention>();
-      host.set_string(key, list);
-      host.set_string("shouldPingListed", "true");
-      let mut h = TestHarness::<NoReplyMention>::with_host(host);
+      let mut host = MockHostV2::for_plugin::<NoReplyMention>();
+      host.v1.set_string(key, list);
+      host.v1.set_string("shouldPingListed", "true");
+      let mut h = TestHarnessV2::<NoReplyMention>::with_host(host);
       h.enable().expect("enable");
       assert_eq!(h.dispatch_incoming(&from_42), Verdict::Pass);
       assert_eq!(h.dispatch_incoming(&from_88), Verdict::Pass);
@@ -118,9 +133,9 @@ fn no_reply_mention_keeps_text_mentions_and_uses_the_lists() {
    }
 
    // Role of someone mentioned in the message is not the author's role.
-   let mut host_role = MockHost::for_plugin::<NoReplyMention>();
-   host_role.set_string("roleList", "600");
-   let mut h_role = TestHarness::<NoReplyMention>::with_host(host_role);
+   let mut host_role = MockHostV2::for_plugin::<NoReplyMention>();
+   host_role.v1.set_string("roleList", "600");
+   let mut h_role = TestHarnessV2::<NoReplyMention>::with_host(host_role);
    h_role.enable().expect("enable");
    assert_eq!(h_role.dispatch_incoming(&from_42), Verdict::Pass);
    assert!(matches!(
@@ -130,10 +145,10 @@ fn no_reply_mention_keeps_text_mentions_and_uses_the_lists() {
 
    // "Do not ping the listed": listed author is silenced, everybody else is
    // pinged.
-   let mut host_exempt = MockHost::for_plugin::<NoReplyMention>();
-   host_exempt.set_string("userList", "42");
-   host_exempt.set_string("shouldPingListed", "false");
-   let mut h_exempt = TestHarness::<NoReplyMention>::with_host(host_exempt);
+   let mut host_exempt = MockHostV2::for_plugin::<NoReplyMention>();
+   host_exempt.v1.set_string("userList", "42");
+   host_exempt.v1.set_string("shouldPingListed", "false");
+   let mut h_exempt = TestHarnessV2::<NoReplyMention>::with_host(host_exempt);
    h_exempt.enable().expect("enable");
    assert_eq!(h_exempt.dispatch_incoming(&from_42), Verdict::Pass);
    assert_eq!(h_exempt.dispatch_incoming(&from_88), Verdict::Pass);
@@ -181,7 +196,7 @@ fn role_cache_bounds_100_role_spam_and_live_setting_changes_apply() {
       MAX_ROLES_PER_MEMBER,
    };
 
-   let mut harness = TestHarness::<NoReplyMention>::new();
+   let mut harness = TestHarnessV2::<NoReplyMention>::new();
    harness.enable().expect("enable");
 
    // 5000 distinct members each carrying 120 roles, plus one oversized 400-role
@@ -240,4 +255,154 @@ fn role_cache_bounds_100_role_spam_and_live_setting_changes_apply() {
       Verdict::Modified(_)
    ));
    harness.disable();
+}
+
+const TO_MIA: &str = "8800000000000000002";
+
+fn seen_mia(h: &mut TestHarnessV2<NoReplyMention>) {
+   let msg = json!({
+      "id": TO_MIA,
+      "channel_id": "1",
+      "guild_id": "9",
+      "author": { "id": "42", "username": "mia.k", "global_name": "Mia" },
+      "member": { "roles": ["500"], "nick": null }
+   });
+   assert_eq!(h.dispatch_incoming(&msg.to_string()), Verdict::Pass);
+}
+
+fn node(label: &str) -> UiNodeSnapshot {
+   UiNodeSnapshot {
+      node_handle:        0,
+      matched_target_idx: 0,
+      id_name:            Some("el".to_owned()),
+      id_number:          None,
+      automation_id:      None,
+      label:              Some(label.to_owned()),
+      child_count:        3,
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          Vec::new(),
+   }
+}
+
+fn read(h: &mut TestHarnessV2<NoReplyMention>, scope: u16, text: &str) -> Vec<UiTextOp> {
+   h.dispatch_ui_text(&UiTextSnapshot {
+      matched_scope_idx: scope,
+      text:              text.to_owned(),
+      context:           TextContext::Unknown,
+      has_plain_color:   false,
+      id_path:           vec!["composer-area".to_owned(), "x::Toolbar".to_owned()],
+      ancestor_divs:     9,
+      runs:              Vec::new(),
+   })
+}
+
+/// Lays the message box out with the line above it. Returns what the switch
+/// says instead of `label`.
+fn lay_out(h: &mut TestHarnessV2<NoReplyMention>, label: &str) -> Option<String> {
+   for text in ["Replying to Mia", "Replying to ", "Mia"] {
+      assert!(read(h, 0, text).is_empty());
+   }
+   let ops = h.dispatch_ui(&node(label));
+   let [
+      UiOp::RemoveChild(2),
+      UiOp::RemoveChild(1),
+      UiOp::PushElement(UiElement::Row(row)),
+   ] = ops.as_slice()
+   else {
+      assert!(ops.is_empty(), "{ops:?}");
+      return None;
+   };
+   match &row.children[1] {
+      UiLeafElement::Text(text) => Some(text.text.clone()),
+      other => panic!("{other:?}"),
+   }
+}
+
+fn reply(mentions: Option<Value>) -> String {
+   let mut msg = json!({
+      "content": "hi",
+      "message_reference": { "channel_id": "1", "guild_id": "9", "message_id": TO_MIA }
+   });
+   if let Some(mentions) = mentions {
+      msg["allowed_mentions"] = mentions;
+   }
+   msg.to_string()
+}
+
+#[test]
+fn the_switch_says_off_until_somebody_clicks_it() {
+   let off = json!({ "parse": ["users", "roles", "everyone"], "replied_user": false });
+   let mut h = TestHarnessV2::<NoReplyMention>::new();
+   h.enable().expect("enable");
+   seen_mia(&mut h);
+
+   assert_eq!(lay_out(&mut h, "Mention ON").as_deref(), Some("OFF"));
+   assert_eq!(read(&mut h, 1, HINTS[0]), [UiTextOp::SetText(
+      HINTS[1].to_owned()
+   )]);
+   let Verdict::Modified(sent) = h.dispatch_outgoing(&reply(None)) else {
+      panic!("a ping");
+   };
+   let sent: Value = serde_json::from_str(&sent).unwrap();
+   assert_eq!(sent["allowed_mentions"], off);
+
+   // With the mouse over it it has a part more and is laid out alone.
+   lay_out(&mut h, "Mention ON");
+   let mut hovered = node("Mention ON");
+   hovered.child_count = 4;
+   assert_eq!(h.dispatch_ui(&hovered)[..2], [
+      UiOp::RemoveChild(3),
+      UiOp::RemoveChild(2)
+   ]);
+
+   // A click turns it off for Discord and on for the person.
+   assert_eq!(lay_out(&mut h, "Mention OFF").as_deref(), Some("ON"));
+   assert_eq!(read(&mut h, 1, HINTS[1]), [UiTextOp::SetText(
+      HINTS[0].to_owned()
+   )]);
+   let Verdict::Modified(sent) = h.dispatch_outgoing(&reply(Some(off.clone()))) else {
+      panic!("no ping");
+   };
+   let sent: Value = serde_json::from_str(&sent).unwrap();
+   assert!(sent.get("allowed_mentions").is_none());
+
+   // A reply without the line above the box comes from another plugin.
+   for _ in 0..2 {
+      assert_eq!(
+         h.dispatch_outgoing(&reply(Some(off.clone()))),
+         Verdict::Pass
+      );
+   }
+   lay_out(&mut h, "Mention OFF");
+   read(&mut h, 0, "Somebody else");
+   assert_eq!(
+      h.dispatch_outgoing(&reply(Some(off.clone()))),
+      Verdict::Pass
+   );
+   assert!(read(&mut h, 1, HINTS[0]).is_empty());
+
+   h.disable();
+   assert!(h.host().ui_targets.is_empty());
+   assert!(h.host().ui_text_scopes.is_empty());
+}
+
+#[test]
+fn the_switch_stays_for_people_who_get_a_ping() {
+   for key in ["userList", "roleList"] {
+      let mut host = MockHostV2::for_plugin::<NoReplyMention>();
+      host
+         .v1
+         .set_string(key, if key == "userList" { "42" } else { "500" });
+      let mut h = TestHarnessV2::<NoReplyMention>::with_host(host);
+      h.enable().expect("enable");
+      seen_mia(&mut h);
+      assert_eq!(lay_out(&mut h, "Mention ON"), None, "{key}");
+      assert_eq!(h.dispatch_outgoing(&reply(None)), Verdict::Pass);
+      // Turned off by hand it stays off.
+      assert_eq!(lay_out(&mut h, "Mention OFF"), None, "{key}");
+      let off = json!({ "parse": [], "replied_user": false });
+      assert_eq!(h.dispatch_outgoing(&reply(Some(off))), Verdict::Pass);
+   }
 }

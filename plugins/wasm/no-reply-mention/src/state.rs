@@ -21,8 +21,8 @@ use phencord_sdk::{
 };
 use serde::Deserialize;
 
-const DEFAULT_ID_LIST: &str = "1234567890123445,1234567890123445";
 pub(crate) const MAX_REPLY_TARGETS: usize = 8192;
+const MAX_NAMES: usize = 2048;
 pub(crate) const MAX_ROLE_TARGETS: usize = 4096;
 pub(crate) const MAX_ROLES_PER_MEMBER: usize = 256;
 pub(crate) const MAX_ROLE_CACHE_BYTES: usize = 2 * 1024 * 1024;
@@ -40,8 +40,8 @@ pub struct NoReplyMentionSettings {
 impl Default for NoReplyMentionSettings {
    fn default() -> Self {
       Self {
-         user_list:          parse_id_set(DEFAULT_ID_LIST),
-         role_list:          parse_id_set(DEFAULT_ID_LIST),
+         user_list:          BTreeSet::new(),
+         role_list:          BTreeSet::new(),
          should_ping_listed: true,
       }
    }
@@ -57,8 +57,8 @@ impl Settings for NoReplyMentionSettings {
                "List of user ids to allow or exempt pings for (separated by commas or spaces)"
                   .to_owned(),
             kind:             SettingKind::String(StringSpec {
-               default_val: DEFAULT_ID_LIST.to_owned(),
-               placeholder: DEFAULT_ID_LIST.to_owned(),
+               default_val: String::new(),
+               placeholder: "User IDs".to_owned(),
             }),
             requires_restart: false,
          },
@@ -69,8 +69,8 @@ impl Settings for NoReplyMentionSettings {
                "List of role ids to allow or exempt pings for (separated by commas or spaces)"
                   .to_owned(),
             kind:             SettingKind::String(StringSpec {
-               default_val: DEFAULT_ID_LIST.to_owned(),
-               placeholder: DEFAULT_ID_LIST.to_owned(),
+               default_val: String::new(),
+               placeholder: "Role IDs".to_owned(),
             }),
             requires_restart: false,
          },
@@ -97,8 +97,8 @@ impl Settings for NoReplyMentionSettings {
    }
 
    fn load(reader: &dyn SettingReader) -> Self {
-      let users = read_string(reader, "userList", DEFAULT_ID_LIST);
-      let roles = read_string(reader, "roleList", DEFAULT_ID_LIST);
+      let users = read_string(reader, "userList", "");
+      let roles = read_string(reader, "roleList", "");
       Self {
          user_list:          parse_id_set(&users),
          role_list:          parse_id_set(&roles),
@@ -143,13 +143,19 @@ pub(crate) struct OptId(#[serde(deserialize_with = "deserialize_opt_id")] pub Op
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct AuthorPayload {
    #[serde(default, deserialize_with = "deserialize_opt_id")]
-   pub id: Option<String>,
+   pub id:          Option<String>,
+   #[serde(default)]
+   pub username:    Option<String>,
+   #[serde(default)]
+   pub global_name: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct MemberPayload {
    #[serde(default)]
    pub roles: Option<Vec<OptId>>,
+   #[serde(default)]
+   pub nick:  Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -184,6 +190,8 @@ struct CachedRoles {
 #[derive(Debug)]
 pub(crate) struct ReplyTargets {
    authors:    BoundedCache<String>,
+   /// Who has a name, and on which server.
+   names:      BoundedCache<(String, Option<String>)>,
    roles:      HashMap<(String, String), CachedRoles>,
    role_order: VecDeque<(String, String)>,
    role_bytes: usize,
@@ -193,6 +201,7 @@ impl Default for ReplyTargets {
    fn default() -> Self {
       Self {
          authors:    BoundedCache::new(MAX_REPLY_TARGETS),
+         names:      BoundedCache::new(MAX_NAMES),
          roles:      HashMap::new(),
          role_order: VecDeque::new(),
          role_bytes: 0,
@@ -257,29 +266,35 @@ impl ReplyTargets {
       self.roles.insert(key, CachedRoles { roles, bytes });
    }
 
+   pub(crate) fn remember_name(&mut self, name: &str, author_id: &str, guild_id: Option<&str>) {
+      if name.len() <= MAX_ID_BYTES * 2 && author_id.len() <= MAX_ID_BYTES {
+         let who = (author_id.to_owned(), guild_id.map(str::to_owned));
+         self.names.insert(name.to_owned(), who);
+      }
+   }
+
+   /// The author the message box names, and their roles.
+   pub(crate) fn lookup_name(&self, name: &str) -> (Option<&str>, &[u64]) {
+      match self.names.get(name) {
+         Some((author, guild)) => (Some(author), self.roles_of(author, guild.as_deref())),
+         None => (None, &[]),
+      }
+   }
+
+   fn roles_of(&self, author: &str, guild_id: Option<&str>) -> &[u64] {
+      guild_id
+         .and_then(|guild| self.roles.get(&(guild.to_owned(), author.to_owned())))
+         .map_or(&[], |entry| entry.roles.as_slice())
+   }
+
    pub(crate) fn lookup(&self, message_id: &str, guild_id: Option<&str>) -> (Option<&str>, &[u64]) {
       let author = self.authors.get(message_id).map(String::as_str);
-      let roles = match (guild_id, author) {
-         (Some(g), Some(a)) => {
-            self
-               .roles
-               .get(&(g.to_owned(), a.to_owned()))
-               .map_or(&[][..], |entry| entry.roles.as_slice())
-         },
-         _ => &[][..],
-      };
+      let roles = author.map_or(&[][..], |author| self.roles_of(author, guild_id));
       (author, roles)
    }
 
    #[cfg(test)]
    pub(crate) fn role_stats(&self) -> (usize, usize) {
       (self.roles.len(), self.role_bytes)
-   }
-
-   pub(crate) fn clear(&mut self) {
-      self.authors.clear();
-      self.roles.clear();
-      self.role_order.clear();
-      self.role_bytes = 0;
    }
 }

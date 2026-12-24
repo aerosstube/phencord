@@ -61,7 +61,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **CharacterCounter** | Shows how many of the 2000 characters you have used, in red near the limit. *Always counts to 2000, even with Nitro.* | ✓ | ✓ | - | - |
 | **CustomCommands** | Turns short commands like /hello into text you saved, even when you edit a message. *Write a command as name=text in the plugin settings first.* | ✓ | ✓ | ✓ | ✓ |
 | **NoMaskedUrlPaste** | Pastes a link over selected text as is, without making the text clickable | ✓ | ✓ | ✓ | - |
-| **NoReplyMention** | Turns off the ping in every reply, except for people and roles you list | ✓ | ✓ | ✓ | ✓ |
+| **NoReplyMention** | Turns off the ping in every reply, except for people and roles you list. *Click @ OFF above the message box to ping anyway. On an Intel Mac Discord goes on showing @ ON there.* | ✓ | ✓ | ✓ | ✓ |
 | **PreviewMessage** | Adds an eye button that shows your unsent message in a small pop-up. *One short line of text, without images or embeds.* | ✓ | ✓ | - | - |
 | **QuickMention** | Adds a button to messages that inserts a mention of the author into your text | ✓ | ✓ | - | - |
 | **QuickReply** | Lets you use Ctrl+Up and Ctrl+Down to choose a message to reply to. *Only a small notice shows which message you chose. macOS may already use these keys.* | ✓ | ✓ | - | - |

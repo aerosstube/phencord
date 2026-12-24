@@ -7,9 +7,24 @@ mod state;
 
 use phencord_sdk::{
    Cx,
+   CxV2,
    Plugin,
    PluginError,
    PluginManifest,
+   PluginManifestV2,
+   PluginV2,
+   UiBoxSpec,
+   UiColor,
+   UiElement,
+   UiIconSpec,
+   UiLeafElement,
+   UiLeafTarget,
+   UiNodeSnapshot,
+   UiOp,
+   UiTarget,
+   UiTextOp,
+   UiTextSnapshot,
+   UiTextSpec,
    Verdict,
    json_id_str,
 };
@@ -23,7 +38,56 @@ use state::{
    ReplyTargets,
 };
 
-#[phencord_sdk::plugin(
+/// The message box and the line above it with who gets the reply and the
+/// switch.
+const COMPOSER: &str = "composer-area";
+const LINE_ABOVE: &str = "Toolbar";
+const TOOLTIPS: &str = "layers-tips";
+/// The switch by its label, on and off.
+const SWITCH: [&str; 2] = ["Mention ON", "Mention OFF"];
+/// What it says when the mouse is over it.
+const HINTS: [&str; 2] = [
+   "Click to disable pinging the original author.",
+   "Click to enable pinging the original author.",
+];
+
+fn targets() -> Vec<UiTarget> {
+   SWITCH
+      .map(|label| UiTarget::Leaf(UiLeafTarget::Label(label.to_owned())))
+      .into()
+}
+
+fn text_scopes() -> Vec<UiTarget> {
+   [COMPOSER, TOOLTIPS]
+      .map(|id| UiTarget::Leaf(UiLeafTarget::Id(id.to_owned())))
+      .into()
+}
+
+/// The switch as Discord draws it.
+fn switch(on: bool) -> UiElement {
+   let color = UiColor::SemanticToken(if on { "link" } else { "muted" }.to_owned());
+   UiElement::Row(UiBoxSpec {
+      gap_px:     Some(4.0),
+      padding_px: None,
+      children:   vec![
+         UiLeafElement::Icon(UiIconSpec {
+            icon_name: "At".to_owned(),
+            size_px:   Some(16.0),
+            color:     Some(color.clone()),
+            tooltip:   None,
+         }),
+         UiLeafElement::Text(UiTextSpec {
+            text:         if on { "ON" } else { "OFF" }.to_owned(),
+            color:        Some(color),
+            font_size_px: Some(14.0),
+            bold:         true,
+            tooltip:      None,
+         }),
+      ],
+   })
+}
+
+#[phencord_sdk::plugin_v2(
     id = "noReplyMention",
     name = "NoReplyMention",
     description = "Disables reply pings by default",
@@ -32,11 +96,31 @@ use state::{
     default_enabled = false,
     requires_restart = false,
     needs = [OutgoingMessage, IncomingMessage],
+    needs_v2 = [UiTapLayout, UiTapText],
+    hooks = [OutgoingMessage, IncomingMessage, UiLayout, UiText],
 )]
 #[derive(Debug, Default)]
 pub struct NoReplyMention {
-   enabled: bool,
-   targets: ReplyTargets,
+   enabled:     bool,
+   targets:     ReplyTargets,
+   /// The name above the message box.
+   replying_to: Option<String>,
+   /// The switch above the message box shows the opposite of what Discord
+   /// thinks. Off is where it begins, a click turns the ping on.
+   turned:      bool,
+}
+
+impl NoReplyMention {
+   fn silenced(settings: &NoReplyMentionSettings, (author, roles): (Option<&str>, &[u64])) -> bool {
+      let user_listed = author.is_some_and(|uid| settings.user_list.contains(uid));
+      let role_listed = roles.iter().any(|&rid| {
+         settings
+            .role_list
+            .iter()
+            .any(|s| s.parse::<u64>().ok() == Some(rid))
+      });
+      (user_listed || role_listed) != settings.should_ping_listed
+   }
 }
 
 impl Plugin for NoReplyMention {
@@ -47,13 +131,7 @@ impl Plugin for NoReplyMention {
    }
 
    fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
-      self.enabled = true;
       Ok(())
-   }
-
-   fn disable(&mut self, _cx: &mut Cx<'_, Self::Settings>) {
-      self.enabled = false;
-      self.targets.clear();
    }
 
    fn on_incoming_message(
@@ -67,6 +145,21 @@ impl Plugin for NoReplyMention {
       let Ok(msg) = serde_json::from_str::<IncomingMessagePayload>(payload_json) else {
          return Verdict::Pass;
       };
+      let nick = msg.member.as_ref().and_then(|m| m.nick.as_deref());
+      if let Some((author, id)) = msg
+         .author
+         .as_ref()
+         .and_then(|a| Some((a, a.id.as_deref()?)))
+      {
+         let name = nick
+            .or(author.global_name.as_deref())
+            .or(author.username.as_deref());
+         if let Some(name) = name {
+            self
+               .targets
+               .remember_name(name, id, msg.guild_id.as_deref());
+         }
+      }
       let author_id = msg.author.and_then(|a| a.id);
       if let (Some(id), Some(author)) = (msg.id, author_id.as_ref()) {
          self.targets.remember_author(id, author.clone());
@@ -99,35 +192,105 @@ impl Plugin for NoReplyMention {
       let Some(reference) = msg.get("message_reference").and_then(Value::as_object) else {
          return Verdict::Pass;
       };
-      if reference.is_empty() || msg.get("allowed_mentions").is_some() {
+      let mentions = msg.get("allowed_mentions");
+      let turned = std::mem::take(&mut self.turned);
+      if reference.is_empty() {
          return Verdict::Pass;
       }
       let ref_message_id = json_id_str(reference.get("message_id"));
       let ref_guild_id = json_id_str(reference.get("guild_id"));
-      let (author, roles) = match ref_message_id.as_deref() {
+      let author = match ref_message_id.as_deref() {
          Some(mid) => self.targets.lookup(mid, ref_guild_id.as_deref()),
          None => (None, &[][..]),
       };
-
-      let settings = cx.settings();
-      let user_listed = author.is_some_and(|uid| settings.user_list.contains(uid));
-      let role_listed = roles.iter().any(|&rid| {
-         settings
-            .role_list
-            .iter()
-            .any(|s| s.parse::<u64>().ok() == Some(rid))
-      });
-      if (user_listed || role_listed) == settings.should_ping_listed {
+      if !Self::silenced(cx.settings(), author) {
+         return Verdict::Pass;
+      }
+      // Another plugin can answer somebody else without the line.
+      let named = self.replying_to.as_deref().unwrap_or("");
+      let clicked = mentions.is_some();
+      if clicked && !(turned && self.targets.lookup_name(named).0 == author.0) {
          return Verdict::Pass;
       }
       let Some(root) = msg.as_object_mut() else {
          return Verdict::Pass;
       };
-      root.insert(
-         "allowed_mentions".to_owned(),
-         json!({ "parse": ["users", "roles", "everyone"], "replied_user": false }),
-      );
+      if clicked {
+         // Discord turned the ping off, on the screen it was turned on.
+         root.remove("allowed_mentions");
+      } else {
+         root.insert(
+            "allowed_mentions".to_owned(),
+            json!({ "parse": ["users", "roles", "everyone"], "replied_user": false }),
+         );
+      }
       serde_json::to_string(&msg).map_or(Verdict::Pass, Verdict::Modified)
+   }
+}
+
+impl PluginV2 for NoReplyMention {
+   fn manifest_v2() -> PluginManifestV2 {
+      NoReplyMention::manifest_v2()
+   }
+
+   fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+      self.enabled = true;
+      cx.ui_tap().set_ui_targets(&targets())?;
+      cx.ui_tap().set_ui_text_scopes(&text_scopes())?;
+      Ok(())
+   }
+
+   fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+      *self = Self::default();
+      let _ = cx.ui_tap().set_ui_targets(&[]);
+      let _ = cx.ui_tap().set_ui_text_scopes(&[]);
+   }
+
+   fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
+      if !self.enabled {
+         return Vec::new();
+      }
+      let label = node.label.as_deref();
+      let Some(off) = SWITCH.iter().position(|&s| Some(s) == label) else {
+         return Vec::new();
+      };
+      let name = self.replying_to.as_deref().unwrap_or("");
+      // The sign and the word come last. The mouse over it brings a part more.
+      if node.child_count < 3 || !Self::silenced(cx.settings(), self.targets.lookup_name(name)) {
+         return Vec::new();
+      }
+      self.turned = true;
+      vec![
+         UiOp::RemoveChild(node.child_count - 1),
+         UiOp::RemoveChild(node.child_count - 2),
+         UiOp::PushElement(switch(off == 1)),
+      ]
+   }
+
+   fn on_ui_text(
+      &mut self,
+      _cx: &mut CxV2<'_, Self::Settings>,
+      snap: &UiTextSnapshot,
+   ) -> Vec<UiTextOp> {
+      if !self.enabled {
+         return Vec::new();
+      }
+      if snap.matched_scope_idx == 0 {
+         // The name stands right before the switch.
+         let text = snap.text.as_str();
+         if !HINTS.contains(&text)
+            && !["ON", "OFF"].contains(&text)
+            && snap.id_path.iter().any(|name| name.ends_with(LINE_ABOVE))
+         {
+            let known = self.targets.lookup_name(text).0.is_some();
+            self.replying_to = known.then(|| text.to_owned());
+         }
+      } else if self.turned {
+         if let Some(hint) = HINTS.iter().position(|&hint| hint == snap.text) {
+            return vec![UiTextOp::SetText(HINTS[1 - hint].to_owned())];
+         }
+      }
+      Vec::new()
    }
 }
 

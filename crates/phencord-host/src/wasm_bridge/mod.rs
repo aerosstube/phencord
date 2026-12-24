@@ -29,6 +29,7 @@ mod v2_overlay;
 mod v2_policy_state;
 mod v2_policy_wave3;
 mod v2_spoiler_bridge;
+mod v2_stream_preview;
 mod v2_timers;
 mod v2_wave4_bridge;
 pub(crate) mod voice_hooks;

@@ -182,6 +182,7 @@ pub(crate) fn flush_deferred_policy_side_effects() {
    }
    crate::wasm_v2_io::flush_deferred_io_side_effects();
    super::v2_open_profile::flush_pending();
+   super::v2_stream_preview::flush_pending();
    super::v2_policy_wave3::flush_deferred_oneko_side_effects();
    super::expressions_bridge::flush_deferred_ops();
    super::v2_wave4_bridge::flush_deferred_chat_ops();
@@ -219,6 +220,11 @@ pub(super) fn publish_panel_snapshot(
    }
    if let Some(res) =
       super::v2_open_profile::maybe_handle_publish(plugin_id, panel_id, snapshot_json)
+   {
+      return res;
+   }
+   if let Some(res) =
+      super::v2_stream_preview::maybe_handle_publish(plugin_id, panel_id, snapshot_json)
    {
       return res;
    }
@@ -559,6 +565,7 @@ pub(crate) fn revoke_plugin_v2_resources(plugin_id: &str) {
    super::mention_avatars_bridge::clear_for_owner(plugin_id);
    super::v2_wave4_bridge::revoke_plugin(plugin_id);
    super::v2_open_profile::revoke_plugin(plugin_id);
+   super::v2_stream_preview::revoke_plugin(plugin_id);
    super::v2_policy_wave3::revoke_plugin(plugin_id);
    crate::wasm_v2_io::revoke_plugin(plugin_id);
    let effects = v2_policy_state::revoke_plugin(plugin_id);

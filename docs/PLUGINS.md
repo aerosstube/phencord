@@ -142,7 +142,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **ServerInfo** | Shows member, channel and role counts and the boost level from a server's menu. *This is only a short pop-up. The card in Phencord settings stays empty.* | part | part | - | - |
 | **ServerListIndicators** | Shows how many friends are online, how many servers you have, or both | ✓ | ✓ | - | - |
 | **ShowHiddenChannels** | Lists channels you have no access to and shows who is in the voice channels. *The channels' names, topics and messages stay hidden, because Discord does not send them.* | ✓ | ✓ | part | part |
-| **ShowHiddenThings** | Marks timed-out people in the member list and adds a Mod View menu item. *Does not mark servers with paused invites yet.* | part | part | part | part |
+| **ShowHiddenThings** | Marks timed-out people, says in a server's tooltip when its invites are paused, and adds Open in Mod View to every member's menu. *On an Intel Mac and on Linux it only adds the menu item.* | ✓ | ✓ | part | part |
 | **TypingIndicator** | Shows who is typing in your channels, as pictures and dots in the channel list and as dots beside servers and direct messages. *The dots do not move.* | ✓ | ✓ | - | - |
 | **TypingTweaks** | Shows pictures of the people who are typing and colors their names by role. *When more than three people type it names two of them and counts the rest.* | ✓ | ✓ | - | - |
 

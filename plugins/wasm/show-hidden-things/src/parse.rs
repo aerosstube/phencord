@@ -1,56 +1,14 @@
-//! Zero-DOM bounded serde deserializers and timestamp helpers for
-//! `showHiddenThings`.
+//! What `showHiddenThings` reads from the events of Discord.
 
 #![forbid(unsafe_code)]
-
-use std::fmt;
 
 use phencord_sdk::deserialize_opt_id;
 use serde::{
    Deserialize,
    Deserializer,
-   de::{
-      self,
-      IgnoredAny,
-      SeqAccess,
-      Visitor,
-   },
 };
 
-pub(crate) const MAX_GUILDS: usize = 256;
-pub(crate) const MAX_ROLES_PER_GUILD: usize = 256;
-pub(crate) const MAX_CHANNELS_PER_GUILD: usize = 256;
-pub(crate) const MAX_MEMBERS_PER_GUILD: usize = 256;
-pub(crate) const MAX_FEATURES: usize = 64;
 pub(crate) const MAX_STR_BYTES: usize = 128;
-pub(crate) const MAX_TS_BYTES: usize = 64;
-const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
-
-pub(crate) fn is_valid_snowflake(raw: &str) -> bool {
-   let s = raw.trim();
-   (17..=22).contains(&s.len())
-      && s.bytes().all(|b| b.is_ascii_digit())
-      && s.parse::<u64>().is_ok_and(|n| n > 0)
-}
-
-pub(crate) fn snowflake_created_at_ms(raw: &str) -> Option<u64> {
-   if !is_valid_snowflake(raw) {
-      return None;
-   }
-   let id = raw.trim().parse::<u64>().ok()?;
-   Some((id >> 22).saturating_add(DISCORD_EPOCH_MS))
-}
-
-pub(crate) fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
-   if text.len() <= max_bytes {
-      return text;
-   }
-   let mut end = max_bytes;
-   while end > 0 && !text.is_char_boundary(end) {
-      end -= 1;
-   }
-   &text[..end]
-}
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
    let y = if m <= 2 { y - 1 } else { y };
@@ -116,78 +74,47 @@ pub fn parse_iso8601_unix_ms(raw: &str) -> Option<u64> {
       .checked_add(frac_ms)
 }
 
+/// Tells a field that was left out, `None`, from one that is `null`.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+   D: Deserializer<'de>,
+   T: Deserialize<'de>,
+{
+   Option::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct UserPayload {
    #[serde(default, deserialize_with = "deserialize_opt_id")]
-   pub(crate) id:           Option<String>,
-   #[serde(default)]
-   pub(crate) username:     Option<String>,
-   #[serde(default)]
-   pub(crate) global_name:  Option<String>,
-   #[serde(default)]
-   pub(crate) public_flags: Option<u64>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct IncidentsDataPayload {
-   #[serde(default, deserialize_with = "deserialize_double_option")]
-   pub(crate) invites_disabled_until: Option<Option<String>>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct RolePayload {
-   #[serde(default, deserialize_with = "deserialize_opt_id")]
-   pub(crate) id:          Option<String>,
-   #[serde(default)]
-   pub(crate) name:        Option<String>,
-   #[serde(default)]
-   pub(crate) flags:       Option<u64>,
-   #[serde(default)]
-   pub(crate) hoist:       Option<bool>,
-   #[serde(default)]
-   pub(crate) managed:     Option<bool>,
-   #[serde(default)]
-   pub(crate) mentionable: Option<bool>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct ChannelPayload {
-   #[serde(default, deserialize_with = "deserialize_opt_id")]
-   pub(crate) id:                  Option<String>,
-   #[serde(default, deserialize_with = "deserialize_opt_id")]
-   pub(crate) guild_id:            Option<String>,
-   #[serde(default)]
-   pub(crate) name:                Option<String>,
-   #[serde(default)]
-   pub(crate) rate_limit_per_user: Option<u32>,
-   #[serde(default)]
-   pub(crate) nsfw:                Option<bool>,
-   #[serde(default)]
-   pub(crate) flags:               Option<u64>,
+   pub(crate) id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct MemberPayload {
    #[serde(default, deserialize_with = "deserialize_opt_id")]
    pub(crate) guild_id:                     Option<String>,
+   #[serde(default, deserialize_with = "deserialize_opt_id")]
+   pub(crate) user_id:                      Option<String>,
    #[serde(default)]
    pub(crate) user:                         Option<UserPayload>,
-   #[serde(default)]
-   pub(crate) joined_at:                    Option<String>,
-   #[serde(default, deserialize_with = "deserialize_double_option")]
+   #[serde(default, deserialize_with = "present")]
    pub(crate) communication_disabled_until: Option<Option<String>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct IncidentsPayload {
    #[serde(default)]
-   pub(crate) flags:                        Option<u64>,
+   pub(crate) invites_disabled_until: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct GuildPropsPayload {
    #[serde(default)]
    pub(crate) name:           Option<String>,
-   #[serde(default, deserialize_with = "deserialize_opt_features")]
+   #[serde(default)]
    pub(crate) features:       Option<Vec<String>>,
-   #[serde(default, deserialize_with = "deserialize_double_incidents")]
-   pub(crate) incidents_data: Option<Option<IncidentsDataPayload>>,
+   #[serde(default, deserialize_with = "present")]
+   pub(crate) incidents_data: Option<Option<IncidentsPayload>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -198,111 +125,51 @@ pub(crate) struct GuildPayload {
    pub(crate) unavailable:    Option<bool>,
    #[serde(default)]
    pub(crate) name:           Option<String>,
-   #[serde(default, deserialize_with = "deserialize_opt_features")]
+   #[serde(default)]
    pub(crate) features:       Option<Vec<String>>,
-   #[serde(default, deserialize_with = "deserialize_double_incidents")]
-   pub(crate) incidents_data: Option<Option<IncidentsDataPayload>>,
+   #[serde(default, deserialize_with = "present")]
+   pub(crate) incidents_data: Option<Option<IncidentsPayload>>,
+   /// Where `READY` has these three.
    #[serde(default)]
    pub(crate) properties:     Option<GuildPropsPayload>,
-   #[serde(default, deserialize_with = "deserialize_opt_roles")]
-   pub(crate) roles:          Option<Vec<RolePayload>>,
-   #[serde(default, deserialize_with = "deserialize_channels")]
-   pub(crate) channels:       Vec<ChannelPayload>,
-   #[serde(default, deserialize_with = "deserialize_members")]
-   pub(crate) members:        Vec<MemberPayload>,
+   #[serde(default)]
+   pub(crate) members:        Option<Vec<MemberPayload>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct ReadyPayload {
-   #[serde(default, deserialize_with = "deserialize_guilds")]
+   #[serde(default)]
    pub(crate) guilds: Vec<GuildPayload>,
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct UserProfileResponse {
+pub(crate) struct MemberListPayload {
+   #[serde(default, deserialize_with = "deserialize_opt_id")]
+   pub(crate) guild_id: Option<String>,
    #[serde(default)]
-   pub(crate) user:          Option<UserPayload>,
+   pub(crate) ops:      Vec<MemberListOp>,
+}
+
+/// `SYNC` brings `items`, `INSERT` and `UPDATE` one `item`.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct MemberListOp {
    #[serde(default)]
-   pub(crate) premium_since: Option<String>,
+   pub(crate) items: Vec<MemberListItem>,
    #[serde(default)]
-   pub(crate) guild_member:  Option<MemberPayload>,
+   pub(crate) item:  Option<MemberListItem>,
 }
 
-struct BoundedSeqVisitor<T, const CAP: usize>(std::marker::PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>, const CAP: usize> Visitor<'de> for BoundedSeqVisitor<T, CAP> {
-   type Value = Vec<T>;
-   fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-      f.write_str("a JSON array or null")
-   }
-   fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-      Ok(Vec::new())
-   }
-   fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-      Ok(Vec::new())
-   }
-   fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
-      d.deserialize_any(self)
-   }
-   fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-      let mut out = Vec::new();
-      while out.len() < CAP {
-         let Some(item) = seq.next_element::<Option<T>>()? else {
-            return Ok(out);
-         };
-         if let Some(val) = item {
-            out.push(val);
-         }
-      }
-      while seq.next_element::<IgnoredAny>()?.is_some() {}
-      Ok(out)
-   }
+/// A person, or the heading of a group.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct MemberListItem {
+   #[serde(default)]
+   pub(crate) member: Option<MemberPayload>,
 }
 
-fn deserialize_double_option<'de, D: Deserializer<'de>>(
-   d: D,
-) -> Result<Option<Option<String>>, D::Error> {
-   Option::<String>::deserialize(d).map(Some)
-}
-
-fn deserialize_double_incidents<'de, D: Deserializer<'de>>(
-   d: D,
-) -> Result<Option<Option<IncidentsDataPayload>>, D::Error> {
-   Option::<IncidentsDataPayload>::deserialize(d).map(Some)
-}
-
-fn deserialize_opt_features<'de, D: Deserializer<'de>>(
-   d: D,
-) -> Result<Option<Vec<String>>, D::Error> {
-   d.deserialize_any(BoundedSeqVisitor::<String, MAX_FEATURES>(
-      std::marker::PhantomData,
-   ))
-   .map(Some)
-}
-
-fn deserialize_guilds<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<GuildPayload>, D::Error> {
-   d.deserialize_any(BoundedSeqVisitor::<GuildPayload, MAX_GUILDS>(
-      std::marker::PhantomData,
-   ))
-}
-
-fn deserialize_opt_roles<'de, D: Deserializer<'de>>(
-   d: D,
-) -> Result<Option<Vec<RolePayload>>, D::Error> {
-   d.deserialize_any(BoundedSeqVisitor::<RolePayload, MAX_ROLES_PER_GUILD>(
-      std::marker::PhantomData,
-   ))
-   .map(Some)
-}
-
-fn deserialize_channels<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ChannelPayload>, D::Error> {
-   d.deserialize_any(BoundedSeqVisitor::<ChannelPayload, MAX_CHANNELS_PER_GUILD>(
-      std::marker::PhantomData,
-   ))
-}
-
-fn deserialize_members<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MemberPayload>, D::Error> {
-   d.deserialize_any(BoundedSeqVisitor::<MemberPayload, MAX_MEMBERS_PER_GUILD>(
-      std::marker::PhantomData,
-   ))
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct MessagePayload {
+   #[serde(default, deserialize_with = "deserialize_opt_id")]
+   pub(crate) id:     Option<String>,
+   #[serde(default)]
+   pub(crate) author: Option<UserPayload>,
 }

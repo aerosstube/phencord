@@ -295,17 +295,6 @@ fn plugin_switched_on_later_shows_the_same_and_reports_no_old_news() {
             assert!(panel.contains("role-icons/200000000000000001/"), "{panel}");
             assert!(panel.contains("role-icons/400000000000000001/"), "{panel}");
          },
-         // Forgets no server the account left while it was on.
-         "showHiddenThings" => {
-            let badges = |state: &MockHostState| -> Vec<String> {
-               state.badges[id].keys().cloned().collect()
-            };
-            assert_eq!(badges(&late), [
-               "sht-inv-200000000000000000",
-               "sht-inv-400000000000000000"
-            ]);
-            assert_eq!(badges(&early).len(), 3);
-         },
          _ => assert_eq!(shown(&late, id), shown(&early, id), "{id}"),
       }
    }

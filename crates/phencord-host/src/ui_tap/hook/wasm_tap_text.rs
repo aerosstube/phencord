@@ -558,7 +558,9 @@ mod tests {
       let context_of_notice =
          || place_in(&twice, notice, &["el", "el"], &[named(notice), NONE, EL]).0;
       // Where names stand once in their button, nothing tells them apart.
-      assert_eq!(context_of_notice(), WitTextContext::ReplyAuthor);
+      for _ in 0..2 {
+         assert_eq!(context_of_notice(), WitTextContext::ReplyAuthor);
+      }
       let alice = [named("Alice"), named("Alice"), NONE, EL];
       let (context, _) = place_in(&twice, "Alice", &["el", "el", "el"], &alice);
       assert_eq!(context, WitTextContext::ReplyAuthor);

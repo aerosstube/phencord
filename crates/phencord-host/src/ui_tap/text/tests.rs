@@ -19,7 +19,10 @@ use super::{
 use crate::{
    plugins::api::UiColor,
    theme_hook::rgba_u32_to_hsla,
-   ui_tap::TapSyms,
+   ui_tap::{
+      TapSyms,
+      text_fixture::with_test_ui_text_runs,
+   },
 };
 
 unsafe extern "C" fn no_interactivity(_: *mut u8) -> *mut u8 {
@@ -243,6 +246,16 @@ fn words_that_stay_at_the_end_keep_their_style() {
       spread_runs(&[4, 5], "Kai hyped")
    );
    assert_eq!(runs_of_changed(&[5], "Alice", "Alice"), Some(vec![5]));
+   // Words in front of the only run take its style.
+   assert_eq!(runs_of_changed(&[5], "Alice", "Dear Alice"), Some(vec![10]));
+
+   let _alloc = crate::ui_tap::AllocTestGuard::install();
+   let line = ["Several people", " are typing..."];
+   with_test_ui_text_runs(&line, &[], &[], TextContext::default(), |text| {
+      assert!(text.set_text(new));
+      let ends: Vec<u32> = text.run_spans(8).iter().map(|span| span.2).collect();
+      assert_eq!((text.text(), ends), (new, vec![22, 36]));
+   });
 }
 
 #[test]

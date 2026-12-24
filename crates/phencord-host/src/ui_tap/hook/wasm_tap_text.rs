@@ -6,7 +6,13 @@ use std::{
       AssertUnwindSafe,
       catch_unwind,
    },
-   sync::Arc,
+   sync::{
+      Arc,
+      atomic::{
+         AtomicBool,
+         Ordering,
+      },
+   },
 };
 
 use phencord_sdk::types_v2_ui::{
@@ -52,6 +58,11 @@ const MAX_TEXT_RUN_SNAPSHOTS: usize = 256;
 /// one, which is still there, it gives the name of the author no id.
 const LOWERED_ROW: &str = "discord_desktop_message_row::chat::row_body::Lowered";
 
+/// Whether a name was seen that stands twice in its button. In such a Discord
+/// one that stands there once above a reply is no name but a notice, like the
+/// one that the original message was deleted.
+static NAMES_STAND_TWICE: AtomicBool = AtomicBool::new(false);
+
 /// A text of a [`LOWERED_ROW`] that plugins look for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InRow {
@@ -71,6 +82,7 @@ fn find_in_lowered_row(
    text: &str,
    ancestors: &[(Option<&str>, Option<&str>, Option<&str>)],
    id_path: &[Option<&str>],
+   names_stand_twice: &AtomicBool,
 ) -> Option<InRow> {
    let row = id_path.iter().position(|&name| name == Some(LOWERED_ROW))?;
    // The element right in it, `{}/reveal`, has an id of its own.
@@ -80,10 +92,12 @@ fn find_in_lowered_row(
       ancestors.iter().position(|&(.., label)| label.is_some())
    };
    let mut ancestors = ancestors;
+   let mut twice = false;
    if let Some((first, outside)) = ancestors.split_first() {
       if *first == named && nearest(outside).is_some_and(|i| outside[i] == named) {
          ancestors = outside;
          inside = inside.strip_suffix(&[Some("el")])?;
+         twice = true;
       }
    }
    let depth = nearest(ancestors)?;
@@ -92,7 +106,7 @@ fn find_in_lowered_row(
    }
    let header = ancestors[depth + 1..].iter().find_map(|&(.., label)| label);
    let is_last = header.is_some_and(|all| all.ends_with(text) && !all.starts_with(text));
-   match (inside, depth) {
+   let found = match (inside, depth) {
       ([Some("el"), Some("el"), Some("el")], 2) if is_last => Some(InRow::Time),
       ([Some("el"), Some("el"), Some("el")], 2) => Some(InRow::Author),
       ([Some("el"), Some(content), Some("el"), Some("el")], 2)
@@ -100,9 +114,15 @@ fn find_in_lowered_row(
       {
          Some(InRow::Author)
       },
-      ([Some("el"), Some("el")], 0) => Some(InRow::RepliedTo),
+      ([Some("el"), Some("el")], 0) if twice || !names_stand_twice.load(Ordering::Relaxed) => {
+         Some(InRow::RepliedTo)
+      },
       _ => None,
+   };
+   if twice && found.is_some() {
+      names_stand_twice.store(true, Ordering::Relaxed);
    }
+   found
 }
 
 /// The names from the root to a text. Behind the element of a message stands
@@ -131,14 +151,18 @@ fn path_with_message(
 
 /// What plugins get to know about the place of `text`: what it is and the names
 /// of the elements around it, from the root on.
-fn place_of(text: &UiText<'_>, ctx: TextContext) -> (WitTextContext, Vec<String>) {
+fn place_of(
+   text: &UiText<'_>,
+   ctx: TextContext,
+   names_stand_twice: &AtomicBool,
+) -> (WitTextContext, Vec<String>) {
    let ancestors: Vec<(Option<&str>, Option<&str>, Option<&str>)> = text
       .ancestor_infos()
       .take(MAX_MATCH_ANCESTORS)
       .map(|a| (a.id_name, a.automation_id, a.label))
       .collect();
    let names: Vec<Option<&str>> = text.id_path().take(MAX_ID_PATH_LEN).collect();
-   let in_row = find_in_lowered_row(text.text(), &ancestors, &names);
+   let in_row = find_in_lowered_row(text.text(), &ancestors, &names, names_stand_twice);
    let context = match in_row {
       Some(InRow::Author) => WitTextContext::MessageAuthor,
       Some(InRow::RepliedTo) => WitTextContext::ReplyAuthor,
@@ -327,7 +351,7 @@ unsafe fn call_wasm_ui_text_hits(
    hits.sort_unstable();
    hits.dedup_by_key(|h| h.plugin_idx);
 
-   let (context, id_path) = place_of(&text, text_ctx);
+   let (context, id_path) = place_of(&text, text_ctx, &NAMES_STAND_TWICE);
    let ancestor_divs = u32::try_from(ancestors.len()).unwrap_or(u32::MAX);
    let mut snap = UiTextSnapshot {
       matched_scope_idx: 0,
@@ -390,6 +414,15 @@ mod tests {
       inside: &[&str],
       nearest: &[(Option<&str>, Option<&str>)],
    ) -> (WitTextContext, Vec<String>) {
+      place_in(&AtomicBool::new(false), text, inside, nearest)
+   }
+
+   fn place_in(
+      names_stand_twice: &AtomicBool,
+      text: &str,
+      inside: &[&str],
+      nearest: &[(Option<&str>, Option<&str>)],
+   ) -> (WitTextContext, Vec<String>) {
       let mut path = vec![
          (Some("chat-rows"), None),
          (Some("msg"), Some(42)),
@@ -402,7 +435,7 @@ mod tests {
       divs.extend([(Some("chat-visit-{}"), None), (Some("msg"), None)]);
       let mut place = None;
       with_test_ui_text(text, &path, &divs, TextContext::default(), |text| {
-         place = Some(place_of(text, TextContext::default()));
+         place = Some(place_of(text, TextContext::default(), names_stand_twice));
       });
       place.unwrap()
    }
@@ -504,7 +537,7 @@ mod tests {
          let divs = [(Some("typing-row"), None)];
          let line = "Mia is typing...";
          with_test_ui_text(line, &path, &divs, TextContext::default(), |text| {
-            let (context, path) = place_of(text, TextContext::default());
+            let (context, path) = place_of(text, TextContext::default(), &AtomicBool::new(false));
             assert_eq!(context, WitTextContext::TypingBar);
             assert_eq!(path[..4], [
                "chat-typing-channel",
@@ -515,6 +548,21 @@ mod tests {
             assert_eq!(path[4..], last);
          });
       }
+   }
+
+   #[test]
+   fn a_notice_above_a_reply_is_no_name() {
+      let named = |name| (Some("el"), Some(name));
+      let twice = AtomicBool::new(false);
+      let notice = "Original message was deleted";
+      let context_of_notice =
+         || place_in(&twice, notice, &["el", "el"], &[named(notice), NONE, EL]).0;
+      // Where names stand once in their button, nothing tells them apart.
+      assert_eq!(context_of_notice(), WitTextContext::ReplyAuthor);
+      let alice = [named("Alice"), named("Alice"), NONE, EL];
+      let (context, _) = place_in(&twice, "Alice", &["el", "el", "el"], &alice);
+      assert_eq!(context, WitTextContext::ReplyAuthor);
+      assert_eq!(context_of_notice(), WitTextContext::Unknown);
    }
 
    #[test]

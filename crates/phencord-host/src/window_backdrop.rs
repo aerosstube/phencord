@@ -22,6 +22,7 @@ use std::{
       PoisonError,
       atomic::{
          AtomicBool,
+         AtomicUsize,
          Ordering,
       },
    },
@@ -90,6 +91,9 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 /// The wallpaper waits for the one window it can show in, or for its hook.
 static WAITING: AtomicBool = AtomicBool::new(false);
 static NEXT_TRY: Mutex<Option<Instant>> = Mutex::new(None);
+/// The `gpui::Window` that is see-through now, `0` for none. `backdrop` forgets
+/// it as soon as the painting fails, and it has to become opaque all the same.
+static SEE_THROUGH: AtomicUsize = AtomicUsize::new(0);
 
 /// Stores the addresses. Changes nothing in Discord.
 pub(crate) fn init(base: usize, report: &ScanReport) {
@@ -139,6 +143,14 @@ pub(crate) fn sync(wanted: bool) {
          HookState::Failed,
          "the wallpaper cannot show on this platform",
       );
+   }
+}
+
+/// Makes the window opaque after the backgrounds could not be painted. Called
+/// in the middle of a frame, so it happens after that one.
+pub(crate) fn give_up() {
+   if WANTED.load(Ordering::Acquire) {
+      post(true);
    }
 }
 
@@ -279,7 +291,7 @@ unsafe fn apply(
       },
       _ => (Outcome::SeveralWindows, 0),
    };
-   let before = backdrop::shown_in();
+   let before = SEE_THROUGH.swap(target, Ordering::AcqRel);
    if let Some(syms) = syms.filter(|_| before != target && open.contains(&before)) {
       // SAFETY: forwarded contract.
       unsafe {

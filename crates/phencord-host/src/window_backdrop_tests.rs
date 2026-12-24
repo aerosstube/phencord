@@ -256,6 +256,26 @@ fn a_busy_app_changes_nothing_until_the_next_try() {
 }
 
 #[test]
+fn the_window_is_opaque_again_after_the_painting_has_failed() {
+   let _alone = alone();
+   let w = window(0xA0, TABLE, INVALIDATOR_OFF + 8);
+   run(true, &[addr(&w)]);
+   calls();
+   // What the hook does with a panic.
+   backdrop::show_in(0);
+   for expected in [vec![(0xA0, OPAQUE)], vec![]] {
+      // SAFETY: as in `run`.
+      let outcome = unsafe {
+         apply(Some(&syms()), true, &open(&[addr(&w)]), || {
+            QuadHook::Missing
+         })
+      };
+      assert_eq!(outcome, Outcome::Unsupported);
+      assert_eq!(calls(), expected);
+   }
+}
+
+#[test]
 fn the_solid_layer_goes_after_the_window_is_see_through_and_may_return() {
    let _alone = alone();
    let mut state = [0usize; 0x40 / 8];

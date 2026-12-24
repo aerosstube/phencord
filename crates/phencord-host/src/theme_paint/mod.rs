@@ -591,6 +591,7 @@ unsafe fn see_through(
    .unwrap_or_else(|_| {
       backdrop::show_in(0);
       trip_breaker("backdrop paint panicked");
+      crate::window_backdrop::give_up();
       None
    })
 }

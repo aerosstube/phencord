@@ -1,8 +1,8 @@
 //! `sret` detour on the function that gives every picture of a message the size
 //! of its tile (`noMosaic`). The rows are built by `compute_mosaic_layout`, see
-//! `wave2_ui`, but the server cuts a picture to the tile named here before it
-//! sends it. With the plugin on every picture gets what Discord gives a lone
-//! one, room for its whole shape.
+//! `wave2_ui`, but the preview of a picture is asked for in the size named
+//! here, and what does not fit is cut off. With the plugin on every picture
+//! gets what Discord gives a lone one, room for its whole shape.
 
 use std::sync::atomic::{
    AtomicUsize,

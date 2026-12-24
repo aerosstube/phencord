@@ -315,7 +315,7 @@ fn registers_role_menu_items_handles_store_reads_and_cleans_up() {
    assert_eq!(host.clipboard, vec!["#5865f2"]);
    assert!(host.toasts.iter().any(|(msg, _)| msg.contains("#5865f2")));
 
-   // 3. View Permissions (with guild_id present -> direct Role lookup)
+   // 3. Copy Role Permissions (with guild_id present -> direct Role lookup)
    host.clipboard.clear();
    host.toasts.clear();
    let guild_target = MenuTarget {
@@ -352,7 +352,12 @@ fn registers_role_menu_items_handles_store_reads_and_cleans_up() {
    assert!(
       host.clipboard[0].contains("Administrator") && host.clipboard[0].contains("Manage Messages")
    );
-   assert!(host.toasts.iter().any(|(msg, _)| msg.contains("Moderator")));
+   assert!(
+      host
+         .toasts
+         .iter()
+         .any(|(msg, _)| msg == "Copied 2 permissions of Moderator")
+   );
 
    // 4. Scans > 64 guilds and cancels evicted pending requests.
    let gids: Vec<String> = (0..80u64)

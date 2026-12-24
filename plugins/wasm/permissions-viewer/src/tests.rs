@@ -14,7 +14,10 @@ use phencord_sdk::{
    testing::TestHarnessV2,
 };
 
-use super::*;
+use super::{
+   perms::fit_names,
+   *,
+};
 
 fn gw(name: &str, payload_json: &str) -> GatewayEvent {
    GatewayEvent {
@@ -852,9 +855,30 @@ fn toasts_fit_into_two_lines() {
       "Role @x: No permissions"
    );
    let most = ALL_PERMISSIONS & !ADMINISTRATOR;
-   for header in ["Permissions", "#a-rather-long-channel (@everyone)"] {
+   for header in [
+      "Permissions",
+      "Role @Trip crew",
+      "#a-rather-long-channel (@everyone)",
+   ] {
       let text = format_toast_summary(header, most);
       assert!(text.ends_with(" more"), "{text}");
       assert!(text.chars().count() <= 68, "{text}");
    }
+   // A third name made 64 letters, too many when the first line ends after
+   // "Timeout".
+   assert_eq!(
+      fit_names("Role @Trip crew (9)", &[
+         "Timeout Members",
+         "Manage Messages",
+         "Speak"
+      ]),
+      "Role @Trip crew (9): Timeout Members and 2 more"
+   );
+   assert_eq!(
+      fit_names("Role @Trip crew (2)", &[
+         "Timeout Members",
+         "Manage Messages"
+      ]),
+      "Role @Trip crew (2): Timeout Members, Manage Messages"
+   );
 }

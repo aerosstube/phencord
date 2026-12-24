@@ -110,9 +110,9 @@ pub const PERMISSION_FLAGS: &[(u64, &str)] = &[
    (USE_EXTERNAL_SOUNDS, "Use External Sounds"),
 ];
 
-/// A toast has two lines and cuts off the rest. This leaves room for the count
-/// of the names that did not fit.
-const MAX_TOAST_CHARS: usize = 52;
+/// A toast has two lines of about 33 letters and cuts off the rest. The first
+/// one often ends early, because the next word is too long for it.
+const MAX_TOAST_CHARS: usize = 58;
 
 pub const ALL_PERMISSIONS: u64 = {
    let mut mask = 0u64;
@@ -291,7 +291,11 @@ pub fn fit_names(header: &str, names: &[&str]) -> String {
    let mut out = format!("{header}: ");
    let mut shown = 0;
    for name in names {
-      let used = out.chars().count() + name.chars().count();
+      let rest = match names.len() - shown - 1 {
+         0 => 0,
+         _ => " and 10 more".len(),
+      };
+      let used = out.chars().count() + ", ".len() + name.chars().count() + rest;
       if shown > 0 && used > MAX_TOAST_CHARS {
          break;
       }

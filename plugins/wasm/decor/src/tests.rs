@@ -370,3 +370,23 @@ fn local_change_decoration_fallback_only_applies_to_own_account() {
       Some(self_id)
    );
 }
+
+/// Discord numbers elements without a name too, and the numbers look like
+/// people.
+#[test]
+fn the_number_of_a_nameless_element_is_nobody() {
+   let own = "110000000000000001";
+   let mut h = TestHarnessV2::<Decor>::new();
+   h.host_mut().v1.current_user_id = Some(own.to_owned());
+   h.enable().unwrap();
+   let mut node = profile_node(own);
+   node.ancestors.insert(0, UiAncestorInfo {
+      id_name:       Some("el".to_owned()),
+      id_number:     Some(348_851_386_974_745_083),
+      automation_id: None,
+      label:         None,
+   });
+   assert_eq!(h.dispatch_ui(&node).len(), 1, "the own profile");
+   let (_, asked) = h.host().http_requests.last().unwrap();
+   assert!(asked.url.contains(own), "{}", asked.url);
+}

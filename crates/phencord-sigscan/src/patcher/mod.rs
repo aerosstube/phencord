@@ -160,14 +160,23 @@ fn resolve_linux_wrapper_target(path: &Path) -> Option<PathBuf> {
    None
 }
 
+/// Follows a link, `/usr/bin/discord-development` for example. The files of
+/// Discord are not beside the link, and Phencord must not take its place.
+fn behind_link(path: &Path) -> PathBuf {
+   if path.is_symlink() {
+      if let Ok(real) = fs::canonicalize(path) {
+         return real;
+      }
+   }
+   path.to_path_buf()
+}
+
 /// Resolves the main executable file inside a Discord Phoenix bundle or
 /// directory.
 pub fn resolve_executable(app_path: &Path) -> Result<PathBuf> {
    if app_path.is_file() {
-      if let Some(real_exe) = resolve_linux_wrapper_target(app_path) {
-         return Ok(real_exe);
-      }
-      return Ok(app_path.to_path_buf());
+      let exe = behind_link(app_path);
+      return Ok(resolve_linux_wrapper_target(&exe).unwrap_or(exe));
    }
    for c in [
       app_path.join("Contents/MacOS/Discord Development"),
@@ -179,10 +188,8 @@ pub fn resolve_executable(app_path: &Path) -> Result<PathBuf> {
       app_path.join("DiscordDevelopment"),
    ] {
       if c.is_file() {
-         if let Some(real_exe) = resolve_linux_wrapper_target(&c) {
-            return Ok(real_exe);
-         }
-         return Ok(c);
+         let exe = behind_link(&c);
+         return Ok(resolve_linux_wrapper_target(&exe).unwrap_or(exe));
       }
    }
    bail!(

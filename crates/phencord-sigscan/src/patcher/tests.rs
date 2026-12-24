@@ -383,3 +383,67 @@ fn resolve_executable_supports_linux_2_0_101686_bin_discord_phoenix_layout() {
 
    let _ = fs::remove_dir_all(&root);
 }
+
+/// Packages for Linux put such a link into `/usr/bin`.
+#[cfg(unix)]
+#[test]
+fn a_link_to_discord_leads_to_the_program_and_stays_a_link() {
+   let root = std::env::temp_dir().join(format!("phencord-link-test-{}", std::process::id()));
+   let _ = fs::remove_dir_all(&root);
+   let dir = root.join("opt/discord-development");
+   let bin = root.join("usr/bin");
+   let resources = if cfg!(target_os = "macos") {
+      root.join("opt/Resources")
+   } else {
+      dir.join("resources")
+   };
+   for dir in [&dir, &bin, &resources] {
+      fs::create_dir_all(dir).unwrap();
+   }
+   let program = dir.join("DiscordDevelopment");
+   let link = bin.join("discord-development");
+   let library = root.join("libphencord.so");
+   fs::write(&program, b"\x7fELF\x02\x01\x01\x00").unwrap();
+   fs::write(&library, b"library").unwrap();
+   std::os::unix::fs::symlink(&program, &link).unwrap();
+
+   fs::write(resources.join("app.asar"), b"").unwrap();
+   let said = refuse_usual_discord(&link).unwrap_err().to_string();
+   assert!(said.starts_with("This is the usual Discord."), "{said}");
+   fs::remove_file(resources.join("app.asar")).unwrap();
+   refuse_usual_discord(&link).unwrap();
+
+   // As `patch_install` and `unpatch_install` do on Linux.
+   let exe = resolve_executable(&link).unwrap();
+   assert_eq!(exe, fs::canonicalize(&program).unwrap());
+   let backup = phencord_orig_path(&program);
+   let only_the_link_is_in_bin = || {
+      assert_eq!(fs::read_link(&link).unwrap(), program);
+      assert_eq!(fs::read_dir(&bin).unwrap().count(), 1);
+   };
+   linux::patch_install(&exe, exe.parent().unwrap(), &library).unwrap();
+   only_the_link_is_in_bin();
+   assert!(is_elf_file(&backup).unwrap());
+   assert!(!is_elf_file(&program).unwrap());
+   assert_eq!(resolve_executable(&link).unwrap(), exe);
+   linux::unpatch_install(&exe, exe.parent().unwrap()).unwrap();
+   only_the_link_is_in_bin();
+   assert!(is_elf_file(&program).unwrap());
+   assert!(!backup.exists());
+
+   // The program can be a script that starts the one in `bin`.
+   let inner = dir.join("bin/discord-phoenix");
+   fs::create_dir_all(inner.parent().unwrap()).unwrap();
+   fs::rename(&program, &inner).unwrap();
+   fs::write(
+      &program,
+      "#!/bin/sh\nexec \"$(dirname \"$0\")/bin/discord-phoenix\" \"$@\"\n",
+   )
+   .unwrap();
+   assert_eq!(
+      resolve_executable(&link).unwrap(),
+      fs::canonicalize(&inner).unwrap()
+   );
+
+   let _ = fs::remove_dir_all(&root);
+}

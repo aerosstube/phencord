@@ -110,6 +110,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
          )
       },
       "openInApp" => HookCaps::OPEN_URL,
+      "pictureInPicture" => HookCaps::NONE,
       "plainFolderIcon" => {
          HookCaps(HookCaps::UI.0 | HookCaps::GATEWAY.0 | HookCaps::DYNAMIC_THEME.0)
       },

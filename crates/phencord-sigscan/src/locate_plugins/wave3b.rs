@@ -188,10 +188,12 @@ pub(crate) fn populate_wave3b(
    gpui_div_rs_slots: &HashSet<u64>,
    out: &mut Wave3HookSigs,
 ) {
-   let (g1, g2, g3) = locate_media_pip_gates(img, &anchors.media_pip_slots, all_refs);
-   out.media_pip_gate_1_rva = g1.map(|va| img.va_to_rva(va));
-   out.media_pip_gate_2_rva = g2.map(|va| img.va_to_rva(va));
-   out.media_pip_gate_3_rva = g3.map(|va| img.va_to_rva(va));
+   if let Some(gates) = locate_media_pip_gates(img, &anchors.media_pip_slots, all_refs) {
+      out.media_pip_gate_1_rva = Some(img.va_to_rva(gates.drawing));
+      out.media_pip_gate_2_rva = Some(img.va_to_rva(gates.floating));
+      out.media_pip_gate_3_rva = Some(img.va_to_rva(gates.settings_page));
+      out.media_pip_settings_rva = gates.saved_values.map(|va| img.va_to_rva(va));
+   }
 
    let (vg, ve) = locate_voice_msg_recording(
       img,
@@ -226,17 +228,25 @@ pub(crate) fn populate_wave3b(
    );
 }
 
+struct MediaPipGates {
+   drawing:       u64,
+   floating:      u64,
+   settings_page: u64,
+   /// The user-setting helper that both of the first two ask.
+   saved_values:  Option<u64>,
+}
+
 fn locate_media_pip_gates(
    img: &BinaryImage<'_>,
    pip_slots: &HashSet<u64>,
    all_refs: &[CodeRef],
-) -> (Option<u64>, Option<u64>, Option<u64>) {
+) -> Option<MediaPipGates> {
    let funcs: Vec<Func> = owner_funcs_all(img, all_refs, &[pip_slots])
       .into_iter()
       .filter(|f| (0x20..=0x160).contains(&size(*f)))
       .collect();
    if funcs.len() != 3 {
-      return (None, None, None);
+      return None;
    }
 
    let callee_sets: Vec<HashSet<u64>> = funcs.iter().map(|&f| func_calls_set(img, f)).collect();
@@ -251,7 +261,7 @@ fn locate_media_pip_gates(
       })
       .collect();
    let [g3_idx] = g3_idxs[..] else {
-      return (None, None, None);
+      return None;
    };
    let g3_va = funcs[g3_idx].0;
    let pair: Vec<usize> = (0..3).filter(|&i| i != g3_idx).collect();
@@ -268,7 +278,7 @@ fn locate_media_pip_gates(
       .copied()
       .collect();
    if extra_a.is_empty() || extra_a != extra_b {
-      return (None, None, None);
+      return None;
    }
 
    // Identify the shared evaluator call taking `track_exposure` (`arg3 = 1` vs
@@ -294,10 +304,14 @@ fn locate_media_pip_gates(
          _ => {},
       }
    }
-   match (gate_1, gate_2) {
-      (Some(g1), Some(g2)) => (Some(g1), Some(g2), Some(g3_va)),
-      _ => (None, None, None),
-   }
+   Some(MediaPipGates {
+      drawing:       gate_1?,
+      floating:      gate_2?,
+      settings_page: g3_va,
+      saved_values:  (extra_a.len() == 1)
+         .then(|| extra_a.into_iter().next())
+         .flatten(),
+   })
 }
 
 fn arg3_for_callee(img: &BinaryImage<'_>, f: Func, callee_va: u64) -> Option<u64> {

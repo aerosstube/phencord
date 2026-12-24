@@ -176,6 +176,9 @@ pub(super) fn apply_plugin_scan_rules(
         "characterCounter" if !s.actions_composer_text => {
             push_unique(scan_missing, "the Discord composer text action hooks");
         }
+        "pictureInPicture" if !s.media_pip => {
+            push_unique(scan_missing, "the floating media player hooks");
+        }
         "colorSighted" if !s.avatar_dot => {
             push_unique(scan_missing, "the avatar status dot hook");
         }

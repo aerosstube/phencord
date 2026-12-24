@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 133 of them do something on at least one system today, and the other 8 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. 134 of them do something on at least one system today, and the other 7 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 131 | 132 | 67 | 48 |
+| Plugins that do something useful today | 132 | 133 | 68 | 49 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -107,6 +107,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **ImageZoom** | Zooms in on images in the viewer up to 50x, with adjustable scroll speed | ✓ | ✓ | ✓ | ✓ |
 | **NoMosaic** | Shows the pictures in a message one below the other, uncropped, instead of tiling them | ✓ | ✓ | - | ✓ |
 | **OpenInApp** | Opens Spotify, Steam, Epic Games, Tidal and Apple Music links in their desktop apps | ✓ | ✓ | ✓ | - |
+| **PictureInPicture** | Keeps a playing video or sound in a small floating player when you scroll away or change the channel | ✓ | ✓ | ✓ | ✓ |
 | **ReplaceGoogleSearch** | Opens Google search links in another engine, such as DuckDuckGo or your own. *Changes nothing until you choose an engine in the settings.* | ✓ | ✓ | ✓ | - |
 | **ReverseImageSearch** | Adds Google Lens, TinEye, Yandex and three more searches to the image menu | ✓ | ✓ | - | - |
 | **UnsuppressEmbeds** | Adds a message button that hides link previews or brings them back. *On other people's messages it works only where you are allowed to manage messages. It brings back previews only in messages loaded while it is on.* | ✓ | ✓ | - | - |
@@ -226,7 +227,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 ## Waiting for a fix
 
-These 8 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
+These 7 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
@@ -234,7 +235,6 @@ These 8 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 | **DontRoundMyTimestamps** | Round relative times down, so 7.6 years ago reads 7 years ago, not 8 |
 | **GameActivityToggle** | Hide the game you are playing and your Spotify activity with two switches |
 | **OnePingPerDM** | Play one sound per direct or group chat until you read it |
-| **PictureInPicture** | Open videos from the chat in a floating player |
 | **ReadAllNotificationsButton** | Mark every server as read with one button |
 | **Translate** | Translate messages and your drafts |
 | **VencordToolbox** | Add a button above the chat with Phencord shortcuts |

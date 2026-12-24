@@ -259,6 +259,11 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
          "Discord composer text action hooks",
       ),
       (
+         "pictureInPicture",
+         |s| s.media_pip = false,
+         "floating media player hooks",
+      ),
+      (
          "colorSighted",
          |s| s.avatar_dot = false,
          "avatar status dot hook",

@@ -302,6 +302,10 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             gif_view_new_rva: Some(0x940),
             gif_view_struct_len: Some(0x488),
             gif_view_page_off: Some(0x480),
+            media_pip_gate_1_rva: Some(0x980),
+            media_pip_gate_2_rva: Some(0x988),
+            media_pip_gate_3_rva: Some(0x990),
+            media_pip_settings_rva: Some(0x998),
             avatar_render_rva: Some(0x970),
             avatar_status_off: Some(0x17A),
             avatar_mobile_off: Some(0x16C),
@@ -1042,6 +1046,22 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          "channel page",
          |r| r.plugin_hooks.as_mut().unwrap().wave3.leaves_channel_rva = None,
          |s| !s.channel_page && s.channel_list,
+      ),
+      (
+         "media pip drawing",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.media_pip_gate_1_rva = None,
+         |s| !s.media_pip && s.avatar_dot,
+      ),
+      (
+         "media pip values",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .wave3
+               .media_pip_settings_rva = None
+         },
+         |s| !s.media_pip,
       ),
       (
          "avatar status dot",

@@ -98,6 +98,10 @@ pub struct Wave3HookSigs {
    pub media_pip_gate_2_rva:               Option<u64>,
    /// Chat sticky media PiP settings toggle gate (`track_exposure = 0`).
    pub media_pip_gate_3_rva:               Option<u64>,
+   /// Saved values of the floating player, `(session) -> u64`: size in the
+   /// lowest four bytes, then the corner, then `1` for on and `2` for off
+   /// (`PictureInPicture`).
+   pub media_pip_settings_rva:             Option<u64>,
    /// Voice message recording gate (checks audio backend + experiment).
    pub voice_msg_recording_gate_rva:       Option<u64>,
    /// Voice message recording direct experiment evaluation.
@@ -257,7 +261,7 @@ pub struct Wave3HookSigs {
 }
 
 impl Wave3HookSigs {
-   pub const TOTAL_FIELDS: usize = 73;
+   pub const TOTAL_FIELDS: usize = 74;
    pub const TOTAL_OFFSET_FIELDS: usize = 17;
 
    /// Returns every scalar Wave 3/4 RVA field paired with its optional RVA.
@@ -300,6 +304,7 @@ impl Wave3HookSigs {
          ("media_pip_gate_1_rva", self.media_pip_gate_1_rva),
          ("media_pip_gate_2_rva", self.media_pip_gate_2_rva),
          ("media_pip_gate_3_rva", self.media_pip_gate_3_rva),
+         ("media_pip_settings_rva", self.media_pip_settings_rva),
          (
             "voice_msg_recording_gate_rva",
             self.voice_msg_recording_gate_rva,
@@ -454,6 +459,14 @@ impl Wave3HookSigs {
       self.gif_view_new_rva.is_some()
          && self.gif_view_struct_len.is_some()
          && self.gif_view_page_off.is_some()
+   }
+
+   /// Whether all of the floating media player resolved.
+   pub const fn has_media_pip(&self) -> bool {
+      self.media_pip_gate_1_rva.is_some()
+         && self.media_pip_gate_2_rva.is_some()
+         && self.media_pip_gate_3_rva.is_some()
+         && self.media_pip_settings_rva.is_some()
    }
 
    /// Whether the avatar painter and the fields it reads resolved.

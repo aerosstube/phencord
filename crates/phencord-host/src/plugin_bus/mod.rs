@@ -28,6 +28,7 @@ mod image_zoom_hook;
 mod install;
 mod install_plugin_hooks;
 mod mac_notifications;
+mod media_pip_hook;
 mod mention_avatars_cache;
 mod mention_avatars_hook;
 mod message_gates;

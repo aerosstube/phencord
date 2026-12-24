@@ -60,8 +60,9 @@ enum InRow {
 /// themselves: the author three plain elements deep in the row, the author of
 /// the message it replies to two. The compact mode has the author's in the
 /// content of the message. From Discord 2.0.102043 on the time is such a button
-/// too. The header around both is labelled with the name first and the time
-/// last.
+/// too, the header around both is labelled with the name first and the time
+/// last, and in the button of a name stands one more element with that label,
+/// the name one can see. The other text there only keeps the room for it.
 fn find_in_lowered_row(
    text: &str,
    ancestors: &[(Option<&str>, Option<&str>, Option<&str>)],
@@ -69,9 +70,20 @@ fn find_in_lowered_row(
 ) -> Option<InRow> {
    let row = id_path.iter().position(|&name| name == Some(LOWERED_ROW))?;
    // The element right in it, `{}/reveal`, has an id of its own.
-   let inside = id_path.get(row + 2..)?;
-   let depth = ancestors.iter().position(|&(.., label)| label.is_some())?;
-   if ancestors[depth] != (Some("el"), None, Some(text)) {
+   let mut inside = id_path.get(row + 2..)?;
+   let named = (Some("el"), None, Some(text));
+   let nearest = |ancestors: &[(Option<&str>, Option<&str>, Option<&str>)]| {
+      ancestors.iter().position(|&(.., label)| label.is_some())
+   };
+   let mut ancestors = ancestors;
+   if let Some((first, outside)) = ancestors.split_first() {
+      if *first == named && nearest(outside).is_some_and(|i| outside[i] == named) {
+         ancestors = outside;
+         inside = inside.strip_suffix(&[Some("el")])?;
+      }
+   }
+   let depth = nearest(ancestors)?;
+   if ancestors[depth] != named {
       return None;
    }
    let header = ancestors[depth + 1..].iter().find_map(|&(.., label)| label);
@@ -415,6 +427,33 @@ mod tests {
       let (context, path) = place("@Alice", &["el", "el"], &[named("@Alice"), NONE, EL]);
       assert_eq!(context, WitTextContext::ReplyAuthor);
       assert_eq!(path.last().unwrap(), "el");
+      let row = named("@Alice, see you at eight");
+      let (context, _) = place("@Alice", &["el", "el"], &[named("@Alice"), NONE, row, EL]);
+      assert_eq!(context, WitTextContext::ReplyAuthor);
+
+      // Names stand twice in their button from 2.0.102043 on. This is the one
+      // that can be seen.
+      let (context, path) = place("Alice", &["el", "el", "el", "el"], &[
+         named("Alice"),
+         NONE,
+         NONE,
+         named("Alice"),
+         NONE,
+         NONE,
+         NONE,
+         header,
+         EL,
+      ]);
+      assert_eq!(context, WitTextContext::MessageAuthor);
+      assert_eq!(path.last().unwrap(), "message-author-42");
+      let (context, path) = place("Alice", &["el", "el", "el"], &[
+         named("Alice"),
+         named("Alice"),
+         NONE,
+         EL,
+      ]);
+      assert_eq!(context, WitTextContext::ReplyAuthor);
+      assert_eq!(path.last().unwrap(), "el");
    }
 
    #[test]
@@ -447,6 +486,14 @@ mod tests {
             EL,
          ]),
          ("Alice", &["el", "el", "el"], &[NONE, NONE, EL, NONE, EL]),
+         // In a button that says something else.
+         ("Alice", &["el", "el", "el", "el"], &[
+            named("Alice"),
+            NONE,
+            NONE,
+            named("Ask Alice"),
+            EL,
+         ]),
          // Buttons and embeds have ids of their own.
          ("Alice", &["el", "component-1", "el"], &[
             NONE,

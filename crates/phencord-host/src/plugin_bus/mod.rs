@@ -49,6 +49,7 @@ pub(crate) mod telemetry;
 #[cfg(test)] mod tests_mac_notifications;
 #[cfg(test)] mod tests_startup;
 mod wave2_ui;
+#[cfg(test)] mod wave3_attach_tests;
 mod wave3_hooks;
 mod wave3_hooks_part2;
 mod wave3_hooks_part3;

@@ -820,3 +820,40 @@ fn a_picked_sticker_waits_above_the_message_box_only_while_the_plugin_is_on() {
    assert_eq!(pick(id, 0), 0);
    set_original_for_tests(0);
 }
+
+#[test]
+fn a_picked_sticker_is_hooked_when_the_plugin_goes_on_and_not_before() {
+   use phencord_hook::memory::TrampolinePage;
+
+   use super::super::{
+      install::tests::RELOCATABLE_BUSY_STUB,
+      sticker_picked_hook::set_original_for_tests,
+   };
+
+   let _theme_lock = crate::plugins::api::THEME_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let _det = DETOUR_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let _act = ACTIONS_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let _guard = DetourResetGuard;
+   set_original_for_tests(0);
+   let function = TrampolinePage::from_code(&RELOCATABLE_BUSY_STUB).expect("alloc page");
+   let sigs = ComposerHookSigs {
+      sticker_picked_rva: Some(function.as_ptr() as u64),
+      ..ComposerHookSigs::default()
+   };
+   let sync = || {
+      let mut outcome = SyncOutcome::default();
+      // SAFETY: the only address is the one of a live function that nobody
+      // calls.
+      unsafe { sync_composer_hooks(0, &sigs, HookCaps::NONE, &mut outcome) }
+   };
+   assert_eq!(sync(), HookCaps::NONE);
+   enable_plugin("stickerPaste", &PhencordConfig::default());
+   assert_eq!(sync(), HookCaps::PICKER_SEND);
+   set_original_for_tests(0);
+}

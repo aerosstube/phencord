@@ -110,7 +110,20 @@ fn give_room(tiles: &mut [Tile], max_width: f64) {
 mod tests {
    use std::sync::PoisonError;
 
-   use super::*;
+   use phencord_hook::memory::TrampolinePage;
+   use phencord_sigscan::{
+      PluginHookSigs,
+      Wave3HookSigs,
+   };
+
+   use super::{
+      super::{
+         install::tests::RELOCATABLE_BUSY_STUB,
+         install_plugin_hooks::attach_plugin_hooks,
+      },
+      *,
+   };
+   use crate::plugins::api::HookCaps;
 
    const SMALL: Tile = Tile {
       width:  182.0,
@@ -185,6 +198,28 @@ mod tests {
       assert_eq!(tiles(10), [LONE; 10]);
       ACTIVE_NO_MOSAIC.store(false, Ordering::Relaxed);
       assert_eq!(tiles(2), [SMALL; 2]);
+   }
+
+   #[test]
+   fn the_tiles_are_hooked_when_the_plugin_asks_for_its_hooks() {
+      let _lock = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner);
+      let _reset = Reset(ACTIVE_NO_MOSAIC.load(Ordering::Relaxed));
+      let function = TrampolinePage::from_code(&RELOCATABLE_BUSY_STUB).expect("alloc page");
+      let sigs = PluginHookSigs {
+         wave3: Wave3HookSigs {
+            mosaic_targets_rva: Some(function.as_ptr() as u64),
+            ..Wave3HookSigs::default()
+         },
+         ..PluginHookSigs::default()
+      };
+      for (needed, is_hooked) in [(HookCaps::NONE, false), (HookCaps::NO_MOSAIC, true)] {
+         // SAFETY: the only address is the one of a live function that nobody
+         // calls.
+         let _ = unsafe { attach_plugin_hooks(0, &sigs, needed) };
+         assert_eq!(ORIG_MOSAIC_TARGETS.load(Ordering::Acquire) != 0, is_hooked);
+      }
    }
 
    #[test]

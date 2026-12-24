@@ -18,17 +18,22 @@ use phencord_common::{
    PhencordConfig,
    PhencordPaths,
 };
+use phencord_hook::memory::TrampolinePage;
+use phencord_sigscan::FakeNitroSigs;
 
 use super::{
    ACTIVE_ACCOUNTS,
    ACTIVE_GATEWAY,
+   ATTACHED_CAPS,
    KEEPS_MESSAGES,
    ORIG_FROM_STR_MESSAGE,
    ORIG_GATEWAY_DISPATCH,
+   TARGETS,
    install::{
       attach_caps_for,
       ensure_caps,
       hooks_for,
+      tests::RELOCATABLE_BUSY_STUB,
    },
    messages::detour_from_str_message,
    presence::{
@@ -80,6 +85,16 @@ impl Drop for Env {
       ACTIVE_ACCOUNTS.store(false, Ordering::Release);
       crate::plugins::apply_config(&PhencordConfig::default());
       crate::plugins::reset_for_tests();
+   }
+}
+
+struct ForgetTargets;
+
+impl Drop for ForgetTargets {
+   fn drop(&mut self) {
+      *TARGETS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+      ORIG_FROM_STR_MESSAGE.store(0, Ordering::Release);
+      ATTACHED_CAPS.store(0, Ordering::Release);
    }
 }
 
@@ -178,6 +193,18 @@ fn observer_is_attached_at_boot_once_plugins_may_be_switched_on() {
    assert!(!ACTIVE_ACCOUNTS.load(Ordering::Acquire));
    assert!(!KEEPS_MESSAGES.load(Ordering::Acquire));
 
+   // Stands for the function with which Discord reads a message.
+   let reads_message = TrampolinePage::from_code(&RELOCATABLE_BUSY_STUB).expect("alloc page");
+   let sigs = FakeNitroSigs {
+      from_str_message_rva: Some(reads_message.as_ptr() as u64),
+      ..FakeNitroSigs::default()
+   };
+   // SAFETY: the only address is the one of a live function.
+   unsafe { super::init(0, &sigs) };
+   let _reset = ForgetTargets;
+   crate::plugins::init_at_boot(&cfg);
+   assert_eq!(ORIG_FROM_STR_MESSAGE.load(Ordering::Acquire), 0);
+
    let root = std::env::temp_dir().join(format!("phencord-observer-{}", std::process::id()));
    fs::create_dir_all(root.join("plugins")).unwrap();
    fs::write(root.join("plugins/some.wasm"), b"").unwrap();
@@ -190,6 +217,11 @@ fn observer_is_attached_at_boot_once_plugins_may_be_switched_on() {
       attach_caps_for(HookCaps::NONE, true, true),
       HookCaps::GATEWAY.union(HookCaps::INCOMING_MESSAGE),
       "these are the hooks it needs"
+   );
+   assert_ne!(
+      ORIG_FROM_STR_MESSAGE.load(Ordering::Acquire),
+      0,
+      "messages are heard while every plugin is off"
    );
    assert!(
       !ACTIVE_GATEWAY.load(Ordering::Acquire),

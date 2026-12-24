@@ -33,7 +33,6 @@ use crate::{
    PANEL_ID,
    ShowConnections,
    build_connection_url,
-   connections_ui_targets,
    percent_encode_segment,
    validate_connection_url,
 };
@@ -154,7 +153,12 @@ fn intercepts_profiles_renders_buttons_and_handles_click() {
    assert_eq!(h.host().rest_intercept_subs, vec![
       RestInterceptClass::UserProfile
    ]);
-   assert_eq!(h.host().ui_targets, connections_ui_targets());
+   assert_eq!(h.host().ui_targets, vec![
+      UiTarget::Leaf(UiLeafTarget::IdOrAutomation("profile-body".to_owned())),
+      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
+         "profile-open-username-".to_owned()
+      )),
+   ]);
    assert!(!h.host().url_intercept);
 
    assert_eq!(
@@ -345,13 +349,6 @@ fn open_url_error_falls_back_to_clipboard() {
 
 #[test]
 fn emits_no_duplicates_for_nonzero_target_or_nested_profile_body() {
-   assert_eq!(connections_ui_targets(), vec![
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation("profile-body".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
-         "profile-open-username-".to_owned()
-      )),
-   ]);
-
    let mut h = TestHarnessV2::<ShowConnections>::new();
    h.enable().expect("enable");
    h.dispatch_rest_intercept(&profile_ev(

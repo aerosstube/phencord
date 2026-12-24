@@ -12,6 +12,7 @@ pub mod helpers;
 pub mod plugin;
 pub mod plugin_v2;
 pub mod plugin_v2_cached;
+pub mod profile;
 pub mod settings;
 pub mod testing;
 pub mod types;

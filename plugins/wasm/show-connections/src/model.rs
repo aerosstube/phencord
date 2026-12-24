@@ -7,11 +7,7 @@ use std::collections::{
    VecDeque,
 };
 
-use phencord_sdk::{
-   BoundedCache,
-   UiAncestorInfo,
-   UiNodeSnapshot,
-};
+use phencord_sdk::BoundedCache;
 use serde::Serialize;
 
 use crate::{
@@ -214,67 +210,4 @@ pub fn spacing_gap_px(icon_spacing: &str) -> f32 {
       "2" => 10.0,
       _ => 6.0,
    }
-}
-
-fn id_from_str(candidate: &str) -> Option<String> {
-   if let Some(rest) = candidate.strip_prefix("rail-dm-") {
-      let mut parts = rest.split('-');
-      let _ch = parts.next();
-      if let Some(uid) = parts.next() {
-         if is_valid_snowflake(uid) {
-            return Some(uid.to_owned());
-         }
-      }
-   }
-   for prefix in [
-      "profile-connections-",
-      "profile-body-",
-      "popout-frame-",
-      "member-row-",
-   ] {
-      if let Some(rest) = candidate.strip_prefix(prefix) {
-         if prefix == "member-row-" && rest.starts_with("host-") {
-            continue;
-         }
-         if let Some(uid) = rest.split(['-', '.']).next() {
-            if is_valid_snowflake(uid) {
-               return Some(uid.to_owned());
-            }
-         }
-      }
-   }
-   None
-}
-
-fn ancestor_user_id(ancestors: &[UiAncestorInfo]) -> Option<String> {
-   for a in ancestors {
-      for cand in [a.id_name.as_deref(), a.automation_id.as_deref()]
-         .into_iter()
-         .flatten()
-      {
-         if let Some(uid) = id_from_str(cand) {
-            return Some(uid);
-         }
-      }
-      // Elements without a name of their own have a number that means nobody.
-      if let Some(num) = a.id_number.filter(|_| a.id_name.as_deref() != Some("el")) {
-         let s = num.to_string();
-         if is_valid_snowflake(&s) {
-            return Some(s);
-         }
-      }
-   }
-   None
-}
-
-pub fn extract_user_id_from_node(node: &UiNodeSnapshot) -> Option<String> {
-   for cand in [node.id_name.as_deref(), node.automation_id.as_deref()]
-      .into_iter()
-      .flatten()
-   {
-      if let Some(uid) = id_from_str(cand) {
-         return Some(uid);
-      }
-   }
-   ancestor_user_id(&node.ancestors)
 }

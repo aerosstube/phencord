@@ -17,12 +17,10 @@ pub use model::{
    ConnectionsCache,
    MAX_CACHED_USERS,
    UserConnections,
-   extract_user_id_from_node,
    spacing_gap_px,
 };
 use parse::{
    UserProfileResponse,
-   is_valid_snowflake,
    truncate_utf8,
 };
 use phencord_sdk::{
@@ -42,18 +40,19 @@ use phencord_sdk::{
    Settings,
    ToastKind,
    UiActionEvent,
-   UiAncestorInfo,
    UiBadge,
    UiBoxSpec,
    UiElement,
    UiIconButtonSpec,
    UiLeafElement,
-   UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
    UiSurfaceKind,
-   UiTarget,
    Verdict,
+   profile::{
+      OpenProfile,
+      Profile,
+   },
 };
 pub use urls::{
    ALLOWED_CONNECTION_HOSTS,
@@ -72,9 +71,6 @@ const MAX_TOOLTIP_BYTES: usize = 256;
 const MAX_WAITING: usize = 8;
 /// The host takes no shorter time.
 const PROFILE_WAIT_MS: u64 = 1_000;
-const PROFILE_USERNAME_PREFIX: &str = "profile-open-username-";
-const PROFILE_POPOUT_ID: &str = "profile-popout";
-const PROFILE_BODY_ID: &str = "profile-body";
 
 #[derive(Clone, Debug, PartialEq, Settings)]
 pub struct ShowConnectionsSettings {
@@ -94,30 +90,6 @@ impl Default for ShowConnectionsSettings {
          icon_spacing: "1".to_owned(),
       }
    }
-}
-
-pub fn connections_ui_targets() -> Vec<UiTarget> {
-   vec![
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation(PROFILE_BODY_ID.to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
-         PROFILE_USERNAME_PREFIX.to_owned(),
-      )),
-   ]
-}
-
-fn has_ancestor(ancestors: &[UiAncestorInfo], name: &str) -> bool {
-   ancestors
-      .iter()
-      .any(|a| a.id_name.as_deref() == Some(name) || a.automation_id.as_deref() == Some(name))
-}
-
-/// The person a node with the user name in a profile belongs to.
-fn user_of_name(node: &UiNodeSnapshot) -> Option<&str> {
-   [node.id_name.as_deref(), node.automation_id.as_deref()]
-      .into_iter()
-      .flatten()
-      .find_map(|name| name.strip_prefix(PROFILE_USERNAME_PREFIX))
-      .filter(|user| is_valid_snowflake(user))
 }
 
 #[phencord_sdk::plugin_v2(
@@ -149,9 +121,7 @@ pub struct ShowConnections {
    /// People whose open profile has not been read, with the timer that asks for
    /// it or the request.
    waiting:       BTreeMap<String, Waiting>,
-   /// Whose profile stands beside a direct message. Only the name in it says
-   /// so.
-   beside_dm:     Option<String>,
+   profile:       OpenProfile,
 }
 
 /// Discord keeps profiles for a while and does not ask for them again, so one
@@ -276,7 +246,7 @@ impl PluginV2 for ShowConnections {
       self.last_snapshot = None;
       cx.rest()
          .subscribe_rest_responses(&[RestInterceptClass::UserProfile])?;
-      cx.ui_tap().set_ui_targets(&connections_ui_targets())?;
+      cx.ui_tap().set_ui_targets(&OpenProfile::targets())?;
       self.sync_panel_and_badges(cx);
       Ok(())
    }
@@ -285,7 +255,7 @@ impl PluginV2 for ShowConnections {
       self.enabled = false;
       self.cache.clear();
       self.last_snapshot = None;
-      self.beside_dm = None;
+      self.profile = OpenProfile::default();
       for waiting in std::mem::take(&mut self.waiting).into_values() {
          let _ = match waiting {
             Waiting::Timer(id) => cx.system().cancel_timer(id),
@@ -379,22 +349,17 @@ impl PluginV2 for ShowConnections {
       if !self.enabled {
          return Vec::new();
       }
-      if let Some(user) = user_of_name(node) {
-         if !has_ancestor(&node.ancestors, PROFILE_POPOUT_ID)
-            && self.beside_dm.as_deref() != Some(user)
-         {
-            self.beside_dm = Some(user.to_owned());
+      if let Some(changed) = self.profile.name(node) {
+         if changed {
             let _ = cx.ui().request_refresh();
          }
          return Vec::new();
       }
-      if node.matched_target_idx != 0 || has_ancestor(&node.ancestors, PROFILE_BODY_ID) {
-         return Vec::new();
-      }
-      let in_popout = has_ancestor(&node.ancestors, PROFILE_POPOUT_ID);
-      let named = extract_user_id_from_node(node);
-      let beside_dm = named.is_none() && !in_popout;
-      let Some(uid) = named.or_else(|| self.beside_dm.clone().filter(|_| beside_dm)) else {
+      let Some(Profile {
+         user_id: uid,
+         beside_dm,
+      }) = self.profile.body(node)
+      else {
          return Vec::new();
       };
       let Some(user) = self.cache.get(&uid) else {
@@ -435,7 +400,6 @@ impl PluginV2 for ShowConnections {
       }
       vec![UiOp::PushElement(UiElement::Row(UiBoxSpec {
          gap_px: Some(gap_px),
-         // That profile leaves its margin to what stands in it.
          padding_px: beside_dm.then_some(12.0),
          children,
       }))]

@@ -469,7 +469,7 @@ impl ThemeEngine {
             || token.starts_with("surface-")
             || matches!(
                token.as_str(),
-               "channeltextarea-background" | "input-background"
+               "chat-background-default" | "channeltextarea-background" | "input-background"
             );
          let is_tint = token.starts_with("background-mod");
          if is_surface && !(is_tint && keep_tints) {

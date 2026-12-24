@@ -151,6 +151,35 @@ fn a_wallpaper_marks_the_main_screen_over_theme_and_discord_colors() {
 }
 
 #[test]
+fn a_see_through_theme_leaves_the_chat_solid_with_and_without_a_wallpaper() {
+   for css in [
+      ":root { --background-primary: rgba(18, 20, 28, 0.68); }",
+      ":root { --bg-primary: transparent; }",
+      ":root { --chat-background-default: rgba(18, 20, 28, 0.5); }",
+   ] {
+      let eng = engine_with_css(css);
+      eng.get_mut_verified.store(true, Ordering::Release);
+      eng.semantic_table_bytes.store(16, Ordering::Release);
+      let _ = eng.get_mut_fn.set(mock_main_screen);
+      let chat_alpha = |has_wallpaper| {
+         eng.set_backdrop_drawn(has_wallpaper);
+         assert_eq!(
+            eng.effective_palette()["chat-background-default"].a,
+            255,
+            "{css}"
+         );
+         let mut table = [0u32; 4];
+         unsafe { eng.apply_to_semantic_table(table.as_mut_ptr().cast::<u8>(), has_wallpaper) };
+         table[3] & 0xFF
+      };
+      assert_eq!(chat_alpha(false), 0xFF, "{css}");
+      assert_eq!(chat_alpha(true), 0xFB, "{css}");
+      // The wallpaper is gone again.
+      assert_eq!(chat_alpha(false), 0xFF, "{css}");
+   }
+}
+
+#[test]
 fn backdrop_marks_look_solid_and_differ() {
    let mut marks = BACKDROP_MARKS.map(|(_, mark)| mark).to_vec();
    assert!(marks.iter().all(|mark| (250..255).contains(mark)));

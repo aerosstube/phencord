@@ -237,7 +237,7 @@ fn open_account_windows_are_handed_over_while_the_app_is_free() {
       let got = Arc::new(Mutex::new(None));
       let seen = got.clone();
       assert!(super::update_account_windows(move |windows| {
-         *seen.lock().unwrap() = Some((windows.to_vec(), app::borrow_flag(app_ptr)));
+         *seen.lock().unwrap() = Some((windows.clone(), app::borrow_flag(app_ptr)));
          false
       }));
       assert_eq!(
@@ -249,8 +249,70 @@ fn open_account_windows_are_handed_over_while_the_app_is_free() {
       let free = 0;
       assert_eq!(
          *got.lock().unwrap(),
-         Some((vec![window.as_ptr() as usize], free))
+         Some((
+            super::AccountWindows::Open(vec![window.as_ptr() as usize]),
+            free
+         ))
       );
    });
+   reset_hooks_to_real();
+}
+
+#[test]
+#[cfg(any(
+   all(target_os = "windows", target_arch = "x86_64"),
+   all(target_os = "macos", target_arch = "aarch64"),
+))]
+fn no_account_window_yet_differs_from_no_way_to_know() {
+   use super::{
+      AccountWindows,
+      app::ResolvedActions,
+      tests::set_borrow_flag,
+      workspace::account_windows,
+   };
+
+   let _lock = ACTIONS_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let _env = EnvGuard::full();
+   reset_hooks_to_real();
+   set_forced_platform(Some(true));
+   // Nobody is signed in.
+   FAKE_PLATFORM_STATE_ADDR.store(0, Ordering::Release);
+   let mut found = wrapper_addrs();
+   found.platform_state = Some(fake_try_global_platform_state as *const () as usize);
+
+   let asked = |addrs: Option<ResolvedActions>, is_real_app: bool| {
+      app::set_addrs_for_tests(addrs);
+      with_fake_app(is_real_app, |_| account_windows())
+   };
+   assert_eq!(
+      asked(Some(found), true),
+      AccountWindows::Open(Vec::new()),
+      "the login screen"
+   );
+   set_borrow_flag(Some(-1));
+   assert_eq!(asked(Some(found), true), AccountWindows::Busy);
+   set_borrow_flag(None);
+
+   let without = |drop_it: fn(&mut ResolvedActions)| {
+      let mut addrs = found;
+      drop_it(&mut addrs);
+      Some(addrs)
+   };
+   for (what, addrs) in [
+      ("no actions at all", None),
+      ("update wrapper", without(|a| a.app_borrow_mut = None)),
+      ("PlatformState", without(|a| a.platform_state = None)),
+      ("its layout", without(|a| a.platform_state_len_off = None)),
+      ("App::windows", without(|a| a.app_windows_ptr_off = None)),
+   ] {
+      assert_eq!(asked(addrs, true), AccountWindows::Unknown, "{what}");
+   }
+   assert_eq!(
+      asked(Some(found), false),
+      AccountWindows::Unknown,
+      "the App is not the one the scanner knows"
+   );
    reset_hooks_to_real();
 }

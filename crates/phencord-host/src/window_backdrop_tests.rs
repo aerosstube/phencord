@@ -75,9 +75,13 @@ fn alone() -> MutexGuard<'static, ()> {
    guard
 }
 
+fn open(windows: &[usize]) -> AccountWindows {
+   AccountWindows::Open(windows.to_vec())
+}
+
 fn run(wanted: bool, windows: &[usize]) -> Outcome {
    // SAFETY: the windows are the buffers above and outlive the call.
-   unsafe { apply(Some(&syms()), wanted, windows, || QuadHook::Attached) }
+   unsafe { apply(Some(&syms()), wanted, &open(windows), || QuadHook::Attached) }
 }
 
 #[test]
@@ -170,7 +174,7 @@ fn the_search_ends_where_the_window_may_end() {
          ..syms()
       };
       // SAFETY: as in `run`.
-      let outcome = unsafe { apply(Some(&syms), true, &[addr(&w)], || QuadHook::Attached) };
+      let outcome = unsafe { apply(Some(&syms), true, &open(&[addr(&w)]), || QuadHook::Attached) };
       let expected = if is_found {
          Outcome::Shown
       } else {
@@ -193,7 +197,7 @@ fn the_window_stays_opaque_when_nothing_would_paint_it_right() {
       (None, QuadHook::Attached, Outcome::Unsupported),
    ] {
       // SAFETY: as in `run`.
-      let outcome = unsafe { apply(syms, true, &[addr(&w)], || hook) };
+      let outcome = unsafe { apply(syms, true, &open(&[addr(&w)]), || hook) };
       assert_eq!(outcome, expected);
    }
    assert_eq!(calls(), []);
@@ -206,10 +210,42 @@ fn the_paint_hook_is_left_alone_when_the_window_cannot_be_switched() {
    let w = window(0xA0, TABLE, INVALIDATOR_OFF + 8);
    for windows in [&[][..], &[addr(&w)], &[addr(&w), addr(&w)]] {
       // SAFETY: as in `run`.
-      let outcome = unsafe { apply(None, true, windows, || panic!("attached")) };
+      let outcome = unsafe { apply(None, true, &open(windows), || panic!("attached")) };
       assert_eq!(outcome, Outcome::Unsupported);
       assert_eq!(backdrop::shown_in(), 0);
    }
+}
+
+#[test]
+fn a_build_that_does_not_tell_its_windows_is_not_asked_again() {
+   let _alone = alone();
+   let unknown = AccountWindows::Unknown;
+   // SAFETY: there is no window.
+   let outcome = unsafe { apply(Some(&syms()), true, &unknown, || panic!("attached")) };
+   assert_eq!(outcome, Outcome::Unsupported);
+   assert!(!outcome.can_change());
+}
+
+#[test]
+fn a_busy_app_changes_nothing_until_the_next_try() {
+   let _alone = alone();
+   let w = window(0xA0, TABLE, INVALIDATOR_OFF + 8);
+   run(true, &[addr(&w)]);
+   calls();
+   for wanted in [true, false] {
+      // SAFETY: there is no window.
+      let outcome = unsafe {
+         apply(Some(&syms()), wanted, &AccountWindows::Busy, || {
+            QuadHook::Attached
+         })
+      };
+      assert!(outcome.can_change());
+      assert!(outcome.health().is_none());
+      assert_eq!(calls(), []);
+      assert_eq!(backdrop::shown_in(), addr(&w));
+   }
+   assert_eq!(run(false, &[addr(&w)]), Outcome::Off);
+   assert_eq!(calls(), [(0xA0, OPAQUE)]);
 }
 
 #[test]
@@ -223,7 +259,7 @@ fn the_solid_layer_goes_after_the_window_is_see_through_and_may_return() {
    let w = window(object, TABLE, INVALIDATOR_OFF + 8);
    // SAFETY: as in `run`; the object and its state live on this stack.
    let run = |wanted| unsafe {
-      apply(Some(&syms_with_layer()), wanted, &[addr(&w)], || {
+      apply(Some(&syms_with_layer()), wanted, &open(&[addr(&w)]), || {
          QuadHook::Attached
       })
    };
@@ -244,7 +280,7 @@ fn a_window_whose_handle_is_not_ours_stays_as_it_is() {
       let w = window(object.as_ptr() as usize, TABLE, INVALIDATOR_OFF + 8);
       // SAFETY: as in `run`; the object and its state live on this stack.
       let outcome = unsafe {
-         apply(Some(&syms_with_layer()), true, &[addr(&w)], || {
+         apply(Some(&syms_with_layer()), true, &open(&[addr(&w)]), || {
             QuadHook::Attached
          })
       };
@@ -261,7 +297,7 @@ fn a_window_without_a_state_stays_as_it_is() {
    let w = window(object.as_ptr() as usize, TABLE, INVALIDATOR_OFF + 8);
    // SAFETY: as in `run`; the object lives on this stack.
    let outcome = unsafe {
-      apply(Some(&syms_with_layer()), true, &[addr(&w)], || {
+      apply(Some(&syms_with_layer()), true, &open(&[addr(&w)]), || {
          QuadHook::Attached
       })
    };
@@ -298,7 +334,7 @@ fn waiting_for_a_window_tries_twice_a_second_at_most() {
 }
 
 #[test]
-fn every_outcome_but_off_is_told_in_the_health_report() {
+fn every_outcome_that_says_something_new_is_in_the_health_report() {
    assert!(Outcome::Off.health().is_none());
    assert_eq!(Outcome::Shown.health().unwrap().0, HookState::Active);
    assert_eq!(Outcome::NoWindow.health().unwrap().0, HookState::Active);
@@ -317,7 +353,8 @@ fn only_what_can_change_by_itself_is_tried_again() {
       Outcome::NoWindow,
       Outcome::SeveralWindows,
       Outcome::Busy,
+      Outcome::AppBusy,
    ]
    .map(Outcome::can_change);
-   assert_eq!(tried_again, [false, false, false, true, true, true]);
+   assert_eq!(tried_again, [false, false, false, true, true, true, true]);
 }

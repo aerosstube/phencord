@@ -35,10 +35,13 @@ use phencord_common::health::{
 };
 use phencord_sigscan::ScanReport;
 
-use crate::theme_paint::{
-   self,
-   QuadHook,
-   backdrop,
+use crate::{
+   actions::AccountWindows,
+   theme_paint::{
+      self,
+      QuadHook,
+      backdrop,
+   },
 };
 
 /// `gpui::WindowBackgroundAppearance`, passed as one byte.
@@ -181,18 +184,23 @@ enum Outcome {
    SeveralWindows,
    /// The function that paints was in use, see [`QuadHook::Busy`].
    Busy,
+   /// Discord used its `App`. Everything stays as it was until the next try.
+   AppBusy,
    Unsupported,
 }
 
 impl Outcome {
    /// Another try may end differently, without anybody changing the wallpaper.
    fn can_change(self) -> bool {
-      matches!(self, Self::NoWindow | Self::SeveralWindows | Self::Busy)
+      matches!(
+         self,
+         Self::NoWindow | Self::SeveralWindows | Self::Busy | Self::AppBusy
+      )
    }
 
    fn health(self) -> Option<(HookState, &'static str)> {
       match self {
-         Self::Off => None,
+         Self::Off | Self::AppBusy => None,
          Self::Shown => {
             Some((
                HookState::Active,
@@ -224,17 +232,22 @@ impl Outcome {
 unsafe fn apply(
    syms: Option<&Syms>,
    wanted: bool,
-   windows: &[usize],
+   windows: &AccountWindows,
    attach_paint_hook: impl FnOnce() -> QuadHook,
 ) -> Outcome {
    let set = |window: usize, appearance: u8| {
       // SAFETY: forwarded contract.
       syms.is_some_and(|syms| unsafe { set_background(window, syms, appearance) })
    };
-   let (outcome, target) = match windows {
+   let open = match windows {
+      AccountWindows::Open(windows) => windows.as_slice(),
+      AccountWindows::Busy if syms.is_some() => return Outcome::AppBusy,
+      AccountWindows::Busy | AccountWindows::Unknown => &[],
+   };
+   let (outcome, target) = match open {
       _ if !wanted => (Outcome::Off, 0),
       // Before the hook: it cannot be taken away again.
-      _ if syms.is_none() => (Outcome::Unsupported, 0),
+      _ if syms.is_none() || *windows == AccountWindows::Unknown => (Outcome::Unsupported, 0),
       [] => (Outcome::NoWindow, 0),
       &[window] => {
          match attach_paint_hook() {
@@ -248,7 +261,7 @@ unsafe fn apply(
       _ => (Outcome::SeveralWindows, 0),
    };
    let before = backdrop::shown_in();
-   if before != target && windows.contains(&before) {
+   if before != target && open.contains(&before) {
       set(before, OPAQUE);
    }
    backdrop::show_in(target);

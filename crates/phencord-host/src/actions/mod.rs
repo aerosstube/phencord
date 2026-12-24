@@ -146,6 +146,7 @@ pub(crate) use store_addrs::{
    has_store_sigs,
 };
 pub(crate) use workspace::{
+   AccountWindows,
    refresh_all_live_windows,
    update_account_windows,
 };

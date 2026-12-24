@@ -194,7 +194,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterSettings** | Opens and closes pop-ups and dialogs instantly, without the fade | ✓ | ✓ | - | - |
 | **ClientTheme** | Recolors Discord from a single color that you choose | ✓ | ✓ | - | ✓ |
 | **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | - | - |
-| **IrcColors** | Gives every person's name its own steady color in chat and the member list. *The setting that limits it to direct messages leaves all names uncolored.* | ✓ | ✓ | - | ✓ |
+| **IrcColors** | Gives every person's name its own steady color in chat and the member list. | ✓ | ✓ | - | ✓ |
 | **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text | ✓ | ✓ | ✓ | ✓ |
 | **NoF1** | Stops the F1 key from opening Discord's help | ✓ | ✓ | ✓ | - |
 | **NoTypingAnimation** | Freezes the moving dots shown while someone types | ✓ | ✓ | ✓ | - |

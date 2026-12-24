@@ -58,7 +58,7 @@ They have the names you know from Vencord. Most of them start and stop while Dis
 
 ### Themes
 
-Use the `.theme.css` files made for Vencord and BetterDiscord. Put one into the themes folder or paste its address, and Discord changes at once. A theme brings its colors and fonts. Parts written for the layout of the old web page have no effect.
+Use the `.theme.css` files made for Vencord and BetterDiscord. Put one into the themes folder, or paste its link under **Themes > Online Themes** and click **Sync Online Themes**. Then switch it on under **Local Themes**, and Discord changes at once. Parts written for the layout of the old web page have no effect, and [fonts](docs/ADVANCED.md#themes) have to be on your computer.
 
 <img src="docs/media/themes.webp" width="880" alt="One Discord window in four themes: Catppuccin Latte, Gruvbox, Catppuccin Mocha and Midnight">
 

@@ -1,6 +1,7 @@
 # More about Phencord
 
 - [Files and folders](#files-and-folders)
+- [Themes](#themes)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Remove everything](#remove-everything)
 - [Beta and nightly](#beta-and-nightly)
@@ -29,6 +30,13 @@ Phencord keeps everything of its own in one folder.
 | `phoenix` | The Discord that the installer downloaded, on Windows and Linux. On macOS it is `Discord Development.app` in Applications |
 
 The Phencord, Plugins and Themes pages in the settings have buttons that open these folders.
+
+## Themes
+
+A theme shows up under **Themes > Local Themes** when its `.theme.css` file is in the `themes` folder. **Sync Online Themes** downloads the links you saved under **Online Themes** into the same folder. One theme is on at a time, and changes to its file show at once.
+
+- **The file has to hold the whole theme.** `@import` is skipped. If a file only imports another one, use the address after `@import`.
+- **Fonts never come from the web.** A theme can use one that is on your computer, named in `@font-face` with `src: local("Inter")`. On a Mac with Apple Silicon a TTF, OTF or TTC file in the `themes` folder works too, with `src: url("Inter.ttf")`.
 
 ## When something goes wrong
 

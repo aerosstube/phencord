@@ -69,8 +69,8 @@ pub(super) fn locate_presence_loop(
       .collect();
    let is_presence_fn = |va: u64| presence_funcs.iter().any(|&(start, _)| start == va);
 
-   // (spawning function, poll function of the spawned future)
-   let mut spawns: BTreeSet<((u64, u64), u64)> = BTreeSet::new();
+   // (spawning function, poll function of the spawned future, future byte size)
+   let mut spawns: BTreeSet<((u64, u64), u64, Option<u64>)> = BTreeSet::new();
    for (func, steps) in &decoded {
       for step in steps {
          let StepOp::Addr { target, .. } = step.op else {
@@ -81,7 +81,8 @@ pub(super) fn locate_presence_loop(
             .filter(|slot| slot.is_multiple_of(8))
             .and_then(|slot| img.read_ptr(slot));
          if let Some(poll) = poll.filter(|&va| va != func.0 && is_presence_fn(va)) {
-            spawns.insert((*func, poll));
+            let fut_size = target.checked_add(8).and_then(|slot| img.read_u64(slot));
+            spawns.insert((*func, poll, fut_size));
          }
       }
    }
@@ -89,15 +90,23 @@ pub(super) fn locate_presence_loop(
    let idle_poll = only(
       spawns
          .iter()
-         .map(|&(_, poll)| poll)
+         .map(|&(_, poll, _)| poll)
          .filter(|poll| select_funcs.iter().any(|(start, _)| start == poll)),
    );
    let idle_spawner = idle_poll.and_then(|idle| {
       only(
          spawns
             .iter()
-            .filter(|&&(_, poll)| poll == idle)
-            .map(|&(func, _)| func),
+            .filter(|&&(_, poll, _)| poll == idle)
+            .map(|&(func, ..)| func),
+      )
+   });
+   let idle_fut_size = idle_poll.and_then(|idle| {
+      only(
+         spawns
+            .iter()
+            .filter(|&&(_, poll, _)| poll == idle)
+            .filter_map(|&(_, _, sz)| sz),
       )
    });
    // The publisher spawns a task that publishes later, and that task calls the
@@ -105,7 +114,7 @@ pub(super) fn locate_presence_loop(
    let publisher = only(
       spawns
          .iter()
-         .filter(|&&((start, _), poll)| {
+         .filter(|&&((start, _), poll, _)| {
             Some(poll) != idle_poll
                && decoded.iter().any(|((s, _), steps)| {
                   *s == poll
@@ -114,7 +123,7 @@ pub(super) fn locate_presence_loop(
                         .any(|st| matches!(st.op, StepOp::Call { target } if target == start))
                })
          })
-         .map(|&(func, _)| func),
+         .map(|&(func, ..)| func),
    );
 
    let steps_of = |func: (u64, u64)| {
@@ -124,8 +133,24 @@ pub(super) fn locate_presence_loop(
          .map(|(_, steps)| steps.as_slice())
          .unwrap_or_default()
    };
+   let threshold_callers = |spawner: (u64, u64)| {
+      decoded.iter().filter(move |(_, steps)| {
+         steps
+            .iter()
+            .any(|st| matches!(st.op, StepOp::Call { target } if target == spawner.0))
+      })
+   };
+   let has_threshold_caller = |spawner: (u64, u64)| {
+      threshold_callers(spawner)
+         .any(|(func, steps)| !idle_threshold_constants(img, *func, steps).is_empty())
+   };
    let rva = |func: (u64, u64)| img.va_to_rva(func.0);
-   let note_activity = idle_spawner.filter(|&func| keeps_sret_and_client(img, steps_of(func)));
+   // On x86-64 `sret_reg == arg0_reg`, so a 3-arg `spawn(client, threshold,
+   // flag)` can satisfy `keeps_sret_and_client` if it saves `arg0` and `arg1`
+   // in registers. Callers passing the threshold distinguish it from legacy
+   // `note_activity(sret, client)`.
+   let note_activity = idle_spawner
+      .filter(|&func| !has_threshold_caller(func) && keeps_sret_and_client(img, steps_of(func)));
    let threshold = match note_activity {
       Some(func) => {
          only(idle_threshold_constants(img, func, steps_of(func)).into_iter()).map(|ms| (ms, 0))
@@ -134,14 +159,15 @@ pub(super) fn locate_presence_loop(
       // the number, it knows the place.
       None => {
          idle_spawner.and_then(|spawner| {
-            let given = decoded.iter().filter(|(_, steps)| {
-               steps
-                  .iter()
-                  .any(|st| matches!(st.op, StepOp::Call { target } if target == spawner.0))
-            });
-            let ms =
-               only(given.flat_map(|(func, steps)| idle_threshold_constants(img, *func, steps)))?;
-            Some((ms, second_arg_offset_in_state(img, steps_of(spawner))?))
+            let ms = only(
+               threshold_callers(spawner)
+                  .flat_map(|(func, steps)| idle_threshold_constants(img, *func, steps)),
+            )?;
+            let fut_size = idle_fut_size.and_then(|sz| i64::try_from(sz).ok())?;
+            Some((
+               ms,
+               second_arg_offset_in_state(img, steps_of(spawner), fut_size)?,
+            ))
          })
       },
    };
@@ -219,8 +245,12 @@ fn idle_threshold_constants(
 
 /// Where the second argument ends up in the task state, which the function
 /// builds on its stack and copies to the heap: `[frame + a] = arg1` and
-/// `memcpy(heap, frame + b, len)` give `a - b`.
-fn second_arg_offset_in_state(img: &BinaryImage<'_>, steps: &[Step]) -> Option<usize> {
+/// `memcpy(heap, frame + b, fut_size)` give `a - b`.
+fn second_arg_offset_in_state(
+   img: &BinaryImage<'_>,
+   steps: &[Step],
+   fut_size: i64,
+) -> Option<usize> {
    let (arg1, arg2) = (func_decode::arg1_reg(img), func_decode::arg2_reg(img));
    let (at, frame, stored) = steps.iter().enumerate().find_map(|(idx, step)| {
       let (base, offset) = stores_reg(img, step, arg1)?;
@@ -228,24 +258,42 @@ fn second_arg_offset_in_state(img: &BinaryImage<'_>, steps: &[Step]) -> Option<u
    })?;
    let overwritten = steps[..at].iter().any(|step| {
       matches!(step.op, StepOp::Call { .. })
-         || matches!(step.op, StepOp::MovReg { rd, .. } if rd == arg1)
+         || matches!(
+            step.op,
+            StepOp::MovReg { rd, .. }
+               | StepOp::MovImm { reg: rd, .. }
+               | StepOp::Load { reg: rd, .. }
+               | StepOp::Addr { reg: rd, .. }
+               | StepOp::AddImm { rd, .. }
+               if rd == arg1
+         )
    });
    let after = &steps[at + 1..];
    let copied = after.iter().enumerate().find_map(|(idx, step)| {
       let StepOp::AddImm { rd, rn, imm } = step.op else {
          return None;
       };
+      if rd != arg1 || rn != frame {
+         return None;
+      }
       let len = after[idx + 1..].iter().take(3).find_map(|next| {
          match next.op {
             StepOp::MovImm { reg, value } if reg == arg2 => i64::try_from(value).ok(),
             _ => None,
          }
       })?;
-      (rd == arg1 && rn == frame).then_some((imm, len))
+      let frame_shifted = after[..idx].iter().any(|mid| {
+         matches!(
+            mid.op,
+            StepOp::AddImm { rd: r, .. } | StepOp::MovReg { rd: r, .. } if r == frame
+         )
+      });
+      (len == fut_size && !frame_shifted).then_some(imm)
    });
-   let (start, len) = copied.filter(|_| !overwritten)?;
-   let offset = stored - start;
-   ((0..len).contains(&offset) && offset % 8 == 0)
+   let start = copied.filter(|_| !overwritten)?;
+   let offset = stored.checked_sub(start)?;
+   let end = offset.checked_add(8)?;
+   (offset >= 0 && end <= fut_size && offset % 8 == 0)
       .then(|| usize::try_from(offset).ok())
       .flatten()
 }

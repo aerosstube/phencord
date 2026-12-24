@@ -81,7 +81,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterGifPicker** | Opens the GIF picker on your favorites | ✓ | ✓ | ✓ | ✓ |
 | **CopyEmojiMarkdown** | Adds a right-click option that copies the emoji of a message as text with their names and IDs. *The emoji picker does not show it.* | ✓ | ✓ | - | - |
 | **ExpressionManager** | Adds options to the right-click menu of a message that clone its emoji to your server and save, rename or delete its emoji and stickers. *Stickers cannot be cloned. You type new names in the plugin settings. The emoji picker does not show these options.* | ✓ | ✓ | - | - |
-| **FakeNitro** | Sends emoji and stickers from any server as pictures and unlocks Nitro themes, app icons and stream quality. *Other people get a picture or a link, not a real emoji.* | ✓ | ✓ | ✓ | part |
+| **FakeNitro** | Sends emoji and stickers from any server as pictures and unlocks Nitro themes and stream quality. *Other people get a picture or a link, not a real emoji.* | ✓ | ✓ | ✓ | part |
 | **FavoriteEmojiFirst** | Lists your favorite emoji on top when you type a colon and a name | ✓ | ✓ | ✓ | ✓ |
 | **GifPaste** | Puts a chosen GIF's link in the message box so you can add text | ✓ | ✓ | - | - |
 | **GreetStickerPicker** | Lets you pick one of six greeting stickers when you right-click a wave button, like Wave to say hi! *The stickers are listed by name, without pictures. You can also type /greet, or /greet and a sticker ID.* | ✓ | ✓ | - | - |

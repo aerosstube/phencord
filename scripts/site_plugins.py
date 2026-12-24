@@ -153,7 +153,7 @@ ABOUT = {
     "fakenitro.use_hyperlinks": "Hide the long address of the picture behind a short text",
     "fakenitro.hyperlink_text": "That short text. {{NAME}} becomes the name of the emoji, or the word sticker",
     "fakenitro.disable_embed_permission_check": "Turn off the warning you get in channels that show links without a picture",
-    "fakenitro.enable_client_themes": "Unlock Nitro themes and app icons, only on your computer",
+    "fakenitro.enable_client_themes": "Unlock Nitro themes, only on your computer",
     "fix-images-quality.originalImagesInChat": "Load the originals of large images and GIFs too, which uses more data and memory",
     "greet-sticker-picker.greetMode": "Send a real greeting, or a normal message with the picture of the sticker",
     "ignore-activities.importCustomRPC": "Treat the activity from CustomRPC as if it were in Ids List",

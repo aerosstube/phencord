@@ -330,7 +330,7 @@ class SiteTests(unittest.TestCase):
     def test_text_is_escaped(self):
         for path, text in HTML.items():
             self.assertNotRegex(re.sub(r"<script.*?</script>", "", text, flags=re.DOTALL), r"&(?!#?\w+;)", path)
-        self.assertIn("Enable Client Themes &amp; App Icons", HTML["plugins/fakenitro/index.html"])
+        self.assertIn("Enable Client Themes", HTML["plugins/fakenitro/index.html"])
 
     def test_names_from_the_guides_are_escaped(self):
         plugins, convert = site.site_plugins.read_plugins(site.ROOT), site.markdown.convert

@@ -202,7 +202,7 @@ pub struct FakeNitroConfig {
    /// Whether to disable the EMBED_LINKS permission check when sending fake
    /// emojis/stickers.
    pub disable_embed_permission_check: bool,
-   /// Unlock Nitro Client Themes, Custom Themes, and Custom App Icons locally.
+   /// Unlock Nitro Client Themes and Custom Themes locally.
    pub enable_client_themes:           bool,
 }
 

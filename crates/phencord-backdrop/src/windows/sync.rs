@@ -8,6 +8,7 @@ use std::{
    ffi::c_void,
    ptr,
    sync::PoisonError,
+   time::Duration,
 };
 
 use super::{
@@ -37,6 +38,9 @@ use super::{
    },
 };
 use crate::render_cpu::render_backdrop_bgra_scaled;
+
+/// Longer than Discord needs for its next frame, too short to notice.
+const OPAQUE_FRAME_WAIT: Duration = Duration::from_millis(120);
 
 /// Hides the backdrop popup outside any `LOCAL` borrow to avoid `wnd_proc`
 /// re-entrancy panics.
@@ -154,6 +158,10 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
             KillTimer(wp_hwnd, TIMER_POLL_ID);
          }
          if was_visible {
+            // `disable` has told Discord to paint its own background again.
+            // Until that frame is there, only the wallpaper hides what lies
+            // behind.
+            std::thread::sleep(OPAQUE_FRAME_WAIT);
             ShowWindow(wp_hwnd, SW_HIDE);
          }
          if !restore_host.is_null() && IsWindow(restore_host) != 0 {

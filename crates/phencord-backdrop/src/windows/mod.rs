@@ -76,6 +76,7 @@ use win32::{
    WS_POPUP,
    WndClassExW,
    apply_rounded_corners,
+   set_dwm_border_color,
 };
 
 use crate::picture::DecodedImage;
@@ -375,8 +376,14 @@ fn worker_main() {
       return;
    }
 
+   // Windows would draw its border around the wallpaper, and that line shows
+   // through Discord's window.
+   const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
    // SAFETY: `hwnd` was just created on this thread.
-   let _ = unsafe { apply_rounded_corners(hwnd) };
+   unsafe {
+      let _ = apply_rounded_corners(hwnd);
+      set_dwm_border_color(hwnd, DWMWA_COLOR_NONE);
+   }
    BACKDROP_HWND.store(hwnd as usize, Ordering::Release);
 
    // SAFETY: Installs out-of-context WinEvent hooks for the current process on

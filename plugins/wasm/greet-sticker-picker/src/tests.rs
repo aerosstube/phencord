@@ -247,8 +247,10 @@ fn right_click_on_the_button_about_a_new_member_shows_the_stickers() {
 fn a_second_right_click_hides_the_stickers() {
    let mut h = TestHarnessV2::<GreetStickerPicker>::new();
    h.enable().expect("enable should succeed");
-   h.dispatch_ui_mouse_action(&right_click_ev(Some(REPLY_ID)));
-   h.dispatch_ui_mouse_action(&right_click_ev(Some(REPLY_ID)));
+   for clicks in 1..=2 {
+      h.dispatch_ui_mouse_action(&right_click_ev(Some(REPLY_ID)));
+      assert_eq!(h.host().v1.refresh_requests, clicks, "seen at once");
+   }
    assert!(h.dispatch_ui(&node(1, 5, in_message())).is_empty());
 }
 

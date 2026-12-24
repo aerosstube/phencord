@@ -4,7 +4,10 @@
 
 use std::{
    fs,
-   path::Path,
+   path::{
+      Path,
+      PathBuf,
+   },
    thread,
    time::{
       Duration,
@@ -17,6 +20,7 @@ use anyhow::{
    Result,
    bail,
 };
+#[cfg(windows)] use sysinfo::Pid;
 use sysinfo::{
    Process,
    ProcessRefreshKind,
@@ -26,6 +30,8 @@ use sysinfo::{
    System,
    UpdateKind,
 };
+
+use crate::PhencordPaths;
 
 /// First Discord is asked to go, then it is ended.
 const ATTEMPTS: [(Signal, Duration); 2] = [
@@ -49,7 +55,7 @@ fn belongs_to(exe: &Path, home: &Path) -> bool {
    named_discord && fs::canonicalize(exe).is_ok_and(|exe| exe.starts_with(home))
 }
 
-fn running<'a>(system: &'a mut System, home: &Path) -> Vec<&'a Process> {
+fn running<'a>(system: &'a mut System, homes: &[PathBuf]) -> Vec<&'a Process> {
    system.refresh_processes_specifics(
       ProcessesToUpdate::All,
       true,
@@ -62,31 +68,78 @@ fn running<'a>(system: &'a mut System, home: &Path) -> Vec<&'a Process> {
       .values()
       // Has ended, only the program that started it has not asked how.
       .filter(|process| process.status() != ProcessStatus::Zombie)
-      .filter(|process| process.exe().is_some_and(|exe| belongs_to(exe, home)))
+      .filter(|process| {
+         process
+            .exe()
+            .is_some_and(|exe| homes.iter().any(|home| belongs_to(exe, home)))
+      })
       .collect()
+}
+
+/// Windows has no signal that asks. `sysinfo` would start the first
+/// `taskkill.exe` it meets, and it looks beside this program before it looks
+/// into Windows. An installer lies among the downloads.
+#[cfg(windows)]
+fn end(pid: Pid) {
+   use std::{
+      os::windows::process::CommandExt,
+      process::{
+         Command,
+         Stdio,
+      },
+   };
+   const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+   let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+   let _ = Command::new(Path::new(&windows).join(r"System32\taskkill.exe"))
+      .args(["/F", "/PID", &pid.to_string()])
+      .stdin(Stdio::null())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .creation_flags(CREATE_NO_WINDOW)
+      .status();
+}
+
+/// Where the programs of this Discord are. On a Mac `phencord run` starts a
+/// copy of the app out of `shadow`.
+fn homes_of(exe: &Path, shadow: Option<&Path>) -> Result<Vec<PathBuf>> {
+   let exe = fs::canonicalize(exe).with_context(|| format!("{} is not there", exe.display()))?;
+   let mut homes = vec![
+      home_of(&exe)
+         .context("Discord has no folder")?
+         .to_path_buf(),
+   ];
+   homes.extend(shadow.and_then(|dir| fs::canonicalize(dir).ok()));
+   Ok(homes)
 }
 
 /// Closes the Discord with this executable and says whether it was open.
 /// `on_open` is called before the closing.
 pub fn close_discord(exe: &Path, on_open: impl FnOnce()) -> Result<bool> {
-   let exe = fs::canonicalize(exe).with_context(|| format!("{} is not there", exe.display()))?;
-   let home = home_of(&exe).context("Discord has no folder")?;
+   let shadow = PhencordPaths::resolve().ok().map(|paths| paths.shadow_dir);
+   close_all_in(&homes_of(exe, shadow.as_deref())?, on_open)
+}
+
+fn close_all_in(homes: &[PathBuf], on_open: impl FnOnce()) -> Result<bool> {
    let mut system = System::new().context("the running programs cannot be listed")?;
-   if running(&mut system, home).is_empty() {
+   if running(&mut system, homes).is_empty() {
       return Ok(false);
    }
    on_open();
    for (signal, patience) in ATTEMPTS {
-      for process in running(&mut system, home) {
-         // Windows has no signal that asks.
-         if process.kill_with(signal).is_none() {
-            process.kill();
+      for process in running(&mut system, homes) {
+         #[cfg(windows)]
+         {
+            let _ = signal;
+            end(process.pid());
          }
+         #[cfg(not(windows))]
+         process.kill_with(signal);
       }
       let until = Instant::now() + patience;
       while Instant::now() < until {
          thread::sleep(Duration::from_millis(100));
-         if running(&mut system, home).is_empty() {
+         if running(&mut system, homes).is_empty() {
             return Ok(true);
          }
       }
@@ -146,8 +199,12 @@ mod tests {
          ("DiscordDevelopment.exe", "discord_media.exe")
       };
       let this = root.join("this").join(exe);
+      let shadow = root.join("shadow");
       let told = std::cell::Cell::new(0);
-      let close = || close_discord(&this, || told.set(told.get() + 1)).unwrap();
+      let close = || {
+         let homes = homes_of(&this, Some(&shadow)).unwrap();
+         close_all_in(&homes, || told.set(told.get() + 1)).unwrap()
+      };
 
       let mut other_discord = open(&root.join("other").join(exe));
       let mut neighbour = open(&this.with_file_name("notes.exe"));
@@ -157,6 +214,7 @@ mod tests {
 
       let mut discord = open(&this);
       let mut helper = open(&root.join("this").join(helper));
+      let mut copy = open(&shadow.join(exe));
       // Outside Windows the file of an open Discord may have been replaced.
       #[cfg(unix)]
       {
@@ -165,7 +223,7 @@ mod tests {
       }
       assert!(close());
       assert_eq!(told.get(), 1);
-      for child in [&mut discord, &mut helper] {
+      for child in [&mut discord, &mut helper, &mut copy] {
          assert!(!child.wait().unwrap().success());
       }
       // Windows lets go of the file only when the program is gone.
@@ -177,5 +235,18 @@ mod tests {
          child.wait().unwrap();
          assert!(still_open);
       }
+   }
+
+   /// Windows looks for a program beside the one that calls it first.
+   #[cfg(windows)]
+   #[test]
+   fn a_taskkill_from_the_downloads_is_not_called() {
+      let dir = TestDir::new("downloads");
+      let installer = dir.path().join("installer.exe");
+      fs::copy(env::current_exe().unwrap(), &installer).unwrap();
+      fs::write(dir.path().join("taskkill.exe"), b"").unwrap();
+      let test = "processes::tests::only_the_programs_of_this_discord_are_closed";
+      let closed = Command::new(installer).args(["--exact", test]).status();
+      assert!(closed.unwrap().success());
    }
 }

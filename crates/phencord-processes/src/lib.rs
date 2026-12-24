@@ -246,12 +246,17 @@ mod tests {
          Command,
          Stdio,
       },
+      sync::Mutex,
    };
 
    use super::*;
    use crate::test_dir::TestDir;
 
    const STAND_IN: &str = "PHENCORD_TEST_STAND_IN";
+
+   /// A program started while another test writes its copy holds that file open
+   /// for a moment, and Linux does not run a file somebody can write to.
+   static OPENING: Mutex<()> = Mutex::new(());
 
    /// Does nothing on its own. Copies of this program run it with the variable
    /// set and stand in for an open Discord.
@@ -264,13 +269,16 @@ mod tests {
 
    fn open(exe: &Path) -> Child {
       fs::create_dir_all(exe.parent().unwrap()).unwrap();
-      fs::copy(env::current_exe().unwrap(), exe).unwrap();
-      let child = Command::new(exe)
-         .args(["--exact", "tests::stand_in_for_discord"])
-         .env(STAND_IN, "1")
-         .stdout(Stdio::null())
-         .spawn()
-         .unwrap();
+      let child = {
+         let _one_at_a_time = OPENING.lock().unwrap();
+         fs::copy(env::current_exe().unwrap(), exe).unwrap();
+         Command::new(exe)
+            .args(["--exact", "tests::stand_in_for_discord"])
+            .env(STAND_IN, "1")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+      };
       thread::sleep(Duration::from_millis(300));
       child
    }

@@ -957,10 +957,6 @@ fn push_img_url_does_not_intern_url_or_id_and_clamps_style() {
       style_font_family_off:     None,
    };
 
-   let before = INTERNED
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .len();
    let url =
       String::from("https://cdn.discordapp.com/avatars/123456789012345678/deadbeef.png?size=32");
    let b = Builder::new(&SYM);
@@ -972,11 +968,17 @@ fn push_img_url_does_not_intern_url_or_id_and_clamps_style() {
       b.push_img_url(RawDiv::zeroed(), UI_IMG_ELEMENT_ID, "", 16.0, 8.0)
          .is_none()
    );
-   let after = INTERNED
+   // Not by its size, other tests put their own strings into the same table.
+   let interned = INTERNED
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .len();
-   assert_eq!(after, before, "push_img_url must not intern url or id");
+      .clone();
+   for kept in [url.as_str(), UI_IMG_ELEMENT_ID] {
+      assert!(
+         !interned.contains(kept),
+         "push_img_url must not intern {kept}"
+      );
+   }
 
    let seen = SEEN.lock().unwrap().clone();
    assert_eq!(seen.0.as_deref(), Some(url.as_str()));

@@ -85,7 +85,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **FavoriteEmojiFirst** | Lists your favorite emoji on top when you type a colon and a name | ✓ | ✓ | ✓ | ✓ |
 | **GifPaste** | Puts a chosen GIF's link in the message box so you can add text | ✓ | ✓ | - | - |
 | **GreetStickerPicker** | Lets you pick one of six greeting stickers when you right-click a wave button, like Wave to say hi! *The stickers are listed by name, without pictures. You can also type /greet, or /greet and a sticker ID.* | ✓ | ✓ | - | - |
-| **MoreQuickReactions** | Lets you choose how many quick reactions appear over a message, up to 42 | ✓ | ✓ | ✓ | - |
+| **MoreQuickReactions** | Lets you choose how many quick reactions appear over a message, up to 42. *A new number shows after you open another channel.* | ✓ | ✓ | ✓ | - |
 | **NoServerEmojis** | Leaves only standard emoji in the suggestions shown while you type. *The option for emoji from the current server gives wrong results.* | ✓ | ✓ | ✓ | ✓ |
 | **petpet** | Saves a petting GIF of an avatar or image to Downloads with /petpet. *Takes only PNG images from Discord and does not send the GIF. An Intel Mac shows no message when it is saved.* | ✓ | ✓ | part | - |
 | **StickerPaste** | Puts a picked sticker above the message box, so you can add text before you send it | ✓ | ✓ | ✓ | ✓ |

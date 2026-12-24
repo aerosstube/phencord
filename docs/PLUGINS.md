@@ -28,7 +28,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
-The list was written from the code of each plugin and checked against Discord 2.0.102043. Nobody has tried every plugin by hand on every system, and on an Intel Mac nobody has tried any yet. If one behaves differently for you, please [open an issue](https://github.com/aerosstube/phencord/issues/new/choose).
+The list was written from the code of each plugin and checked against Discord 2.0.102043. On Windows we also tried all of them in Discord, except some that only make sounds, need a real call or work in other programs. Nobody has tried every plugin on every system, and on an Intel Mac nobody has tried any yet. If one behaves differently for you, please [open an issue](https://github.com/aerosstube/phencord/issues/new/choose).
 
 ## Reading chat
 
@@ -45,7 +45,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **MessageLogger** | Shows the crossed-out old text above messages that other people edited. *Keeps edits, not deleted messages, and forgets them after a restart.* | ✓ | ✓ | ✓ | - |
 | **NoBlockedMessages** | Hides chat messages from people you have blocked or ignored. *On an Intel Mac only Ignore Messages works, and it leaves empty messages.* | ✓ | ✓ | part | - |
 | **NoUnblockToJump** | Takes you straight to messages from blocked or ignored people, without a warning window | ✓ | ✓ | ✓ | ✓ |
-| **ReplyTimestamp** | Shows above a reply when the original message was written. | ✓ | ✓ | - | - |
+| **ReplyTimestamp** | Shows above a reply when the original message was written | ✓ | ✓ | - | - |
 | **RevealAllSpoilers** | Reveals every spoiler in a message when you Ctrl-click. Add Shift for the whole channel. | ✓ | ✓ | - | - |
 | **ShikiCodeblocks** | Colors code in chat like a code editor, with ten themes or your own. *Only for code blocks that name their language.* | ✓ | ✓ | - | ✓ |
 | **ShowAllMessageButtons** | Shows the full row of buttons when you hover over a message, without holding Shift | ✓ | ✓ | ✓ | - |
@@ -103,12 +103,12 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |
 | **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless previews of larger ones. *Uses more data. Pictures that are already loaded stay as they are. On Linux only the previews are better.* | ✓ | ✓ | ✓ | part |
 | **HideMedia** | Adds a button that hides the pictures, files, stickers and embeds of one message | ✓ | ✓ | - | ✓ |
-| **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat. | ✓ | ✓ | - | part |
-| **ImageLink** | Keeps the address visible when a message holds nothing but a picture link | ✓ | ✓ | ✓ | part |
+| **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat | ✓ | ✓ | - | part |
+| **ImageLink** | Keeps the address visible when a message holds nothing but a picture link. *Messages from before you turned it on change only after a restart. When you send such a link, an invisible character goes out with it.* | ✓ | ✓ | ✓ | part |
 | **ImageZoom** | Zooms in on images in the viewer up to 50x, with adjustable scroll speed | ✓ | ✓ | ✓ | ✓ |
 | **NoMosaic** | Shows the pictures in a message one below the other, uncropped, instead of tiling them | ✓ | ✓ | - | ✓ |
 | **OpenInApp** | Opens Spotify, Steam, Epic Games, Tidal and Apple Music links in their desktop apps | ✓ | ✓ | ✓ | - |
-| **PictureInPicture** | Keeps a playing video or sound in a small floating player when you scroll away or change the channel. *The player opens over the top of the channel list.* | ✓ | ✓ | ✓ | ✓ |
+| **PictureInPicture** | Keeps a playing video or sound in a small floating player when you scroll away or change the channel. *The player opens over the top of the channel list and has no close button. Go back to the message to put it away.* | ✓ | ✓ | ✓ | ✓ |
 | **ReplaceGoogleSearch** | Opens Google search links in another engine, such as DuckDuckGo or your own. *Changes nothing until you choose an engine in the settings.* | ✓ | ✓ | ✓ | - |
 | **ReverseImageSearch** | Adds Google Lens, TinEye, Yandex and three more searches to the menu of a picture, in chat and in the viewer | ✓ | ✓ | - | - |
 | **UnsuppressEmbeds** | Adds a message button that hides link previews or brings them back. *On other people's messages it works only where you are allowed to manage messages.* | ✓ | ✓ | - | - |
@@ -118,7 +118,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
 | **BiggerStreamPreview** | Adds an option to the menu of a person who streams that opens the preview picture in full size. *It opens in your browser.* | ✓ | ✓ | - | - |
-| **CallTimer** | Tells you in a pop-up how long a call lasted once you leave. *There is no running timer during the call.* | part | part | part | - |
+| **CallTimer** | Tells you in a pop-up how long a call lasted once you leave. *There is no running timer during the call. If you turn the plugin on during a call, the time comes out too short.* | part | part | part | - |
 | **DisableCallIdle** | Keeps you in a quiet call and stops the move to the AFK channel. *On Linux only the direct call part works.* | ✓ | ✓ | ✓ | part |
 | **SecretRingToneEnabler** | Plays Discord's rare ringtone for calls, or the Snow Halation one if you choose | ✓ | ✓ | - | - |
 | **SpotifyControls** | Adds Previous, Play and Next buttons for the Spotify app to Phencord settings. *The track title does not show, and the buttons sit only in settings.* | part | part | part | - |
@@ -136,7 +136,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **ForceOwnerCrown** | Shows the owner's gold crown in the member list of servers where Discord leaves it out. *Discord does so where administrators have a group of their own in the list.* | ✓ | ✓ | - | - |
 | **KeepCurrentChannel** | Reopens your last channel when Discord starts or you switch accounts | ✓ | ✓ | - | - |
 | **MemberCount** | Shows how many members a server has, are online and in voice above the member list, and counts in the tooltip of its icon. *Knows who is online once you have opened the server.* | ✓ | ✓ | - | - |
-| **MutedServersActivityBadge** | Shows the small activity icon, such as for voice chats, on muted servers too | ✓ | ✓ | ✓ | ✓ |
+| **MutedServersActivityBadge** | Shows the small activity icon, such as for voice chats, on muted servers too. *After you turn it on, the icon appears once you open the server or something happens there.* | ✓ | ✓ | ✓ | ✓ |
 | **OverrideForumDefaults** | Opens forums as a list or gallery, sorted the way you choose | ✓ | ✓ | ✓ | ✓ |
 | **PauseInvitesForever** | Adds server menu entries that pause invites for a day or resume them. *Lasts 24 hours, not forever, and needs the Manage Server permission.* | ✓ | ✓ | - | - |
 | **PlainFolderIcon** | Shows closed server folders as one folder symbol in the folder's color | ✓ | ✓ | - | ✓ |
@@ -167,7 +167,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **SortFriendRequests** | Shows when each friend request arrived and keeps the newest on top | ✓ | ✓ | - | - |
 | **UnlockedAvatarZoom** | Lets you zoom in further, up to 16x, while cropping a new avatar | ✓ | ✓ | - | - |
 | **USRBG** | Marks profiles of people who have a banner on USRBG. *Shows only the words USRBG Banner, not the picture. People who also have a Nitro banner are left out unless you set Nitro First to USRBG banner.* | part | part | - | part |
-| **ViewIcons** | Opens avatars, banners and server icons in your browser from menus and profiles | ✓ | ✓ | - | - |
+| **ViewIcons** | Opens avatars, banners and server icons in your browser from menus and profiles. *Not from the menu of a chat in your list of direct messages.* | ✓ | ✓ | - | - |
 
 ## Your status
 
@@ -200,7 +200,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterSettings** | Opens menus and pop-ups instantly, without the fade. *The Settings screen and dialogs still fade in.* | ✓ | ✓ | - | - |
 | **ClientTheme** | Recolors Discord from a single color that you choose. | ✓ | ✓ | - | ✓ |
 | **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | ✓ | ✓ |
-| **IrcColors** | Gives every person's name its own steady color in chat and the member list. | ✓ | ✓ | - | ✓ |
+| **IrcColors** | Gives every person's name its own steady color in chat and the member list | ✓ | ✓ | - | ✓ |
 | **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text. *Discord shows that screen only when it has nothing saved yet, for example after you log in.* | ✓ | ✓ | ✓ | ✓ |
 | **NoF1** | Stops the F1 key from opening Discord's help | ✓ | ✓ | ✓ | - |
 | **NoTypingAnimation** | Freezes the moving dots shown while someone types | ✓ | ✓ | ✓ | - |

@@ -69,7 +69,6 @@ pub const EXPECTED_V1_PLUGIN_IDS: &[&str] = &[
    "streamerModeOnStream",
    "textReplace",
    "unindent",
-   "userVoiceShow",
    "vcDoubleClick",
    "vcNarrator",
    "volumeBooster",

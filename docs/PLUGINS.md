@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 125 | 126 | 63 | 44 |
+| Plugins that do something useful today | 125 | 126 | 62 | 44 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -116,7 +116,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **DisableCallIdle** | Keeps you in a quiet call and stops the move to the AFK channel. *On Linux only the direct call part works.* | ✓ | ✓ | ✓ | part |
 | **SecretRingToneEnabler** | Plays Discord's rare ringtone for calls, or the Snow Halation one if you choose | ✓ | ✓ | - | - |
 | **SpotifyControls** | Adds Previous, Play and Next buttons for the Spotify app to Phencord settings. *The track title does not show, and the buttons sit only in settings.* | part | part | part | - |
-| **UserVoiceShow** | Shows which voice channel a person is in next to their name in chat. *This is set when a message loads and does not update later.* | ✓ | ✓ | ✓ | - |
+| **UserVoiceShow** | Shows which voice channel people are in, in the member list, on their profiles and after their names in chat | ✓ | ✓ | - | - |
 | **VcNarrator** | Says out loud who joins or leaves your voice channel, and when you mute yourself | ✓ | ✓ | ✓ | - |
 | **VoiceChatDoubleClick** | Connects you to a voice channel only after two quick clicks | ✓ | ✓ | ✓ | - |
 | **VoiceMessages** | Turns on Discord's own voice message recording on your computer | ✓ | ✓ | ✓ | - |

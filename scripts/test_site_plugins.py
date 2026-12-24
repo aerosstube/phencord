@@ -197,7 +197,7 @@ class RepositoryTests(unittest.TestCase):
     def test_other_pages(self):
         self.assertEqual(shown(PLUGINS["VolumeBooster"].settings), [("Multiplier", "2x (from 1x to 5x)", ())])
         self.assertIn(("Volume", "1 (from 0 to 1)", ()), shown(PLUGINS["VcNarrator"].settings))
-        self.assertEqual({setting.default for setting in PLUGINS["NoReplyMention"].settings[:2]}, {"an example ID"})
+        self.assertEqual({setting.default for setting in PLUGINS["NoReplyMention"].settings[:2]}, {"empty"})
         colors = {setting.label: setting.default for setting in PLUGINS["IrcColors"].settings}
         self.assertEqual((colors["Lightness"], colors["Seed"]), ("70% (from 0% to 100%)", "empty"))
         self.assertIn(("Custom Start Time", "not set", ()), shown(PLUGINS["CustomRPC"].settings))
@@ -210,7 +210,7 @@ class RepositoryTests(unittest.TestCase):
     def test_every_website_a_plugin_can_ask_is_named_once(self):
         self.assertEqual({name: plugin.hosts for name, plugin in PLUGINS.items() if plugin.hosts}, {})
         asking = {name for name, plugin in PLUGINS.items() if sp.WEBSITE.search(plugin.powers[0])}
-        self.assertEqual(asking, {"Dearrow", "Decor", "MusicRichPresence", "ReviewDB", "ShikiCodeblocks", "USRBG"})
+        self.assertEqual(asking, {"Dearrow", "Decor", "MusicRichPresence", "ReviewDB", "ShikiCodeblocks", "USRBG", "UserMessagesPronouns"})
         self.assertFalse([name for name, plugin in PLUGINS.items() if sp.POWERS["HttpFetch"] in plugin.powers])
         with mock.patch.dict(sp.OWN_POWERS, clear=True):
             plugins = {plugin.name: plugin for plugin in sp.read_plugins(docs.ROOT)}
@@ -229,9 +229,9 @@ class RepositoryTests(unittest.TestCase):
         self.assertNotIn("ShowHiddenChannels", names)
 
     def test_settings_without_effect_are_left_out_and_still_exist(self):
-        voice = [setting.label for setting in PLUGINS["UserVoiceShow"].settings]
-        self.assertEqual(voice, ["Show In Messages"])
-        self.assertEqual(PLUGINS["UserVoiceShow"].silent, ("Show In User Profile Modal", "Show In Member List"))
+        timer = [setting.label for setting in PLUGINS["CallTimer"].settings]
+        self.assertEqual(timer, ["Format"])
+        self.assertEqual(PLUGINS["CallTimer"].silent, ("Show In Hover Card",))
         for folder, keys in sp.WITHOUT_EFFECT.items():
             code = sp.read_code(docs.ROOT / sp.WASM / folder)
             for key in keys:

@@ -217,8 +217,8 @@ class SiteTests(unittest.TestCase):
         page = " ".join("".join(PAGES["plugins/dearrow/index.html"].text).split())
         for words in ("Install Phencord, then open", "You can turn it on or off without restarting Discord.", "sponsor.ajay.app", "can do nothing beyond this list, except reach other websites from Phencord's fixed list."):
             self.assertIn(words, page)
-        page = " ".join("".join(PAGES["plugins/no-pending-count/index.html"].text).split())
-        self.assertIn("Discord also shows Hide Friend Requests Count and Hide Message Requests Count. They do nothing yet.", page)
+        page = " ".join("".join(PAGES["plugins/call-timer/index.html"].text).split())
+        self.assertIn("Discord also shows Show In Hover Card. It does nothing yet.", page)
         self.assertIn("can do nothing beyond this list. It cannot open", page)
         page = " ".join("".join(PAGES["plugins/show-hidden-channels/index.html"].text).split())
         self.assertIn("ShowHiddenChannels takes its name and idea from Vencord", page)

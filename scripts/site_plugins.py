@@ -98,7 +98,6 @@ WITHOUT_EFFECT = {
     "role-color-everywhere": ("memberList", "voiceUsers"),
     "show-hidden-things": ("showInvitesPaused",),
     "show-me-your-name": ("friendNicknames",),
-    "user-voice-show": ("showInUserProfileModal", "showInMemberList"),
     "usrbg": ("voiceBackground",),
 }
 # Discord asks once, while it starts, whether to send crash reports (wasm_bridge/restart.rs in the host).

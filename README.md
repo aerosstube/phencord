@@ -46,9 +46,9 @@ Windows and Macs with Apple Silicon get everything below. Linux and Intel Macs g
 
 ## Plugins, themes and wallpapers
 
-### 135 plugins with the names you know
+### 139 plugins with the names you know
 
-Most of the plugins start and stop while Discord is running, and Phencord tells you when one needs a restart. Of the 141 built-in plugins, 135 work today on at least one system, fully or partly. The other 6 are waiting for a fix.
+Most of the plugins start and stop while Discord is running, and Phencord tells you when one needs a restart. Of the 141 built-in plugins, 139 work today on at least one system, fully or partly. The other 2 are waiting for a fix.
 
 - **FakeNitro** sends emoji and stickers from any server. Others see them as pictures.
 - **ShowHiddenChannels** lists channels you cannot open and shows who is in the voice channels. Channel names and messages stay hidden, because Discord does not send them.
@@ -86,7 +86,7 @@ Set a picture as the background of the whole window and choose how much of it sh
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something today, of 141 | 133 | 134 | 68 | 49 |
+| Plugins that do something today, of 141 | 137 | 138 | 69 | 49 |
 | Themes | ✓ | ✓ | - | ✓ |
 | Wallpaper | ✓ | ✓ | - | - |
 

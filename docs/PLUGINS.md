@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 135 of them do something on at least one system today, and the other 6 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. 139 of them do something on at least one system today, and the other 2 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 133 | 134 | 68 | 49 |
+| Plugins that do something useful today | 137 | 138 | 69 | 49 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -117,6 +117,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
+| **BiggerStreamPreview** | Adds an option to the menu of a person who streams that opens the preview picture in full size. *It opens in your browser.* | ✓ | ✓ | - | - |
 | **CallTimer** | Tells you in a pop-up how long a call lasted once you leave. *There is no running timer during the call.* | part | part | part | - |
 | **DisableCallIdle** | Keeps you in a quiet call and stops the move to the AFK channel. *On Linux only the direct call part works.* | ✓ | ✓ | ✓ | part |
 | **SecretRingToneEnabler** | Plays Discord's rare ringtone for calls, or the Snow Halation one if you choose | ✓ | ✓ | - | - |
@@ -139,7 +140,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **OverrideForumDefaults** | Opens forums as a list or gallery, sorted the way you choose | ✓ | ✓ | ✓ | ✓ |
 | **PauseInvitesForever** | Adds server menu entries that pause invites for a day or resume them. *Lasts 24 hours, not forever, and needs the Manage Server permission.* | ✓ | ✓ | - | - |
 | **PlainFolderIcon** | Shows closed server folders as one folder symbol in the folder's color | ✓ | ✓ | - | ✓ |
-| **ServerInfo** | Shows member, channel and role counts and the boost level from a server's menu. *This is only a short pop-up. The card in Phencord settings stays empty.* | part | part | - | - |
+| **ServerInfo** | Shows the owner, the member, channel and role counts, the boost level and the dates of your servers on the Phencord page. *The option in a server's menu shows only a short pop-up.* | ✓ | ✓ | - | - |
 | **ServerListIndicators** | Shows how many friends are online, how many servers you have, or both | ✓ | ✓ | - | - |
 | **ShowHiddenChannels** | Lists channels you have no access to and shows who is in the voice channels. *The channels' names, topics and messages stay hidden, because Discord does not send them.* | ✓ | ✓ | part | part |
 | **ShowHiddenThings** | Marks timed-out people, says in a server's tooltip when its invites are paused, and adds Open in Mod View to every member's menu. *On an Intel Mac and on Linux it only adds the menu item.* | ✓ | ✓ | part | part |
@@ -175,6 +176,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **AutoDNDWhilePlaying** | Switches you to Do Not Disturb during games and restores your old status afterwards. *On an Intel Mac, others see the new status, but your own Discord keeps showing the old one.* | ✓ | ✓ | part | - |
 | **CustomIdle** | Sets after how many minutes without input you go idle, or keeps you online all the time | ✓ | ✓ | ✓ | ✓ |
 | **CustomRPC** | Shows an activity you write yourself, with your own text, pictures and two buttons. *Needs the ID of your own application from the Discord Developer Portal.* | ✓ | ✓ | ✓ | ✓ |
+| **GameActivityToggle** | Puts a button beside your microphone that hides the game you are playing. *Others stop seeing the game with your next status update. A second switch, for Spotify, is on the Phencord page. An Intel Mac has only the two switches there.* | ✓ | ✓ | part | - |
 | **IgnoreActivities** | Keeps chosen games, music or streams out of the status others see. *Nothing is hidden at first. Once you add an app to Ids List, all apps that are not on it are hidden, unless you set List Mode to Blacklist.* | ✓ | ✓ | ✓ | - |
 | **MusicRichPresence** | Shows the song you are listening to as your activity. *Needs an API key from a Last.fm Pro account and your username, or just a ListenBrainz username. Shows nothing while Spotify is your activity, unless you turn off Hide With Spotify.* | ✓ | ✓ | ✓ | ✓ |
 
@@ -204,6 +206,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoTypingAnimation** | Freezes the moving dots shown while someone types | ✓ | ✓ | ✓ | - |
 | **oneko** | Adds a small cat that runs after your mouse pointer in the Discord window | ✓ | ✓ | ✓ | - |
 | **RoleColorEverywhere** | Colors names in voice channels, reactions, polls and the member list, role headings, mentions and, if you turn it on, messages by role. *In a message with a mention the plain words around it keep their color.* | ✓ | ✓ | - | - |
+| **VencordToolbox** | Adds a wrench above the chat with shortcuts to the plugins and Phencord settings, a reload of themes and plugins, and a copy of the debug info | ✓ | ✓ | - | - |
 
 ## Notifications
 
@@ -213,6 +216,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoPendingCount** | Hides the red numbers for friend requests, message requests and Nitro offers | ✓ | ✓ | - | ✓ |
 | **NoSystemBadge** | Removes the unread badge from the Dock, the taskbar and the tray icon | ✓ | ✓ | ✓ | - |
 | **NotificationVolume** | Adds a slider that makes message, call and interface sounds quieter than voices. *On an Intel Mac it only changes notification sounds.* | ✓ | ✓ | part | - |
+| **OnePingPerDM** | Plays one sound per direct or group chat until you read it | ✓ | ✓ | - | - |
 | **RelationshipNotifier** | Tells you who unfriended you and which servers or groups you lost. *Also reports friends you removed, requests you declined and servers you left yourself.* | ✓ | ✓ | ✓ | - |
 | **XSOverlay** | Sends new messages to XSOverlay so you can read them in VR. *Needs XSOverlay, a Windows app. Messages from muted channels come through too.* | ✓ | - | - | - |
 
@@ -228,16 +232,12 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 ## Waiting for a fix
 
-These 6 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
+These 2 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
-| **BiggerStreamPreview** | Open the preview picture of a stream in a larger size |
 | **DontRoundMyTimestamps** | Round relative times down, so 7.6 years ago reads 7 years ago, not 8 |
-| **GameActivityToggle** | Hide the game you are playing and your Spotify activity with two switches |
-| **OnePingPerDM** | Play one sound per direct or group chat until you read it |
 | **ReadAllNotificationsButton** | Mark every server as read with one button |
-| **VencordToolbox** | Add a button above the chat with Phencord shortcuts |
 
 ## Your own plugins
 

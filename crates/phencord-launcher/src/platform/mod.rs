@@ -5,10 +5,7 @@ use std::{
       Path,
       PathBuf,
    },
-   process::{
-      Command,
-      Stdio,
-   },
+   process::Command,
 };
 
 use anyhow::{
@@ -141,25 +138,34 @@ pub fn resolve_executable(app_path: &Path) -> Result<PathBuf> {
 }
 
 /// Starts Discord as a double click on it does.
+#[cfg(target_os = "macos")]
 pub fn open_discord(exe: &Path) -> Result<()> {
-   #[cfg(target_os = "macos")]
-   let mut start = {
-      let bundle = exe
-         .ancestors()
-         .find(|dir| dir.extension().is_some_and(|e| e == "app"));
-      let mut open = Command::new("/usr/bin/open");
-      open.arg("--").arg(bundle.unwrap_or(exe));
-      open
-   };
-   #[cfg(not(target_os = "macos"))]
+   let bundle = exe
+      .ancestors()
+      .find(|dir| dir.extension().is_some_and(|e| e == "app"));
+   // It is done as soon as Discord starts, or when macOS refuses to start it.
+   let opened = Command::new("/usr/bin/open")
+      .arg("--")
+      .arg(bundle.unwrap_or(exe))
+      .output()?;
+   if !opened.status.success() {
+      let said = String::from_utf8_lossy(&opened.stderr);
+      bail!("macOS did not start Discord: {}", said.trim());
+   }
+   Ok(())
+}
+
+/// Starts Discord as a double click on it does.
+#[cfg(not(target_os = "macos"))]
+pub fn open_discord(exe: &Path) -> Result<()> {
    let mut start = Command::new(phencord_common::windows_shell::strip_verbatim_prefix(exe));
    // Discord stays when the terminal goes.
    #[cfg(unix)]
    std::os::unix::process::CommandExt::process_group(&mut start, 0);
    start
-      .stdin(Stdio::null())
-      .stdout(Stdio::null())
-      .stderr(Stdio::null())
+      .stdin(std::process::Stdio::null())
+      .stdout(std::process::Stdio::null())
+      .stderr(std::process::Stdio::null())
       .spawn()?;
    Ok(())
 }

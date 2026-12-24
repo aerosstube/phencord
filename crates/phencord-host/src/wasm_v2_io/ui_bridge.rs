@@ -87,6 +87,7 @@ pub(crate) fn allowlisted_icon_name(name: &str) -> Option<&'static str> {
       "Eye" => "Eye",
       "EyeSlash" => "EyeSlash",
       "Folder" => "Folder",
+      "GameController" => "GameController",
       "Bell" => "Bell",
       "BellSlash" => "BellSlash",
       "Crown" => "Crown",

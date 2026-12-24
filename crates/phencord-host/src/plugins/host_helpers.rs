@@ -164,7 +164,8 @@ pub mod permissions_rpc_dev {
       pub preferred_locale: Option<String>,
    }
 
-   #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+   #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+   #[serde(rename_all = "camelCase")]
    pub struct GameActivityState {
       pub show_current_game:     bool,
       pub show_spotify_activity: bool,
@@ -201,16 +202,23 @@ pub mod permissions_rpc_dev {
    #[cfg(not(test))]
    pub fn set_spotify_track_state(_state: Option<SpotifyTrackState>) {}
 
+   const GAME_ACTIVITY: &str = "gameActivityToggle";
+
+   /// What the plugin says about its two switches.
    pub fn game_activity_state() -> GameActivityState {
-      GameActivityState::default()
+      crate::wasm_bridge::get_panel_snapshot(GAME_ACTIVITY, GAME_ACTIVITY)
+         .and_then(|raw| serde_json::from_str(&raw).ok())
+         .unwrap_or_default()
    }
 
    pub fn toggle_game_activity() -> GameActivityState {
-      GameActivityState::default()
+      crate::wasm_bridge::press_plugin_button(GAME_ACTIVITY, "toggle_game");
+      game_activity_state()
    }
 
    pub fn toggle_spotify_activity() -> GameActivityState {
-      GameActivityState::default()
+      crate::wasm_bridge::press_plugin_button(GAME_ACTIVITY, "toggle_spotify");
+      game_activity_state()
    }
 
    pub fn active_custom_idle_policy() -> Option<IdlePolicy> {

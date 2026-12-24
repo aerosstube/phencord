@@ -897,3 +897,41 @@ fn plugin_knows_the_messages_read_before_it_was_switched_on() {
    });
    assert_eq!(menu.len(), 1);
 }
+
+/// The two buttons on the Phencord page are the ones of the plugin.
+#[test]
+fn game_activity_buttons_on_the_settings_page_hide_and_show_activities() {
+   use crate::plugins::permissions_rpc_dev::{
+      game_activity_state,
+      toggle_game_activity,
+      toggle_spotify_activity,
+   };
+   const PLAYING: u8 = 0;
+   const LISTENING: u8 = 2;
+   let hidden = |kind, name| super::should_filter_outbound_activity(kind, name, None);
+
+   let wasm = build_plugin(
+      "plugins/wasm/game-activity-toggle",
+      "phencord-plugin-game-activity-toggle",
+   );
+   let _g = Guard::acquire();
+   let home = TempHome::new("game-activity");
+   let paths = home.paths();
+   fs::write(paths.plugins_dir.join("gameActivityToggle.wasm"), wasm).unwrap();
+   pre_scan_for_boot(&paths);
+   super::sync_config(&enabled("gameActivityToggle"));
+   assert!(game_activity_state().show_current_game);
+   assert!(!hidden(PLAYING, "Factorio"));
+
+   assert!(!toggle_game_activity().show_current_game);
+   assert!(hidden(PLAYING, "Factorio"));
+   assert!(!hidden(LISTENING, "Spotify"));
+   assert!(!toggle_spotify_activity().show_spotify_activity);
+   assert!(hidden(LISTENING, "Spotify"));
+
+   assert!(toggle_game_activity().show_current_game);
+   assert!(!hidden(PLAYING, "Factorio"));
+
+   super::sync_config(&PhencordConfig::default());
+   assert!(!hidden(LISTENING, "Spotify"));
+}

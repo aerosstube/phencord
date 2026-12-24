@@ -161,6 +161,7 @@ pub(crate) use v2_backend_policy::{
    set_telemetry_policy,
    set_typing_suppression,
 };
+pub(crate) use v2_dispatch::press_plugin_button;
 #[allow(unused_imports)]
 pub(crate) use v2_policy_state::{
    active_custom_idle_timeout_ms,

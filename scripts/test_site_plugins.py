@@ -210,7 +210,7 @@ class RepositoryTests(unittest.TestCase):
     def test_every_website_a_plugin_can_ask_is_named_once(self):
         self.assertEqual({name: plugin.hosts for name, plugin in PLUGINS.items() if plugin.hosts}, {})
         asking = {name for name, plugin in PLUGINS.items() if sp.WEBSITE.search(plugin.powers[0])}
-        self.assertEqual(asking, {"Dearrow", "Decor", "MusicRichPresence", "ReviewDB", "ShikiCodeblocks", "USRBG", "UserMessagesPronouns"})
+        self.assertEqual(asking, {"Dearrow", "Decor", "MusicRichPresence", "ReviewDB", "ShikiCodeblocks", "Translate", "USRBG", "UserMessagesPronouns"})
         self.assertFalse([name for name, plugin in PLUGINS.items() if sp.POWERS["HttpFetch"] in plugin.powers])
         with mock.patch.dict(sp.OWN_POWERS, clear=True):
             plugins = {plugin.name: plugin for plugin in sp.read_plugins(docs.ROOT)}

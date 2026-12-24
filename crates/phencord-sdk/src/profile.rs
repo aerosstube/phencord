@@ -135,3 +135,97 @@ fn person_around(ancestor: &UiAncestorInfo) -> Option<String> {
       number.map(|n| n.to_string()).filter(|id| is_snowflake(id))
    })
 }
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   const MIA: &str = "100000000000000010";
+   const LEO: &str = "200000000000000020";
+   const CHAT: &str = "300000000000000030";
+
+   fn around(name: &str, number: Option<u64>) -> UiAncestorInfo {
+      UiAncestorInfo {
+         id_name:       Some(name.to_owned()),
+         id_number:     number,
+         automation_id: None,
+         label:         None,
+      }
+   }
+
+   fn node(target: u16, name: &str, ancestors: Vec<UiAncestorInfo>) -> UiNodeSnapshot {
+      UiNodeSnapshot {
+         node_handle: 1,
+         matched_target_idx: target,
+         id_name: Some(name.to_owned()),
+         id_number: None,
+         automation_id: None,
+         label: None,
+         child_count: 0,
+         background_rgba: None,
+         view_id: None,
+         nearest_id: None,
+         ancestors,
+      }
+   }
+
+   fn username(user: &str, ancestors: Vec<UiAncestorInfo>) -> UiNodeSnapshot {
+      node(1, &format!("{USERNAME_PREFIX}{user}"), ancestors)
+   }
+
+   #[test]
+   fn the_person_is_read_from_the_names_around_a_profile() {
+      let profile = OpenProfile::default();
+      let shown = |ancestor| {
+         let shown = profile.body(&node(0, BODY_ID, vec![ancestor]))?;
+         assert!(!shown.beside_dm);
+         Some(shown.user_id)
+      };
+      for name in [
+         format!("popout-frame-{MIA}"),
+         format!("popout-frame-{MIA}-{CHAT}"),
+         format!("member-row-{MIA}"),
+         format!("profile-body-{MIA}"),
+         format!("profile-connections-{MIA}.1"),
+         // The other number is the one of the conversation.
+         format!("rail-dm-{CHAT}-{MIA}"),
+      ] {
+         assert_eq!(shown(around(&name, None)).as_deref(), Some(MIA), "{name}");
+      }
+      let number = MIA.parse().ok();
+      assert_eq!(shown(around("member", number)).as_deref(), Some(MIA));
+      assert_eq!(shown(around("el", number)), None, "means nobody");
+      assert_eq!(shown(around("member", Some(7))), None);
+
+      let person = around(&format!("member-row-{MIA}"), None);
+      let nested = vec![around(BODY_ID, None), person.clone()];
+      assert_eq!(profile.body(&node(0, BODY_ID, nested)), None);
+      assert_eq!(profile.body(&node(1, BODY_ID, vec![person])), None);
+   }
+
+   #[test]
+   fn a_name_tells_only_of_the_profile_beside_a_direct_message() {
+      let mut profile = OpenProfile::default();
+      let in_popout = || vec![around("el", None), around(POPOUT_ID, None)];
+      let beside_dm = |user: &str| {
+         Some(Profile {
+            user_id:   user.to_owned(),
+            beside_dm: true,
+         })
+      };
+      let body = node(0, BODY_ID, Vec::new());
+      assert_eq!(profile.body(&body), None, "nobody has been named");
+      assert_eq!(profile.name(&body), None);
+
+      assert_eq!(profile.name(&username(MIA, Vec::new())), Some(true));
+      assert_eq!(profile.name(&username(MIA, Vec::new())), Some(false));
+      assert_eq!(profile.name(&username("7", Vec::new())), Some(false));
+      assert_eq!(profile.name(&username(LEO, in_popout())), Some(false));
+      assert_eq!(profile.body(&body), beside_dm(MIA));
+      // That one belongs to somebody else, it only does not say to whom.
+      assert_eq!(profile.body(&node(0, BODY_ID, in_popout())), None);
+
+      assert_eq!(profile.name(&username(LEO, Vec::new())), Some(true));
+      assert_eq!(profile.body(&body), beside_dm(LEO));
+   }
+}

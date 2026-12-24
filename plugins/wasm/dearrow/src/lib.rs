@@ -146,7 +146,8 @@ pub fn dearrow_text_scopes() -> Vec<UiTarget> {
 pub struct Dearrow {
    enabled:          bool,
    entries:          BoundedCache<DearrowEntry>,
-   titles:           BoundedCache<Title>,
+   /// YouTube embed titles per message, keyed by message id.
+   titles:           BoundedCache<Vec<(usize, Title)>>,
    toggled_original: BoundedCache<bool>,
    pending_http:     BTreeMap<u64, String>,
    waiting:          VecDeque<String>,
@@ -180,12 +181,50 @@ impl Dearrow {
       }
    }
 
-   /// Asks about a video, or about the next one that waits.
+   fn title_for(&self, key: &str) -> Option<&Title> {
+      let (msg_id, idx) = key.rsplit_once('-')?;
+      let idx: usize = idx.parse().ok()?;
+      self
+         .titles
+         .get(msg_id)?
+         .iter()
+         .find(|(at, _)| *at == idx)
+         .map(|(_, title)| title)
+   }
+
+   fn is_backed_off(&self, cx: &mut CxV2<'_, DearrowSettings>) -> bool {
+      let now_ms = cx.time().now_ms().unwrap_or(0);
+      self.backoff_until_ms.is_some_and(|u| now_ms < u)
+   }
+
+   /// Asks about a video, or queues it when both slots are busy.
    fn fetch_or_wait(&mut self, cx: &mut CxV2<'_, DearrowSettings>, video_id: &str) {
-      if self.pending_http.len() < MAX_IN_FLIGHT_HTTP {
+      if self.entries.contains_key(video_id) || self.pending_http.values().any(|v| v == video_id) {
+         return;
+      }
+      if !self.is_backed_off(cx) && self.pending_http.len() < MAX_IN_FLIGHT_HTTP {
          self.maybe_fetch_video(cx, video_id);
+         self.drain_waiting(cx);
       } else if self.waiting.len() < MAX_WAITING && !self.waiting.iter().any(|v| v == video_id) {
          self.waiting.push_back(video_id.to_owned());
+      }
+   }
+
+   fn drain_waiting(&mut self, cx: &mut CxV2<'_, DearrowSettings>) {
+      if self.is_backed_off(cx) {
+         return;
+      }
+      while self.pending_http.len() < MAX_IN_FLIGHT_HTTP {
+         let Some(next) = self.waiting.pop_front() else {
+            break;
+         };
+         self.maybe_fetch_video(cx, &next);
+         if self.is_backed_off(cx) {
+            if self.waiting.len() < MAX_WAITING {
+               self.waiting.push_front(next);
+            }
+            break;
+         }
       }
    }
 
@@ -301,23 +340,36 @@ impl PluginV2 for Dearrow {
       cx: &mut CxV2<'_, Self::Settings>,
       payload_json: &str,
    ) -> Verdict {
-      if !self.enabled || !payload_json.contains("youtu") {
+      if !self.enabled {
+         return Verdict::Pass;
+      }
+      if !payload_json.contains("youtu") {
+         if !self.titles.is_empty() && payload_json.contains("\"embeds\"") {
+            let message = scan_message(payload_json);
+            if message.embeds.is_some() {
+               if let Some(id) = message.id.as_deref() {
+                  self.titles.remove(id);
+               }
+            }
+         }
          return Verdict::Pass;
       }
       let message = scan_message(payload_json);
+      let embeds = message.embeds.as_deref().unwrap_or(&[]);
       let settings = cx.settings().clone();
       if settings.dearrow_by_default {
          // Discord sends the card a moment after the link. Asking for the link
          // already often has the new title and picture ready by then.
          let linked = videos_in(message.content.as_deref().unwrap_or_default());
-         let shown = message.embeds.iter().map(|embed| embed.video_id.clone());
+         let shown = embeds.iter().map(|embed| embed.video_id.clone());
          for video_id in linked.chain(shown).collect::<Vec<_>>() {
             self.fetch_or_wait(cx, &video_id);
          }
       }
       let (rep_titles, rep_thumbs) = replace_flags(&settings);
       let mut active: HashMap<&str, &DearrowEntry> = HashMap::new();
-      for embed in &message.embeds {
+      let mut next_titles = Vec::new();
+      for embed in embeds {
          let entry = self
             .entries
             .get(&embed.video_id)
@@ -325,15 +377,24 @@ impl PluginV2 for Dearrow {
          if let Some(entry) = entry {
             active.insert(embed.video_id.as_str(), entry);
          }
-         if let (Some(id), Some(original)) = (&message.id, &embed.original_title) {
+         if let Some(original) = &embed.original_title {
             let new = entry
                .and_then(|entry| entry.title.as_ref())
                .filter(|_| rep_titles);
-            self.titles.insert(format!("{id}-{}", embed.index), Title {
+            next_titles.push((embed.index, Title {
                video_id: embed.video_id.clone(),
                original: original.clone(),
                drawn:    new.unwrap_or(original).clone(),
-            });
+            }));
+         }
+      }
+      if message.embeds.is_some() {
+         if let Some(id) = message.id {
+            if next_titles.is_empty() {
+               self.titles.remove(&id);
+            } else {
+               self.titles.insert(id, next_titles);
+            }
          }
       }
       match rewrite_youtube_embeds(payload_json, &active, rep_titles, rep_thumbs) {
@@ -352,7 +413,7 @@ impl PluginV2 for Dearrow {
       }
       let word = snap.id_path.iter().find_map(|name| title_word(name));
       let Some((title, is_first)) =
-         word.and_then(|(key, is_first)| Some((self.titles.get(key)?, is_first)))
+         word.and_then(|(key, is_first)| Some((self.title_for(key)?, is_first)))
       else {
          return Vec::new();
       };
@@ -385,7 +446,7 @@ impl PluginV2 for Dearrow {
          .ancestors
          .first()
          .and_then(|a| a.id_name.as_deref()?.strip_prefix(EMBED_PREFIX))
-         .and_then(|key| self.titles.get(key));
+         .and_then(|key| self.title_for(key));
       let Some(title) = title else {
          return Vec::new();
       };
@@ -449,9 +510,7 @@ impl PluginV2 for Dearrow {
             let _ = cx.ui().request_refresh();
          }
       }
-      if let Some(next) = self.waiting.pop_front() {
-         self.maybe_fetch_video(cx, &next);
-      }
+      self.drain_waiting(cx);
    }
 }
 

@@ -29,6 +29,7 @@ use serde_json::{
 
 use crate::{
    Dearrow,
+   MAX_WAITING,
    json_rewrite::{
       rewrite_youtube_embeds,
       scan_message,
@@ -491,7 +492,7 @@ fn streaming_parsers_stay_aligned_on_wrong_types_and_cap_depth() {
            {"title": "Kept Title", "url": "https://youtu.be/abcDEF12345"}
        ]
    });
-   let found = scan_message(&weird_msg.to_string()).embeds;
+   let found = scan_message(&weird_msg.to_string()).embeds.unwrap();
    assert_eq!(found.len(), 2);
    assert_eq!(found[0].video_id, "dQw4w9WgXcQ");
    assert_eq!(found[0].original_title, None);
@@ -607,4 +608,143 @@ fn toggle_fetches_on_first_click_when_dearrow_by_default_is_false() {
    });
    assert_eq!(h.host().http_requests.len(), 1);
    assert_eq!(h.dispatch_incoming(&msg), Verdict::Pass);
+}
+
+#[test]
+fn cached_and_duplicate_videos_do_not_stall_waiting_videos() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   let answer_at = |h: &mut TestHarnessV2<Dearrow>, index: usize, title: &str| {
+      let req_id = h.host().http_requests[index].0;
+      let body =
+         json!({"titles": [{"title": title, "original": false, "votes": 9, "locked": true}]});
+      h.dispatch_http_response(&HttpResponseEvent {
+         req_id,
+         status: 200,
+         headers: Vec::new(),
+         body: body.to_string().into_bytes(),
+         error: None,
+      });
+   };
+   let v0 = "video-0-abc";
+   let v1 = "video-1-abc";
+   let v2 = "video-2-abc";
+   let v3 = "video-3-abc";
+   let v4 = "video-4-abc";
+   // Cache v0 and v1 first.
+   h.dispatch_incoming(&message("", &[v0, v1]));
+   assert_eq!(h.host().http_requests.len(), 2);
+   answer_at(&mut h, 0, "Cached 0");
+   answer_at(&mut h, 1, "Cached 1");
+
+   // v2 and v3 fill both slots; duplicate v3 and cached v0, v1 come before v4.
+   let link3 = format!("https://youtu.be/{v3}");
+   h.dispatch_incoming(&message("", &[v2]));
+   h.dispatch_incoming(&message(&link3, &[v3]));
+   h.dispatch_incoming(&message("", &[v0, v1, v4]));
+   assert_eq!(h.host().http_requests.len(), 4);
+
+   // Completing v2 must immediately start v4 instead of stalling on v3/v0/v1.
+   answer_at(&mut h, 2, "Calm 2");
+   assert_eq!(h.host().http_requests.len(), 5);
+   assert!(h.host().http_requests[4].1.url.ends_with(v4));
+   answer_at(&mut h, 3, "Calm 3");
+   answer_at(&mut h, 4, "Calm 4");
+   assert_eq!(h.host().http_requests.len(), 5);
+
+   // Already-cached videos must not occupy waiting slots and crowd out new
+   // ones.
+   let cached: Vec<String> = (0..MAX_WAITING).map(|i| format!("cch{i:08}")).collect();
+   for id in &cached {
+      let before = h.host().http_requests.len();
+      h.dispatch_incoming(&message("", &[id]));
+      answer_at(&mut h, before, "Cached");
+   }
+   let base = h.host().http_requests.len();
+   let fill_a = "fill-a-1234";
+   let fill_b = "fill-b-1234";
+   let fresh = "fresh-12345";
+   h.dispatch_incoming(&message("", &[fill_a, fill_b]));
+   for id in &cached {
+      h.dispatch_incoming(&message("", &[id]));
+   }
+   h.dispatch_incoming(&message("", &[fresh]));
+   answer_at(&mut h, base, "Fill A");
+   assert_eq!(h.host().http_requests.len(), base + 3);
+   assert!(h.host().http_requests[base + 2].1.url.ends_with(fresh));
+   answer_at(&mut h, base + 1, "Fill B");
+   answer_at(&mut h, base + 2, "Fresh");
+
+   // A 429 backoff keeps queued videos instead of dropping the next one.
+   let v5 = "video-5-abc";
+   let v6 = "video-6-abc";
+   let v7 = "video-7-abc";
+   let v8 = "video-8-abc";
+   let before_429 = h.host().http_requests.len();
+   h.host_mut().v1.now_ms = 1_000;
+   h.dispatch_incoming(&message("", &[v5, v6, v7, v8]));
+   assert_eq!(h.host().http_requests.len(), before_429 + 2);
+   let req5 = h.host().http_requests[before_429].0;
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id:  req5,
+      status:  429,
+      headers: Vec::new(),
+      body:    Vec::new(),
+      error:   None,
+   });
+   assert_eq!(h.host().http_requests.len(), before_429 + 2);
+   // After backoff expires, completing v6 fills both free slots with v7 and v8.
+   h.host_mut().v1.now_ms = 20_000;
+   let req6 = h.host().http_requests[before_429 + 1].0;
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id:  req6,
+      status:  200,
+      headers: Vec::new(),
+      body:    br#"{"titles": [], "thumbnails": []}"#.to_vec(),
+      error:   None,
+   });
+   assert_eq!(h.host().http_requests.len(), before_429 + 4);
+   assert!(h.host().http_requests[before_429 + 2].1.url.ends_with(v7));
+   assert!(h.host().http_requests[before_429 + 3].1.url.ends_with(v8));
+}
+
+#[test]
+fn editing_out_a_youtube_embed_clears_its_title_and_button() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   h.dispatch_incoming(&message("", &[VIDEO]));
+   answer(&mut h, "A calm title");
+   assert_eq!(title(&mut h, &WORDS), ["A calm title", "", "", ""]);
+   assert_eq!(button(&mut h), Some(true));
+
+   // Partial update without embeds keeps the cached title.
+   h.dispatch_incoming(&json!({ "id": MESSAGE, "pinned": true }).to_string());
+   assert_eq!(title(&mut h, &WORDS), ["A calm title", "", "", ""]);
+   assert_eq!(button(&mut h), Some(true));
+
+   // Editing the message to an unrelated link removes the stale YouTube title.
+   h.dispatch_incoming(
+      &json!({
+         "id": MESSAGE,
+         "content": "https://example.com/news",
+         "embeds": [{ "url": "https://example.com/news", "title": "News" }]
+      })
+      .to_string(),
+   );
+   assert_eq!(title(&mut h, &["News"]), ["News"]);
+   assert_eq!(button(&mut h), None);
+
+   // Editing a message that still mentions youtube in text but dropped the
+   // embed.
+   h.dispatch_incoming(&message("", &[VIDEO]));
+   assert_eq!(button(&mut h), Some(true));
+   h.dispatch_incoming(
+      &json!({
+         "id": MESSAGE,
+         "content": "removed the youtube link",
+         "embeds": []
+      })
+      .to_string(),
+   );
+   assert_eq!(button(&mut h), None);
 }

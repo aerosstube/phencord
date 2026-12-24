@@ -42,7 +42,8 @@ pub struct FoundEmbed {
 pub struct FoundMessage {
    pub id:      Option<String>,
    pub content: Option<String>,
-   pub embeds:  Vec<FoundEmbed>,
+   /// `None` when `"embeds"` was absent or not an array.
+   pub embeds:  Option<Vec<FoundEmbed>>,
 }
 
 /// Scans an incoming Discord message JSON without allocating a DOM tree.
@@ -109,42 +110,42 @@ pub fn scan_message(payload_json: &str) -> FoundMessage {
          d.deserialize_any(EmbedVisitor).map(Self)
       }
    }
-   struct EmbedsList(Vec<FoundEmbed>);
+   struct EmbedsList(Option<Vec<FoundEmbed>>);
    impl<'de> serde::Deserialize<'de> for EmbedsList {
       fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
          struct V;
          impl<'de> Visitor<'de> for V {
-            type Value = Vec<FoundEmbed>;
+            type Value = Option<Vec<FoundEmbed>>;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                f.write_str("a Discord embeds array or any ignored value")
             }
             fn visit_none<E>(self) -> Result<Self::Value, E> {
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
                d.deserialize_any(self)
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-               Ok(Vec::new())
+               Ok(None)
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                let mut out = Vec::new();
@@ -162,7 +163,7 @@ pub fn scan_message(payload_json: &str) -> FoundMessage {
                      break;
                   }
                }
-               Ok(out)
+               Ok(Some(out))
             }
          }
          d.deserialize_any(V).map(Self)

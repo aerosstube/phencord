@@ -41,7 +41,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **JumpToTop** | Puts a button in the channel header that opens the oldest message | ✓ | ✓ | - | - |
 | **MentionAvatars** | Puts a small picture into each mention, the avatar or the role's icon | - | ✓ | - | - |
 | **MessageLatency** | Shows the delay on messages that arrived two or more seconds late. *Marks only messages from other people, not your own.* | ✓ | ✓ | ✓ | - |
-| **MessageLinkEmbeds** | Shows the author and text of a linked message under the link. *Works only if Discord has already loaded the linked message since it started.* | ✓ | ✓ | ✓ | - |
+| **MessageLinkEmbeds** | Shows the author and text of a linked message under the link. *A message that Discord had not loaded before is shown as plain lines without a card. On an Intel Mac it is not shown at all.* | ✓ | ✓ | part | - |
 | **MessageLogger** | Shows the crossed-out old text above messages that other people edited. *Keeps edits, not deleted messages, and forgets them after a restart.* | ✓ | ✓ | ✓ | - |
 | **NoBlockedMessages** | Hides chat messages from people you have blocked or ignored. *On an Intel Mac only Ignore Messages works, and it leaves empty messages.* | ✓ | ✓ | part | - |
 | **NoUnblockToJump** | Takes you straight to messages from blocked or ignored people, without a warning window | ✓ | ✓ | ✓ | ✓ |

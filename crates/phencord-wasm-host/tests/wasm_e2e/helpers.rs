@@ -57,7 +57,6 @@ pub const EXPECTED_V1_PLUGIN_IDS: &[&str] = &[
    "fixImagesQuality",
    "iLoveSpam",
    "messageLatency",
-   "messageLinkEmbeds",
    "messageLogger",
    "notificationVolume",
    "relationshipNotifier",

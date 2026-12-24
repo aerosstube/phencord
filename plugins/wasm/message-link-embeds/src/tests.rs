@@ -1,11 +1,22 @@
 //! Unit tests for `MessageLinkEmbeds` (`messageLinkEmbeds`).
 
 use phencord_sdk::{
+   GetMessageRoute,
    Grant,
-   Plugin,
+   GrantV2,
+   PluginV2,
+   RestResponse,
+   RestRoute,
    SettingValue,
+   StoreQuery,
+   StoreSnapshotEntry,
+   UiAncestorInfo,
+   UiElement,
+   UiLeafElement,
+   UiNodeSnapshot,
+   UiOp,
    Verdict,
-   testing::TestHarness,
+   testing::TestHarnessV2,
 };
 use serde_json::{
    Value,
@@ -14,7 +25,7 @@ use serde_json::{
 
 use super::MessageLinkEmbeds;
 
-fn dispatch_json(harness: &mut TestHarness<MessageLinkEmbeds>, msg: Value) -> Option<Value> {
+fn dispatch_json(harness: &mut TestHarnessV2<MessageLinkEmbeds>, msg: Value) -> Option<Value> {
    match harness.dispatch_incoming(&msg.to_string()) {
       Verdict::Modified(out) => Some(serde_json::from_str(&out).expect("valid json")),
       Verdict::Pass | Verdict::Block => None,
@@ -23,7 +34,13 @@ fn dispatch_json(harness: &mut TestHarness<MessageLinkEmbeds>, msg: Value) -> Op
 
 #[test]
 fn manifest_matches_native_spec_and_grants() {
-   let manifest = <MessageLinkEmbeds as Plugin>::manifest();
+   let v2 = <MessageLinkEmbeds as PluginV2>::manifest_v2();
+   assert_eq!(v2.needs_v2, vec![
+      GrantV2::UiTapLayout,
+      GrantV2::DiscordStoreRead,
+      GrantV2::DiscordRestRead,
+   ]);
+   let manifest = v2.base;
    assert_eq!(manifest.id, "messageLinkEmbeds");
    assert_eq!(manifest.name, "MessageLinkEmbeds");
    assert_eq!(
@@ -50,7 +67,7 @@ fn manifest_matches_native_spec_and_grants() {
 
 #[test]
 fn message_link_embeds_renders_preview_and_clears_cache_on_token_change() {
-   let mut harness = TestHarness::<MessageLinkEmbeds>::new();
+   let mut harness = TestHarnessV2::<MessageLinkEmbeds>::new();
    harness.set_setting("automodEmbeds", SettingValue::String("always".to_owned()));
    harness.set_setting("messageBackgroundColor", SettingValue::Bool(true));
    harness.enable().expect("enable messageLinkEmbeds");
@@ -58,6 +75,7 @@ fn message_link_embeds_renders_preview_and_clears_cache_on_token_change() {
    assert!(
       harness
          .host()
+         .v1
          .css
          .as_deref()
          .is_some_and(|css| css.contains("--phencord-mle-mode: \"always\""))
@@ -89,7 +107,10 @@ fn message_link_embeds_renders_preview_and_clears_cache_on_token_change() {
    });
    let out = dispatch_json(&mut harness, linker).expect("preview embed inserted");
    assert_eq!(out["embeds"][0]["type"], "rich");
-   assert_eq!(out["embeds"][0]["description"], "Pinned announcement");
+   assert_eq!(
+      out["embeds"][0]["description"],
+      "Pinned announcement\n<#987654321098765432>"
+   );
    assert_eq!(out["embeds"][0]["color"], 0x313338);
 
    // clearMessageCache clears ONCE on setting transition, not on every
@@ -116,7 +137,7 @@ fn message_link_embeds_renders_preview_and_clears_cache_on_token_change() {
    let out_b = dispatch_json(&mut harness, linker_b).expect("preview embed inserted");
    assert_eq!(
       out_b["embeds"][0]["description"],
-      "Still cached while token unchanged"
+      "Still cached while token unchanged\n<#987654321098765432>"
    );
 
    // Link inside code span is ignored.
@@ -129,12 +150,12 @@ fn message_link_embeds_renders_preview_and_clears_cache_on_token_change() {
    assert!(dispatch_json(&mut harness, in_code).is_none());
 
    harness.disable();
-   assert!(harness.host().css.is_none());
+   assert!(harness.host().v1.css.is_none());
 }
 
 #[test]
 fn message_link_embeds_isolates_dms_and_untrusted_whitelist_guild_ids() {
-   let mut harness = TestHarness::<MessageLinkEmbeds>::new();
+   let mut harness = TestHarnessV2::<MessageLinkEmbeds>::new();
    harness.set_setting("listMode", SettingValue::String("whitelist".to_owned()));
    harness.set_setting(
       "idList",
@@ -218,7 +239,7 @@ fn message_link_embeds_isolates_dms_and_untrusted_whitelist_guild_ids() {
 
 #[test]
 fn message_link_embeds_show_history_targets_and_keep_known_guild() {
-   let mut harness = TestHarness::<MessageLinkEmbeds>::new();
+   let mut harness = TestHarnessV2::<MessageLinkEmbeds>::new();
    harness.enable().expect("enable messageLinkEmbeds");
    let link = |g: &str, c: &str, m: &str| format!("see https://discord.com/channels/{g}/{c}/{m}");
    let linker = |guild: &str, content: String| {
@@ -242,7 +263,10 @@ fn message_link_embeds_show_history_targets_and_keep_known_guild() {
    let g = "111111111111111111";
    let same_guild = linker(g, link(g, "333333333333333333", "123456789012345601"));
    let out = dispatch_json(&mut harness, same_guild).expect("same-guild history preview");
-   assert_eq!(out["embeds"][0]["description"], "from history");
+   assert_eq!(
+      out["embeds"][0]["description"],
+      "from history\n<#333333333333333333>"
+   );
 
    let other_guild = linker(
       "444444444444444444",
@@ -267,7 +291,10 @@ fn message_link_embeds_show_history_targets_and_keep_known_guild() {
       link(g, "333333333333333333", "123456789012345602"),
    );
    let cross_out = dispatch_json(&mut harness, cross).expect("known guild preserved");
-   assert_eq!(cross_out["embeds"][0]["description"], "live text");
+   assert_eq!(
+      cross_out["embeds"][0]["description"],
+      "live text\n<#333333333333333333>"
+   );
 
    // Never loaded: no empty stub card.
    let unknown = linker(g, link(g, "333333333333333333", "123456789012345609"));
@@ -276,7 +303,7 @@ fn message_link_embeds_show_history_targets_and_keep_known_guild() {
 
 #[test]
 fn message_link_embeds_blacklist_and_existing_embeds_dedup() {
-   let mut harness = TestHarness::<MessageLinkEmbeds>::new();
+   let mut harness = TestHarnessV2::<MessageLinkEmbeds>::new();
    harness.set_setting("listMode", SettingValue::String("blacklist".to_owned()));
    harness.set_setting(
       "idList",
@@ -322,7 +349,7 @@ fn message_link_embeds_blacklist_and_existing_embeds_dedup() {
 
 #[test]
 fn message_link_embeds_rejects_oversized_ids() {
-   let mut harness = TestHarness::<MessageLinkEmbeds>::new();
+   let mut harness = TestHarnessV2::<MessageLinkEmbeds>::new();
    harness.enable().expect("enable messageLinkEmbeds");
 
    let huge = "9".repeat(128);
@@ -357,4 +384,197 @@ fn message_link_embeds_rejects_oversized_ids() {
       .expect("valid id cached");
    assert!(cached.guild_id.is_none());
    assert!(cached.author_id.is_none());
+}
+
+const GUILD: &str = "111111111111111111";
+const HERE: &str = "222222222222222222";
+const THERE: &str = "333333333333333333";
+const TARGET: &str = "123456789012345601";
+const LINKER: u64 = 123_456_789_012_345_690;
+
+/// A message from a history page, they name no guild.
+fn linker(content: &str) -> Value {
+   json!({
+       "id": LINKER.to_string(),
+       "channel_id": HERE,
+       "author": { "id": "700000000000000007", "username": "c" },
+       "content": content
+   })
+}
+
+fn link(guild: &str, channel: &str) -> String {
+   format!("see https://discord.com/channels/{guild}/{channel}/{TARGET}")
+}
+
+/// Draws the message with the link, returns the lines below it.
+fn draw(h: &mut TestHarnessV2<MessageLinkEmbeds>) -> Vec<String> {
+   let around = |name: &str, number| {
+      UiAncestorInfo {
+         id_name:       Some(name.to_owned()),
+         id_number:     number,
+         automation_id: None,
+         label:         None,
+      }
+   };
+   let ops = h.dispatch_ui(&UiNodeSnapshot {
+      node_handle:        1,
+      matched_target_idx: 0,
+      id_name:            Some("{}/reveal".to_owned()),
+      id_number:          None,
+      automation_id:      None,
+      label:              None,
+      child_count:        5,
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          vec![
+         around("chat-visit-{}", Some(3)),
+         around("msg", Some(LINKER)),
+      ],
+   });
+   ops.iter()
+      .flat_map(|op| {
+         let UiOp::InsertElement(insert) = op else {
+            panic!("expected InsertElement, got {op:?}");
+         };
+         // Above the reactions.
+         assert_eq!(insert.index, 4);
+         let UiElement::Column(column) = &insert.element else {
+            panic!("expected Column, got {op:?}");
+         };
+         column.children.iter().map(|line| {
+            let UiLeafElement::Text(line) = line else {
+               panic!("expected Text, got {line:?}");
+            };
+            line.text.clone()
+         })
+      })
+      .collect()
+}
+
+fn answer_channel(h: &mut TestHarnessV2<MessageLinkEmbeds>, snapshot: Option<Value>) {
+   let (req, queries) = h
+      .host()
+      .store_reads
+      .last()
+      .expect("asks for a channel")
+      .clone();
+   assert_eq!(queries, vec![StoreQuery::Channel(THERE.to_owned())]);
+   h.dispatch_store_response(
+      req,
+      Ok(&[StoreSnapshotEntry {
+         query_index:   0,
+         found:         snapshot.is_some(),
+         snapshot_json: snapshot.map(|s| s.to_string()),
+      }]),
+   );
+}
+
+fn answer_message(h: &mut TestHarnessV2<MessageLinkEmbeds>, id: &str) {
+   let (req, route) = h
+      .host()
+      .rest_requests
+      .last()
+      .expect("asks for a message")
+      .clone();
+   let expected = GetMessageRoute {
+      channel_id: THERE.to_owned(),
+      message_id: TARGET.to_owned(),
+   };
+   assert_eq!(route, RestRoute::GetMessage(expected));
+   let body = json!({
+       "id": id,
+       "channel_id": THERE,
+       "author": { "id": "800000000000000008", "username": "b", "global_name": "Bea" },
+       "content": "from long ago"
+   });
+   let found = RestResponse {
+      status_code: 200,
+      body_json:   body.to_string(),
+   };
+   h.dispatch_rest_response(req, Ok(&found));
+}
+
+#[test]
+fn asks_discord_for_a_message_it_does_not_know() {
+   let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   h.enable().expect("enable messageLinkEmbeds");
+   assert!(dispatch_json(&mut h, linker(&link(GUILD, THERE))).is_none());
+   assert!(h.host().store_reads.is_empty());
+
+   // Nothing is asked for before the message is on the screen, and nothing
+   // twice.
+   assert!(draw(&mut h).is_empty());
+   assert!(draw(&mut h).is_empty());
+   assert_eq!(h.host().store_reads.len(), 1);
+   let rust = json!({ "id": THERE, "guild_id": GUILD, "name": "rust" });
+   answer_channel(&mut h, Some(rust));
+   assert!(draw(&mut h).is_empty());
+   assert!(draw(&mut h).is_empty());
+   assert_eq!(h.host().rest_requests.len(), 1);
+   answer_message(&mut h, TARGET);
+   assert_eq!(draw(&mut h), ["Bea in #rust", "from long ago"]);
+
+   // From now on Discord draws the preview itself.
+   let out = dispatch_json(&mut h, linker(&link(GUILD, THERE))).expect("a preview");
+   assert_eq!(out["embeds"][0]["author"]["name"], "Bea");
+   assert_eq!(out["embeds"][0].get("footer"), None);
+   assert!(draw(&mut h).is_empty());
+
+   // The link is gone after an edit.
+   h.set_setting("clearMessageCache", SettingValue::String("x".to_owned()));
+   assert!(dispatch_json(&mut h, linker(&link(GUILD, THERE))).is_none());
+   assert!(dispatch_json(&mut h, linker("no link")).is_none());
+   assert!(draw(&mut h).is_empty());
+   assert_eq!(h.host().rest_requests.len(), 1);
+   h.disable();
+   assert!(h.host().ui_targets.is_empty());
+}
+
+#[test]
+fn asks_for_nothing_where_the_link_does_not_lead() {
+   let other = json!({ "id": THERE, "guild_id": "444444444444444444", "name": "rust" });
+   let direct = json!({ "id": THERE, "guild_id": null, "name": null });
+   for snapshot in [None, Some(other), Some(direct)] {
+      let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+      h.enable().expect("enable messageLinkEmbeds");
+      assert!(dispatch_json(&mut h, linker(&link(GUILD, THERE))).is_none());
+      assert!(draw(&mut h).is_empty());
+      answer_channel(&mut h, snapshot);
+      assert!(draw(&mut h).is_empty());
+      assert!(h.host().rest_requests.is_empty());
+      assert_eq!(h.host().store_reads.len(), 1);
+   }
+}
+
+#[test]
+fn a_fetched_message_obeys_the_list_and_has_to_be_the_right_one() {
+   let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   h.enable().expect("enable messageLinkEmbeds");
+   assert!(dispatch_json(&mut h, linker(&link(GUILD, THERE))).is_none());
+   draw(&mut h);
+   let rust = json!({ "id": THERE, "guild_id": GUILD, "name": "rust" });
+   answer_channel(&mut h, Some(rust));
+   draw(&mut h);
+   answer_message(&mut h, "123456789012345602");
+   assert!(draw(&mut h).is_empty());
+
+   h.set_setting("clearMessageCache", SettingValue::String("x".to_owned()));
+   draw(&mut h);
+   answer_message(&mut h, TARGET);
+   assert_eq!(draw(&mut h).len(), 2);
+   let author = SettingValue::String("800000000000000008".to_owned());
+   h.set_setting("idList", author);
+   assert!(draw(&mut h).is_empty());
+}
+
+#[test]
+fn a_history_page_previews_links_into_its_own_channel() {
+   let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   h.enable().expect("enable messageLinkEmbeds");
+   let target = json!({ "id": TARGET, "channel_id": HERE, "content": "above" });
+   assert!(dispatch_json(&mut h, target).is_none());
+   let out = dispatch_json(&mut h, linker(&link(GUILD, HERE))).expect("a preview");
+   let text = format!("above\n<#{HERE}>");
+   assert_eq!(out["embeds"][0]["description"], text);
 }

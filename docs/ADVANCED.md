@@ -42,7 +42,8 @@ The Phencord, Plugins and Themes pages in the settings have buttons that open th
 
 1. Open the installer and choose **More**, then **Uninstall**. This takes Phencord out of Discord Phoenix.
 2. Delete the [folder of Phencord](#files-and-folders). It holds your settings, themes, own plugins and the log, on Windows and Linux also the downloaded Discord Phoenix.
-3. On macOS move **Discord Development** from Applications to the Trash. Then open **Keychain Access** and delete the certificate **Phencord Local Signer** with its key.
+3. On macOS move **Discord Development** and **Phencord Installer** from Applications to the Trash. Then open **Keychain Access** and delete the certificate **Phencord Local Signer** with its key.
+4. If you used the terminal command, delete the shortcuts **Phencord** and **Phencord (Safe Mode)** from the Start menu on Windows, or the folder `~/.local/opt/phencord` on Linux.
 
 To keep Discord Phoenix without Phencord on a Mac, replace the changed copy with a fresh one from Discord after the first step.
 

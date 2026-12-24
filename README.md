@@ -130,9 +130,9 @@ Do not switch off your antivirus for Phencord. If it complains, please [tell us]
 ## Before you install
 
 - **Your account.** Client mods are against Discord's Terms of Service, and nobody can promise that yours is safe. If losing the account would hurt, do not use one.
-- **What the installer changes.** Files of the separate Discord Phoenix, nothing in your usual Discord. On Windows it adds `phencord.dll`, makes Discord load it, and changes one media library so that noise suppression keeps working. On macOS it adds a library to the app and signs it again. On Linux it puts a small start script in the place of Discord's program.
+- **What the installer changes.** Files of the separate Discord Phoenix, nothing in your usual Discord. On Windows it adds `phencord.dll` and makes Discord load it. On macOS it adds a library to the app and signs it again. On both it also changes one media library so that noise suppression keeps working. On Linux it puts a small start script in the place of Discord's program.
 - **How to remove it.** Open the installer and choose **More**, then **Uninstall**. On Windows and Linux Discord's files are the original ones again. On macOS Discord's own signature is gone, so [get a fresh copy](docs/ADVANCED.md#remove-everything) if you want to keep Phoenix. Your settings and themes stay until you delete their folder.
-- **What plugins may do.** 140 of the 141 run in a WebAssembly sandbox. They cannot read your files or your keyboard, and only seven can reach the internet, at 16 fixed hosts. FakeNitro and Phencord itself are native code inside Discord, like in any mod.
+- **What plugins may do.** 140 of the 141 run in a WebAssembly sandbox. They cannot read your files or your keyboard. Seven of them can reach the internet, at 16 fixed hosts, and MusicRichPresence asks Last.fm or the ListenBrainz server you choose. FakeNitro and Phencord itself are native code inside Discord, like in any mod.
 - **What it sends.** Nothing about you. It asks GitHub for updates, which you can switch off, and gets Phoenix from Discord. A few plugins such as ReviewDB ask their own service once you switch them on.
 
 ## Questions

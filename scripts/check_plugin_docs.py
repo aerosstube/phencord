@@ -3,6 +3,7 @@
 
 Every plugin in plugins/wasm and the native FakeNitro have one row in docs/PLUGINS.md,
 under the name the Plugins page shows, and every "N built-in plugins" is the right number.
+The numbers for each system are the count of the rows that work there, fully or in part.
 """
 
 import re
@@ -18,6 +19,9 @@ NATIVE = "FakeNitro"
 ATTRIBUTE_NAME = re.compile(r'#\[(?:phencord_sdk::)?plugin(?:_v\d+)?\([^#]*?\bname\s*=\s*"([^"]+)"')
 ROW = re.compile(r"^\| \*\*(.+?)\*\* \|", re.MULTILINE)
 COUNT = re.compile(r"\b(\d+) built-in plugins\b")
+MARKS = re.compile(r"^\| \*\*.+?\*\* \| .* \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \|$", re.MULTILINE)
+TOTALS = re.compile(r"^\| Plugins that do something\b[^|]*\| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$", re.MULTILINE)
+WAITING = re.compile(r"^These (\d+) can be switched on", re.MULTILINE)
 
 
 def built_plugins(root):
@@ -45,10 +49,25 @@ def problems(names, texts):
     return found
 
 
+def wrong_totals(texts):
+    """The number of plugins for each system, and of those that wait for a fix."""
+    marks = MARKS.findall(texts[LIST])
+    waiting = len(ROW.findall(texts[LIST])) - len(marks)
+    expected = [tuple(str(sum(mark != "-" for mark in column)) for column in zip(*marks))]
+    found = [
+        f"{path}: says {totals} plugins for the four systems, the rows of {LIST} give {expected}"
+        for path in ("README.md", LIST)
+        if (totals := TOTALS.findall(texts[path])) != expected
+    ]
+    if (said := WAITING.findall(texts[LIST])) != [str(waiting)]:
+        found.append(f"{LIST}: says {said} plugins wait for a fix, there are {waiting}")
+    return found
+
+
 def main():
     texts = {path: (ROOT / path).read_text(encoding="utf-8") for path in COUNTED}
     names = built_plugins(ROOT)
-    found = problems(names, texts)
+    found = problems(names, texts) + wrong_totals(texts)
     print("\n".join(found) or f"All {len(names)} built-in plugins are listed.")
     return bool(found)
 

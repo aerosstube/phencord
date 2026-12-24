@@ -6,11 +6,11 @@ Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 125 | 126 | 62 | 44 |
+| Plugins that do something useful today | 124 | 125 | 64 | 44 |
 
 ✓ works, *part* works in part, - does not work there. Windows and Linux mean the usual 64-bit PC. On Windows and Linux for ARM Phencord has no settings pages yet, so plugins cannot be switched on there.
 
-The list was written from the code of each plugin and checked against Discord 2.0.102043. Nobody has tried every plugin by hand on every system. If one behaves differently for you, please [open an issue](https://github.com/aerosstube/phencord/issues/new).
+The list was written from the code of each plugin and checked against Discord 2.0.102043. Nobody has tried every plugin by hand on every system, and on an Intel Mac nobody has tried any yet. If one behaves differently for you, please [open an issue](https://github.com/aerosstube/phencord/issues/new).
 
 ## Reading chat
 
@@ -27,7 +27,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoBlockedMessages** | Removes messages of people you blocked or ignored from the chat. *On an Intel Mac only Ignore Messages works, and it leaves empty messages.* | ✓ | ✓ | part | - |
 | **NoUnblockToJump** | Takes you straight to messages from blocked or ignored people, without a warning window | ✓ | ✓ | ✓ | ✓ |
 | **RevealAllSpoilers** | Opens every spoiler of a message on Ctrl-click, add Shift for the whole channel | ✓ | ✓ | - | - |
-| **ShikiCodeblocks** | Colors code in chat like a code editor, with ten themes or your own. *Only for code blocks that name their language.* | ✓ | ✓ | ✓ | ✓ |
+| **ShikiCodeblocks** | Colors code in chat like a code editor, with ten themes or your own. *Only for code blocks that name their language.* | ✓ | ✓ | - | ✓ |
 | **ShowAllMessageButtons** | Shows the full button row on a hovered message without pressing Shift | ✓ | ✓ | ✓ | - |
 | **ValidUser** | Replaces unknown-user mentions in messages with the person's name | ✓ | ✓ | - | - |
 | **WhoReacted** | Writes up to three names of people who reacted beside each reaction | ✓ | ✓ | - | - |
@@ -63,7 +63,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **GreetStickerPicker** | Sends a greeting sticker by right click or by typing /greet. *No list to pick from; another sticker needs its ID after /greet.* | part | part | - | - |
 | **MoreQuickReactions** | Lets you choose how many quick reactions appear over a message, up to 42 | ✓ | ✓ | ✓ | - |
 | **NoServerEmojis** | Leaves only standard emoji in the suggestions shown while you type. *The option for emoji of the current server gives wrong results.* | ✓ | ✓ | ✓ | ✓ |
-| **petpet** | Saves a petting GIF of an avatar or image to Downloads with /petpet. *Takes only PNG images from Discord and does not send the GIF.* | ✓ | ✓ | - | - |
+| **petpet** | Saves a petting GIF of an avatar or image to Downloads with /petpet. *Takes only PNG images from Discord and does not send the GIF. An Intel Mac shows no message when it is saved.* | ✓ | ✓ | part | - |
 | **StickerPaste** | Puts a picked sticker into the message box, so you can add text first. *The sticker looks like a text code until you send.* | ✓ | ✓ | - | - |
 | **SuperReactionTweaks** | Opens the reaction picker on Super Reactions and sets how many play together | ✓ | ✓ | ✓ | - |
 
@@ -76,7 +76,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterUploadButton** | Opens the file picker when you click plus, Shift and click opens the menu | - | ✓ | - | - |
 | **CopyFileContents** | Puts a button on text and code files that copies everything inside. *Only for files up to 256 KB.* | ✓ | ✓ | - | - |
 | **Dearrow** | Replaces clickbait YouTube titles and preview pictures with ones suggested by DeArrow users. *A video changes only when its message loads again, not at first sight.* | part | part | part | - |
-| **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Common pictures, audio, video, PDF, TXT, JSON and ZIP, up to 64 MB.* | ✓ | ✓ | ✓ | - |
+| **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Common pictures, audio, video, PDF, TXT, JSON and ZIP, up to 64 MB. An Intel Mac has no menu entry and shows no message.* | ✓ | ✓ | part | - |
 | **FixImagesQuality** | Loads original images in chat, and lossless copies of very large ones. *Uses more data; pictures already loaded stay as they are.* | ✓ | ✓ | ✓ | - |
 | **HideMedia** | Adds a button that hides the pictures, files and embeds of one message | ✓ | ✓ | - | ✓ |
 | **ImageFilename** | Writes the file name, or the full link, on pictures and GIFs in chat. *The text is always visible, not only when you hover.* | ✓ | ✓ | - | part |
@@ -145,7 +145,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
-| **AutoDNDWhilePlaying** | Switches you to Do Not Disturb during games and restores your old status afterwards | ✓ | ✓ | - | - |
+| **AutoDNDWhilePlaying** | Switches you to Do Not Disturb during games and restores your old status afterwards. *On an Intel Mac others see it, your own Discord keeps showing the old status.* | ✓ | ✓ | part | - |
 | **CustomRPC** | Shows an activity you write yourself, with own text, pictures and two buttons. *Needs the ID of your own application from the Discord Developer Portal.* | ✓ | ✓ | ✓ | ✓ |
 | **IgnoreActivities** | Keeps chosen games, music or streams out of the status others see. *Nothing is hidden at first; Ids List hides all other apps by default.* | ✓ | ✓ | ✓ | - |
 | **MusicRichPresence** | Shows the song you play as your activity, taken from Last.fm or ListenBrainz. *Needs your Last.fm API key and username, or a ListenBrainz username.* | ✓ | ✓ | ✓ | ✓ |
@@ -184,8 +184,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NewGuildSettings** | Mutes every server you join and applies the notification settings you chose | ✓ | ✓ | - | - |
 | **NoPendingCount** | Hides the small Nitro badge. *The counts of friend and message requests stay.* | part | part | - | part |
 | **NoSystemBadge** | Removes the unread badge from the Dock, the taskbar and the tray icon | ✓ | ✓ | ✓ | - |
-| **NotificationVolume** | Adds a slider that makes message, call and interface sounds quieter than voices | ✓ | ✓ | - | - |
-| **OnePingPerDM** | Plays one sound per direct or group chat until you read it | ✓ | ✓ | - | - |
+| **NotificationVolume** | Adds a slider that makes message, call and interface sounds quieter than voices. *On an Intel Mac only the sound of notifications.* | ✓ | ✓ | part | - |
 | **RelationshipNotifier** | Tells you who unfriended you and which servers or groups you lost. *Also reports friends you removed and servers you left yourself.* | ✓ | ✓ | ✓ | - |
 | **XSOverlay** | Sends new messages to XSOverlay so you can read them in VR. *Needs XSOverlay, a Windows app; messages from muted channels come too.* | ✓ | - | - | - |
 
@@ -201,7 +200,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 ## Waiting for a fix
 
-These 14 can be switched on, but do nothing you can see on Discord 2.0.102043 yet.
+These 15 can be switched on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
@@ -211,6 +210,7 @@ These 14 can be switched on, but do nothing you can see on Discord 2.0.102043 ye
 | **GameActivityToggle** | Hide the game you play and your Spotify with two switches |
 | **MemberCount** | Show how many members are online and in voice |
 | **MessageClickActions** | Delete, edit or answer a message when you click on it |
+| **OnePingPerDM** | Play one sound per direct or group chat until you read it |
 | **PictureInPicture** | Open videos from the chat in a floating player |
 | **ReadAllNotificationsButton** | Mark every server as read with one button |
 | **ReplyTimestamp** | Show above a reply when the original message was written |

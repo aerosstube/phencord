@@ -16,6 +16,17 @@ LIST = """Phencord comes with 3 built-in plugins.
 """
 
 
+TOTALS = "| Plugins that do something today | 2 | 2 | 1 | 0 |\n"
+MARKED = f"""{TOTALS}
+| **ClearURLs** | Cleans links | ✓ | ✓ | part | - |
+| **FakeNitro** | Sends pictures. *Not all.* | part | ✓ | - | - |
+
+These 1 can be switched on, but do nothing yet.
+
+| **oneko** | A cat |
+"""
+
+
 def problems(plugins=LIST, readme="There are 3 built-in plugins.", agents="runs **3 built-in plugins** in all"):
     return cpd.problems(NAMES, {"README.md": readme, cpd.LIST: plugins, "AGENTS.md": agents})
 
@@ -33,6 +44,16 @@ class PluginDocsTests(unittest.TestCase):
         self.assertEqual(problems(readme="3 built-in plugins, 180 built-in plugins"), ["README.md: says 180 built-in plugins, there are 3"])
         self.assertEqual(problems(plugins=LIST.replace("with 3", "with 4")), ["docs/PLUGINS.md: says 4 built-in plugins, there are 3"])
         self.assertEqual(problems(agents="many plugins"), ['AGENTS.md: says nowhere "3 built-in plugins"'])
+
+    def test_the_numbers_of_the_systems_are_counted_from_the_rows(self):
+        def wrong(plugins=MARKED, readme=TOTALS):
+            return cpd.wrong_totals({"README.md": readme, cpd.LIST: plugins})
+
+        self.assertEqual(wrong(), [])
+        self.assertEqual([line[:9] for line in wrong(readme=TOTALS.replace("| 1 |", "| 2 |"))], ["README.md"])
+        self.assertEqual([line[:9] for line in wrong(readme="no table")], ["README.md"])
+        self.assertEqual(len(wrong(MARKED.replace("| part | - |", "| - | - |"))), 2)
+        self.assertEqual(wrong(MARKED.replace("These 1", "These 2")), ["docs/PLUGINS.md: says ['2'] plugins wait for a fix, there are 1"])
 
     def test_names_come_out_of_the_plugin_attribute(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -54,6 +75,7 @@ class PluginDocsTests(unittest.TestCase):
     def test_the_repository_itself(self):
         texts = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.COUNTED}
         self.assertEqual(cpd.problems(cpd.built_plugins(cpd.ROOT), texts), [])
+        self.assertEqual(cpd.wrong_totals(texts), [])
 
 
 if __name__ == "__main__":

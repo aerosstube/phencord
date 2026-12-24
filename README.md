@@ -77,11 +77,11 @@ Put a picture behind the whole window and choose how much of it shines through, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something today, of 141 | 125 | 126 | 62 | 44 |
+| Plugins that do something today, of 141 | 124 | 125 | 64 | 44 |
 | Themes | ✓ | ✓ | - | ✓ |
 | Wallpaper | ✓ | ✓ | - | - |
 
-Checked with Discord Phoenix 2.0.102043. We counted the plugins by reading the code of each one, not by trying every one by hand. There are [installers for Windows and Linux on ARM](https://github.com/aerosstube/phencord/releases/latest) too, but Phencord has no settings pages there yet, and Discord's own build for Linux on ARM has expired.
+Checked with Discord Phoenix 2.0.102043. We counted the plugins by reading the code of each one, not by trying every one by hand. Nobody has tried Phencord on an Intel Mac yet. There are [installers for Windows and Linux on ARM](https://github.com/aerosstube/phencord/releases/latest) too, but Phencord has no settings pages there yet, and Discord's own build for Linux on ARM has expired.
 
 With all plugins on, Discord opens 0.3 seconds later on Windows and 0.1 seconds later on Linux. On a Mac we could not measure a difference. [How we measured](https://github.com/aerosstube/phencord/pull/62)
 

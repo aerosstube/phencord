@@ -242,9 +242,13 @@ impl TimeoutStore {
    }
 
    /// Applies one member's `communication_disabled_until` update, returning
-   /// `true` if state changed.
+   /// `true` if state changed. What was left out has not changed, `null` ends
+   /// the timeout.
    pub fn apply_member(&mut self, guild_id: &str, member: &MemberPayload, now_ms: u64) -> bool {
-      let Some(user_id) = member.resolved_user_id() else {
+      let Some(user_id) = member
+         .resolved_user_id()
+         .filter(|_| member.communication_disabled_until.is_some())
+      else {
          return false;
       };
       if guild_id.is_empty() || user_id.is_empty() {
@@ -289,9 +293,6 @@ impl TimeoutStore {
          .flat_map(|op| op.items.iter().chain(&op.item));
       let listed = items.filter_map(|item| item.member.as_ref());
       for member in listed.chain(&list.members) {
-         if member.communication_disabled_until.is_none() {
-            continue;
-         }
          changed |= self.apply_member(gid, member, now_ms);
       }
       changed

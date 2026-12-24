@@ -404,6 +404,20 @@ fn guild_create_captures_timed_out_members_past_index_2048() {
 }
 
 #[test]
+fn an_event_about_something_else_leaves_the_timeout() {
+   let mut h = start();
+   silence_theo(&mut h, r#""2026-01-01T00:45:00Z""#);
+   h.dispatch_gateway(&gw(
+      "GUILD_MEMBER_UPDATE",
+      &format!(r#"{{"guild_id":"{GUILD}","user":{{"id":"{THEO}"}},"nick":"Teddy"}}"#),
+   ));
+   assert_eq!(in_member_list(&mut h, THEO).len(), 2);
+   assert!(h.plugin().active_timer_id().is_some());
+   silence_theo(&mut h, "null");
+   assert!(in_member_list(&mut h, THEO).is_empty());
+}
+
+#[test]
 fn a_longer_timeout_shows_its_new_time() {
    let mut h = start();
    for (until, left) in [("00:45", "45m"), ("02:00", "2h"), ("00:10", "10m")] {

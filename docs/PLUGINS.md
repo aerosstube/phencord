@@ -37,7 +37,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 |---|---|:--:|:--:|:--:|:--:|
 | **BetterSearch** | Sets a default order for message search and lets you copy message IDs from the results | ✓ | ✓ | - | - |
 | **FullSearchContext** | Adds jump, copy link and copy ID to the right-click menu of search results. *No reply, reaction, edit or delete entries.* | ✓ | ✓ | - | - |
-| **iLoveSpam** | Shows messages from accounts Discord marked as spammers instead of collapsing them | ✓ | ✓ | ✓ | - |
+| **iLoveSpam** | Shows messages from accounts Discord marked as spammers instead of collapsing them. *Only messages that arrive while Discord is open. Older ones stay collapsed.* | ✓ | ✓ | ✓ | - |
 | **JumpToTop** | Puts a button in the channel header that opens the oldest message | ✓ | ✓ | - | - |
 | **MentionAvatars** | Puts a small picture into each mention, the avatar or the role's icon | - | ✓ | - | - |
 | **MessageLatency** | Shows the delay on messages that arrived two or more seconds late. *Marks only messages from other people, not your own.* | ✓ | ✓ | ✓ | - |

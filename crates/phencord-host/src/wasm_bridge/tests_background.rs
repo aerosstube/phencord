@@ -31,6 +31,10 @@ use phencord_sdk::{
       ImplementedHooks,
       PluginManifestV2,
    },
+   types_v2_ui::{
+      MenuKind,
+      MenuTarget,
+   },
 };
 use phencord_wasm_host::{
    MANIFEST_SECTION_NAME,
@@ -71,6 +75,7 @@ use crate::{
       is_observed_gateway_event,
       observe_for_tests,
       presence_publish_requests,
+      read_message_for_tests,
       telemetry,
    },
    plugins::api::HookCaps,
@@ -848,4 +853,47 @@ fn servers_that_are_not_open_are_heard_while_the_plugin_restarts() {
    super::dispatch_gateway_event("GUILD_CREATE", &server);
    assert_eq!(health_of(ID), PluginHealth::NeedsRestart);
    assert!(is_observed_gateway_event("PASSIVE_UPDATE_V2"));
+}
+
+/// Discord does not read a message again while it shows its channel.
+#[test]
+fn plugin_knows_the_messages_read_before_it_was_switched_on() {
+   const ID: &str = "directFileDownload.desktop";
+   let wasm = build_plugin(
+      "plugins/wasm/direct-file-download",
+      "phencord-plugin-direct-file-download",
+   );
+   let _g = Guard::acquire();
+   let home = TempHome::new("read-before");
+   let paths = home.paths();
+   fs::write(paths.plugins_dir.join("directFileDownload.wasm"), wasm).unwrap();
+   pre_scan_for_boot(&paths);
+   let mut off = PhencordConfig::default();
+   off.fake_nitro.enabled = false;
+   super::sync_config(&off);
+   let message = r#"{
+      "id": "900000000000000001", "channel_id": "2", "content": "", "author": { "id": "3" },
+      "attachments": [{
+         "id": "4", "filename": "notes.txt", "size": 5,
+         "url": "https://cdn.discordapp.com/attachments/200000000000000002/4/notes.txt"
+      }]
+   }"#;
+   read_message_for_tests(message);
+
+   super::sync_config(&enabled(ID));
+   assert_eq!(health_of(ID), PluginHealth::Active);
+   let target = MenuTarget {
+      kind:       MenuKind::Message,
+      guild_id:   None,
+      channel_id: None,
+      message_id: Some("900000000000000001".to_owned()),
+      user_id:    None,
+      role_id:    None,
+      query_text: None,
+      url:        None,
+   };
+   let menu = live::with_plugins(Vec::new(), |plugins| {
+      plugins.dispatch_build_menu_items(ID, &target)
+   });
+   assert_eq!(menu.len(), 1);
 }

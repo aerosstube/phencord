@@ -80,6 +80,7 @@ pub(crate) use dispatch::{
    dispatch_timer,
    evaluate_open_url,
    remember_gateway_event,
+   remember_message,
 };
 use host_impl::LoaderHostBackend;
 pub(crate) use live::takes_events;

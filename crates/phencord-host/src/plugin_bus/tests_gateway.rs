@@ -4,7 +4,9 @@
 
 use std::{
    cell::Cell,
+   ffi::c_void,
    fs,
+   ptr,
    sync::{
       MutexGuard,
       PoisonError,
@@ -20,12 +22,15 @@ use phencord_common::{
 use super::{
    ACTIVE_ACCOUNTS,
    ACTIVE_GATEWAY,
+   KEEPS_MESSAGES,
+   ORIG_FROM_STR_MESSAGE,
    ORIG_GATEWAY_DISPATCH,
    install::{
       attach_caps_for,
       ensure_caps,
       hooks_for,
    },
+   messages::detour_from_str_message,
    presence::{
       detour_gateway_dispatch,
       ready_account,
@@ -113,6 +118,29 @@ fn deliver(state: usize, event: &str, payload: &str) {
    }
 }
 
+/// Has Discord read a message as it would while no plugin that is on listens to
+/// messages. The caller holds the plugin test lock.
+pub fn read_message_for_tests(payload: &str) {
+   unsafe extern "C" fn fake_from_str(
+      sret: *mut c_void,
+      _: *const u8,
+      _: usize,
+      _: usize,
+      _: usize,
+      _: usize,
+   ) -> *mut c_void {
+      sret
+   }
+   ensure_caps(HookCaps::NONE);
+   ORIG_FROM_STR_MESSAGE.store(fake_from_str as *const () as usize, Ordering::Release);
+   // SAFETY: `payload` outlives the call, and the fake original touches
+   // nothing.
+   unsafe {
+      detour_from_str_message(ptr::null_mut(), payload.as_ptr(), payload.len(), 0, 0, 0);
+   }
+   ORIG_FROM_STR_MESSAGE.store(0, Ordering::Release);
+}
+
 #[test]
 fn incoming_plugins_get_the_gateway_observer_but_fakenitro_alone_does_not() {
    let _env = Env::acquire();
@@ -148,6 +176,7 @@ fn observer_is_attached_at_boot_once_plugins_may_be_switched_on() {
    cfg.fake_nitro.enabled = false;
    crate::plugins::init_at_boot(&cfg);
    assert!(!ACTIVE_ACCOUNTS.load(Ordering::Acquire));
+   assert!(!KEEPS_MESSAGES.load(Ordering::Acquire));
 
    let root = std::env::temp_dir().join(format!("phencord-observer-{}", std::process::id()));
    fs::create_dir_all(root.join("plugins")).unwrap();
@@ -156,9 +185,11 @@ fn observer_is_attached_at_boot_once_plugins_may_be_switched_on() {
    fs::remove_dir_all(&root).unwrap();
    crate::plugins::init_at_boot(&cfg);
    assert!(ACTIVE_ACCOUNTS.load(Ordering::Acquire));
-   assert!(
-      attach_caps_for(HookCaps::NONE, true, false).contains(HookCaps::GATEWAY),
-      "that is the hook it needs"
+   assert!(KEEPS_MESSAGES.load(Ordering::Acquire));
+   assert_eq!(
+      attach_caps_for(HookCaps::NONE, true, true),
+      HookCaps::GATEWAY.union(HookCaps::INCOMING_MESSAGE),
+      "these are the hooks it needs"
    );
    assert!(
       !ACTIVE_GATEWAY.load(Ordering::Acquire),

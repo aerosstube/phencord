@@ -299,8 +299,8 @@ impl PluginSlot {
    }
 
    /// Plugins with a lower number start first: those that keep something from
-   /// other people, then those that miss messages for good while they are not
-   /// started. Gateway events and REST answers wait for a plugin.
+   /// other people, then those that may change messages, which is too late once
+   /// Discord has read them. Gateway events and REST answers wait for a plugin.
    pub(super) fn start_order(&self) -> u8 {
       let hides = self.grants.has_any_v2(&[
          GrantV2::PresenceControl,

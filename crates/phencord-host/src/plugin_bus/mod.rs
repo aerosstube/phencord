@@ -9,8 +9,8 @@
 //! **Strict lazy loading invariant:** calling [`init`] only stores resolved
 //! RVAs and attaches **zero** inline hooks. Individual hook pairs are attached
 //! on demand via [`ensure_caps`] only when at least one enabled plugin
-//! (including `FakeNitro`) requires that capability. The Gateway observer is
-//! there for plugins switched on later, too.
+//! (including `FakeNitro`) requires that capability. The Gateway observer and
+//! the hook of incoming messages are there for plugins switched on later, too.
 
 #[forbid(unsafe_code)] mod alert_queue;
 mod audio_voice;
@@ -136,7 +136,11 @@ pub use spoiler_reveal::{
    reveal_channel,
    reveal_message,
 };
-#[cfg(test)] pub use tests_gateway::observe_for_tests;
+#[cfg(test)]
+pub use tests_gateway::{
+   observe_for_tests,
+   read_message_for_tests,
+};
 #[allow(unused_imports)]
 pub(crate) use wave3_hooks::{
    Wave3InstallSummary,
@@ -244,6 +248,8 @@ pub(super) static ACTIVE_GATEWAY: AtomicBool = AtomicBool::new(false);
 /// an enabled plugin reads incoming messages, or WASM plugins may be switched
 /// on later.
 pub(super) static ACTIVE_ACCOUNTS: AtomicBool = AtomicBool::new(false);
+/// Incoming messages are kept for WASM plugins that may be switched on later.
+pub(super) static KEEPS_MESSAGES: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_VOICE_JOIN: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_EXPERIMENTS: AtomicBool = AtomicBool::new(false);
 pub(super) static ACTIVE_PRESENCE: AtomicBool = AtomicBool::new(false);
@@ -403,4 +409,5 @@ pub(crate) fn is_outgoing_active_for_tests() -> bool {
 pub fn reset_for_tests() {
    set_active_caps(HookCaps::NONE);
    ACTIVE_ACCOUNTS.store(false, Ordering::Release);
+   KEEPS_MESSAGES.store(false, Ordering::Release);
 }

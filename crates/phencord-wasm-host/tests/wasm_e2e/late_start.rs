@@ -16,7 +16,11 @@ use phencord_sdk::{
       SettingValue,
       Verdict,
    },
-   types_v2_ui::UiNodeSnapshot,
+   types_v2_ui::{
+      MenuKind,
+      MenuTarget,
+      UiNodeSnapshot,
+   },
 };
 use phencord_wasm_host::{
    MAX_GATEWAY_LARGE_PAYLOAD_BYTES,
@@ -51,8 +55,19 @@ fn hear(host: &WasmPluginHost, event: &str, payload: &Value) {
    });
 }
 
+/// Tells `host` about a message Discord reads.
+fn read(host: &WasmPluginHost, message: &Value) {
+   let payload_json = message.to_string();
+   host.remember_message(&payload_json);
+   host.dispatch_incoming_message(&payload_json);
+}
+
 /// All plugins that hear the gateway, not switched on.
 fn gateway_plugins() -> (WasmPluginHost, Arc<MockHostBackend>, BTreeSet<String>) {
+   plugins_that_hear(Grant::Gateway)
+}
+
+fn plugins_that_hear(grant: Grant) -> (WasmPluginHost, Arc<MockHostBackend>, BTreeSet<String>) {
    let backend = Arc::new(MockHostBackend::new());
    let mut host = WasmPluginHost::new(Arc::clone(&backend) as Arc<_>);
    host
@@ -61,7 +76,7 @@ fn gateway_plugins() -> (WasmPluginHost, Arc<MockHostBackend>, BTreeSet<String>)
    let ids = host
       .discovered_plugins()
       .into_iter()
-      .filter(|plugin| plugin.grants.contains(Grant::Gateway))
+      .filter(|plugin| plugin.grants.contains(grant))
       .map(|plugin| plugin.manifest.id)
       .collect();
    (host, backend, ids)
@@ -606,4 +621,101 @@ fn only_plugins_that_need_ready_miss_it() {
    let ready = &account()[0];
    hear(&host, ready.0, &ready.1);
    assert!(!host.misses_ready());
+}
+
+/// A message with a file, from 2021.
+fn message(n: u64) -> Value {
+   let id = (900_000_000_000_000_000 + n).to_string();
+   json!({
+      "id": id, "channel_id": "200000000000000002", "guild_id": "200000000000000000", "type": 0,
+      "content": format!("Look <@{ME}>, https://youtu.be/dQw4w9WgXcQ"),
+      "timestamp": "2021-10-19T12:38:41.191000+00:00", "edited_timestamp": null,
+      "author": { "id": (ME + 1).to_string(), "username": "friend", "global_name": "Friend" },
+      "mentions": [{ "id": ME.to_string(), "username": "me" }], "mention_everyone": false,
+      "attachments": [{
+         "id": id, "filename": "notes.txt", "size": 5, "content_type": "text/plain",
+         "url": format!("https://cdn.discordapp.com/attachments/200000000000000002/{id}/notes.txt"),
+         "proxy_url": format!("https://media.discordapp.net/attachments/200000000000000002/{id}/notes.txt")
+      }],
+      "reactions": [{ "count": 1, "me": false, "emoji": { "id": null, "name": "\u{1f44d}" } }],
+      "embeds": [], "components": [], "pinned": false, "tts": false, "flags": 0
+   })
+}
+
+/// Entries of the message menu DirectFileDownload offers only for files it
+/// knows.
+fn downloads(host: &WasmPluginHost, message: &Value) -> usize {
+   let target = MenuTarget {
+      kind:       MenuKind::Message,
+      guild_id:   None,
+      channel_id: None,
+      message_id: message["id"].as_str().map(str::to_owned),
+      user_id:    None,
+      role_id:    None,
+      query_text: None,
+      url:        None,
+   };
+   host.dispatch_build_menu_items(DOWNLOADS, &target).len()
+}
+
+const DOWNLOADS: &str = "directFileDownload.desktop";
+
+#[test]
+fn plugin_switched_on_later_knows_the_messages_on_the_screen() {
+   let account = account();
+   let messages = [message(1), message(2)];
+   let run = |later: bool| {
+      let (mut host, backend, ids) = plugins_that_hear(Grant::IncomingMessage);
+      // December 2026.
+      backend.set_unix_ms(1_798_000_000_000);
+      for (event, payload) in account.iter().take(2) {
+         hear(&host, event, payload);
+      }
+      if !later {
+         switch_on(&mut host, &ids);
+      }
+      for message in &messages {
+         read(&host, message);
+      }
+      if later {
+         switch_on(&mut host, &ids);
+      }
+      assert_eq!(messages.each_ref().map(|m| downloads(&host, m)), [1, 1]);
+      (backend.snapshot(), ids)
+   };
+   let ((early, ids), (late, _)) = (run(false), run(true));
+   assert_eq!(done(&late), done(&early), "old news");
+   for id in &ids {
+      assert_eq!(shown(&late, id), shown(&early, id), "{id}");
+   }
+}
+
+#[test]
+fn hook_call_does_not_wait_until_old_messages_are_read() {
+   let (mut host, ..) = plugins_that_hear(Grant::IncomingMessage);
+   read(&host, &message(1));
+   host.enable_plugin(DOWNLOADS).expect("enable");
+   read(&host, &message(2));
+   assert_eq!([1, 2].map(|n| downloads(&host, &message(n))), [0, 1]);
+   host.run_waiting_events(1);
+   assert_eq!([1, 2].map(|n| downloads(&host, &message(n))), [1, 1]);
+}
+
+#[test]
+fn frame_is_laid_out_again_once_a_plugin_knows_old_messages() {
+   for id in ["viewRaw", "messageLogger"] {
+      let (mut host, backend, _) = plugins_that_hear(Grant::IncomingMessage);
+      let on = BTreeSet::from([id.to_owned()]);
+      switch_on(&mut host, &on);
+      assert_eq!(backend.snapshot().refreshes, Vec::<String>::new(), "{id}");
+      read(&host, &message(1));
+      host.choose(&BTreeSet::new());
+      switch_on(&mut host, &on);
+      let draws = id == "viewRaw";
+      assert_eq!(
+         backend.snapshot().refreshes.len(),
+         usize::from(draws),
+         "{id}"
+      );
+   }
 }

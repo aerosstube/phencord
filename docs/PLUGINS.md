@@ -216,7 +216,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
-| **BetterRoleContext** | Adds entries to a role's menu that copy its ID, color and permissions. *View Permissions copies the list to the clipboard. It does not open a window.* | ✓ | ✓ | - | - |
+| **BetterRoleContext** | Adds entries to a role's menu that copy its color and its list of permissions. *Discord shows this menu only with Developer Mode on. Right-click a role in a small profile.* | ✓ | ✓ | - | - |
 | **Experiments** | Shows Discord's hidden Experiments, Build Overrides and Developer Options pages in settings | ✓ | ✓ | ✓ | ✓ |
 | **PermissionsViewer** | Lists what a member or a role may do, and what @everyone may do in a channel, from the right-click menu. *The pop-up names six permissions. You can copy the full list for a member or channel.* | ✓ | ✓ | - | - |
 | **ShowTimeoutDuration** | Shows how long a timeout still lasts, in the member list and after the name in chat. *Knows the people Discord has listed or told about since it started. With In the Tooltip there is only a clock in the member list, point at it to see the time.* | ✓ | ✓ | - | - |

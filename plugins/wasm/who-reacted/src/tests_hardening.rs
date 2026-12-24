@@ -292,3 +292,24 @@ fn every_reaction_on_the_screen_gets_its_names() {
    assert_eq!(host.inner.refresh_requests, refreshed);
    plugin.apply_disable(&mut CxV2::new(&mut host));
 }
+
+#[test]
+fn reactions_that_had_to_wait_are_asked_for_after_empty_answers() {
+   const MESSAGE: u64 = 1_585_708_746_112_237_716;
+   let mut host = TestHostV2::new();
+   let mut plugin = WhoReacted::default();
+   plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+   let pills = ["A", "B", "C", "D"].map(|emoji| pill(MESSAGE, emoji));
+   for pill in &pills {
+      plugin.on_ui(&mut CxV2::new(&mut host), pill);
+   }
+   assert_eq!(host.rest_calls.len(), 3);
+   let nobody = RestResponse {
+      status_code: 200,
+      body_json:   "[]".to_owned(),
+   };
+   plugin.on_rest_response(&mut CxV2::new(&mut host), 1, Ok(&nobody));
+   assert_eq!(host.inner.refresh_requests, 1);
+   plugin.on_ui(&mut CxV2::new(&mut host), &pills[3]);
+   assert_eq!(host.rest_calls.len(), 4);
+}

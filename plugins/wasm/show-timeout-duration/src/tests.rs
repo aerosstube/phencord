@@ -402,3 +402,13 @@ fn guild_create_captures_timed_out_members_past_index_2048() {
       Some("200000000000999999")
    );
 }
+
+#[test]
+fn a_longer_timeout_shows_its_new_time() {
+   let mut h = start();
+   for (until, left) in [("00:45", "45m"), ("02:00", "2h"), ("00:10", "10m")] {
+      silence_theo(&mut h, &format!(r#""2026-01-01T{until}:00Z""#));
+      let name = in_chat(&mut h, MESSAGE, "Theo", TextContext::MessageAuthor);
+      assert_eq!(name, format!("Theo (timeout {left})"));
+   }
+}

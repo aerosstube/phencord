@@ -18,6 +18,8 @@ use phencord_common::{
    processes,
 };
 use phencord_sigscan::{
+   Arch,
+   BinaryFormat,
    BinaryImage,
    ScanReport,
    locate_all,
@@ -66,9 +68,12 @@ fn scan_report(app_path: &Path) -> Result<ScanReport> {
    Ok(report)
 }
 
-/// Without these three Discord starts, but Phencord cannot show its pages.
-fn fits(report: &ScanReport) -> bool {
-   report.access_gate.is_ok() && report.settings.is_ok() && report.gpui.is_ok()
+/// Without these three Discord starts, but Phencord cannot show its pages. In
+/// Discord for Windows and Linux on ARM it never has any.
+pub(super) fn fits(report: &ScanReport) -> bool {
+   let has_pages = report.settings.is_ok() && report.gpui.is_ok();
+   let never_has = report.arch == Arch::Arm64 && report.format != BinaryFormat::MachO;
+   report.access_gate.is_ok() && (has_pages || never_has)
 }
 
 /// Looks whether this Phencord can work in this Discord. A new Discord moves
@@ -151,17 +156,14 @@ pub fn close_discord(app_path: &Path, on_open: impl FnOnce()) -> Result<bool> {
    processes::close_discord(&validate_phoenix_target(app_path)?.canon_exe, on_open)
 }
 
-/// Closes every Discord Phoenix the installer knows and returns the one that
-/// was open. A new copy may replace it, and could not start next to it.
-pub fn close_every_discord(on_open: impl Fn()) -> Result<Option<PathBuf>> {
-   let mut open = None;
+/// Closes every Discord Phoenix the installer knows. A new copy may replace it,
+/// and could not start next to it. `on_open` gets each one that was open.
+fn close_every_discord(mut on_open: impl FnMut(&Path)) -> Result<()> {
    for install in find_all_phoenix_installs(None) {
       let path = PathBuf::from(install.path);
-      if close_discord(&path, &on_open)? {
-         open = Some(path);
-      }
+      close_discord(&path, || on_open(&path))?;
    }
-   Ok(open)
+   Ok(())
 }
 
 fn ensure_starter_home() -> Result<PhencordPaths> {
@@ -306,9 +308,11 @@ pub fn launch_phencord(phoenix_app: &Path, safe_mode: bool) -> Result<String> {
 }
 
 /// Downloads the newest Discord Phoenix and returns where it is now.
-/// `on_progress` gets its version, the bytes so far and all bytes.
+/// `on_progress` gets its version, the bytes so far and all bytes. Discord can
+/// stay open for all of the download, `on_open` gets it when it is closed.
 pub fn download_official_phoenix(
    mut on_progress: impl FnMut(&str, u64, Option<u64>),
+   on_open: impl FnMut(&Path),
 ) -> Result<PathBuf> {
    let paths = PhencordPaths::resolve()?;
    paths.ensure_dirs()?;
@@ -316,7 +320,10 @@ pub fn download_official_phoenix(
    let arch = current_discord_arch();
    let manifest = fetch_phoenix_manifest(plat, arch)?;
    let managed = paths.root.join("phoenix");
-   download_and_install_phoenix_with_progress(&manifest, &managed, |done, total| {
-      on_progress(&manifest.version, done, total);
-   })
+   download_and_install_phoenix_with_progress(
+      &manifest,
+      &managed,
+      |done, total| on_progress(&manifest.version, done, total),
+      || close_every_discord(on_open),
+   )
 }

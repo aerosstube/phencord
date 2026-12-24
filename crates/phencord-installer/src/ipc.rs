@@ -24,6 +24,7 @@ use crate::{
    UiEvent,
    actions::{
       self,
+      EnvSnapshot,
       InstalledBuild,
    },
 };
@@ -117,6 +118,15 @@ const SIGNING_NOTE: &str = if cfg!(target_os = "macos") {
    ""
 };
 
+/// The Discord to scan, when it has the Phencord of this installer. Another
+/// build knows other Discords, and a newer one would have to scan again after
+/// this installer.
+pub(crate) fn to_look_at(snap: &EnvSnapshot) -> Option<String> {
+   let chosen = snap.chosen.as_ref()?;
+   let install = snap.installs.iter().find(|i| &i.path == chosen)?;
+   (install.phencord == InstalledBuild::Current).then(|| chosen.clone())
+}
+
 #[derive(Clone)]
 struct Page(EventLoopProxy<UiEvent>);
 
@@ -128,18 +138,14 @@ impl Page {
    fn snapshot(&self, chosen: Option<&Path>) {
       match actions::collect_snapshot(chosen) {
          Ok(snap) => {
-            let look_at = snap
-               .installs
-               .iter()
-               .find(|i| Some(&i.path) == snap.chosen.as_ref())
-               .filter(|i| i.phencord != InstalledBuild::None)
-               .map(|i| PathBuf::from(&i.path));
+            let look_at = to_look_at(&snap);
             self.send(json!({ "type": "snapshot", "data": snap }));
             // Takes a moment for a Discord that is new here, so it comes after.
             if let Some(path) = look_at {
-               if let Ok(found) = actions::scan_phoenix_binary(&path) {
+               if let Ok(found) = actions::scan_phoenix_binary(Path::new(&path)) {
                   self.send(json!({
                       "type": "knows_discord",
+                      "path": path,
                       "known": found.fits,
                       "starts": found.starts,
                       "detail": found.detail,
@@ -164,8 +170,8 @@ impl Page {
       self.send(failure(title, hint, error));
    }
 
-   fn closing(&self) {
-      self.work(STEP_START, "Closing Discord", "");
+   fn closing(&self, step: &str) {
+      self.work(step, "Closing Discord", "");
    }
 
    /// Says whether Discord starts.
@@ -192,11 +198,11 @@ impl Page {
       trouble: &str,
       change: impl FnOnce() -> Result<String>,
    ) {
-      let changed = actions::close_discord(path, || self.closing()).and_then(|open| {
-         was_open |= open;
-         change()
+      let closed = actions::close_discord(path, || {
+         was_open = true;
+         self.closing(STEP_START);
       });
-      match changed {
+      match closed.and_then(|_| change()) {
          Ok(detail) => {
             self.snapshot(Some(path));
             // A start has its own news, only a removal is worth more.
@@ -235,18 +241,20 @@ impl Page {
    }
 
    fn setup(&self) {
-      let trouble = "Discord Phoenix could not be downloaded";
-      let open = match actions::close_every_discord(|| self.closing()) {
-         Ok(open) => open,
-         Err(e) => return self.failed(trouble, "", &e),
-      };
       self.work(STEP_PHOENIX, "Asking Discord for the newest Phoenix", "");
       let mut shown = None;
-      let downloaded = actions::download_official_phoenix(|version, done, total| {
-         if let Some(event) = download_event(version, done, total, &mut shown) {
-            self.send(event);
-         }
-      });
+      let mut open = None;
+      let downloaded = actions::download_official_phoenix(
+         |version, done, total| {
+            if let Some(event) = download_event(version, done, total, &mut shown) {
+               self.send(event);
+            }
+         },
+         |path| {
+            open = Some(path.to_path_buf());
+            self.closing(STEP_PHOENIX);
+         },
+      );
       match downloaded {
          Ok(path) => {
             self.snapshot(Some(&path));
@@ -257,7 +265,7 @@ impl Page {
                self.start(&path, false);
             }
             self.failed(
-               trouble,
+               "Discord Phoenix could not be downloaded",
                "Check your internet connection and the free space on your disk, then try again.",
                &e,
             );
@@ -378,7 +386,7 @@ fn run(cmd: IpcCommand, page: &Page) {
          let path = PathBuf::from(path);
          // One that is open would only come to the front, with all its plugins.
          if safe {
-            if let Err(e) = actions::close_discord(&path, || page.closing()) {
+            if let Err(e) = actions::close_discord(&path, || page.closing(STEP_START)) {
                return page.failed("Discord did not start", "", &e);
             }
          }

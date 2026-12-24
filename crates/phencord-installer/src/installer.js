@@ -141,7 +141,7 @@ function render() {
   const hadFocus = document.activeElement === main;
   setText('mainLabel', now.main ? now.main.label : now.busy);
   main.disabled = !now.main;
-  if (main.disabled) hover.main = 0;
+  hover.main = now.main && main.matches(':hover') ? 1 : 0;
   // A button that is switched off loses the focus, it gets it back afterwards.
   if (hadFocus && main.disabled) wantsFocus = true;
   if (wantsFocus && !main.disabled) {
@@ -281,11 +281,11 @@ function dyeBird() {
   render();
 }
 
+// Typing a path takes the choice off the list, so the last word counts.
 function useChosen() {
-  const path = $('otherPath').value.trim();
   const picked = document.querySelector('#found input:checked');
+  const path = picked ? picked.value : $('otherPath').value.trim();
   if (path) run({ action: 'init', path });
-  else if (picked) run({ action: 'init', path: picked.value });
   else $('otherPath').focus();
 }
 
@@ -333,6 +333,8 @@ const EVENTS = {
     render();
   },
   knows_discord(evt) {
+    // The answer takes a while, by then somebody can have chosen another one.
+    if (evt.path !== chosen) return;
     unknown = evt.known ? null : evt.detail;
     refused = !evt.starts;
     render();
@@ -404,6 +406,13 @@ $('closeBtn').addEventListener('click', closeSheet);
 $('chooser').addEventListener('submit', (event) => {
   event.preventDefault();
   useChosen();
+});
+$('otherPath').addEventListener('input', () => {
+  for (const radio of document.querySelectorAll('#found input')) radio.checked = false;
+});
+// The menu of the engine is for web pages. It stays where text can be copied.
+window.addEventListener('contextmenu', (event) => {
+  if (!event.target.closest('input') && !String(getSelection())) event.preventDefault();
 });
 
 const isOverPage = (event) => !!event.target.closest('button, #sheet');

@@ -207,7 +207,7 @@ function dye(dt) {
   let up = 0;
   if (to > 0 || pic.dyed > 0) up = 1;
   else if (goal.knot) up = 0.25;
-  else if (isEager()) up = 0.34;
+  else if (isEager() && !goal.unplugged) up = 0.34;
   const ready = allTight() && pic.knot === 0 && freeCord.hooked && freeCord.reach >= 1;
   if (up > pic.climbed && !ready && !goal.knot) return true;
   const climbing = move('climbed', up, 3.2, dt, 'live', 'main');
@@ -241,6 +241,7 @@ function shakeAround(pin) {
   }
 }
 
+let hoppedFor = 0; // seconds since the pointer came to "Repair"
 function moveLoosePins(dt) {
   let moving = false;
   loosePins.forEach((loose, i) => {
@@ -276,7 +277,8 @@ function moveLoosePins(dt) {
     }
   });
   if (moving) soil('shade', 'cords');
-  const hopping = goal.lost > 0 && isEager();
+  hoppedFor = goal.lost > 0 && isEager() ? hoppedFor + dt : 0;
+  const hopping = hoppedFor > 0 && hoppedFor < 3;
   if (hopping) soil('cords');
   return move('hop', hopping ? 1 : 0, 6, dt, 'cords') || hopping || moving;
 }
@@ -469,7 +471,8 @@ function showFirst(picture) {
   dress();
   pic.drawn = goal.laid > 0 || calm.matches ? 1 : 0;
   pic.chalk = goal.laid < 1 ? 1 : 0;
-  pic.laid = pic.resting = goal.laid * STRETCHES;
+  pic.laid = goal.laid * STRETCHES;
+  pic.resting = Math.floor(pic.laid);
   pic.tight = STRETCHES;
   pic.brass = goal.brass ? 1 : 0;
   pic.wound = goal.card;
@@ -536,8 +539,10 @@ function fitWindow() {
   view.left = (view.width - STAGE_W * view.scale) / 2;
   view.top = (view.height - STAGE_H * view.scale) / 2;
   for (const { canvas } of [layers.board, layers.shade, layers.cords, layers.live]) {
-    canvas.width = Math.round(view.width * view.dpr);
-    canvas.height = Math.round(view.height * view.dpr);
+    // A window can be there before it has a size, and an empty canvas is an
+    // error for everything that paints with it.
+    canvas.width = Math.max(1, Math.round(view.width * view.dpr));
+    canvas.height = Math.max(1, Math.round(view.height * view.dpr));
   }
   soil(...EVERYTHING);
   paintDirty();

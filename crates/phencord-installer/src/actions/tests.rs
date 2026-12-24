@@ -10,7 +10,14 @@ use std::{
 };
 
 use phencord_common::PhencordPaths;
-use phencord_sigscan::patcher;
+use phencord_sigscan::{
+   Arch,
+   BinaryFormat,
+   BinaryImage,
+   ScanReport,
+   locate_all,
+   patcher,
+};
 use phencord_updater::{
    BUILD_STAMP,
    BuiltinPluginsCheck,
@@ -25,12 +32,14 @@ use super::{
    InstalledBuild,
    ops::{
       cleanup_managed_dirs,
+      fits,
       launch_phencord,
       prewarm_signatures,
    },
    payload::materialize_payload_file,
    target::{
       collect_snapshot,
+      collect_snapshot_in,
       compare_build,
       plugin_trouble,
       validate_phoenix_target,
@@ -682,6 +691,21 @@ fn a_discord_named_by_the_user_is_on_the_list_and_chosen() {
    let _ = fs::remove_dir_all(&root);
 }
 
+/// Scripts make the settings before Phencord is in Discord for the first time.
+#[test]
+fn phencord_was_here_when_it_has_run_in_discord() {
+   let root = temp_dir("was-here");
+   let paths = PhencordPaths::from_root(root.join("home"));
+   let was_here = || collect_snapshot_in(&paths, None).unwrap().was_here;
+   assert!(!was_here());
+   paths.ensure_dirs().unwrap();
+   fs::write(&paths.config_file, "{}").unwrap();
+   assert!(!was_here());
+   fs::write(&paths.log_file, "").unwrap();
+   assert!(was_here());
+   let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn the_usual_discord_is_refused_until_it_has_phencord_from_before() {
    let root = temp_dir("usual");
@@ -717,6 +741,30 @@ fn the_usual_discord_is_refused_until_it_has_phencord_from_before() {
       assert!(said.starts_with("This is the usual Discord."), "{said}");
    }
    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn discord_for_arm_has_no_pages_to_look_for_except_on_a_mac() {
+   let bytes = tiny_macho();
+   let mut report = locate_all(&BinaryImage::from_bytes(&bytes).unwrap());
+   assert!(!fits(&report));
+   report.access_gate = Ok(Default::default());
+   let fits_as = |format, arch| {
+      fits(&ScanReport {
+         format,
+         arch,
+         ..report.clone()
+      })
+   };
+   assert!(fits_as(BinaryFormat::Pe, Arch::Arm64));
+   assert!(fits_as(BinaryFormat::Elf, Arch::Arm64));
+   assert!(!fits_as(BinaryFormat::MachO, Arch::Arm64));
+   assert!(!fits_as(BinaryFormat::Pe, Arch::X64));
+
+   report.settings = Ok(Default::default());
+   assert!(!fits(&report));
+   report.gpui = Ok(Default::default());
+   assert!(fits(&report));
 }
 
 #[test]

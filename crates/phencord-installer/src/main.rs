@@ -107,6 +107,19 @@ fn opening_size(screen: Option<LogicalSize<f64>>) -> LogicalSize<f64> {
    )
 }
 
+/// The middle of the free space. Windows itself would go by its last windows,
+/// and on a small screen the lower edge would lie behind the taskbar.
+#[cfg(any(target_os = "windows", test))]
+fn opening_place(
+   screen: LogicalSize<f64>,
+   size: LogicalSize<f64>,
+) -> tao::dpi::LogicalPosition<f64> {
+   tao::dpi::LogicalPosition::new(
+      ((screen.width - size.width) / 2.0).max(0.0),
+      ((screen.height - TAKEN_BY_BARS - size.height) / 2.0).max(0.0),
+   )
+}
+
 fn is_allowed_navigation(url: &str) -> bool {
    matches!(
       url,
@@ -158,10 +171,12 @@ fn windows_webview_data_dir() -> PathBuf {
    dir
 }
 
+/// The drawing of the program's icon that was made for this size.
 #[cfg(target_os = "windows")]
-fn load_windows_icon() -> Option<tao::window::Icon> {
+fn load_windows_icon(points: f64, scale: f64) -> Option<tao::window::Icon> {
    use tao::platform::windows::IconExtWindows;
-   tao::window::Icon::from_resource(1, None).ok()
+   let side = (points * scale).round() as u32;
+   tao::window::Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(side, side))).ok()
 }
 
 #[derive(Debug)]
@@ -177,16 +192,30 @@ fn main() -> Result<()> {
    #[cfg(target_os = "macos")]
    macos_menu::install_default_menu(proxy.clone());
 
-   let screen = event_loop
-      .primary_monitor()
+   let monitor = event_loop.primary_monitor();
+   let screen = monitor
+      .as_ref()
       .map(|monitor| monitor.size().to_logical(monitor.scale_factor()));
+   let size = opening_size(screen);
    let window_builder = WindowBuilder::new()
       .with_title("Phencord Installer")
       .with_theme(Some(Theme::Dark))
-      .with_inner_size(opening_size(screen))
+      .with_inner_size(size)
       .with_min_inner_size(MIN_WINDOW_SIZE);
    #[cfg(target_os = "windows")]
-   let window_builder = window_builder.with_window_icon(load_windows_icon());
+   let window_builder = {
+      use tao::platform::windows::WindowBuilderExtWindows;
+      let scale = monitor.map_or(1.0, |monitor| monitor.scale_factor());
+      // Without the second one the taskbar shows a nameless picture until
+      // Windows has looked into the program.
+      let builder = window_builder
+         .with_window_icon(load_windows_icon(16.0, scale))
+         .with_taskbar_icon(load_windows_icon(32.0, scale));
+      match screen {
+         Some(screen) => builder.with_position(opening_place(screen, size)),
+         None => builder,
+      }
+   };
    let window = window_builder.build(&event_loop)?;
 
    let html_bytes = Arc::new(render_installer_html().into_bytes());
@@ -214,6 +243,10 @@ fn main() -> Result<()> {
       .with_ipc_handler(move |req| {
          ipc::handle_ipc(req.into_body(), ipc_proxy.clone());
       });
+
+   // F5 would load the page again, and searching or printing it makes no sense.
+   #[cfg(target_os = "windows")]
+   let builder = wry::WebViewBuilderExtWindows::with_browser_accelerator_keys(builder, false);
 
    #[cfg(any(target_os = "windows", target_os = "macos"))]
    let webview = builder.build(&window)?;

@@ -421,7 +421,13 @@ fn path_example() -> String {
 /// What is installed on this computer. `chosen` is the Discord Phoenix the page
 /// works on, an error says why it cannot be one.
 pub fn collect_snapshot(chosen: Option<&Path>) -> Result<EnvSnapshot> {
-   let paths = PhencordPaths::resolve()?;
+   collect_snapshot_in(&PhencordPaths::resolve()?, chosen)
+}
+
+pub(super) fn collect_snapshot_in(
+   paths: &PhencordPaths,
+   chosen: Option<&Path>,
+) -> Result<EnvSnapshot> {
    let chosen_exe = chosen
       .map(validate_phoenix_target)
       .transpose()?
@@ -431,7 +437,7 @@ pub fn collect_snapshot(chosen: Option<&Path>) -> Result<EnvSnapshot> {
    // gets everything new with the update.
    let current = |install: &&mut DetectedInstall| install.phencord == InstalledBuild::Current;
    if has_wasm_bundle() && installs.iter_mut().any(|i| current(&i)) {
-      let trouble = plugin_trouble(check_builtin_plugins(&paths));
+      let trouble = plugin_trouble(check_builtin_plugins(paths));
       for install in installs.iter_mut().filter(current) {
          install.trouble.clone_from(&trouble);
       }
@@ -456,7 +462,9 @@ pub fn collect_snapshot(chosen: Option<&Path>) -> Result<EnvSnapshot> {
       os: env::consts::OS.to_owned(),
       arch: env::consts::ARCH.to_owned(),
       phencord_home: paths.root.display().to_string(),
-      was_here: paths.config_file.exists(),
+      // Only Phencord inside Discord writes it. The settings are there earlier,
+      // the installation scripts make them.
+      was_here: paths.log_file.exists(),
       installs,
       chosen,
       path_example: path_example(),

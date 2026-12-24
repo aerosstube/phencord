@@ -1,12 +1,18 @@
 use std::collections::BTreeSet;
 
 use super::{
+   actions::{
+      DetectedInstall,
+      EnvSnapshot,
+      InstalledBuild,
+   },
    ipc::{
       InFlightGuard,
       IpcCommand,
       download_event,
       failure,
       is_mutation_in_flight,
+      to_look_at,
    },
    *,
 };
@@ -209,6 +215,32 @@ fn the_window_opens_smaller_on_a_small_screen_and_keeps_its_shape() {
 }
 
 #[test]
+fn the_window_opens_above_the_taskbar() {
+   // Windows 11 at 100 percent: 31 for the title bar, 48 for the taskbar.
+   for (width, height) in [
+      (1024.0, 768.0),
+      (1366.0, 768.0),
+      (1093.0, 614.0),
+      (1920.0, 1080.0),
+   ] {
+      let screen = LogicalSize::new(width, height);
+      let size = opening_size(Some(screen));
+      let place = opening_place(screen, size);
+      let right = width - place.x - size.width;
+      assert!((place.x - right).abs() < 1.0, "{width}x{height}: {place:?}");
+      let lower_edge = place.y + 31.0 + size.height;
+      assert!(
+         place.y >= 0.0 && lower_edge <= height - 48.0,
+         "{width}x{height}: {place:?}"
+      );
+   }
+   // Too small for the window, its title bar stays in sight.
+   let tiny = LogicalSize::new(640.0, 480.0);
+   let place = opening_place(tiny, opening_size(Some(tiny)));
+   assert_eq!((place.x, place.y), (0.0, 0.0));
+}
+
+#[test]
 fn a_command_the_page_waits_for_holds_the_guard() {
    let waits = |raw: &str| {
       serde_json::from_str::<IpcCommand>(raw)
@@ -229,6 +261,50 @@ fn a_command_the_page_waits_for_holds_the_guard() {
    assert!(!waits(
       r#"{"action":"open_url","url":"https://github.com"}"#
    ));
+}
+
+#[test]
+fn only_a_discord_with_the_phencord_of_this_installer_is_scanned() {
+   let with = |phencord| {
+      let install = |path: &str, phencord| {
+         DetectedInstall {
+            label: "Discord Development".to_owned(),
+            path: path.to_owned(),
+            phencord,
+            phencord_version: None,
+            trouble: None,
+            is_managed: false,
+         }
+      };
+      EnvSnapshot {
+         version:       "0.3.6".to_owned(),
+         os:            "macos".to_owned(),
+         arch:          "aarch64".to_owned(),
+         phencord_home: "/home".to_owned(),
+         was_here:      true,
+         installs:      vec![
+            install("/other", InstalledBuild::Current),
+            install("/chosen", phencord),
+         ],
+         chosen:        Some("/chosen".to_owned()),
+         path_example:  String::new(),
+         has_loader:    true,
+      }
+   };
+   for other in [
+      InstalledBuild::None,
+      InstalledBuild::Older,
+      InstalledBuild::Newer,
+   ] {
+      assert_eq!(to_look_at(&with(other)), None, "{other:?}");
+   }
+   let snap = with(InstalledBuild::Current);
+   assert_eq!(to_look_at(&snap).as_deref(), Some("/chosen"));
+   let nowhere = EnvSnapshot {
+      chosen: None,
+      ..snap
+   };
+   assert_eq!(to_look_at(&nowhere), None);
 }
 
 #[test]

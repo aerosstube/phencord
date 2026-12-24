@@ -217,7 +217,8 @@ pub(super) fn write_exclusive_0600(path: &Path, bytes: &[u8]) -> Result<()> {
    Ok(())
 }
 
-fn rename_with_retry(from: &Path, to: &Path) -> Result<()> {
+/// Windows lets go of the files of a closed program a little later.
+pub(crate) fn rename_with_retry(from: &Path, to: &Path) -> Result<()> {
    let deadline = Instant::now() + SWAP_RETRY_TIMEOUT;
    loop {
       match fs::rename(from, to) {

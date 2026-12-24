@@ -45,6 +45,7 @@ pub(super) fn download_and_install_macos(
    manifest: &PhoenixManifest,
    managed_dir: &Path,
    on_progress: impl FnMut(u64, Option<u64>),
+   before_swap: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
    let parent = managed_dir
       .parent()
@@ -55,6 +56,7 @@ pub(super) fn download_and_install_macos(
    let _stage_guard = TempPathGuard::dir(stage_root.clone());
 
    download_and_extract_phoenix_with_progress(manifest, &stage_root, on_progress)?;
+   before_swap()?;
    install_macos_bundle_with_candidates(&stage_root, &default_macos_apps_dirs(), managed_dir)
 }
 

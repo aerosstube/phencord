@@ -49,6 +49,13 @@ const damaged = (trouble) => ({
 function idleScreen() {
   const t = target();
   const own = `v${snapshot.version}`;
+  const fine = {
+    title: 'Phencord is in Discord Phoenix',
+    note: hasDyed ? 'Themes do this to all of Discord' : 'Click the bird for other colors',
+    main: START,
+    picture: PLUGGED,
+    dyeable: true,
+  };
   if (!t) {
     return {
       title: 'Discord Phoenix is not on this computer yet',
@@ -71,15 +78,17 @@ function idleScreen() {
   const again = snapshot.installs.some((install) => install.phencord === 'newer') ? [] : [AGAIN];
 
   if (t.phencord === 'none') {
+    // With Phencord in another Discord nobody knows whether it was in this one.
+    const wasHere = snapshot.was_here && snapshot.installs.every((install) => install.phencord === 'none');
     return {
       title: 'Discord Phoenix is here, but without Phencord',
-      text: snapshot.was_here
+      text: wasHere
         ? `It was in this Discord before. When Discord updates itself, Phencord has to go in again. ${RESTARTS}`
         : `Phencord brings plugins, themes and wallpapers. ${RESTARTS}`,
       note: STAYS,
       main: { label: 'Install Phencord', run: install },
       more: [OTHER, ...again],
-      picture: { brass: snapshot.was_here },
+      picture: { brass: wasHere },
     };
   }
   if (t.phencord === 'older') {
@@ -93,6 +102,14 @@ function idleScreen() {
       main: { label: `Update to ${own}`, run: install },
       more: [{ ...START, hint: 'Without the update' }, OTHER, ...again, REMOVE],
       picture: FADED_BIRD,
+    };
+  }
+  if (t.phencord === 'newer') {
+    // Never a way back to an older one.
+    return {
+      ...fine,
+      text: `It is ${there || 'a version'}, newer than this installer.`,
+      more: [SAFE, OTHER, REMOVE],
     };
   }
   if (refused) {
@@ -124,18 +141,13 @@ function idleScreen() {
       picture: PARTLY,
     };
   }
-  const newer = t.phencord === 'newer';
+  const hasPages = snapshot.os === 'macos' || snapshot.arch !== 'aarch64';
   return {
-    title: 'Phencord is in Discord Phoenix',
-    text: newer
-      ? `It is ${there || 'a version'}, newer than this installer.`
-      : `${own}, all in order. In Discord look for Phencord Settings in User Settings.`,
-    note: hasDyed ? 'Themes do this to all of Discord' : 'Click the bird for other colors',
-    main: START,
-    // Never a way back to an older one.
-    more: newer ? [SAFE, OTHER, REMOVE] : [REPAIR, SAFE, OTHER, ...again, REMOVE],
-    picture: PLUGGED,
-    dyeable: true,
+    ...fine,
+    text: hasPages
+      ? `${own}, all in order. In Discord look for Phencord Settings in User Settings.`
+      : `${own}, all in order. In Discord for ARM it has no settings pages yet.`,
+    more: [REPAIR, SAFE, OTHER, ...again, REMOVE],
   };
 }
 
@@ -263,7 +275,9 @@ function failedScreen(idle) {
     text,
     detail,
     note: again && action === 'install' ? RESTARTS : '',
-    main: again ? { ...idle.main, label: 'Try again' } : idle.main,
+    main: again
+      ? { label: 'Try again', run: startedSafe ? startSafe : idle.main.run }
+      : idle.main,
     more: [...(failure.offer_release && update ? [release] : []), ...idle.more],
     picture: { ...stuck, knot: true },
     dyeable: false,

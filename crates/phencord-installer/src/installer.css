@@ -32,7 +32,7 @@
   #stage { position: fixed; width: 86em; height: 62em; font-size: 10px; }
   #words { position: absolute; bottom: 11.7em; left: 52.8em; width: 31.4em; }
   h1 { font: 700 2.7em/1.08 var(--narrow); letter-spacing: -0.004em; text-wrap: balance; }
-  #text { margin-top: 0.55em; color: var(--soft); font-size: max(12px, 1.45em); text-wrap: balance; }
+  #text { margin-top: 0.55em; color: var(--soft); font-size: max(12px, 1.45em); text-wrap: balance; overflow-wrap: anywhere; }
 
   #mainBtn, #tagBtn { position: absolute; color: var(--ink); }
   #mainBtn { top: 51.4em; left: 48.6em; width: 28.4em; height: 6em; }

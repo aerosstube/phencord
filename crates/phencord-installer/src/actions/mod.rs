@@ -8,7 +8,6 @@ mod wasm_payload;
 
 pub use ops::{
    close_discord,
-   close_every_discord,
    download_official_phoenix,
    install_phencord,
    launch_phencord,
@@ -51,7 +50,7 @@ pub struct EnvSnapshot {
    pub os:            String,
    pub arch:          String,
    pub phencord_home: String,
-   /// Phencord has been installed here at some time.
+   /// Discord has run with Phencord here at some time.
    pub was_here:      bool,
    pub installs:      Vec<DetectedInstall>,
    /// Path of the install the page should work on, out of `installs`.

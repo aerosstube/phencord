@@ -25,6 +25,8 @@ use anyhow::{
    bail,
 };
 use flate2::read::GzDecoder;
+#[cfg(feature = "phoenix-download")]
+pub(crate) use fs_ops::rename_with_retry;
 #[cfg(test)] use fs_ops::swap_dir_with_rename;
 pub use fs_ops::{
    cleanup_stale_builtin_plugin_temps,

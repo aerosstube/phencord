@@ -348,3 +348,24 @@ fn remembers_a_limited_number_of_things() {
    assert_eq!(h.plugin().store.sizes(), (MAX_GUILDS, MAX_TIMEOUTS));
    assert_eq!(h.plugin().msg_authors.len(), MAX_MSG_AUTHORS);
 }
+
+#[test]
+fn a_mark_comes_at_once_and_lasts_as_long_as_the_newest_timeout() {
+   let mut h = harness();
+   node(&mut h, "channel-list-box", Some(OWLS));
+   let until = |until: &str| json!({ "guild_id": OWLS.to_string(), "user": { "id": ALICE.to_string() }, "communication_disabled_until": until });
+   let refreshed = h.host().v1.refresh_requests;
+   gateway(&mut h, "GUILD_MEMBER_UPDATE", until(UNTIL));
+   assert_eq!(h.host().v1.refresh_requests, refreshed + 1);
+   gateway(&mut h, "GUILD_MEMBER_UPDATE", until("2026-12-20T01:00:00Z"));
+   h.host_mut().v1.unix_ms += 61_000;
+   assert!(has_clock(&node(&mut h, "member", Some(ALICE))));
+
+   // Discord tells everything anew when it signs in.
+   gateway(
+      &mut h,
+      "READY",
+      json!({ "guilds": [{ "id": OWLS.to_string() }] }),
+   );
+   assert!(node(&mut h, "member", Some(ALICE)).is_empty());
+}

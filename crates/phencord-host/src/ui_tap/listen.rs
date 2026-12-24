@@ -31,7 +31,13 @@ use crate::plugins::api::{
    UiMouseAction,
 };
 
+mod settings_click;
 mod vec;
+pub(super) use settings_click::keep as keep_settings_click;
+pub(crate) use settings_click::{
+   after as after_plugin_click,
+   ask as ask_for_settings,
+};
 pub(super) use vec::strip_icon_interactivity;
 #[cfg(test)]
 use vec::{

@@ -37,6 +37,7 @@ pub(super) const ACTION_OPEN_TOOLBOX: &str = "open_toolbox";
 pub(super) const ACTION_OPEN_PLUGINS: &str = "open_plugins";
 pub(super) const ACTION_OPEN_SETTINGS: &str = "open_settings";
 pub(super) const ACTION_RELOAD_ASSETS: &str = "reload_assets";
+pub(super) const ACTION_COPY_DIAGNOSTICS: &str = "copy_diagnostics";
 
 static RELOAD_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -55,6 +56,7 @@ pub(super) enum ToolboxPlan {
       reload_assets: bool,
    },
    ReloadAssets,
+   CopyDebugInfo,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +66,7 @@ struct StatusSummary {
    safe_mode:       bool,
 }
 
-pub(super) fn is_toolbox_plugin(plugin_id: &str) -> bool {
+pub(crate) fn is_toolbox_plugin(plugin_id: &str) -> bool {
    plugin_id == TOOLBOX_PLUGIN_ID
 }
 
@@ -97,6 +99,7 @@ pub(super) fn plan_action(action_id: &str, cfg: &PhencordConfig) -> Option<Toolb
          })
       },
       ACTION_RELOAD_ASSETS => Some(ToolboxPlan::ReloadAssets),
+      ACTION_COPY_DIAGNOSTICS => Some(ToolboxPlan::CopyDebugInfo),
       _ => None,
    }
 }
@@ -252,10 +255,11 @@ pub(super) fn handle_ui_action(ev: &UiActionEvent, cfg: &Arc<PhencordConfig>) {
    };
    match plan {
       ToolboxPlan::OpenTab { tab, reload_assets } => {
-         let opened_now = settings::request_open_settings_tab(tab);
+         let opened_now =
+            settings::request_open_settings_tab(tab) || crate::ui_tap::ask_for_settings();
          if reload_assets {
             spawn_reload_and_notify(Some(tab), opened_now, Arc::clone(cfg));
-         } else {
+         } else if !opened_now {
             let summary = collect_status_summary(cfg);
             let msg = format_status_toast(Some(tab), opened_now, ReloadToastState::Ready, &summary);
             let _ = crate::actions::toast(&msg, ToastKind::Plain);
@@ -263,6 +267,15 @@ pub(super) fn handle_ui_action(ev: &UiActionEvent, cfg: &Arc<PhencordConfig>) {
       },
       ToolboxPlan::ReloadAssets => {
          spawn_reload_and_notify(None, false, Arc::clone(cfg));
+      },
+      ToolboxPlan::CopyDebugInfo => {
+         let report = crate::diagnostics::support_debug_report(cfg);
+         let (msg, kind) = if crate::native_input::copy_text(&report) {
+            ("Copied Phencord debug info", ToastKind::Success)
+         } else {
+            ("Could not copy the debug info", ToastKind::Error)
+         };
+         let _ = crate::actions::toast(msg, kind);
       },
    }
 }
@@ -334,7 +347,10 @@ mod tests {
          plan_action(ACTION_RELOAD_ASSETS, &default_cfg),
          Some(ToolboxPlan::ReloadAssets)
       );
-      assert_eq!(plan_action("copy_diagnostics", &default_cfg), None);
+      assert_eq!(
+         plan_action(ACTION_COPY_DIAGNOSTICS, &default_cfg),
+         Some(ToolboxPlan::CopyDebugInfo)
+      );
       assert_eq!(plan_action("unknown", &default_cfg), None);
    }
 

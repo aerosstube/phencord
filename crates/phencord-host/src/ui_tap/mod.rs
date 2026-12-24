@@ -18,6 +18,10 @@ mod alloc;
 #[allow(dead_code)] pub(crate) mod anchors;
 mod hook;
 mod listen;
+pub(crate) use listen::{
+   after_plugin_click,
+   ask_for_settings,
+};
 #[cfg(target_os = "macos")] mod mac_window;
 mod node;
 #[cfg(test)] mod node_fixture;

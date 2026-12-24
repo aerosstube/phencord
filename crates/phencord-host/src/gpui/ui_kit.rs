@@ -94,8 +94,8 @@ pub(crate) fn dispatch_ui_click(plugin: u32, action: UiAction) {
 unsafe extern "C" fn ui_click_callback(
    value: *const UiClick,
    event: *const c_void,
-   _window: *mut c_void,
-   _app: *mut c_void,
+   window: *mut c_void,
+   app: *mut c_void,
 ) {
    if value.is_null() {
       return;
@@ -108,15 +108,19 @@ unsafe extern "C" fn ui_click_callback(
       let (clicks, modifiers, button) = crate::ui_tap::decode_click_event(event);
       (click, clicks, modifiers, button)
    };
-   let _ = std::panic::catch_unwind(|| {
-      dispatch_ui_click(click.plugin, UiAction {
-         key: click.key,
-         arg: click.arg,
-         clicks,
-         modifiers,
-         trusted_pointer: button.is_some(),
+   let plugin_click = || {
+      let _ = std::panic::catch_unwind(|| {
+         dispatch_ui_click(click.plugin, UiAction {
+            key: click.key,
+            arg: click.arg,
+            clicks,
+            modifiers,
+            trusted_pointer: button.is_some(),
+         });
       });
-   });
+   };
+   // SAFETY: these are the arguments of the click that is handled right now.
+   unsafe { crate::ui_tap::after_plugin_click(plugin_click, event, window, app) };
 }
 
 /// Builds `ui` for the plugin with registry index `plugin`. `None` when the

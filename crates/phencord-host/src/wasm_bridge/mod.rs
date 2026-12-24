@@ -146,6 +146,7 @@ use snapshot::{
    host_dynamic_theme_fingerprint,
    publish_ui_snapshot,
 };
+pub(crate) use toolbox::is_toolbox_plugin;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use v2_backend_policy::{

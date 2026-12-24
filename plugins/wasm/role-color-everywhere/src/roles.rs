@@ -27,8 +27,8 @@ use crate::gateway::{
 const MAX_MEMBER_CACHE: usize = 2_048;
 const MAX_GUILD_CACHE: usize = 256;
 const MAX_ROLES_PER_GUILD: usize = 256;
-const MAX_NAMES_PER_GUILD: usize = 512;
-const MAX_CHANNELS: usize = 4_096;
+const MAX_NAMES_PER_GUILD: usize = 2_048;
+const MAX_CHANNELS: usize = 16_384;
 const MAX_MSG_AUTHORS: usize = 2_048;
 const MAX_NAME_BYTES: usize = 128;
 
@@ -164,6 +164,10 @@ impl RoleCache {
 
    pub(crate) fn guild_for_channel(&self, channel_id: u64) -> Option<u64> {
       self.channel_guilds.get(&channel_id).copied()
+   }
+
+   pub(crate) fn knows(&self, gid: u64, uid: u64) -> bool {
+      self.member_roles.get(&(gid, uid)).is_some()
    }
 
    pub(crate) fn member_color(&self, gid: u64, uid: u64) -> Option<u32> {
@@ -446,7 +450,10 @@ impl RoleCache {
          self.ingest_user(author);
       }
       for mention in &msg.mentions {
-         self.ingest_user(mention);
+         self.ingest_user(&mention.user);
+         if let Some((g, member)) = gid.zip(mention.member.as_ref()) {
+            self.ingest_member(g, parse_u64_id(mention.user.id.as_deref()), member);
+         }
       }
       let author_uid = msg
          .author

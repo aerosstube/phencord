@@ -7,6 +7,8 @@ mod color;
 mod gateway;
 mod places;
 mod roles;
+mod settings;
+mod unknown;
 
 use std::collections::BTreeMap;
 
@@ -16,24 +18,28 @@ use gateway::{
    GuildPayload,
    MemberListUpdatePayload,
    MemberPayload,
+   MembersChunkPayload,
    MessageCreatePayload,
    ReadyPayload,
+   ReadySupplementalPayload,
    RoleDeletePayload,
    RoleEventPayload,
    TypingStartPayload,
+   VoiceStatePayload,
    parse_u64_id,
 };
 use phencord_sdk::{
    Cx,
    CxV2,
    GatewayEvent,
+   HostError,
    Plugin,
    PluginError,
    PluginManifest,
    PluginManifestV2,
    PluginV2,
    SettingValue,
-   Settings,
+   StoreSnapshotEntry,
    TextContext,
    TextRunColor,
    UiColor,
@@ -43,6 +49,7 @@ use phencord_sdk::{
    UiTextOp,
    UiTextSnapshot,
    Verdict,
+   mentions::word_around,
 };
 use places::{
    CHANNEL_LIST_ID,
@@ -55,6 +62,8 @@ pub use places::{
    role_color_text_scopes,
 };
 use roles::RoleCache;
+pub use settings::RoleColorEverywhereSettings;
+use unknown::Unknown;
 
 const MAX_RUN_OPS: usize = 8;
 /// Groups of the member list whose color is remembered.
@@ -68,70 +77,6 @@ enum Open {
    /// Direct messages and groups, nobody has a role there.
    Dms,
    Guild(u64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Settings)]
-pub struct RoleColorEverywhereSettings {
-   #[setting(
-      key = "chatMentions",
-      label = "Chat Mentions",
-      description = "Show role colors in chat mentions (including in the message box)",
-      default = true,
-      requires_restart = false
-   )]
-   pub chat_mentions:       bool,
-   #[setting(
-      key = "memberList",
-      label = "Member List",
-      description = "Show role colors in member list role headers",
-      default = true,
-      requires_restart = false
-   )]
-   pub member_list:         bool,
-   #[setting(
-      key = "voiceUsers",
-      label = "Voice Users",
-      description = "Show role colors in the voice chat user list",
-      default = true,
-      requires_restart = false
-   )]
-   pub voice_users:         bool,
-   #[setting(
-      key = "reactorsList",
-      label = "Reactors List",
-      description = "Show role colors in the reactors list",
-      default = true,
-      requires_restart = false
-   )]
-   pub reactors_list:       bool,
-   #[setting(
-      key = "pollResults",
-      label = "Poll Results",
-      description = "Show role colors in the poll results",
-      default = true,
-      requires_restart = false
-   )]
-   pub poll_results:        bool,
-   #[setting(
-      key = "colorChatMessages",
-      label = "Color Chat Messages",
-      description = "Color chat messages based on the author's role color",
-      default = false,
-      requires_restart = false
-   )]
-   pub color_chat_messages: bool,
-   #[setting(
-      key = "messageSaturation",
-      label = "Message Saturation",
-      description = "Intensity of message coloring.",
-      default = 30.0,
-      min = 0.0,
-      max = 100.0,
-      step = 1.0,
-      unit = "%",
-      requires_restart = false
-   )]
-   pub message_saturation:  f64,
 }
 
 fn parse_prefixed_u64(s: &str, prefix: &str) -> Option<u64> {
@@ -176,9 +121,10 @@ fn paint(rgb: Option<u32>) -> Vec<UiTextOp> {
     default_enabled = false,
     requires_restart = false,
     needs = [Gateway, IncomingMessage],
-    needs_v2 = [UiTapLayout, UiTapText],
+    needs_v2 = [UiTapLayout, UiTapText, DiscordStoreRead],
     gateway_events = [
         "READY",
+        "READY_SUPPLEMENTAL",
         "GUILD_CREATE",
         "GUILD_DELETE",
         "GUILD_ROLE_CREATE",
@@ -186,15 +132,18 @@ fn paint(rgb: Option<u32>) -> Vec<UiTextOp> {
         "GUILD_ROLE_DELETE",
         "GUILD_MEMBER_UPDATE",
         "GUILD_MEMBER_LIST_UPDATE",
+        "GUILD_MEMBERS_CHUNK",
+        "VOICE_STATE_UPDATE",
         "MESSAGE_CREATE",
         "TYPING_START",
     ],
-    hooks = [GatewayEvent, IncomingMessage, UiLayout, UiText],
+    hooks = [GatewayEvent, IncomingMessage, UiLayout, UiText, AsyncCallbacks],
 )]
 #[derive(Debug, Default)]
 pub struct RoleColorEverywhere {
    enabled:      bool,
    cache:        RoleCache,
+   unknown:      Unknown,
    open:         Open,
    /// Where each of the text scopes is.
    places:       Vec<Place>,
@@ -230,6 +179,48 @@ impl RoleColorEverywhere {
          Open::Guild(gid) => Some(gid),
          Open::Unknown | Open::Dms => None,
       }
+   }
+
+   fn hear_message(&mut self, cx: &mut CxV2<'_, RoleColorEverywhereSettings>, json: &str) {
+      let Ok(msg) = serde_json::from_str::<MessageCreatePayload>(json) else {
+         return;
+      };
+      self.cache.ingest_message(&msg);
+      let channel = parse_u64_id(msg.channel_id.as_deref());
+      let guild = parse_u64_id(msg.guild_id.as_deref())
+         .or_else(|| self.cache.guild_for_channel(channel?))
+         .or_else(|| self.open_guild());
+      let mentioned = msg
+         .mentions
+         .iter()
+         .map(|mention| mention.user.id.as_deref());
+      for id in mentioned {
+         self.want(guild, id);
+      }
+      self.ask(cx);
+   }
+
+   fn hear_voice_state(&mut self, guild: Option<&str>, state: &VoiceStatePayload) {
+      let guild = parse_u64_id(guild);
+      if let Some((gid, member)) = guild.zip(state.member.as_ref()) {
+         let user = parse_u64_id(state.user_id.as_deref());
+         self.cache.ingest_member(gid, user, member);
+      }
+      if state.channel_id.is_some() {
+         self.want(guild, state.user_id.as_deref());
+      }
+   }
+
+   /// Notes somebody whose roles are not known yet.
+   fn want(&mut self, guild: Option<u64>, user: Option<&str>) {
+      let person = guild.zip(parse_u64_id(user));
+      if let Some((gid, uid)) = person.filter(|&(gid, uid)| !self.cache.knows(gid, uid)) {
+         self.unknown.want((gid, uid));
+      }
+   }
+
+   fn ask(&mut self, cx: &mut CxV2<'_, RoleColorEverywhereSettings>) {
+      self.unknown.ask(|queries| cx.rest().store_read(queries));
    }
 
    fn color_name(&self, name: &str) -> Vec<UiTextOp> {
@@ -296,23 +287,21 @@ impl RoleColorEverywhere {
             None => self.color_name(&snap.text),
          };
       }
-      if s.color_chat_messages && path_has_prefix(&snap.id_path, "message-content-") {
+      let mut ops = Vec::new();
+      // Mentions, links and code keep the color they have in a message.
+      let is_plain = word_around(&snap.id_path).is_none();
+      if s.color_chat_messages && is_plain && path_has_prefix(&snap.id_path, "message-content-") {
          let author = find_path_id(&snap.id_path, &["message-content-", "message-row-"])
             .and_then(|mid| self.cache.message_author_color(gid, mid));
-         if let Some(rgb) = author {
-            return paint(Some(apply_saturation(rgb, s.message_saturation)));
-         }
+         ops = paint(author.map(|rgb| apply_saturation(rgb, s.message_saturation)));
       }
       if s.chat_mentions {
-         let ops = self.tint_mention_runs(gid, snap, true);
-         if !ops.is_empty() {
-            return ops;
-         }
-         if snap.text.starts_with('@') {
+         ops.extend(self.tint_mention_runs(gid, snap, true));
+         if ops.is_empty() && snap.text.starts_with('@') {
             return self.color_name(&snap.text);
          }
       }
-      Vec::new()
+      ops
    }
 
    fn tint_mention_runs(
@@ -370,6 +359,7 @@ impl PluginV2 for RoleColorEverywhere {
    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
       self.enabled = false;
       self.cache.clear_all();
+      self.unknown = Unknown::default();
       self.group_colors.clear();
       self.places.clear();
       self.open = Open::Unknown;
@@ -398,6 +388,29 @@ impl PluginV2 for RoleColorEverywhere {
          "READY" => {
             if let Ok(ready) = serde_json::from_str::<ReadyPayload>(&event.payload_json) {
                self.cache.ingest_ready(&ready);
+            }
+         },
+         "READY_SUPPLEMENTAL" => {
+            let more = serde_json::from_str::<ReadySupplementalPayload>(&event.payload_json);
+            let more = more.unwrap_or_default();
+            for (guild, members) in more.guilds.iter().zip(&more.merged_members) {
+               if let Some(gid) = parse_u64_id(guild.id.as_deref()) {
+                  for member in &members.0 {
+                     self.cache.ingest_member(gid, None, member);
+                  }
+               }
+            }
+            for guild in &more.guilds {
+               for state in &guild.voice_states {
+                  self.hear_voice_state(guild.id.as_deref(), state);
+               }
+            }
+            self.ask(cx);
+         },
+         "VOICE_STATE_UPDATE" => {
+            if let Ok(state) = serde_json::from_str::<VoiceStatePayload>(&event.payload_json) {
+               self.hear_voice_state(state.guild_id.as_deref(), &state);
+               self.ask(cx);
             }
          },
          "GUILD_CREATE" => {
@@ -449,11 +462,19 @@ impl PluginV2 for RoleColorEverywhere {
                self.cache.ingest_member_list(&list);
             }
          },
-         "MESSAGE_CREATE" => {
-            if let Ok(msg) = serde_json::from_str::<MessageCreatePayload>(&event.payload_json) {
-               self.cache.ingest_message(&msg);
+         // What Discord asked its server for, the authors of a channel it
+         // opens for example.
+         "GUILD_MEMBERS_CHUNK" => {
+            if let Ok(chunk) = serde_json::from_str::<MembersChunkPayload>(&event.payload_json) {
+               if let Some(gid) = parse_u64_id(chunk.guild_id.as_deref()) {
+                  for member in &chunk.members {
+                     self.cache.ingest_member(gid, None, member);
+                  }
+                  let _ = cx.ui().request_refresh();
+               }
             }
          },
+         "MESSAGE_CREATE" => self.hear_message(cx, &event.payload_json),
          "TYPING_START" => {
             if let Ok(typing) = serde_json::from_str::<TypingStartPayload>(&event.payload_json) {
                if let (Some(gid), Some(member)) =
@@ -471,15 +492,34 @@ impl PluginV2 for RoleColorEverywhere {
 
    fn on_incoming_message_v2(
       &mut self,
-      _cx: &mut CxV2<'_, Self::Settings>,
+      cx: &mut CxV2<'_, Self::Settings>,
       payload_json: &str,
    ) -> Verdict {
       if self.enabled {
-         if let Ok(msg) = serde_json::from_str::<MessageCreatePayload>(payload_json) {
-            self.cache.ingest_message(&msg);
-         }
+         self.hear_message(cx, payload_json);
       }
       Verdict::Pass
+   }
+
+   fn on_store_response(
+      &mut self,
+      cx: &mut CxV2<'_, Self::Settings>,
+      req_id: u64,
+      res: Result<&[StoreSnapshotEntry], HostError>,
+   ) {
+      let members = self.unknown.answer(req_id, res.unwrap_or_default());
+      let news = members.iter().filter(|&&(gid, ref member)| {
+         let user = parse_u64_id(member.user_id.as_deref());
+         !user.is_some_and(|uid| self.cache.knows(gid, uid))
+      });
+      let news: Vec<_> = news.collect();
+      for (gid, member) in &news {
+         self.cache.ingest_member(*gid, None, member);
+      }
+      if !news.is_empty() {
+         let _ = cx.ui().request_refresh();
+      }
+      self.ask(cx);
    }
 
    fn on_ui(&mut self, _cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {

@@ -6,8 +6,11 @@ use phencord_sdk::{
    GatewayEvent,
    Grant,
    GrantV2,
+   HostError,
    ImplementedHooks,
    SettingValue,
+   StoreQuery,
+   StoreSnapshotEntry,
    TextContext,
    TextRunColor,
    TextRunSpan,
@@ -21,10 +24,15 @@ use phencord_sdk::{
       TestHarnessV2,
    },
 };
+use serde_json::{
+   Value,
+   json,
+};
 
 use super::{
    RoleColorEverywhere,
    RoleColorEverywhereSettings,
+   Unknown,
    apply_saturation,
    gateway::{
       GuildPayload,
@@ -70,13 +78,18 @@ fn manifest_and_settings_match_catalog() {
    assert!(!m.base.default_enabled);
    assert!(!m.base.requires_restart);
    assert_eq!(m.base.needs, vec![Grant::Gateway, Grant::IncomingMessage]);
-   assert_eq!(m.needs_v2, vec![GrantV2::UiTapLayout, GrantV2::UiTapText]);
+   assert_eq!(m.needs_v2, vec![
+      GrantV2::UiTapLayout,
+      GrantV2::UiTapText,
+      GrantV2::DiscordStoreRead
+   ]);
    assert_eq!(
       m.hooks,
       ImplementedHooks::GATEWAY_EVENT
          | ImplementedHooks::INCOMING_MESSAGE
          | ImplementedHooks::UI_LAYOUT
          | ImplementedHooks::UI_TEXT
+         | ImplementedHooks::ASYNC_CALLBACKS
    );
    assert!(!m.gateway_events.contains(&"GUILD_MEMBER_ADD".to_owned()));
    assert!(m.gateway_events.contains(&"GUILD_MEMBER_UPDATE".to_owned()));
@@ -575,4 +588,224 @@ fn gateway_arrays_are_bounded_and_drain_excess() {
    let msg: MessageCreatePayload =
       serde_json::from_str(&format!(r#"{{"id":"{MSG_ID}","mentions":[{mentions}]}}"#)).unwrap();
    assert_eq!(msg.mentions.len(), MAX_MESSAGE_MENTIONS);
+}
+
+const BLUE: u32 = 0x3498DB;
+
+/// A server with one blue role is open and nobody in it is known.
+fn among_strangers() -> TestHarnessV2<RoleColorEverywhere> {
+   let mut host = MockHostV2::for_plugin::<RoleColorEverywhere>();
+   host.v1.set_number("messageSaturation", 100.0);
+   let mut h = TestHarnessV2::<RoleColorEverywhere>::with_host(host);
+   h.enable().unwrap();
+   hear(
+      &mut h,
+      "READY",
+      json!({ "guilds": [{
+      "id": GUILD_ID,
+      "channels": [{ "id": CHAN_ID }],
+      "roles": [{ "id": ROLE_HIGH, "name": "Trip crew", "position": 5, "color": BLUE }],
+   }] }),
+   );
+   open(&mut h, "channel-list-box", GUILD_ID.parse().ok());
+   h
+}
+
+fn hear(h: &mut TestHarnessV2<RoleColorEverywhere>, name: &str, payload: Value) {
+   h.dispatch_gateway(&GatewayEvent {
+      name:            name.to_owned(),
+      payload_json:    payload.to_string(),
+      current_user_id: None,
+   });
+}
+
+fn in_voice(h: &mut TestHarnessV2<RoleColorEverywhere>, name: &str) -> Vec<UiTextOp> {
+   at(h, Place::Voice, TextContext::Unknown, name, &[])
+}
+
+#[test]
+fn roles_are_learned_without_the_member_list() {
+   let alice = json!({ "id": USER_ID, "username": "alice", "global_name": "Alice" });
+   let member = json!({ "user": alice, "roles": [ROLE_HIGH] });
+   let voice = json!({ "user_id": USER_ID, "channel_id": CHAN_ID });
+   let of_guild = |key: &str, value: Value| {
+      let mut event = json!({ "guild_id": GUILD_ID, "user_id": USER_ID, "channel_id": CHAN_ID });
+      event[key] = value;
+      event
+   };
+   let mentioned = json!([{ "id": USER_ID, "username": "alice", "global_name": "Alice",
+      "member": { "nick": null, "roles": [ROLE_HIGH] } }]);
+   let guilds =
+      json!([{ "id": "7", "voice_states": [] }, { "id": GUILD_ID, "voice_states": [voice] }]);
+   for (event, payload) in [
+      (
+         "READY_SUPPLEMENTAL",
+         json!({ "guilds": guilds, "merged_members": [[], [member]] }),
+      ),
+      ("VOICE_STATE_UPDATE", of_guild("member", member.clone())),
+      ("GUILD_MEMBERS_CHUNK", of_guild("members", json!([member]))),
+      ("MESSAGE_CREATE", of_guild("mentions", mentioned)),
+   ] {
+      let mut h = among_strangers();
+      assert!(in_voice(&mut h, "Alice").is_empty());
+      hear(&mut h, event, payload);
+      assert_eq!(in_voice(&mut h, "Alice"), color(BLUE), "{event}");
+      assert!(h.host().store_reads.is_empty(), "{event} says it all");
+   }
+}
+
+#[test]
+fn discord_is_asked_for_people_nobody_has_told_of() {
+   let mut h = among_strangers();
+   let states: Vec<_> = (1..=9)
+      .map(|id| json!({ "user_id": id.to_string(), "channel_id": CHAN_ID }))
+      .chain([json!({ "user_id": "77", "channel_id": null })])
+      .collect();
+   hear(
+      &mut h,
+      "READY_SUPPLEMENTAL",
+      json!({
+         "guilds": [{ "id": GUILD_ID, "voice_states": states }], "merged_members": [[]],
+      }),
+   );
+   let asked = |h: &TestHarnessV2<RoleColorEverywhere>| h.host().store_reads.clone();
+   let about = |id: &str| {
+      [
+         StoreQuery::Member(GUILD_ID.to_owned(), id.to_owned()),
+         StoreQuery::User(id.to_owned()),
+      ]
+   };
+   let questions = asked(&h);
+   assert_eq!(questions.len(), 2);
+   assert_eq!(
+      questions[0].1,
+      ["1", "2", "3", "4", "5", "6", "7", "8"].map(about).concat()
+   );
+   assert_eq!(questions[1].1, about("9"));
+
+   // Discord knows the second one and not the first.
+   let entry = |query_index: u16, json: Option<Value>| {
+      StoreSnapshotEntry {
+         query_index,
+         found: json.is_some(),
+         snapshot_json: json.map(|json| json.to_string()),
+      }
+   };
+   let refreshes = h.host().v1.refresh_requests;
+   h.dispatch_store_response(
+      questions[0].0,
+      Ok(&[
+         entry(0, None),
+         entry(1, None),
+         entry(
+            2,
+            Some(json!({ "user_id": "2", "nick": "Bo", "roles": [ROLE_HIGH] })),
+         ),
+         entry(
+            3,
+            Some(json!({ "id": "2", "username": "bob", "global_name": "Bob" })),
+         ),
+      ]),
+   );
+   assert_eq!(in_voice(&mut h, "Bo"), color(BLUE));
+   assert!(h.host().v1.refresh_requests > refreshes);
+
+   // A message from before names somebody without the roles. Everybody is asked
+   // for once.
+   let message = |ids: &[&str]| {
+      let mentions: Vec<_> = ids
+         .iter()
+         .map(|id| json!({ "id": id, "username": "somebody" }))
+         .collect();
+      json!({ "id": MSG_ID, "channel_id": CHAN_ID, "mentions": mentions }).to_string()
+   };
+   h.dispatch_incoming(&message(&["1", "2", "33"]));
+   h.dispatch_incoming(&message(&["33"]));
+   assert_eq!(asked(&h).len(), 3);
+   assert_eq!(asked(&h)[2].1, about("33"));
+   let path = format!("chat-row-{MSG_ID}.1.0.0.0.r0");
+   let path = ["msg", &path];
+   let mention = |h: &mut TestHarnessV2<RoleColorEverywhere>, name: &str| {
+      at(h, Place::Chat, TextContext::Unknown, name, &path)
+   };
+   assert!(mention(&mut h, "@Carol").is_empty());
+   h.dispatch_store_response(
+      asked(&h)[2].0,
+      Ok(&[
+         entry(
+            0,
+            Some(json!({ "user_id": "33", "nick": null, "roles": [ROLE_HIGH] })),
+         ),
+         entry(
+            1,
+            Some(json!({ "id": "33", "username": "carol", "global_name": "Carol" })),
+         ),
+      ]),
+   );
+   assert_eq!(mention(&mut h, "@Carol"), color(BLUE));
+}
+
+#[test]
+fn a_refused_question_is_asked_again() {
+   let mut unknown = Unknown::default();
+   unknown.want((5, 1));
+   unknown.ask(|_| Err(HostError::LimitExceeded));
+   unknown.want((5, 2));
+   let mut asked = Vec::new();
+   unknown.ask(|queries| {
+      asked.extend_from_slice(queries);
+      Ok(1)
+   });
+   let member = |id: &str| StoreQuery::Member("5".to_owned(), id.to_owned());
+   let user = |id: &str| StoreQuery::User(id.to_owned());
+   assert_eq!(asked, [member("1"), user("1"), member("2"), user("2")]);
+}
+
+#[test]
+fn mentions_and_links_keep_their_color_in_a_colored_message() {
+   let mut h = among_strangers();
+   h.set_setting("colorChatMessages", SettingValue::Bool(true));
+   let green: u32 = 0x2ECC71;
+   hear(
+      &mut h,
+      "GUILD_ROLE_CREATE",
+      json!({ "guild_id": GUILD_ID,
+      "role": { "id": ROLE_LOW, "name": "Low", "position": 1, "color": green } }),
+   );
+   h.dispatch_incoming(&json!({
+      "id": MSG_ID, "guild_id": GUILD_ID, "channel_id": CHAN_ID,
+      "author": { "id": "1", "username": "nora" }, "member": { "roles": [ROLE_HIGH] },
+      "mentions": [{ "id": "2", "username": "leo", "global_name": "Leo", "member": { "roles": [ROLE_LOW] } }],
+   }).to_string());
+   let content = format!("message-content-{MSG_ID}");
+   let word = format!("chat-row-{MSG_ID}.1.0.0.0.r0");
+   let mut text =
+      |text: &str, path: &[&str]| at(&mut h, Place::Chat, TextContext::Unknown, text, path);
+   assert_eq!(text("see you", &["msg", &content]), color(BLUE));
+   assert_eq!(text("@Leo", &["msg", &content, &word]), color(green));
+   assert!(text("@Trip crew", &["msg", &content, &word]).is_empty());
+   assert!(text("https://example.com/", &["msg", &content, &word]).is_empty());
+}
+
+#[test]
+fn the_last_role_of_a_big_server_counts_too() {
+   let mut h = TestHarnessV2::<RoleColorEverywhere>::new();
+   h.enable().unwrap();
+   let roles: Vec<_> = (1..=250)
+      .map(|id| json!({ "id": id.to_string(), "name": format!("role {id}"), "position": id, "color": id }))
+      .collect();
+   let channels: Vec<_> = (1_000..1_500)
+      .map(|id| json!({ "id": id.to_string() }))
+      .collect();
+   hear(
+      &mut h,
+      "READY",
+      json!({ "guilds": [{ "id": GUILD_ID, "roles": roles, "channels": channels }] }),
+   );
+   let gid: u64 = GUILD_ID.parse().unwrap();
+   assert_eq!(
+      h.plugin().role_header_color(Some(gid), "role 250"),
+      Some(250)
+   );
+   assert_eq!(h.plugin().cache.guild_for_channel(1_499), Some(gid));
 }

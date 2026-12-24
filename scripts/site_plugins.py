@@ -93,7 +93,6 @@ OWN_POWERS = {
 # that nobody draws, or wait for something that Discord, a website or the program never tells the plugin.
 WITHOUT_EFFECT = {
     "call-timer": ("showInHoverCard",),
-    "dearrow": ("hideButton",),
     "fake-profile-themes": ("nitroFirst",),
     "platform-indicators": ("list", "badges", "colorMobileIndicator"),
     "review-db": ("hideBlockedUsers",),

@@ -93,7 +93,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **AnonymiseFileNames** | Replaces the names of files you upload with random characters, a fixed word or a timestamp | ✓ | ✓ | part | ✓ |
 | **BetterUploadButton** | Opens the file picker when you click the plus button. Shift-click opens the menu. | - | ✓ | - | - |
 | **CopyFileContents** | Puts a button on text and code files that copies everything inside. *Works only for files up to 256 KB.* | ✓ | ✓ | - | - |
-| **Dearrow** | Replaces clickbait YouTube titles and thumbnails with ones suggested by DeArrow users. *A video changes only when its message loads again. There is no button yet, so nothing happens when Dearrow By Default is off.* | part | part | part | - |
+| **Dearrow** | Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back. *Changes only messages that load while it is on.* | ✓ | ✓ | part | - |
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |
 | **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless copies of larger ones. *Uses more data. Pictures that are already loaded stay as they are.* | ✓ | ✓ | ✓ | - |
 | **HideMedia** | Adds a button that hides the pictures, files and embeds of one message | ✓ | ✓ | - | ✓ |

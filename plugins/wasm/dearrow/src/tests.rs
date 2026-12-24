@@ -12,6 +12,7 @@ use phencord_sdk::{
    SettingValue,
    TextContext,
    UiActionEvent,
+   UiAncestorInfo,
    UiElement,
    UiLeafElement,
    UiNodeSnapshot,
@@ -30,14 +31,12 @@ use crate::{
    Dearrow,
    json_rewrite::{
       rewrite_youtube_embeds,
-      scan_youtube_embeds,
+      scan_message,
    },
    youtube::{
       DearrowEntry,
       MAX_CACHE_ENTRIES,
-      MAX_TOOLTIP_BYTES,
       branding_url,
-      clamp_tooltip,
       extract_youtube_video_id,
       parse_branding_response,
    },
@@ -135,8 +134,188 @@ fn youtube_id_extraction_and_branding_parser_are_strict() {
    assert_eq!(parsed.title.as_deref(), Some("Clean Title"));
    assert_eq!(
       parsed.thumbnail_url.as_deref(),
-      Some("https://dearrow-thumb.ajay.app/api/v2/getThumbnail?videoID=dQw4w9WgXcQ&time=12.50")
+      Some("https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=dQw4w9WgXcQ&time=12.5")
    );
+}
+
+const VIDEO: &str = "dQw4w9WgXcQ";
+const MESSAGE: &str = "140000000000000001";
+
+/// A message with a link and its cards, as Discord sends it.
+fn message(content: &str, videos: &[&str]) -> String {
+   let embeds: Vec<Value> = videos
+      .iter()
+      .map(|video| {
+         json!({
+             "url": format!("https://www.youtube.com/watch?v={video}"),
+             "title": "YOU WON'T BELIEVE THIS",
+             "thumbnail": {"url": "https://i.ytimg.com/vi/x/maxresdefault.jpg"}
+         })
+      })
+      .collect();
+   json!({"id": MESSAGE, "content": content, "embeds": embeds}).to_string()
+}
+
+fn answer(h: &mut TestHarnessV2<Dearrow>, title: &str) {
+   let (req_id, _) = h.host().http_requests.last().unwrap().clone();
+   let body = json!({"titles": [{"title": title, "original": false, "votes": 9, "locked": true}]});
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id,
+      status: 200,
+      headers: Vec::new(),
+      body: body.to_string().into_bytes(),
+      error: None,
+   });
+}
+
+/// What the words of the title say now. Discord draws each one twice, the
+/// second time in elements of its own.
+fn title(h: &mut TestHarnessV2<Dearrow>, words: &[&str]) -> Vec<String> {
+   let mut shown = Vec::new();
+   for (i, word) in words.iter().enumerate() {
+      let name = match i {
+         0 => format!("embed-title-{MESSAGE}-0"),
+         _ => format!("embed-title-{MESSAGE}-0.p{i}"),
+      };
+      let path = ["el".to_owned(), name, "{}/word/{}/{}".to_owned()];
+      let mut both = [2, 3].map(|depth| {
+         let ops = h.dispatch_ui_text(&UiTextSnapshot {
+            matched_scope_idx: 0,
+            text:              (*word).to_owned(),
+            context:           TextContext::Unknown,
+            has_plain_color:   true,
+            id_path:           path[..depth].to_vec(),
+            ancestor_divs:     0,
+            runs:              Vec::new(),
+         });
+         match ops.as_slice() {
+            [] => (*word).to_owned(),
+            [UiTextOp::SetText(text)] => text.clone(),
+            other => panic!("{other:?}"),
+         }
+      });
+      assert_eq!(both[0], both[1]);
+      shown.push(std::mem::take(&mut both[0]));
+   }
+   shown
+}
+
+/// The button in the corner of the card, whether it is on.
+fn button(h: &mut TestHarnessV2<Dearrow>) -> Option<bool> {
+   let ancestor = |id: String| {
+      UiAncestorInfo {
+         id_name:       Some(id),
+         id_number:     None,
+         automation_id: None,
+         label:         None,
+      }
+   };
+   let element = |ancestors: Vec<UiAncestorInfo>| {
+      UiNodeSnapshot {
+         node_handle: 1,
+         matched_target_idx: 0,
+         id_name: Some("el".to_owned()),
+         id_number: None,
+         automation_id: None,
+         label: None,
+         child_count: 2,
+         background_rgba: None,
+         view_id: None,
+         nearest_id: None,
+         ancestors,
+      }
+   };
+   let named = || ancestor(format!("embed-article-{MESSAGE}-0"));
+   let deeper = element(vec![ancestor("el".to_owned()), named()]);
+   assert!(h.dispatch_ui(&deeper).is_empty());
+   let card = element(vec![named()]);
+   match h.dispatch_ui(&card).as_slice() {
+      [] => None,
+      [UiOp::PushElement(UiElement::Leaf(UiLeafElement::IconButton(button)))] => {
+         assert_eq!(button.target_id.as_deref(), Some(VIDEO));
+         Some(button.active)
+      },
+      other => panic!("{other:?}"),
+   }
+}
+
+fn click(h: &mut TestHarnessV2<Dearrow>) {
+   h.dispatch_ui_action(&UiActionEvent {
+      action_id:    "dearrow.toggle".to_owned(),
+      target_id:    Some(VIDEO.to_owned()),
+      payload_json: None,
+   });
+}
+
+const WORDS: [&str; 4] = ["YOU ", "WON'T ", "BELIEVE ", "THIS"];
+
+#[test]
+fn a_title_on_the_screen_changes_as_soon_as_the_answer_is_there() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   assert_eq!(h.dispatch_incoming(&message("", &[VIDEO])), Verdict::Pass);
+   assert_eq!(title(&mut h, &WORDS), WORDS);
+   assert_eq!(button(&mut h), None);
+
+   answer(&mut h, "A calm title");
+   assert_eq!(title(&mut h, &WORDS), ["A calm title", "", "", ""]);
+   assert_eq!(button(&mut h), Some(true));
+
+   click(&mut h);
+   assert_eq!(title(&mut h, &WORDS), WORDS);
+   assert_eq!(button(&mut h), Some(false));
+}
+
+#[test]
+fn a_title_that_came_in_new_can_go_back() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   // The link comes first and is enough to ask. The card follows.
+   let link = format!("look <https://youtu.be/{VIDEO}> now");
+   assert_eq!(h.dispatch_incoming(&message(&link, &[])), Verdict::Pass);
+   assert_eq!(h.host().http_requests.len(), 1);
+   answer(&mut h, "A calm title");
+   assert!(matches!(
+      h.dispatch_incoming(&message(&link, &[VIDEO])),
+      Verdict::Modified(_)
+   ));
+
+   let new = ["A ", "calm ", "title"];
+   assert_eq!(title(&mut h, &new), new);
+   click(&mut h);
+   assert_eq!(title(&mut h, &new), ["YOU WON'T BELIEVE THIS", "", ""]);
+}
+
+#[test]
+fn every_video_of_a_channel_gets_its_turn() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   let videos: Vec<String> = (0..5).map(|i| format!("video-{i}-abc")).collect();
+   let names: Vec<&str> = videos.iter().map(String::as_str).collect();
+   h.dispatch_incoming(&message("", &names));
+   h.dispatch_incoming(&message("", &names));
+   for asked in 2..=5 {
+      assert_eq!(h.host().http_requests.len(), asked);
+      answer(&mut h, "A calm title");
+   }
+   assert_eq!(h.host().http_requests.len(), 5);
+}
+
+#[test]
+fn a_video_without_a_better_title_has_no_button() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   h.dispatch_incoming(&message("", &[VIDEO]));
+   let (req_id, _) = h.host().http_requests[0].clone();
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id,
+      status: 200,
+      headers: Vec::new(),
+      body: br#"{"titles": [], "thumbnails": []}"#.to_vec(),
+      error: None,
+   });
+   assert_eq!(button(&mut h), None);
+   assert_eq!(title(&mut h, &WORDS), WORDS);
 }
 
 #[test]
@@ -152,7 +331,11 @@ fn fetches_rewrites_embeds_sets_ui_text_toggles_and_cleans_up() {
         "embeds": [{
             "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             "title": "CLICKBAIT!!!",
-            "thumbnail": {"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", "width": 1280}
+            "thumbnail": {
+                "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+                "proxy_url": "https://images-ext-1.discordapp.net/external/a/https/i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+                "width": 1280
+            }
         }]
     })
     .to_string();
@@ -188,46 +371,17 @@ fn fetches_rewrites_embeds_sets_ui_text_toggles_and_cleans_up() {
          assert_eq!(v["embeds"][0]["title"], "Never Gonna Give You Up");
          assert_eq!(
             v["embeds"][0]["thumbnail"]["url"],
-            "https://dearrow-thumb.ajay.app/api/v2/getThumbnail?videoID=dQw4w9WgXcQ&time=3.00"
+            "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=dQw4w9WgXcQ&time=3"
+         );
+         assert_eq!(
+            v["embeds"][0]["thumbnail"]["proxy_url"],
+            v["embeds"][0]["thumbnail"]["url"]
          );
          assert_eq!(v["embeds"][0]["thumbnail"]["width"], 1280);
       },
       other => panic!("expected Modified, got {other:?}"),
    }
 
-   // `on_ui_text` replaces embed-title-* text.
-   let ops = h.dispatch_ui_text(&UiTextSnapshot {
-      matched_scope_idx: 0,
-      text:              "CLICKBAIT!!!".to_owned(),
-      context:           TextContext::Unknown,
-      has_plain_color:   true,
-      id_path:           vec!["embed-title-dQw4w9WgXcQ".to_owned()],
-      ancestor_divs:     0,
-      runs:              Vec::new(),
-   });
-   assert_eq!(ops, vec![UiTextOp::SetText(
-      "Never Gonna Give You Up".to_owned()
-   )]);
-
-   // `on_ui` pushes toggle button; clicking toggles back to original.
-   let node = UiNodeSnapshot {
-      node_handle:        1,
-      matched_target_idx: 0,
-      id_name:            Some("embed-title-dQw4w9WgXcQ".to_owned()),
-      id_number:          None,
-      automation_id:      None,
-      label:              None,
-      child_count:        0,
-      background_rgba:    None,
-      view_id:            None,
-      nearest_id:         None,
-      ancestors:          Vec::new(),
-   };
-   let ui_ops = h.dispatch_ui(&node);
-   assert!(matches!(
-       &ui_ops[0],
-       UiOp::PushElement(UiElement::Leaf(UiLeafElement::Button(b))) if b.label == "Original"
-   ));
    h.dispatch_ui_action(&UiActionEvent {
       action_id:    "dearrow.toggle".to_owned(),
       target_id:    Some("dQw4w9WgXcQ".to_owned()),
@@ -260,8 +414,7 @@ fn fetches_rewrites_embeds_sets_ui_text_toggles_and_cleans_up() {
    h.set_setting("hideButton", SettingValue::Bool(true));
    assert!(h.host().ui_targets.is_empty());
 
-   // Bounds & tooltip clamp & disable cleanup.
-   assert!(clamp_tooltip(&"z".repeat(400)).len() <= MAX_TOOLTIP_BYTES);
+   // Bounds & disable cleanup.
    for i in 0..=MAX_CACHE_ENTRIES {
       let vid = format!("vid{i:08}");
       let m = json!({"embeds": [{"url": format!("https://youtu.be/{vid}")}]}).to_string();
@@ -284,7 +437,7 @@ fn branding_parser_handles_null_fields_null_elements_and_drains() {
    assert_eq!(parsed_a.title, None);
    assert_eq!(
       parsed_a.thumbnail_url.as_deref(),
-      Some("https://dearrow-thumb.ajay.app/api/v2/getThumbnail?videoID=dQw4w9WgXcQ&time=5.00")
+      Some("https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=dQw4w9WgXcQ&time=5")
    );
 
    let null_thumbs = json!({
@@ -321,7 +474,7 @@ fn streaming_parsers_stay_aligned_on_wrong_types_and_cap_depth() {
            {"title": "Kept Title", "url": "https://youtu.be/abcDEF12345"}
        ]
    });
-   let found = scan_youtube_embeds(&weird_msg.to_string());
+   let found = scan_message(&weird_msg.to_string()).embeds;
    assert_eq!(found.len(), 2);
    assert_eq!(found[0].video_id, "dQw4w9WgXcQ");
    assert_eq!(found[0].original_title, None);
@@ -345,7 +498,7 @@ fn streaming_parsers_stay_aligned_on_wrong_types_and_cap_depth() {
    assert_eq!(parsed.title.as_deref(), Some("Aligned Title"));
    assert_eq!(
       parsed.thumbnail_url.as_deref(),
-      Some("https://dearrow-thumb.ajay.app/api/v2/getThumbnail?videoID=dQw4w9WgXcQ&time=7.50")
+      Some("https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=dQw4w9WgXcQ&time=7.5")
    );
 
    let map_titles = json!({"titles": {"bad": 1}, "thumbnails": [{"timestamp": 2.0}]});
@@ -388,6 +541,12 @@ fn toggle_fetches_on_first_click_when_dearrow_by_default_is_false() {
    // Incoming message does not prefetch when dearrowByDefault = false.
    assert_eq!(h.dispatch_incoming(&msg), Verdict::Pass);
    assert!(h.host().http_requests.is_empty());
+   assert_eq!(
+      h.dispatch_incoming(&message("https://youtu.be/dQw4w9WgXcQ", &[VIDEO])),
+      Verdict::Pass
+   );
+   assert!(h.host().http_requests.is_empty());
+   assert_eq!(button(&mut h), Some(false));
 
    // First toggle click switches to Dearrow and fetches immediately.
    h.dispatch_ui_action(&UiActionEvent {

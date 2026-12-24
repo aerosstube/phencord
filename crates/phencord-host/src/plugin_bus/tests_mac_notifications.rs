@@ -27,8 +27,8 @@ thread_local! {
 }
 
 unsafe extern "C" fn fake_send(sret: *mut c_void, _ch: *mut c_void, cmd: *mut u8) -> *mut c_void {
-   // SAFETY: `cmd` is a test one-shot buffer with volume `f32` at `+0x04`.
-   let vol = unsafe { cmd.add(0x04).cast::<f32>().read_unaligned() };
+   // SAFETY: `cmd` is a test one-shot buffer with volume `f32` at `+0x48`.
+   let vol = unsafe { cmd.add(0x48).cast::<f32>().read_unaligned() };
    SENT_VOL.with(|v| v.set(Some(vol)));
    sret
 }
@@ -112,10 +112,12 @@ struct Cmd([u8; 0x80]);
 
 fn one_shot(path: &'static str, volume: f32) -> Cmd {
    let mut cmd = Cmd([0u8; 0x80]);
+   // The variant sits in the first word, `1 << 63` and up.
    cmd.0[0] = 1;
-   cmd.0[4..8].copy_from_slice(&volume.to_ne_bytes());
-   cmd.0[0x40..0x48].copy_from_slice(&(path.as_ptr() as usize).to_ne_bytes());
-   cmd.0[0x48..0x50].copy_from_slice(&path.len().to_ne_bytes());
+   cmd.0[7] = 0x80;
+   cmd.0[0x20..0x28].copy_from_slice(&(path.as_ptr() as usize).to_ne_bytes());
+   cmd.0[0x28..0x30].copy_from_slice(&path.len().to_ne_bytes());
+   cmd.0[0x48..0x4C].copy_from_slice(&volume.to_ne_bytes());
    cmd
 }
 

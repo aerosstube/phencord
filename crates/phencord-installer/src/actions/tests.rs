@@ -10,6 +10,7 @@ use std::{
 };
 
 use phencord_common::PhencordPaths;
+use phencord_sigscan::patcher;
 use phencord_updater::{
    BUILD_STAMP,
    BuiltinPluginsCheck,
@@ -678,6 +679,43 @@ fn a_discord_named_by_the_user_is_on_the_list_and_chosen() {
    assert_eq!(snap.chosen.is_some(), !snap.installs.is_empty());
    assert!(collect_snapshot(Some(&root.join("nothing"))).is_err());
 
+   let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_usual_discord_is_refused_until_it_has_phencord_from_before() {
+   let root = temp_dir("usual");
+   let app = plain_phoenix(&root);
+   let exe = validate_phoenix_target(&app).unwrap().canon_exe;
+   let resources = if cfg!(target_os = "macos") {
+      "../Resources"
+   } else {
+      "resources"
+   };
+   let resources = exe.with_file_name(resources);
+   fs::create_dir_all(&resources).unwrap();
+   assert!(validate_phoenix_target(&app).is_ok());
+
+   fs::write(resources.join("app.asar"), b"").unwrap();
+   // Without a library to put in, so nothing is changed or signed here.
+   let patch = || patcher::patch_install(&app, &root.join("no library"));
+   for refused in [validate_phoenix_target(&app).map(drop), patch().map(drop)] {
+      let said = refused.unwrap_err().to_string();
+      assert!(said.starts_with("This is the usual Discord."), "{said}");
+   }
+
+   #[cfg(target_os = "macos")]
+   {
+      let mut program = tiny_macho();
+      patcher::macho_inject_load_dylib(&mut program, patcher::MACOS_DYLIB_LOAD_PATH).unwrap();
+      fs::write(&exe, program).unwrap();
+      fs::write(exe.with_file_name("libphencord.dylib"), b"").unwrap();
+      assert!(patcher::is_patched(&app));
+      let removable = validate_phoenix_target(&app);
+      assert!(removable.is_ok(), "{removable:?}");
+      let said = patch().unwrap_err().to_string();
+      assert!(said.starts_with("This is the usual Discord."), "{said}");
+   }
    let _ = fs::remove_dir_all(&root);
 }
 

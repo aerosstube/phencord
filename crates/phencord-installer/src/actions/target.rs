@@ -92,6 +92,10 @@ pub fn validate_phoenix_target(app_path: &Path) -> Result<ValidatedPhoenixTarget
    if !canon_exe.is_file() {
       bail!("Target path is not a regular file: {}", canon_exe.display());
    }
+   // Before v0.3.6 Phencord went into it, and there it can still be removed.
+   if !patcher::is_patched(&canon_exe) {
+      patcher::refuse_usual_discord(&canon_exe)?;
+   }
    if canon_app.is_dir() {
       if !canon_exe.starts_with(&canon_app) {
          bail!(

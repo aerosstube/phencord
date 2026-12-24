@@ -228,6 +228,7 @@ fn main() -> Result<()> {
          let paths = PhencordPaths::resolve()?;
          ensure_starter_assets(&paths)?;
          let app_path = platform::find_phoenix_app(app_arg)?;
+         patcher::refuse_usual_discord(&app_path)?;
          let loader_lib = resolve_loader_library(dylib_arg)?;
          // Pre-warm before patching so a patched Linux wrapper never hides
          // the ELF binary and the first Discord launch skips a cold scan.

@@ -191,6 +191,21 @@ pub fn resolve_executable(app_path: &Path) -> Result<PathBuf> {
    )
 }
 
+/// The usual Discord is made with Electron and keeps its pages in `app.asar`,
+/// no Phoenix has such a file. Phencord finds nothing in it to work with.
+pub fn refuse_usual_discord(app_path: &Path) -> Result<()> {
+   let resources = if cfg!(target_os = "macos") {
+      "../Resources"
+   } else {
+      "resources"
+   };
+   let exe = resolve_executable(app_path)?;
+   if exe.with_file_name(resources).join("app.asar").exists() {
+      bail!("This is the usual Discord. Phencord works only in Discord Phoenix.");
+   }
+   Ok(())
+}
+
 /// Returns true if the given Discord Phoenix installation is currently patched
 /// with Phencord.
 pub fn is_patched(app_path: &Path) -> bool {
@@ -217,6 +232,7 @@ pub fn is_patched(app_path: &Path) -> bool {
 /// Directly patches `app_path` in place so launching Discord Phoenix normally
 /// loads Phencord.
 pub fn patch_install(app_path: &Path, loader_lib: &Path) -> Result<String> {
+   refuse_usual_discord(app_path)?;
    let exe = resolve_executable(app_path)?;
    let exe_dir = exe.parent().context("executable has no parent directory")?;
 

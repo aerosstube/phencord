@@ -222,6 +222,7 @@ impl HostApiV2 for TestHostV2 {
 fn icon_button(element: &UiElement) -> &UiIconButtonSpec {
    match element {
       UiElement::Row(row) => {
+         assert_eq!(row.gap_px, Some(12.0), "as far apart as Discord's own");
          match row.children.as_slice() {
             [UiLeafElement::IconButton(spec), UiLeafElement::Text(_)] => spec,
             other => panic!("not one button, {other:?}"),
@@ -301,6 +302,33 @@ fn copies_files_of_messages_from_before_it_was_on() {
    plugin.handle_ui_action(&mut CxV2::new(&mut host), &click);
    plugin.apply_disable(&mut CxV2::new(&mut host));
    assert_eq!(host.cancelled, vec![2]);
+}
+
+#[test]
+fn says_so_when_an_old_message_gives_no_file() {
+   let message = 140_000_000_000_000_011u64;
+   let gone = RestResponse {
+      status_code: 404,
+      body_json:   "{}".to_owned(),
+   };
+   let without_files = RestResponse {
+      status_code: 200,
+      body_json:   json!({ "id": message.to_string(), "attachments": [] }).to_string(),
+   };
+   for answer in [Err(HostError::Unavailable), Ok(&gone), Ok(&without_files)] {
+      let mut host = TestHostV2::new();
+      let mut plugin = CopyFileContents::default();
+      plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+      plugin.handle_ui_action(&mut CxV2::new(&mut host), &UiActionEvent {
+         action_id:    ACTION_COPY_FILE.to_owned(),
+         target_id:    Some(message.to_string()),
+         payload_json: Some("1@130000000000000007".to_owned()),
+      });
+      assert!(host.toasts.is_empty());
+      plugin.on_rest_response(&mut CxV2::new(&mut host), 1, answer);
+      assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Failure)]));
+      assert!(host.fetches.is_empty());
+   }
 }
 
 #[test]

@@ -28,17 +28,18 @@ use flate2::read::GzDecoder;
 #[cfg(feature = "phoenix-download")]
 pub(crate) use fs_ops::rename_with_retry;
 #[cfg(test)] use fs_ops::swap_dir_with_rename;
-pub use fs_ops::{
-   cleanup_stale_builtin_plugin_temps,
-   remove_builtin_plugins,
-};
 use fs_ops::{
+   check_dest_is_absent_or_real_dir,
    commit_staged_dir,
    create_unique_staging_dir,
    ensure_contained_plugins_and_dest,
    read_regular_capped,
    set_dir_mode_0700,
    write_exclusive_0600,
+};
+pub use fs_ops::{
+   cleanup_stale_builtin_plugin_temps,
+   remove_builtin_plugins,
 };
 pub use manifest::{
    BUNDLE_SHA256_STAMP_FILE,
@@ -384,9 +385,13 @@ pub struct BuiltinPluginsCheck {
 }
 
 /// Compares every unpacked built-in plugin with the list that came with it.
-/// `None` when there is no such list, so no built-in plugin can start.
+/// `None` when there is no such list, so no built-in plugin can start. A link
+/// in the place of their folder leads to something else.
 pub fn check_builtin_plugins(paths: &PhencordPaths) -> Option<BuiltinPluginsCheck> {
    let dir = paths.builtin_plugins_dir();
+   if !matches!(check_dest_is_absent_or_real_dir(&dir), Ok(true)) {
+      return None;
+   }
    let list = read_regular_capped(&dir.join(WASM_MANIFEST_ASSET_NAME), MAX_WASM_MANIFEST_BYTES)?;
    let manifest = parse_and_validate_manifest(&list).ok()?;
    let good = |plugin: &&BuiltinPluginEntry| {

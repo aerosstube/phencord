@@ -729,10 +729,14 @@ fn refuses_symlinked_builtin_plugins_dir_on_sync_and_remove() {
    paths.ensure_dirs().unwrap();
    fs::write(paths.themes_dir.join("keep.css"), b"/* css */").unwrap();
 
-   let (bundle, _) = build_valid_bundle(&[("a", "a.wasm", fake_component(b"a"))], false);
+   let (bundle, manifest) = build_valid_bundle(&[("a", "a.wasm", fake_component(b"a"))], false);
+   // Behind the link everything is as it was delivered.
+   fs::write(outside.join(WASM_MANIFEST_ASSET_NAME), manifest).unwrap();
+   fs::write(outside.join("a.wasm"), fake_component(b"a")).unwrap();
 
    // Outside-root symlink.
    symlink(&outside, paths.builtin_plugins_dir()).unwrap();
+   assert_eq!(check_builtin_plugins(&paths), None);
    assert!(sync_builtin_plugins_from_bundle(&paths, &bundle, None, None, false).is_err());
    assert!(remove_builtin_plugins(&paths).is_err());
    assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"SAFE");

@@ -31,7 +31,6 @@ use super::{
    EnvSnapshot,
    InstalledBuild,
    loader_name,
-   payload::has_bundled_loader,
    wasm_payload::has_wasm_bundle,
 };
 
@@ -231,7 +230,6 @@ pub(super) fn push_install_if_unique(
    seen: &mut std::collections::HashSet<PathBuf>,
    label: &str,
    path: PathBuf,
-   is_managed: bool,
 ) {
    if !path.exists() {
       return;
@@ -247,7 +245,6 @@ pub(super) fn push_install_if_unique(
          phencord,
          phencord_version,
          trouble: None,
-         is_managed,
       });
    }
 }
@@ -294,8 +291,8 @@ pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> 
    let mut found = Vec::new();
    let mut seen = std::collections::HashSet::new();
 
-   let mut push_if_valid = |label: &str, path: PathBuf, is_managed: bool| {
-      push_install_if_unique(&mut found, &mut seen, label, path, is_managed);
+   let mut push_if_valid = |label: &str, path: PathBuf| {
+      push_install_if_unique(&mut found, &mut seen, label, path);
    };
 
    if let Ok(paths) = PhencordPaths::resolve() {
@@ -304,14 +301,14 @@ pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> 
       {
          let inner = managed.join("Discord Development.app");
          if inner.exists() {
-            push_if_valid("Downloaded with Phencord", inner, true);
+            push_if_valid("Downloaded with Phencord", inner);
          } else {
-            push_if_valid("Downloaded with Phencord", managed, true);
+            push_if_valid("Downloaded with Phencord", managed);
          }
       }
       #[cfg(not(target_os = "macos"))]
       {
-         push_if_valid("Downloaded with Phencord", managed, true);
+         push_if_valid("Downloaded with Phencord", managed);
       }
    }
 
@@ -320,24 +317,20 @@ pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> 
       push_if_valid(
          "Discord Development",
          PathBuf::from("/Applications/Discord Development.app"),
-         false,
       );
       push_if_valid(
          "Discord Phoenix",
          PathBuf::from("/Applications/Discord Phoenix.app"),
-         false,
       );
       if let Some(home) = env::var_os("HOME").filter(|h| !h.is_empty()) {
          let home = PathBuf::from(home);
          push_if_valid(
             "Discord Development",
             home.join("Applications/Discord Development.app"),
-            false,
          );
          push_if_valid(
             "Discord Phoenix",
             home.join("Applications/Discord Phoenix.app"),
-            false,
          );
       }
    }
@@ -350,7 +343,6 @@ pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> 
          push_if_valid(
             "Discord Development",
             dev_dir.join("DiscordDevelopment.exe"),
-            false,
          );
          if let Ok(rd) = fs::read_dir(&dev_dir) {
             let mut app_dirs: Vec<PathBuf> = rd
@@ -367,17 +359,12 @@ pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> 
             app_dirs.sort();
             app_dirs.reverse();
             for dir in app_dirs {
-               push_if_valid(
-                  "Discord Development",
-                  dir.join("DiscordDevelopment.exe"),
-                  false,
-               );
+               push_if_valid("Discord Development", dir.join("DiscordDevelopment.exe"));
             }
          }
          push_if_valid(
             "Discord Phoenix",
             local.join("DiscordPhoenix/DiscordDevelopment.exe"),
-            false,
          );
       }
    }
@@ -386,41 +373,28 @@ pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> 
    {
       if let Some(home) = env::var_os("HOME").filter(|h| !h.is_empty()) {
          let opt = PathBuf::from(home).join(".local/opt/discord-phoenix");
-         push_if_valid("Discord Phoenix", opt.join("bin/discord-phoenix"), false);
-         push_if_valid("Discord Phoenix", opt.join("bin/DiscordDevelopment"), false);
+         push_if_valid("Discord Phoenix", opt.join("bin/discord-phoenix"));
+         push_if_valid("Discord Phoenix", opt.join("bin/DiscordDevelopment"));
       }
       push_if_valid(
          "Discord Development",
          PathBuf::from("/opt/discord-development/bin/discord-phoenix"),
-         false,
       );
       push_if_valid(
          "Discord Development",
          PathBuf::from("/opt/discord-development/DiscordDevelopment"),
-         false,
       );
    }
 
    if let Some(path) = chosen {
-      push_if_valid("Chosen by you", path.to_path_buf(), false);
+      push_if_valid("Chosen by you", path.to_path_buf());
    }
 
    found
 }
 
-fn path_example() -> String {
-   if cfg!(target_os = "macos") {
-      "/Applications/Discord Development.app".to_owned()
-   } else if cfg!(windows) {
-      let local = env::var("LOCALAPPDATA").unwrap_or_else(|_| "C:".to_owned());
-      format!("{local}\\DiscordDevelopment\\DiscordDevelopment.exe")
-   } else {
-      "/opt/discord-development/bin/discord-phoenix".to_owned()
-   }
-}
-
-/// What is installed on this computer. `chosen` is the Discord Phoenix the page
-/// works on, an error says why it cannot be one.
+/// What is installed on this computer. `chosen` is the Discord Phoenix the
+/// window works on, an error says why it cannot be one.
 pub fn collect_snapshot(chosen: Option<&Path>) -> Result<EnvSnapshot> {
    collect_snapshot_in(&PhencordPaths::resolve()?, chosen)
 }
@@ -443,7 +417,7 @@ pub(super) fn collect_snapshot_in(
          install.trouble.clone_from(&trouble);
       }
    }
-   // Without a word from the page the one that has Phencord comes first.
+   // Without a word from the person the one that has Phencord comes first.
    let chosen = match chosen_exe {
       Some(exe) => {
          installs.iter().find(|install| {
@@ -462,13 +436,10 @@ pub(super) fn collect_snapshot_in(
       version: CURRENT_VERSION.to_owned(),
       os: env::consts::OS.to_owned(),
       arch: env::consts::ARCH.to_owned(),
-      phencord_home: paths.root.display().to_string(),
       // Only Phencord inside Discord writes it. The settings are there earlier,
       // the installation scripts make them.
       was_here: paths.log_file.exists(),
       installs,
       chosen,
-      path_example: path_example(),
-      has_loader: has_bundled_loader(),
    })
 }

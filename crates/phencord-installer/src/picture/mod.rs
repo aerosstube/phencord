@@ -1,0 +1,16 @@
+//! The board with the bird: a picture that is painted by the processor, so it
+//! looks the same on every computer.
+
+pub mod bird;
+mod board;
+pub mod buttons;
+mod canvas;
+mod cord;
+mod flight;
+pub mod layers;
+mod lines;
+mod logo;
+pub mod motion;
+pub mod paint;
+pub mod paper;
+pub mod scene;

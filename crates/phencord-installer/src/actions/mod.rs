@@ -7,16 +7,20 @@ mod update;
 mod wasm_payload;
 
 pub use ops::{
-   close_discord,
    download_official_phoenix,
+   every_discord,
    install_phencord,
    launch_phencord,
    scan_phoenix_binary,
    uninstall_phencord,
 };
-use serde::Serialize;
-pub use target::collect_snapshot;
+pub use target::{
+   ValidatedPhoenixTarget,
+   collect_snapshot,
+   validate_phoenix_target,
+};
 pub use update::{
+   UpdateSummary,
    check_updates_summary,
    cleanup_old_installer_backup,
    open_external_url,
@@ -24,8 +28,7 @@ pub use update::{
 };
 
 /// What a Discord Phoenix already has, compared with this installer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstalledBuild {
    None,
    Older,
@@ -33,7 +36,7 @@ pub enum InstalledBuild {
    Newer,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct DetectedInstall {
    pub label:            String,
    pub path:             String,
@@ -41,23 +44,18 @@ pub struct DetectedInstall {
    pub phencord_version: Option<String>,
    /// Says what is missing from an installed Phencord, for the person.
    pub trouble:          Option<String>,
-   pub is_managed:       bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct EnvSnapshot {
-   pub version:       String,
-   pub os:            String,
-   pub arch:          String,
-   pub phencord_home: String,
+   pub version:  String,
+   pub os:       String,
+   pub arch:     String,
    /// Discord has run with Phencord here at some time.
-   pub was_here:      bool,
-   pub installs:      Vec<DetectedInstall>,
-   /// Path of the install the page should work on, out of `installs`.
-   pub chosen:        Option<String>,
-   /// Shows how a path looks on this system.
-   pub path_example:  String,
-   pub has_loader:    bool,
+   pub was_here: bool,
+   pub installs: Vec<DetectedInstall>,
+   /// Path of the install the window should work on, out of `installs`.
+   pub chosen:   Option<String>,
 }
 
 #[derive(Clone, Debug)]

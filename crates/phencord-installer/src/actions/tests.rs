@@ -32,7 +32,6 @@ use super::{
    ops::{
       cleanup_managed_dirs,
       fits,
-      launch_phencord,
       prewarm_signatures,
       uninstall_with,
    },
@@ -120,12 +119,10 @@ fn validate_phoenix_target_rejects_arbitrary_binaries() {
    let arbitrary = root.join("evil.sh");
    fs::write(&arbitrary, "#!/bin/sh\necho pwn\n").unwrap();
    assert!(validate_phoenix_target(&arbitrary).is_err());
-   assert!(launch_phencord(&arbitrary, false).is_err());
 
    #[cfg(unix)]
    {
       assert!(validate_phoenix_target(Path::new("/bin/sh")).is_err());
-      assert!(launch_phencord(Path::new("/bin/sh"), false).is_err());
    }
 
    // Fake bundle containing a shell script instead of native binary must be
@@ -342,26 +339,13 @@ fn find_all_installs_deduplicates_by_canonical_executable() {
          "#!/bin/sh\nexec \"$(dirname \"$0\")/bin/discord-phoenix\" \"$@\"\n",
       )
       .unwrap();
-      super::target::push_install_if_unique(
-         &mut found,
-         &mut seen,
-         "Discord Development",
-         elf,
-         false,
-      );
-      super::target::push_install_if_unique(
-         &mut found,
-         &mut seen,
-         "Discord Development",
-         wrapper,
-         false,
-      );
+      super::target::push_install_if_unique(&mut found, &mut seen, "Discord Development", elf);
+      super::target::push_install_if_unique(&mut found, &mut seen, "Discord Development", wrapper);
       super::target::push_install_if_unique(
          &mut found,
          &mut seen,
          "Discord Development",
          root.clone(),
-         false,
       );
       assert_eq!(found.len(), 1);
    }
@@ -374,20 +358,8 @@ fn find_all_installs_deduplicates_by_canonical_executable() {
       fs::write(app.join("Contents/Info.plist"), b"<plist/>").unwrap();
       // Minimal Mach-O 64-bit little-endian magic header (`MH_MAGIC_64`).
       fs::write(&exe, 0xFEED_FACFu32.to_le_bytes()).unwrap();
-      super::target::push_install_if_unique(
-         &mut found,
-         &mut seen,
-         "Discord Development",
-         app,
-         false,
-      );
-      super::target::push_install_if_unique(
-         &mut found,
-         &mut seen,
-         "Discord Development",
-         exe,
-         false,
-      );
+      super::target::push_install_if_unique(&mut found, &mut seen, "Discord Development", app);
+      super::target::push_install_if_unique(&mut found, &mut seen, "Discord Development", exe);
       assert_eq!(found.len(), 1);
    }
 
@@ -400,15 +372,8 @@ fn find_all_installs_deduplicates_by_canonical_executable() {
          &mut seen,
          "Discord Development",
          root.clone(),
-         false,
       );
-      super::target::push_install_if_unique(
-         &mut found,
-         &mut seen,
-         "Discord Development",
-         exe,
-         false,
-      );
+      super::target::push_install_if_unique(&mut found, &mut seen, "Discord Development", exe);
       assert_eq!(found.len(), 1);
    }
 

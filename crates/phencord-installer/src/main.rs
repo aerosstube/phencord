@@ -7,281 +7,159 @@
 )]
 
 mod actions;
-mod ipc;
-#[cfg(target_os = "macos")] mod macos_menu;
+mod calm;
+#[cfg(target_os = "macos")] mod menu;
+mod model;
+mod picture;
+mod screens;
+mod sheet;
 #[cfg(test)] mod tests;
+mod view;
+mod window;
+mod words;
+mod work;
 
-#[cfg(target_os = "windows")] use std::path::PathBuf;
-use std::{
-   borrow::Cow,
-   sync::Arc,
+use anyhow::{
+   Error,
+   anyhow,
+};
+use futures::channel::mpsc::{
+   UnboundedReceiver,
+   unbounded,
+};
+use gpui::{
+   App,
+   AppContext,
+   Bounds,
+   Entity,
+   Pixels,
+   QuitMode,
+   Size,
+   TitlebarOptions,
+   Window,
+   WindowBounds,
+   WindowOptions,
+   px,
+   size,
+};
+use window::Installer;
+use work::{
+   Command,
+   News,
 };
 
-use anyhow::Result;
-use tao::{
-   dpi::LogicalSize,
-   event::{
-      Event,
-      WindowEvent,
-   },
-   event_loop::{
-      ControlFlow,
-      EventLoopBuilder,
-   },
-   window::{
-      Theme,
-      WindowBuilder,
-   },
-};
-use wry::{
-   WebViewBuilder,
-   http::{
-      Request,
-      Response,
-      StatusCode,
-      header::CONTENT_TYPE,
-   },
-};
+pub(crate) const TITLE: &str = "Phencord Installer";
 
-const INSTALLER_HTML: &str = include_str!("installer.html");
-const INSTALLER_CSS: &str = include_str!("installer.css");
-/// They become one script. The files in `picture` draw the board and know
-/// nothing about Discord.
-const INSTALLER_JS: &str = concat!(
-   include_str!("picture/bird.js"),
-   "\n",
-   include_str!("picture/paint.js"),
-   "\n",
-   include_str!("picture/paper.js"),
-   "\n",
-   include_str!("picture/cord.js"),
-   "\n",
-   include_str!("picture/scene.js"),
-   "\n",
-   include_str!("picture/motion.js"),
-   "\n",
-   include_str!("screens.js"),
-   "\n",
-   include_str!("installer.js"),
-);
+/// The drawing has this size, a larger window makes it larger.
+const WINDOW_SIZE: Size<Pixels> = size(px(860.0), px(620.0));
+const MIN_WINDOW_SIZE: Size<Pixels> = size(px(700.0), px(505.0));
+/// The highest one there is, and some air around the window.
+const TITLE_BAR: Pixels = px(48.0);
 
-fn render_installer_html() -> String {
-   INSTALLER_HTML
-      .replace(
-         "__PHENCORD_INSTALLER_CSS__",
-         INSTALLER_CSS.trim_end_matches(['\r', '\n']),
-      )
-      .replace(
-         "__PHENCORD_INSTALLER_JS__",
-         INSTALLER_JS.trim_end_matches(['\r', '\n']),
-      )
-}
-
-const INSTALLER_PROTOCOL: &str = "phencord";
-const INSTALLER_URL: &str = "phencord://localhost/";
-/// `--board` in `installer.css`, seen until the page is there.
-const BOARD_RGBA: (u8, u8, u8, u8) = (0x17, 0x53, 0x5F, 0xFF);
-
-/// The drawing of the page has this size, a larger window makes it larger.
-const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(860.0, 620.0);
-const MIN_WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(700.0, 505.0);
-/// What a title bar and the bars of the desktop take from the height.
-const TAKEN_BY_BARS: f64 = 96.0;
-
-/// The size of the page in a new window. A notebook with 1366x768 pixels at
-/// 125 percent has not enough height for the whole drawing.
-fn opening_size(screen: Option<LogicalSize<f64>>) -> LogicalSize<f64> {
-   let Some(screen) = screen else {
-      return WINDOW_SIZE;
-   };
-   let share = (screen.width / WINDOW_SIZE.width)
-      .min((screen.height - TAKEN_BY_BARS) / WINDOW_SIZE.height)
+/// The place of a new window in the free space of the screen. A notebook with
+/// 1366x768 pixels at 125 percent has not enough height for the whole drawing.
+fn opening_bounds(free: Bounds<Pixels>) -> Bounds<Pixels> {
+   let height = (free.size.height - TITLE_BAR).max(px(1.0));
+   let share = (free.size.width / WINDOW_SIZE.width)
+      .min(height / WINDOW_SIZE.height)
       .min(1.0);
-   LogicalSize::new(
+   let fitting = size(
       (WINDOW_SIZE.width * share)
          .round()
          .max(MIN_WINDOW_SIZE.width),
       (WINDOW_SIZE.height * share)
          .round()
          .max(MIN_WINDOW_SIZE.height),
-   )
+   );
+   let mut bounds = Bounds::centered_at(free.center(), fitting);
+   // The title bar stays in sight on a screen that is too small.
+   bounds.origin.x = bounds.origin.x.max(free.origin.x);
+   bounds.origin.y = bounds.origin.y.max(free.origin.y + TITLE_BAR);
+   bounds
 }
 
-/// The middle of the free space. Windows itself would go by its last windows,
-/// and on a small screen the lower edge would lie behind the taskbar.
-#[cfg(any(target_os = "windows", test))]
-fn opening_place(
-   screen: LogicalSize<f64>,
-   size: LogicalSize<f64>,
-) -> tao::dpi::LogicalPosition<f64> {
-   tao::dpi::LogicalPosition::new(
-      ((screen.width - size.width) / 2.0).max(0.0),
-      ((screen.height - TAKEN_BY_BARS - size.height) / 2.0).max(0.0),
-   )
+/// Puts everything into the window. `run` does the commands, and `news` tells
+/// how it goes.
+fn fill(
+   window: &mut Window,
+   run: impl Fn(Command) + 'static,
+   news: UnboundedReceiver<News>,
+   cx: &mut App,
+) -> Entity<Installer> {
+   run(Command::Look(None));
+   run(Command::CheckUpdate);
+   let installer = cx.new(|cx| {
+      Installer::listen(news, cx);
+      Installer::new(run, window, cx)
+   });
+   let asked = installer.clone();
+   window.on_window_should_close(cx, move |_, cx| {
+      asked.update(cx, |installer, cx| installer.may_leave(cx))
+   });
+   installer
 }
 
-fn is_allowed_navigation(url: &str) -> bool {
-   matches!(
-      url,
-      "about:blank"
-         | "about:srcdoc"
-         | "phencord://localhost"
-         | "phencord://localhost/"
-         | "http://phencord.localhost"
-         | "http://phencord.localhost/"
-         | "https://phencord.localhost"
-         | "https://phencord.localhost/"
-   )
-}
-
-fn build_installer_response(
-   req: &Request<Vec<u8>>,
-   html_bytes: &Arc<Vec<u8>>,
-) -> Response<Cow<'static, [u8]>> {
-   let empty = || Response::new(Cow::Borrowed(&[][..]));
-   match req.uri().path() {
-      "/" | "/index.html" => {
-         Response::builder()
-            .status(StatusCode::OK)
-            .header(CONTENT_TYPE, "text/html; charset=utf-8")
-            .body(Cow::Owned(html_bytes.as_ref().clone()))
-            .unwrap_or_else(|_| empty())
-      },
-      "/favicon.ico" => {
-         Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .body(Cow::Borrowed(&[][..]))
-            .unwrap_or_else(|_| empty())
-      },
-      _ => {
-         Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Cow::Borrowed(&[][..]))
-            .unwrap_or_else(|_| empty())
-      },
+fn open(cx: &mut App) {
+   // GPUI goes on without a desktop, with a window that nobody can see.
+   if cx.compositor_name() == "headless" {
+      give_up(&anyhow!("this session has no desktop"));
    }
-}
-
-#[cfg(target_os = "windows")]
-fn windows_webview_data_dir() -> PathBuf {
-   let dir = phencord_common::PhencordPaths::resolve()
-      .map(|p| p.cache_dir.join("installer-webview2"))
-      .unwrap_or_else(|_| std::env::temp_dir().join("phencord-installer-webview2"));
-   let _ = std::fs::create_dir_all(&dir);
-   dir
-}
-
-/// The drawing of the program's icon that was made for this size.
-#[cfg(target_os = "windows")]
-fn load_windows_icon(points: f64, scale: f64) -> Option<tao::window::Icon> {
-   use tao::platform::windows::IconExtWindows;
-   let side = (points * scale).round() as u32;
-   tao::window::Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(side, side))).ok()
-}
-
-#[derive(Debug)]
-pub(crate) enum UiEvent {
-   EvalJson(String),
-   Quit,
-}
-
-fn main() -> Result<()> {
-   actions::cleanup_old_installer_backup();
-   let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
-   let proxy = event_loop.create_proxy();
-   #[cfg(target_os = "macos")]
-   macos_menu::install_default_menu(proxy.clone());
-
-   let monitor = event_loop.primary_monitor();
-   let screen = monitor
-      .as_ref()
-      .map(|monitor| monitor.size().to_logical(monitor.scale_factor()));
-   let size = opening_size(screen);
-   let window_builder = WindowBuilder::new()
-      .with_title("Phencord Installer")
-      .with_theme(Some(Theme::Dark))
-      .with_inner_size(size)
-      .with_min_inner_size(MIN_WINDOW_SIZE);
-   #[cfg(target_os = "windows")]
-   let window_builder = {
-      use tao::platform::windows::WindowBuilderExtWindows;
-      let scale = monitor.map_or(1.0, |monitor| monitor.scale_factor());
-      // Without the second one the taskbar shows a nameless picture until
-      // Windows has looked into the program.
-      let builder = window_builder
-         .with_window_icon(load_windows_icon(16.0, scale))
-         .with_taskbar_icon(load_windows_icon(32.0, scale));
-      match screen {
-         Some(screen) => builder.with_position(opening_place(screen, size)),
-         None => builder,
-      }
+   cx.set_reduce_motion(calm::is_wanted());
+   cx.set_quit_mode(QuitMode::LastWindowClosed);
+   let free = cx.primary_display().map(|display| display.visible_bounds());
+   let options = WindowOptions {
+      window_bounds: free.map(|free| WindowBounds::Windowed(opening_bounds(free))),
+      window_min_size: Some(MIN_WINDOW_SIZE),
+      titlebar: Some(TitlebarOptions {
+         title: Some(TITLE.into()),
+         ..TitlebarOptions::default()
+      }),
+      app_id: Some("dev.phencord.installer".to_owned()),
+      ..WindowOptions::default()
    };
-   let window = window_builder.build(&event_loop)?;
-
-   let html_bytes = Arc::new(render_installer_html().into_bytes());
-
-   // On Windows, store WebView2 user data inside LocalAppData/Phencord/cache
-   // instead of creating a `<exe>.WebView2` folder beside the standalone
-   // installer executable.
-   #[cfg(target_os = "windows")]
-   let mut web_context = wry::WebContext::new(Some(windows_webview_data_dir()));
-   #[cfg(target_os = "windows")]
-   let builder = WebViewBuilder::new_with_web_context(&mut web_context);
-   #[cfg(not(target_os = "windows"))]
-   let builder = WebViewBuilder::new();
-
-   let ipc_proxy = proxy.clone();
-   let proto_html = Arc::clone(&html_bytes);
-   let builder = builder
-      .with_background_color(BOARD_RGBA)
-      .with_custom_protocol(INSTALLER_PROTOCOL.to_owned(), move |_id, req| {
-         build_installer_response(&req, &proto_html)
-      })
-      .with_url(INSTALLER_URL)
-      .with_navigation_handler(|url| is_allowed_navigation(&url))
-      .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-      .with_ipc_handler(move |req| {
-         ipc::handle_ipc(req.into_body(), ipc_proxy.clone());
-      });
-
-   // F5 would load the page again, and searching or printing it makes no sense.
-   #[cfg(target_os = "windows")]
-   let builder = wry::WebViewBuilderExtWindows::with_browser_accelerator_keys(builder, false);
-
-   #[cfg(any(target_os = "windows", target_os = "macos"))]
-   let webview = builder.build(&window)?;
-   #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-   let webview = {
-      use tao::platform::unix::WindowExtUnix;
-      use wry::WebViewBuilderExtUnix;
-      let vbox = window
-         .default_vbox()
-         .ok_or_else(|| anyhow::anyhow!("failed to access GTK container"))?;
-      builder.build_gtk(vbox)?
-   };
-
-   event_loop.run(move |event, _, control_flow| {
-      *control_flow = ControlFlow::Wait;
-      match event {
-         Event::UserEvent(UiEvent::EvalJson(json)) => {
-            let safe_json = json
-               .replace('\u{2028}', "\\u2028")
-               .replace('\u{2029}', "\\u2029");
-            let script = format!("window.__phencordEvent && window.__phencordEvent({safe_json});");
-            let _ = webview.evaluate_script(&script);
-         },
-         Event::UserEvent(UiEvent::Quit)
-         | Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-         } => {
-            if ipc::is_mutation_in_flight() {
-               ipc::notify_busy_cannot_quit(&proxy);
-            } else {
-               *control_flow = ControlFlow::Exit;
+   let window = cx.open_window(options, |window, cx| {
+      let (sender, news) = unbounded();
+      let run = move |command| work::start(command, sender.clone());
+      let installer = fill(window, run, news, cx);
+      #[cfg(target_os = "macos")]
+      menu::install(
+         {
+            let installer = installer.downgrade();
+            move |cx| {
+               let _ = installer.update(cx, |installer, cx| {
+                  if installer.may_leave(cx) {
+                     cx.quit();
+                  }
+               });
             }
          },
-         _ => {},
-      }
+         cx,
+      );
+      installer
    });
+   cx.spawn(async move |_| {
+      if let Err(error) = window.await {
+         give_up(&error);
+      }
+   })
+   .detach();
+   cx.activate(true);
+}
+
+/// Says what to do on a computer that cannot show the window, and ends.
+fn give_up(error: &Error) -> ! {
+   let advice = if cfg!(target_os = "linux") {
+      "It needs a desktop and a graphics driver with Vulkan, for example the package \
+       mesa-vulkan-drivers.\nWithout a window the command `phencord` from the .tar.gz does the \
+       same: `phencord download-phoenix`, then `phencord install`."
+   } else {
+      "The command `phencord` from the archive of the release does the same."
+   };
+   eprintln!("The window of the installer cannot be opened: {error:#}\n{advice}");
+   std::process::exit(1);
+}
+
+fn main() {
+   actions::cleanup_old_installer_backup();
+   gpui_platform::application().run(open);
 }

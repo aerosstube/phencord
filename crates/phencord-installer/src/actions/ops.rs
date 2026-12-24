@@ -17,7 +17,6 @@ use phencord_common::{
    PhencordConfig,
    PhencordPaths,
 };
-use phencord_processes as processes;
 use phencord_sigscan::{
    Arch,
    BinaryFormat,
@@ -45,6 +44,7 @@ use super::{
    loader_name,
    payload::resolve_bundled_binary,
    target::{
+      ValidatedPhoenixTarget,
       find_all_phoenix_installs,
       validate_phoenix_target,
    },
@@ -133,20 +133,12 @@ pub fn scan_phoenix_binary(app_path: &Path) -> Result<ScanSummary> {
    })
 }
 
-/// Closes this Discord Phoenix and says whether it was open. `on_open` is
-/// called before the closing.
-pub fn close_discord(app_path: &Path, on_open: impl FnOnce()) -> Result<bool> {
-   processes::close_discord(&validate_phoenix_target(app_path)?.canon_exe, on_open)
-}
-
-/// Closes every Discord Phoenix the installer knows. A new copy may replace it,
-/// and could not start next to it. `on_open` gets each one that was open.
-fn close_every_discord(mut on_open: impl FnMut(&Path)) -> Result<()> {
-   for install in find_all_phoenix_installs(None) {
-      let path = PathBuf::from(install.path);
-      close_discord(&path, || on_open(&path))?;
-   }
-   Ok(())
+/// Every Discord Phoenix the installer knows.
+pub fn every_discord() -> Vec<ValidatedPhoenixTarget> {
+   find_all_phoenix_installs(None)
+      .iter()
+      .filter_map(|install| validate_phoenix_target(Path::new(&install.path)).ok())
+      .collect()
 }
 
 fn ensure_starter_home() -> Result<PhencordPaths> {
@@ -257,67 +249,36 @@ pub fn uninstall_phencord(phoenix_app: &Path) -> Result<String> {
    uninstall_with(unpatch, PhencordPaths::resolve().ok().as_ref())
 }
 
-pub fn launch_phencord(phoenix_app: &Path, safe_mode: bool) -> Result<String> {
-   let target = validate_phoenix_target(phoenix_app)?;
-
+pub fn launch_phencord(target: &ValidatedPhoenixTarget, safe_mode: bool) -> Result<()> {
    #[cfg(target_os = "macos")]
-   {
-      if !safe_mode {
-         let status = Command::new("/usr/bin/open")
-            .arg("--")
-            .arg(&target.macos_bundle)
-            .status()
-            .context("Failed to open application")?;
-         if !status.success() {
-            bail!("open exited with an error ({status})");
-         }
-         return Ok(format!("Opened {}", target.macos_bundle.display()));
+   if !safe_mode {
+      let status = Command::new("/usr/bin/open")
+         .arg("--")
+         .arg(&target.macos_bundle)
+         .status()
+         .context("Failed to open application")?;
+      if !status.success() {
+         bail!("open exited with an error ({status})");
       }
-      let child = Command::new(&target.canon_exe)
-         .env("PHENCORD_SAFE_MODE", "1")
-         .spawn()
-         .context("Failed to launch Discord Phoenix")?;
-      Ok(format!(
-         "Launched {} (pid={})",
-         target.canon_exe.display(),
-         child.id()
-      ))
+      return Ok(());
    }
-
    #[cfg(target_os = "windows")]
-   {
-      let launch_exe = phencord_common::windows_shell::strip_verbatim_prefix(&target.canon_exe);
-      let child = Command::new(&launch_exe)
-         .env("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" })
-         .spawn()
-         .context("Failed to launch Discord Phoenix")?;
-      Ok(format!(
-         "Launched {} (pid={})",
-         launch_exe.display(),
-         child.id()
-      ))
-   }
-
-   #[cfg(all(unix, not(target_os = "macos")))]
-   {
-      let child = Command::new(&target.canon_exe)
-         .env("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" })
-         .spawn()
-         .context("Failed to launch Discord Phoenix")?;
-      Ok(format!(
-         "Launched {} (pid={})",
-         target.canon_exe.display(),
-         child.id()
-      ))
-   }
+   let exe = phencord_common::windows_shell::strip_verbatim_prefix(&target.canon_exe);
+   #[cfg(not(target_os = "windows"))]
+   let exe = &target.canon_exe;
+   Command::new(exe)
+      .env("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" })
+      .spawn()
+      .context("Failed to launch Discord Phoenix")?;
+   Ok(())
 }
 
 /// Downloads the newest Discord Phoenix and returns where it is now.
 /// `on_progress` gets its version, the bytes so far and all bytes. Discord can
-/// stay open for all of the download, `on_open` gets it when it is closed.
+/// stay open for all of the download, `before_swap` has to close it.
 pub fn download_official_phoenix(
    mut on_progress: impl FnMut(&str, u64, Option<u64>),
-   on_open: impl FnMut(&Path),
+   before_swap: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
    let paths = PhencordPaths::resolve()?;
    paths.ensure_dirs()?;
@@ -329,6 +290,6 @@ pub fn download_official_phoenix(
       &manifest,
       &managed,
       |done, total| on_progress(&manifest.version, done, total),
-      || close_every_discord(on_open),
+      before_swap,
    )
 }

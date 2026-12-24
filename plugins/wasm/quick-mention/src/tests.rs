@@ -427,3 +427,19 @@ fn mentions_the_author_of_a_message_from_before_it_was_on() {
    plugin.on_rest_response(&mut CxV2::new(&mut host), 2, Ok(&answer(200)));
    assert_eq!(host.mentions.len(), 2);
 }
+
+#[test]
+fn failed_answers_do_not_wear_the_button_out() {
+   let mut host = TestHostV2::new();
+   let mut plugin = QuickMention::default();
+   plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+   for n in 1..=9 {
+      plugin.on_ui_action_v2(&mut CxV2::new(&mut host), &UiActionEvent {
+         action_id:    QUICK_MENTION_ACTION_ID.to_owned(),
+         target_id:    Some((1_582_313_115_750_498_358 + n).to_string()),
+         payload_json: Some("130000000000000002".to_owned()),
+      });
+      plugin.on_rest_response(&mut CxV2::new(&mut host), n, Err(HostError::Unavailable));
+   }
+   assert_eq!(host.asked.len(), 9);
+}

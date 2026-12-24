@@ -103,6 +103,13 @@ class PluginDocsTests(unittest.TestCase):
         guides = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.GUIDES}
         self.assertEqual(cpd.wrong_ways(cpd.settings_heading(cpd.ROOT), guides), [])
 
+    def test_a_plugin_that_waits_is_still_of_use(self):
+        """What Discord does itself stands in the list below them."""
+        text = (cpd.ROOT / "docs/PLUGINS.md").read_text(encoding="utf-8")
+        rows = [line for line in text.partition("## Waiting for a fix")[2].partition("\n## ")[0].splitlines() if line.startswith("| **")]
+        self.assertEqual(len([row for row in rows if "**DontRoundMyTimestamps**" in row]), 1)
+        self.assertEqual([row for row in rows if "Discord now does" in row], [])
+
 
 if __name__ == "__main__":
     unittest.main()

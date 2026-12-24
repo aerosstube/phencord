@@ -224,7 +224,7 @@ These 15 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 |---|---|
 | **BiggerStreamPreview** | Open the preview picture of a stream in a larger size |
 | **CustomIdle** | Set how long until you go idle |
-| **DontRoundMyTimestamps** | Round relative times down, which Discord now does on its own |
+| **DontRoundMyTimestamps** | Round relative times down, so 7.6 years ago reads 7 years ago, not 8 |
 | **GameActivityToggle** | Hide the game you are playing and your Spotify activity with two switches |
 | **MemberCount** | Show how many members are online and in voice |
 | **MessageClickActions** | Delete, edit or reply to a message when you click it |

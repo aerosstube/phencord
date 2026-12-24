@@ -200,7 +200,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
 | **NewGuildSettings** | Mutes every server you join and applies the notification settings you chose | ✓ | ✓ | - | - |
-| **NoPendingCount** | Hides the small Nitro badge. *The counts of friend and message requests stay.* | part | part | - | part |
+| **NoPendingCount** | Hides the red numbers for friend requests, message requests and Nitro offers | ✓ | ✓ | - | ✓ |
 | **NoSystemBadge** | Removes the unread badge from the Dock, the taskbar and the tray icon | ✓ | ✓ | ✓ | - |
 | **NotificationVolume** | Adds a slider that makes message, call and interface sounds quieter than voices. *On an Intel Mac it only changes notification sounds.* | ✓ | ✓ | part | - |
 | **RelationshipNotifier** | Tells you who unfriended you and which servers or groups you lost. *Also reports friends you removed, requests you declined and servers you left yourself.* | ✓ | ✓ | ✓ | - |

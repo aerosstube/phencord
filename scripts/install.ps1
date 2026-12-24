@@ -128,7 +128,16 @@ try {
     $SafeShortcut.Arguments = "safe"
     $SafeShortcut.Save()
 
-    Write-Host "Phencord installed to $Dest and added to Start Menu."
+    Write-Host "Copied Phencord to $Dest and added it to the Start Menu."
+    $Installer = Join-Path $Dest "phencord-installer.exe"
+    if ($env:PHENCORD_NO_OPEN -ne "1" -and (Test-Path $Installer -PathType Leaf)) {
+        Write-Host "Opening Phencord Installer. Click its button to go on."
+        Start-Process -FilePath $Installer
+    } else {
+        Write-Host "To finish, run these two commands. They download Discord Phoenix and put Phencord into it."
+        Write-Host "  & `"$Dest\phencord.exe`" download-phoenix"
+        Write-Host "  & `"$Dest\phencord.exe`" install"
+    }
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }

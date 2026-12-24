@@ -324,3 +324,23 @@ fn a_failed_lookup_is_not_repeated_with_every_frame() {
       assert_eq!(h.host().http_requests.len(), asked + 1);
    }
 }
+
+#[test]
+fn pronouns_are_drawn_as_soon_as_they_are_known() {
+   let mut h = TestHarnessV2::<UserMessagesPronouns>::new();
+   h.enable().unwrap();
+   let msg = json!({"id": "140000000000000001", "author": {"id": "110000000000000001"}});
+   h.dispatch_incoming(&msg.to_string());
+   let refreshed = h.host().v1.refresh_requests;
+   let (req_id, _) = h.host().http_requests[0].clone();
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id,
+      status: 200,
+      headers: Vec::new(),
+      body: json!({"110000000000000001": {"sets": {"en": ["she"]}}})
+         .to_string()
+         .into_bytes(),
+      error: None,
+   });
+   assert_eq!(h.host().v1.refresh_requests, refreshed + 1);
+}

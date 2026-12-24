@@ -387,6 +387,22 @@ fn missing_identity_in_keychain_fails_closed_without_rotating() {
          .trim(),
       orig_sha1
    );
+
+   // A removal goes on without the key, else Discord would not start any more.
+   let plist = app.join("Contents/Info.plist");
+   let signed = fs::read_to_string(&plist).unwrap();
+   fs::write(&plist, signed.replace("2.0.102043", "2.0.102044")).unwrap();
+   let is_startable = || {
+      let verify = Command::new("/usr/bin/codesign")
+         .args(["--verify", "--deep", "--"])
+         .arg(&app)
+         .output();
+      verify.unwrap().status.success()
+   };
+   assert!(!is_startable());
+   let removal = sign_macos_target_in(&app, true, &signing_dir, &empty_kc.path, false, None);
+   assert_eq!(removal.unwrap(), MacosSignMode::AdHocFallback);
+   assert!(is_startable());
 }
 
 #[test]

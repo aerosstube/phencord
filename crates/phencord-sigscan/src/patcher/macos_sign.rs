@@ -305,6 +305,10 @@ fn codesign_adhoc(target: &Path, deep: bool) -> Result<()> {
 /// exists and the keychain cannot be read, or another keychain holds the key,
 /// fails closed rather than silently downgrading to ad-hoc signing (which would
 /// reset macOS TCC permissions).
+///
+/// Otherwise Phencord has just been taken out, and without a signature macOS
+/// does not start Discord any more. A key that cannot be used, because somebody
+/// denied it for example, does not stop that.
 pub(crate) fn sign_macos_target_in(
    target: &Path,
    deep: bool,
@@ -314,24 +318,31 @@ pub(crate) fn sign_macos_target_in(
    preauthorize_codesign_for_test: Option<&str>,
 ) -> Result<MacosSignMode> {
    let id_exists = fs::symlink_metadata(signing_dir.join(IDENTITY_SHA1_FILE)).is_ok();
-   let identity = if create_if_missing {
-      match ensure_local_signer_in(signing_dir, target_keychain, preauthorize_codesign_for_test) {
-         Ok(id) => Some(id),
-         Err(err) if id_exists => return Err(err),
-         Err(err) => {
-            eprintln!(
-               "Warning: persistent macOS signer unavailable ({err:#}); falling back to ad-hoc signing"
-            );
-            None
-         },
-      }
-   } else {
-      load_existing_signer_in(signing_dir, target_keychain)?
+   let sign_with_key = || {
+      let identity = if create_if_missing {
+         match ensure_local_signer_in(signing_dir, target_keychain, preauthorize_codesign_for_test)
+         {
+            Ok(id) => Some(id),
+            Err(err) if id_exists => return Err(err),
+            Err(err) => {
+               eprintln!(
+                  "Warning: persistent macOS signer unavailable ({err:#}); falling back to ad-hoc signing"
+               );
+               None
+            },
+         }
+      } else {
+         load_existing_signer_in(signing_dir, target_keychain)?
+      };
+      identity
+         .map(|id| codesign_with_identity(target, deep, &id).map(|()| id.sha1))
+         .transpose()
    };
-
-   if let Some(id) = identity {
-      codesign_with_identity(target, deep, &id)?;
-      return Ok(MacosSignMode::PersistentIdentity(id.sha1));
+   match sign_with_key() {
+      Ok(Some(sha1)) => return Ok(MacosSignMode::PersistentIdentity(sha1)),
+      Ok(None) => {},
+      Err(err) if create_if_missing => return Err(err),
+      Err(err) => eprintln!("Warning: {err:#}; falling back to ad-hoc signing"),
    }
 
    codesign_adhoc(target, deep)?;

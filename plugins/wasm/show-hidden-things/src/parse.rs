@@ -148,6 +148,9 @@ pub(crate) struct MemberListPayload {
    pub(crate) guild_id: Option<String>,
    #[serde(default)]
    pub(crate) ops:      Vec<MemberListOp>,
+   /// `GUILD_MEMBERS_CHUNK` has these instead.
+   #[serde(default)]
+   pub(crate) members:  Vec<MemberPayload>,
 }
 
 /// `SYNC` brings `items`, `INSERT` and `UPDATE` one `item`.

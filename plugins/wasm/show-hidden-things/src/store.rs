@@ -138,7 +138,8 @@ impl Store {
          .iter()
          .flat_map(|op| op.items.iter().chain(&op.item));
       let mut changed = false;
-      for member in items.filter_map(|item| item.member.as_ref()) {
+      let listed = items.filter_map(|item| item.member.as_ref());
+      for member in listed.chain(&list.members) {
          changed |= self.apply_member(gid, member, now_ms);
       }
       changed

@@ -189,6 +189,12 @@ fn timed_out_people_are_marked_in_the_list_and_in_chat() {
    );
    assert!(marked(&mut h));
    assert!(node(&mut h, "member", Some(BOB)).is_empty());
+   // Without the list Discord asks for the authors of the open channel.
+   let chunk = |until: Value| json!({ "guild_id": OWLS.to_string(), "members": [member(until)] });
+   gateway(&mut h, "GUILD_MEMBERS_CHUNK", chunk(Value::Null));
+   assert!(!marked(&mut h));
+   gateway(&mut h, "GUILD_MEMBERS_CHUNK", chunk(json!(UNTIL)));
+   assert!(marked(&mut h));
 
    // Another server and direct messages do not know about it.
    node(&mut h, "channel-list-box", Some(FOXES));

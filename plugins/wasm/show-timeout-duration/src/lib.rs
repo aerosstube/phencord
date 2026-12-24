@@ -144,6 +144,7 @@ fn build_timeout_element(duration: &str, display_style: &str) -> UiElement {
         "GUILD_CREATE",
         "GUILD_MEMBER_UPDATE",
         "GUILD_MEMBER_LIST_UPDATE",
+        "GUILD_MEMBERS_CHUNK",
     ],
     hooks = [GatewayEvent, IncomingMessage, UiLayout, UiText, TimerCallback],
 )]
@@ -277,7 +278,7 @@ impl PluginV2 for ShowTimeoutDuration {
             };
             self.store.apply_member(gid, &member, now_ms)
          },
-         "GUILD_MEMBER_LIST_UPDATE" => {
+         "GUILD_MEMBER_LIST_UPDATE" | "GUILD_MEMBERS_CHUNK" => {
             let Ok(list) = serde_json::from_str::<MemberListUpdatePayload>(&event.payload_json)
             else {
                return;

@@ -140,6 +140,7 @@ fn timeout_mark() -> UiElement {
         "GUILD_DELETE",
         "GUILD_MEMBER_UPDATE",
         "GUILD_MEMBER_LIST_UPDATE",
+        "GUILD_MEMBERS_CHUNK",
     ],
     hooks = [GatewayEvent, IncomingMessage, UiLayout, UiText, TimerCallback],
 )]
@@ -229,7 +230,7 @@ impl ShowHiddenThings {
             serde_json::from_str::<MemberPayload>(json)
                .is_ok_and(|member| self.store.apply_member(None, &member, now_ms))
          },
-         "GUILD_MEMBER_LIST_UPDATE" => {
+         "GUILD_MEMBER_LIST_UPDATE" | "GUILD_MEMBERS_CHUNK" => {
             serde_json::from_str::<MemberListPayload>(json)
                .is_ok_and(|list| self.store.apply_list(&list, now_ms))
          },

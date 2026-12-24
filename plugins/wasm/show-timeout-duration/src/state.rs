@@ -127,12 +127,15 @@ pub(crate) struct GuildCreatePayload {
    pub members: Vec<MemberPayload>,
 }
 
+/// `GUILD_MEMBER_LIST_UPDATE` has `ops`, `GUILD_MEMBERS_CHUNK` has `members`.
 #[derive(Deserialize)]
 pub(crate) struct MemberListUpdatePayload {
    #[serde(default, deserialize_with = "deserialize_opt_id")]
    pub guild_id: Option<String>,
    #[serde(default)]
    pub ops:      Vec<MemberListOp>,
+   #[serde(default, deserialize_with = "deserialize_bounded_members")]
+   pub members:  Vec<MemberPayload>,
 }
 
 /// `SYNC` brings `items`, `INSERT` and `UPDATE` one `item`.
@@ -284,7 +287,8 @@ impl TimeoutStore {
          .ops
          .iter()
          .flat_map(|op| op.items.iter().chain(&op.item));
-      for member in items.filter_map(|item| item.member.as_ref()) {
+      let listed = items.filter_map(|item| item.member.as_ref());
+      for member in listed.chain(&list.members) {
          if member.communication_disabled_until.is_none() {
             continue;
          }

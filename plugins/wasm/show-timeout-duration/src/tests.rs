@@ -129,6 +129,7 @@ fn manifest_matches_catalog_exactly() {
       "GUILD_CREATE",
       "GUILD_MEMBER_UPDATE",
       "GUILD_MEMBER_LIST_UPDATE",
+      "GUILD_MEMBERS_CHUNK",
    ]);
    assert!(m.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
    assert!(m.hooks.contains(ImplementedHooks::UI_LAYOUT));
@@ -293,6 +294,14 @@ fn timeouts_from_before_the_start_come_with_the_member_list() {
       r#"{{"op":"UPDATE","item":{{"member":{{"user":{{"id":"{THEO}"}},"communication_disabled_until":null}}}}}}"#
    )));
    assert_eq!(h.plugin().tracked_timeout_count(), 0);
+
+   // Without the list Discord asks for the authors of the open channel.
+   let member = format!(
+      r#"{{"user":{{"id":"{MIA}"}},"communication_disabled_until":"2026-01-01T03:05:00Z"}}"#
+   );
+   let chunk = format!(r#"{{"guild_id":"{GUILD}","members":[{member}]}}"#);
+   h.dispatch_gateway(&gw("GUILD_MEMBERS_CHUNK", &chunk));
+   assert_eq!(in_member_list(&mut h, MIA).len(), 2);
 }
 
 #[test]

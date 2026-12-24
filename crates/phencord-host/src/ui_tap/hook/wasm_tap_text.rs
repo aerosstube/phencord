@@ -180,6 +180,25 @@ fn apply_text_ops(text: &mut UiText<'_>, ops: Vec<UiTextOp>) {
    }
 }
 
+/// Puts what `text` says now into the snapshot. Its place stays the one it had
+/// before the first plugin changed it.
+fn read_text(snap: &mut UiTextSnapshot, text: &UiText<'_>) {
+   snap.text = clamp_utf8(text.text(), MAX_TEXT_SNAPSHOT_BYTES);
+   snap.has_plain_color = text.has_plain_color();
+   snap.runs = text
+      .run_spans(MAX_TEXT_RUN_SNAPSHOTS)
+      .into_iter()
+      .map(|(run_index, start_byte, end_byte, color_rgba)| {
+         TextRunSpan {
+            run_index,
+            start_byte,
+            end_byte,
+            color_rgba,
+         }
+      })
+      .collect();
+}
+
 /// Runs native and WASM v0.2 `on_ui_text` callbacks for a just-built text
 /// model.
 ///
@@ -269,38 +288,40 @@ unsafe fn call_wasm_ui_text_hits(
 
    let (context, id_path) = place_of(&text, text_ctx);
    let ancestor_divs = u32::try_from(ancestors.len()).unwrap_or(u32::MAX);
-   let runs: Vec<TextRunSpan> = text
-      .run_spans(MAX_TEXT_RUN_SNAPSHOTS)
-      .into_iter()
-      .map(|(run_index, start_byte, end_byte, color_rgba)| {
-         TextRunSpan {
-            run_index,
-            start_byte,
-            end_byte,
-            color_rgba,
-         }
-      })
-      .collect();
-   let clamped_text = clamp_utf8(text.text(), MAX_TEXT_SNAPSHOT_BYTES);
-   let has_plain_color = text.has_plain_color();
+   let mut snap = UiTextSnapshot {
+      matched_scope_idx: 0,
+      text: String::new(),
+      context,
+      has_plain_color: false,
+      id_path,
+      ancestor_divs,
+      runs: Vec::new(),
+   };
+   read_text(&mut snap, &text);
 
-   for hit in hits {
-      let Some(plugin_id) = wtable.plugin_id(hit.plugin_idx) else {
-         continue;
-      };
-      let snap = UiTextSnapshot {
-         matched_scope_idx: hit.target_idx,
-         text: clamped_text.clone(),
-         context,
-         has_plain_color,
-         id_path: id_path.clone(),
-         ancestor_divs,
-         runs: runs.clone(),
-      };
+   let plugins = hits
+      .iter()
+      .filter_map(|hit| Some((hit.target_idx, wtable.plugin_id(hit.plugin_idx)?)));
+   ask_plugins(&mut text, &mut snap, plugins, |plugin_id, snap| {
+      wasm_v2_io::dispatch_on_ui_text(plugin_id, snap)
+   });
+}
+
+/// Asks one plugin after the other what to do with `text`. Each one sees what
+/// the ones before it have written.
+fn ask_plugins<'p>(
+   text: &mut UiText<'_>,
+   snap: &mut UiTextSnapshot,
+   plugins: impl Iterator<Item = (u16, &'p str)>,
+   ask: impl Fn(&str, &UiTextSnapshot) -> Vec<UiTextOp>,
+) {
+   for (scope, plugin_id) in plugins {
+      snap.matched_scope_idx = scope;
       let res = catch_unwind(AssertUnwindSafe(|| {
-         let ops = wasm_v2_io::dispatch_on_ui_text(plugin_id, &snap);
+         let ops = ask(plugin_id, snap);
          if !ops.is_empty() {
-            apply_text_ops(&mut text, ops);
+            apply_text_ops(text, ops);
+            read_text(snap, text);
          }
       }));
       if res.is_err() {
@@ -312,7 +333,10 @@ unsafe fn call_wasm_ui_text_hits(
 #[cfg(test)]
 mod tests {
    use super::{
-      super::super::text_fixture::with_test_ui_text,
+      super::super::text_fixture::{
+         with_test_ui_text,
+         with_test_ui_text_runs,
+      },
       *,
    };
 
@@ -447,5 +471,34 @@ mod tests {
          assert_eq!(context, WitTextContext::Unknown, "{text} in {inside:?}");
          assert!(!path.iter().any(|name| name.starts_with("message-author-")));
       }
+   }
+
+   #[test]
+   fn a_plugin_adds_to_what_the_one_before_it_has_written() {
+      let divs = [(Some("msg"), None)];
+      with_test_ui_text_runs(&["3:08 PM"], &[], &divs, TextContext::default(), |text| {
+         let mut snap = UiTextSnapshot {
+            matched_scope_idx: 0,
+            text:              String::new(),
+            context:           WitTextContext::Unknown,
+            has_plain_color:   false,
+            id_path:           Vec::new(),
+            ancestor_divs:     1,
+            runs:              Vec::new(),
+         };
+         read_text(&mut snap, text);
+         let plugins = [(3, "first"), (1, "silent"), (4, "second")];
+         ask_plugins(text, &mut snap, plugins.into_iter(), |plugin, seen| {
+            assert_eq!(seen.runs.last().unwrap().end_byte as usize, seen.text.len());
+            match (plugin, seen.matched_scope_idx, seen.text.as_str()) {
+               ("first", 3, "3:08 PM") => vec![UiTextOp::SetText("3:08 PM, she/her".to_owned())],
+               ("silent", 1, "3:08 PM, she/her") => Vec::new(),
+               ("second", 4, was) => vec![UiTextOp::SetText(format!("{was}, new"))],
+               other => panic!("{other:?}"),
+            }
+         });
+         assert_eq!(text.text(), "3:08 PM, she/her, new");
+         assert_eq!(snap.text, "3:08 PM, she/her, new");
+      });
    }
 }

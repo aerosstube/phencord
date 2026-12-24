@@ -540,7 +540,6 @@ jobs:
       - name: Generate nightly changelog
         env:
           CUR_TAG: ${{ needs.meta.outputs.tag }}
-          CUR_VERSION: ${{ needs.meta.outputs.version }}
           BUILD_DATE: ${{ needs.meta.outputs.date }}
         run: |
           git fetch --tags --force >/dev/null 2>&1 || true
@@ -585,61 +584,8 @@ jobs:
                   print(stable_candidates[0][1])
           PY
           )"
-          PHOENIX_VER="$(awk -F'"' '/^\[workspace\.metadata\.phencord\]/{in_meta=1; next} /^\[/{in_meta=0} in_meta && /^phoenix_version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
-          {
-            echo "Automated nightly build \`${CUR_VERSION}\` from \`main\`."
-            echo ""
-            echo "## What's Changed"
-            echo ""
-            if [ -n "$PREV_TAG" ]; then
-              CHANGES="$(git log --no-merges -n 50 --pretty=format:"- %s (\`%h\`)" "${PREV_TAG}..HEAD")"
-            else
-              CHANGES="$(git log --no-merges -n 25 --pretty=format:"- %s (\`%h\`)" HEAD)"
-            fi
-            if [ -n "$CHANGES" ]; then
-              printf '%s\n' "$CHANGES"
-            else
-              echo "- Nightly rebuild at \`${GITHUB_SHA::7}\`"
-            fi
-            echo ""
-            if [ -n "$PREV_TAG" ]; then
-              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${CUR_TAG}"
-              echo ""
-            fi
-            echo "## Downloads"
-            echo ""
-            echo "| Platform | Standalone Installer | Archive / CLI |"
-            echo "|---|---|---|"
-            echo "| macOS (Apple Silicon + Intel) | \`PhencordInstaller-macos-universal.dmg\` | \`Phencord-macos-universal.tar.gz\` |"
-            echo "| Windows (x86_64) | \`PhencordInstaller-windows-x86_64.exe\` | \`phencord-windows-x86_64.zip\` |"
-            echo "| Windows (ARM64) | \`PhencordInstaller-windows-aarch64.exe\` | \`phencord-windows-aarch64.zip\` |"
-            echo "| Linux (x86_64) | \`PhencordInstaller-linux-x86_64\` | \`phencord-linux-x86_64.tar.gz\` |"
-            echo "| Linux (ARM64) | \`PhencordInstaller-linux-aarch64\` | \`phencord-linux-aarch64.tar.gz\` |"
-            if [ -f release-files/phencord-plugins-wasm.tar.gz ]; then
-              echo "| WASM Plugins (All Platforms) | \`-\` | \`phencord-plugins-wasm.tar.gz\` + \`plugins-manifest.json\` |"
-            fi
-            echo ""
-            printf '%s\n' \
-              '### macOS Quick Install (No Gatekeeper Warning)' \
-              '' \
-              '```sh' \
-              'curl -fsSL https://raw.githubusercontent.com/aerosstube/phencord/main/scripts/install.sh | PHENCORD_CHANNEL=nightly sh' \
-              '```' \
-              '' \
-              'If you download `PhencordInstaller-macos-universal.dmg` via a browser, drag **Phencord Installer** to **Applications** and clear browser quarantine once:' \
-              '' \
-              '```sh' \
-              'xattr -dr com.apple.quarantine "/Applications/Phencord Installer.app"' \
-              '```' \
-              '' \
-              '*(Or allow it in **System Settings → Privacy & Security → Open Anyway**.)*'
-            echo ""
-            if [ -n "$PHOENIX_VER" ]; then
-              echo "- Discord Phoenix: \`${PHOENIX_VER}\`"
-            fi
-            echo "- Commit: \`${GITHUB_SHA}\`"
-            echo "- Built: \`${BUILD_DATE}\` (UTC) · Channel: \`nightly\` · Verify with \`checksums.sha256\`."
-          } > nightly-notes.md
+          python3 -B scripts/release_notes.py --tag "$CUR_TAG" --channel nightly --previous "$PREV_TAG" \
+            --files release-files --commit "$GITHUB_SHA" --built "$BUILD_DATE" > nightly-notes.md
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.meta.outputs.tag }}

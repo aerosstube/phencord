@@ -103,7 +103,7 @@ WASM plugin toolchain & SDK:
 | `plugins/api.rs` + `plugins/api/` | `NativePlugin` trait, `PluginSpec`, `PluginContext`, typed settings schema, per-plugin JSON store |
 | `themes/` | Built-in starter `.theme.css` theme (`phencord-glass.theme.css`) |
 | `assets/` | App icons (`phencord.svg` vector source, `Phencord.icns`, `phencord.ico`, `phencord.png`, `phencord-128.png`) and Retina DMG background (`dmg-background.png`) |
-| `scripts/` | `check-file-lines.sh`, `check_file_lines.py`, `check-git-conventions.sh`, `check-phoenix-report.py`, `package-macos.sh`, `create-dmg.sh`, `gen-dmg-background.m`, `package-windows.ps1`, `package-linux.sh`, `install.sh`, `install.ps1` |
+| `scripts/` | `check-file-lines.sh`, `check_file_lines.py`, `check-git-conventions.sh`, `check-phoenix-report.py`, `package-macos.sh`, `create-dmg.sh`, `gen-dmg-background.m`, `package-windows.ps1`, `package-linux.sh`, `install.sh`, `install.ps1`, `release_notes.py` (text of a GitHub release) |
 | `.github/workflows/` | `ci.yml` (line-limit check + Linux/macOS/Windows tests + strict clippy), `conventions.yml`, `release.yml` (Beta `v0.x.y` releases + WASM bundle), `nightly.yml` (scheduled daily / manual `v0.x.y-nightly.YYYYMMDD.<run>` prereleases from `main`). While the repository variable `MAC_RUNNER` is set, the macOS jobs run on the owner's Mac instead of `macos-latest`. `WINDOWS_RUNNER` and `LINUX_RUNNER` do the same for Windows and Linux on the owner's PC, except for arm64 and for the CI of pushes to `main`. A job that may land there needs `timeout-minutes`, third-party actions by full SHA, and has to do without `sudo` |
 
 ### Key Architectural Entry Points

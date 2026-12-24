@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Text of a GitHub release: files first, then what changed, sorted by the kind of commit.
+
+Prints Markdown to stdout. The commits between the two tags come from git, the files
+from the folder that is published.
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+REPO = "aerosstube/phencord"
+INSTALLERS = (
+    ("Windows, 64-bit", "PhencordInstaller-windows-x86_64.exe"),
+    ("macOS, Apple Silicon and Intel", "PhencordInstaller-macos-universal.dmg"),
+    ("Linux, 64-bit", "PhencordInstaller-linux-x86_64"),
+    ("Windows on ARM", "PhencordInstaller-windows-aarch64.exe"),
+    ("Linux on ARM", "PhencordInstaller-linux-aarch64"),
+)
+SECTIONS = (("feat", "New"), ("perf", "Faster"), ("fix", "Fixed"))
+SUBJECT = re.compile(r"^(?P<kind>[a-z]+)(?:\((?P<scope>[^)]+)\))?!?: (?P<text>.+)$")
+
+
+def parse_commits(log):
+    """Lines `<short hash> <subject>` as (kind, line of the list), unknown subjects have no kind."""
+    commits = []
+    for line in log.splitlines():
+        if not line.strip():
+            continue
+        sha, subject = line.split(" ", 1)
+        match = SUBJECT.match(subject)
+        if not match:
+            commits.append((None, f"- {subject} (`{sha}`)"))
+            continue
+        scope = f"**{match['scope']}** " if match["scope"] else ""
+        commits.append((match["kind"], f"- {scope}{match['text']} (`{sha}`)"))
+    return commits
+
+
+def folded(title, lines):
+    return ["<details>", f"<summary>{title}</summary>", "", *lines, "", "</details>", ""]
+
+
+def download_table(rows, base):
+    table = ["| Your computer | File |", "|---|---|"]
+    return table + [f"| {who} | [{name}]({base}/{name}) |" for who, name in rows]
+
+
+def release_notes(tag, channel, previous, commits, files, phoenix, commit, built=None):
+    base = f"https://github.com/{REPO}/releases/download/{tag}"
+    installers = [row for row in INSTALLERS if row[1] in files]
+    others = sorted(set(files) - {name for _, name in INSTALLERS})
+
+    out = []
+    if channel == "nightly":
+        out += [f"A test build of `main`. Most people want [the latest release](https://github.com/{REPO}/releases/latest).", ""]
+    out += ["## Download", "", *download_table(installers, base), ""]
+    out += [
+        "The installers are not signed, so Windows and macOS warn about them. "
+        f"[What you will see and what to click](https://github.com/{REPO}#install).",
+        "",
+        "In the Terminal of a Mac this command installs the same files without the warning.",
+        "",
+        "```sh",
+        f"curl -fsSL https://raw.githubusercontent.com/{REPO}/main/scripts/install.sh"
+        f" | PHENCORD_CHANNEL={channel} sh",
+        "```",
+        "",
+    ]
+
+    named = {kind for kind, _ in SECTIONS}
+    for kind, title in SECTIONS:
+        lines = [line for k, line in commits if k == kind]
+        if lines:
+            out += [f"## {title}", "", *lines, ""]
+    rest = [line for k, line in commits if k not in named]
+    if rest:
+        out += folded(f"Other changes ({len(rest)})", rest)
+    if not commits:
+        out += ["No changes in the code since the last release.", ""]
+    if previous:
+        out += [f"[All changes since {previous}](https://github.com/{REPO}/compare/{previous}...{tag})", ""]
+
+    if others:
+        out += folded("Archives, plugins and checksums", [f"- [{name}]({base}/{name})" for name in others])
+    made = [f"Made for Discord Phoenix `{phoenix}`"] if phoenix else []
+    made += [f"channel `{channel}`", f"commit `{commit[:7]}`"]
+    if built:
+        made.append(f"built {built} UTC")
+    out.append(", ".join(made) + ".")
+    return "\n".join(out) + "\n"
+
+
+def git_log(previous, count):
+    span = [f"{previous}..HEAD"] if previous else ["-n", str(count), "HEAD"]
+    command = ["git", "log", "--no-merges", "--pretty=format:%h %s", *span]
+    return subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--tag", required=True)
+    args.add_argument("--channel", required=True, choices=("beta", "nightly"))
+    args.add_argument("--previous", default="", help="tag of the release before, empty for the first one")
+    args.add_argument("--files", required=True, type=Path, help="folder with the files of the release")
+    args.add_argument("--commit", required=True)
+    args.add_argument("--built", help="date of a nightly build")
+    args = args.parse_args()
+
+    cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+    phoenix = cargo["workspace"].get("metadata", {}).get("phencord", {}).get("phoenix_version")
+    sys.stdout.write(
+        release_notes(
+            args.tag,
+            args.channel,
+            args.previous,
+            parse_commits(git_log(args.previous, 25)),
+            [path.name for path in args.files.iterdir()],
+            phoenix,
+            args.commit,
+            args.built,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

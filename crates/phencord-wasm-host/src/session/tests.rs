@@ -858,3 +858,54 @@ fn other_events_stay_in_one_piece() {
       );
    }
 }
+
+#[test]
+fn late_plugin_gets_the_member_list_that_is_open() {
+   let session = Session::default();
+   remember(&session, "READY", &ready());
+   let list = |guild: &str, op: &str, first: u32, online: usize| {
+      json!({
+         "guild_id": guild, "online_count": online,
+         "ops": [{ "op": op, "range": [first, first + 99], "items": [] }, { "op": "DELETE", "index": 3 }]
+      })
+   };
+   let told = || {
+      let events = session.events().into_iter().skip(1);
+      let lists = events.map(|event| {
+         assert_eq!(
+            (&*event.name, &*event.current_user_id.unwrap()),
+            (MEMBER_LIST_UPDATE, "1")
+         );
+         serde_json::from_str::<Value>(&event.payload_json).unwrap()["online_count"].as_u64()
+      });
+      lists.flatten().collect::<Vec<_>>()
+   };
+   let hear = |update: Value| remember(&session, MEMBER_LIST_UPDATE, &update);
+   hear(list("10", "SYNC", 100, 1));
+   hear(list("10", "INVALIDATE", 0, 2));
+   assert_eq!(told(), [0; 0], "not the first people");
+   hear(list("10", "SYNC", 0, 3));
+   hear(list("10", "SYNC", 100, 4));
+   hear(list("20", "SYNC", 100, 5));
+   session.remember(
+      HERE + 8,
+      None,
+      MEMBER_LIST_UPDATE,
+      list("10", "SYNC", 100, 6).to_string().as_bytes(),
+   );
+   assert_eq!(told(), [3, 4], "only of this list");
+   hear(list("20", "SYNC", 0, 7));
+   assert_eq!(told(), [7], "another server");
+
+   // The whole list and the last changes stay.
+   let mut long = list("20", "UPDATE", 0, 8);
+   long["ops"][0]["items"] = json!("x".repeat(400 * 1024));
+   for online in 8..12 {
+      long["online_count"] = json!(online);
+      hear(long.clone());
+   }
+   assert_eq!(told(), [7, 10, 11]);
+
+   remember(&session, "READY", &ready());
+   assert_eq!(told(), [0; 0], "Discord connected again");
+}

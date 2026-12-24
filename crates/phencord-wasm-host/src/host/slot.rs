@@ -70,6 +70,7 @@ use crate::{
       GrantSet,
       HostInitError,
    },
+   session::MEMBER_LIST_UPDATE,
 };
 
 /// How often a frame that waits for a plugin looks whether it is still worth
@@ -298,6 +299,11 @@ impl PluginSlot {
          .any(|event| self.subscribes_to_gateway_event(event))
    }
 
+   /// Whether something of what Discord said before is for the plugin.
+   fn reads_past(&self) -> bool {
+      self.reads_session() || self.subscribes_to_gateway_event(MEMBER_LIST_UPDATE)
+   }
+
    /// Plugins with a lower number start first: those that keep something from
    /// other people, then those that may change messages, which is too late once
    /// Discord has read them. Gateway events and REST answers wait for a plugin.
@@ -351,7 +357,7 @@ impl PluginSlot {
          });
       }
       status.starting = true;
-      status.wants_accounts = self.reads_session();
+      status.wants_accounts = self.reads_past();
       Ok(true)
    }
 
@@ -392,7 +398,7 @@ impl PluginSlot {
    /// Has the plugin hear about the signed-in accounts before anything else
    /// that waits for it.
    pub(super) fn want_accounts(&self) {
-      self.status().wants_accounts = self.reads_session();
+      self.status().wants_accounts = self.reads_past();
    }
 
    /// Whether [`Self::catch_up`] has to come first.

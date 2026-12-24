@@ -200,6 +200,24 @@ fn account() -> Vec<(&'static str, Value)> {
          "RELATIONSHIP_REMOVE",
          json!({ "id": (ME + 1).to_string(), "type": 1 }),
       ),
+      (
+         "GUILD_MEMBER_LIST_UPDATE",
+         json!({
+            "guild_id": first.to_string(), "id": "everyone", "member_count": 50, "online_count": 7,
+            "groups": [{ "id": "online", "count": 7 }],
+            "ops": [{ "op": "SYNC", "range": [0, 99], "items": [
+               { "group": { "id": "online", "count": 7 } },
+               { "member": {
+                  "user": user(ME + 5, "tired"), "roles": [(first + 1).to_string()], "nick": "Tired",
+                  "communication_disabled_until": "2099-01-01T00:00:00+00:00",
+                  "presence": {
+                     "user": { "id": (ME + 5).to_string() }, "status": "online",
+                     "client_status": { "mobile": "online" }, "activities": []
+                  }
+               } }
+            ] }]
+         }),
+      ),
       ("GUILD_DELETE", json!({ "id": second.to_string() })),
       (
          "PRESENCE_UPDATE",

@@ -35,6 +35,7 @@ mod message_gates;
 mod messages;
 mod presence;
 mod presence_loop;
+mod relative_time_hook;
 #[forbid(unsafe_code)] mod retry;
 mod shiki_hook;
 #[cfg(test)] mod shiki_hook_tests;

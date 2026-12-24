@@ -30,6 +30,8 @@ pub(super) enum Op {
    Loc(&'static str),
    /// Address of this text.
    Str(&'static str),
+   /// Address of one of the tables of the program.
+   Table(&'static str),
    /// Code of one system, nothing on the others.
    Arm(&'static [u32]),
    X64(&'static [u8]),
@@ -38,6 +40,7 @@ pub(super) enum Op {
    Pad(usize),
 }
 
+pub(super) type Tables = Vec<(&'static str, Vec<u64>)>;
 pub(super) type Prog = Vec<(&'static str, Vec<Op>)>;
 
 pub(super) struct Names(Vec<(&'static str, u64)>);
@@ -70,7 +73,7 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
    match (arch, op) {
       (Arch::Arm64, Op::Call(_)) => words(&[branch(0x9400_0000)]),
       // adrp x9, page; add x9, x9, #off
-      (Arch::Arm64, Op::Loc(_) | Op::Str(_)) => {
+      (Arch::Arm64, Op::Loc(_) | Op::Str(_) | Op::Table(_)) => {
          let pages = ((target >> 12) as i64 - (pc >> 12) as i64) as u32;
          words(&[
             0x9000_0009 | ((pages & 3) << 29) | (((pages >> 2) & 0x7_FFFF) << 5),
@@ -81,7 +84,9 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
       (Arch::Arm64, Op::Pad(n)) => words(&vec![0xD503_201F; n / 4]),
       (Arch::X64, Op::Call(_)) => [&[0xE8][..], &rel32(5)].concat(),
       // lea rax, [rip + ...]
-      (Arch::X64, Op::Loc(_) | Op::Str(_)) => [&[0x48, 0x8D, 0x05][..], &rel32(7)].concat(),
+      (Arch::X64, Op::Loc(_) | Op::Str(_) | Op::Table(_)) => {
+         [&[0x48, 0x8D, 0x05][..], &rel32(7)].concat()
+      },
       (Arch::X64, Op::X64(code)) => code.to_vec(),
       (Arch::X64, Op::Pe(code)) if format == BinaryFormat::Pe => code.to_vec(),
       (Arch::X64, Op::Elf(code)) if format == BinaryFormat::Elf => code.to_vec(),
@@ -99,8 +104,18 @@ fn ret(arch: Arch) -> Vec<u8> {
 
 /// Lays the program out as an image and runs `with` on it.
 pub(super) fn with_image<R>(
+   target: (BinaryFormat, Arch),
+   program: &Prog,
+   with: impl FnOnce(&BinaryImage<'_>) -> R,
+) -> (R, Names) {
+   with_tables(target, program, &Vec::new(), with)
+}
+
+/// [`with_image`] for a program that reads tables of numbers.
+pub(super) fn with_tables<R>(
    (format, arch): (BinaryFormat, Arch),
    program: &Prog,
+   tables: &Tables,
    with: impl FnOnce(&BinaryImage<'_>) -> R,
 ) -> (R, Names) {
    let elf = format == BinaryFormat::Elf;
@@ -116,7 +131,7 @@ pub(super) fn with_image<R>(
          .sum();
       va += (body + ret(arch).len()) as u64;
    }
-   let names = Names(names);
+   let mut names = Names(names);
 
    let (mut rodata, mut data, mut relocs) = (Vec::new(), Vec::new(), Vec::new());
    // A Linux image keeps its pointers in relocations, the bytes are zero.
@@ -129,6 +144,10 @@ pub(super) fn with_image<R>(
       }
       data.extend_from_slice(&if elf { 0 } else { target_va }.to_le_bytes());
    };
+   for (name, numbers) in tables {
+      names.0.push((*name, DATA_VA + data.len() as u64));
+      data.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
+   }
    let mut spots: Vec<(Op, u64)> = Vec::new();
    for op in program.iter().flat_map(|(_, ops)| ops) {
       let (Op::Loc(text) | Op::Str(text)) = op else {
@@ -157,7 +176,7 @@ pub(super) fn with_image<R>(
       let mut pc = *start;
       for op in ops {
          let target = match op {
-            Op::Call(name) => names.at(name).unwrap(),
+            Op::Call(name) | Op::Table(name) => names.at(name).unwrap(),
             Op::Loc(_) | Op::Str(_) => spots.iter().find(|(k, _)| k == op).unwrap().1,
             _ => pc,
          };

@@ -68,6 +68,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
       },
       "customIdle" => HookCaps::PRESENCE.union(HookCaps::LOCAL_STORE),
       "disableCallIdle" => HookCaps::CALL_IDLE,
+      "dontRoundMyTimestamps" => HookCaps::NONE,
       "experiments" => {
          HookCaps::EXPERIMENTS
             .union(HookCaps::DYNAMIC_THEME)

@@ -303,6 +303,8 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             gif_view_new_rva: Some(0x940),
             gif_view_struct_len: Some(0x488),
             gif_view_page_off: Some(0x480),
+            relative_time_rva: Some(0x9A0),
+            relative_time_next_rva: Some(0x9A8),
             media_pip_gate_1_rva: Some(0x980),
             media_pip_gate_2_rva: Some(0x988),
             media_pip_gate_3_rva: Some(0x990),
@@ -1047,6 +1049,17 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          "channel page",
          |r| r.plugin_hooks.as_mut().unwrap().wave3.leaves_channel_rva = None,
          |s| !s.channel_page && s.channel_list,
+      ),
+      (
+         "relative time next change",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .wave3
+               .relative_time_next_rva = None
+         },
+         |s| !s.relative_time && s.media_pip,
       ),
       (
          "media pip drawing",

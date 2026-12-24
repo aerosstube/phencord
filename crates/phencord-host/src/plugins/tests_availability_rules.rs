@@ -259,6 +259,11 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
          "Discord composer text action hooks",
       ),
       (
+         "dontRoundMyTimestamps",
+         |s| s.relative_time = false,
+         "relative time hooks",
+      ),
+      (
          "pictureInPicture",
          |s| s.media_pip = false,
          "floating media player hooks",

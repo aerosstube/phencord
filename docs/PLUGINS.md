@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 140 of them do something on at least one system today, and the other 1 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. 141 of them do something on at least one system today, and the other 1 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 138 | 139 | 69 | 49 |
+| Plugins that do something useful today | 139 | 140 | 70 | 50 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -36,6 +36,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
 | **BetterSearch** | Sets a default order for message search and lets you copy message IDs from the results | ✓ | ✓ | - | - |
+| **DontRoundMyTimestamps** | Rounds times like "8 years ago" down, so 7.6 years ago reads 7 years ago | ✓ | ✓ | ✓ | ✓ |
 | **FullSearchContext** | Adds jump, copy link and copy ID to the right-click menu of search results. *No reply, reaction, edit or delete entries.* | ✓ | ✓ | - | - |
 | **iLoveSpam** | Shows messages from accounts Discord marked as spammers instead of collapsing them. *Only messages that arrive while Discord is open. Older ones stay collapsed.* | ✓ | ✓ | ✓ | - |
 | **JumpToTop** | Puts a button in the channel header that opens the oldest message | ✓ | ✓ | - | - |
@@ -237,7 +238,6 @@ These 1 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
-| **DontRoundMyTimestamps** | Round relative times down, so 7.6 years ago reads 7 years ago, not 8 |
 
 ## Your own plugins
 

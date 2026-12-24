@@ -246,6 +246,13 @@ pub struct Wave3HookSigs {
    /// Whether a pick in that picker goes out as a Super Reaction: `(&picker) ->
    /// bool`, `false` with the switch off or without Nitro.
    pub emoji_view_sends_burst_rva:         Option<u64>,
+   /// Turns seconds into the unit and count of a text like "8 years ago":
+   /// `(sret; seconds: f64, precise: bool) -> (unit, is_many, count: f64)`
+   /// (`DontRoundMyTimestamps`).
+   pub relative_time_rva:                  Option<u64>,
+   /// At which second that text changes next: `(seconds: u64, precise: bool) ->
+   /// u64` (`DontRoundMyTimestamps`).
+   pub relative_time_next_rva:             Option<u64>,
    /// Draws an avatar with its status dot: `(sret; &mut props, window, cx)`
    /// (`ColorSighted`).
    pub avatar_render_rva:                  Option<u64>,
@@ -261,7 +268,7 @@ pub struct Wave3HookSigs {
 }
 
 impl Wave3HookSigs {
-   pub const TOTAL_FIELDS: usize = 74;
+   pub const TOTAL_FIELDS: usize = 76;
    pub const TOTAL_OFFSET_FIELDS: usize = 17;
 
    /// Returns every scalar Wave 3/4 RVA field paired with its optional RVA.
@@ -391,6 +398,8 @@ impl Wave3HookSigs {
             "emoji_view_sends_burst_rva",
             self.emoji_view_sends_burst_rva,
          ),
+         ("relative_time_rva", self.relative_time_rva),
+         ("relative_time_next_rva", self.relative_time_next_rva),
          ("avatar_render_rva", self.avatar_render_rva),
       ]
    }
@@ -467,6 +476,11 @@ impl Wave3HookSigs {
          && self.media_pip_gate_2_rva.is_some()
          && self.media_pip_gate_3_rva.is_some()
          && self.media_pip_settings_rva.is_some()
+   }
+
+   /// Whether both functions behind relative times resolved.
+   pub const fn has_relative_time(&self) -> bool {
+      self.relative_time_rva.is_some() && self.relative_time_next_rva.is_some()
    }
 
    /// Whether the avatar painter and the fields it reads resolved.

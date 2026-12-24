@@ -30,6 +30,8 @@ mod media_pip;
 mod message_gates;
 mod presence;
 #[cfg(test)] mod presence_tests;
+mod relative_time;
+#[cfg(test)] mod relative_time_tests;
 mod sticker_pick;
 mod taskbar_badge;
 mod telemetry;

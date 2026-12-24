@@ -130,6 +130,8 @@ impl<C: Computer> Worker<C> {
       trouble: &str,
       change: impl FnOnce() -> Result<String>,
    ) {
+      // Kept for the start: without Phencord in it the usual Discord would not
+      // be taken any more.
       let discord = match self.computer.check(path) {
          Ok(discord) => discord,
          Err(e) => return self.failed(trouble, "", &e),
@@ -137,7 +139,9 @@ impl<C: Computer> Worker<C> {
       let closed = self.close(&discord, Step::Start);
       let was_open = was_open || matches!(closed, Ok(true));
       let changed = closed.and_then(|_| change());
-      self.snapshot(Some(path));
+      // One that cannot be used any more is not worth an error of its own.
+      let still_fits = self.computer.check(path).is_ok();
+      self.snapshot(still_fits.then_some(path));
       match changed {
          // A start has its own news, only a removal is worth more.
          Ok(_) => {

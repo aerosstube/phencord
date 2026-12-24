@@ -64,6 +64,8 @@ struct Fake {
    /// What does not work, by the name of the question.
    broken:   Vec<&'static str>,
    phencord: Option<InstalledBuild>,
+   /// Phencord was in the usual Discord, without it nobody would touch it.
+   is_usual: bool,
    /// macOS would refuse it after the change.
    unsigned: bool,
    /// This Phencord does not know the Discord.
@@ -84,6 +86,11 @@ impl Fake {
          bail!("{what} does not work");
       }
       Ok(())
+   }
+
+   fn has_done(&self, what: &str) -> bool {
+      let asked = self.asked.lock().unwrap();
+      asked.iter().any(|line| line.starts_with(what))
    }
 }
 
@@ -120,6 +127,9 @@ impl Computer for Fake {
    }
 
    fn check(&self, path: &Path) -> Result<String> {
+      if self.is_usual && self.has_done("uninstall") {
+         bail!("This is the usual Discord.");
+      }
       Ok(name(path))
    }
 
@@ -263,6 +273,36 @@ fn an_open_discord_is_closed_changed_and_started_again() {
       "snapshot",
       "Installed"
    ]);
+}
+
+#[test]
+fn a_usual_discord_starts_again_after_phencord_was_taken_out_of_it() {
+   for is_usual in [false, true] {
+      let computer = Fake {
+         open: vec![HERE],
+         is_usual,
+         ..Fake::default()
+      };
+      let (asked, heard) = run(computer, uninstalls());
+      // The usual one is not worth a look any more, and no error either.
+      let looked = if is_usual {
+         "snapshot nothing"
+      } else {
+         "snapshot /here"
+      };
+      assert_eq!(asked, [
+         "lock",
+         "close /here",
+         "uninstall /here",
+         looked,
+         "start /here"
+      ]);
+      assert_eq!(heard.last().unwrap(), "Removed");
+      assert!(heard.contains(&"Started".to_owned()));
+   }
+   let (asked, heard) = run(Fake::default(), uninstalls());
+   assert!(!asked.contains(&"start /here".to_owned()));
+   assert_eq!(heard, ["Removing Phencord", "snapshot", "Removed"]);
 }
 
 #[test]

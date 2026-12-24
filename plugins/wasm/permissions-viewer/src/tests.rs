@@ -882,3 +882,21 @@ fn toasts_fit_into_two_lines() {
       "Role @Trip crew (2): Timeout Members, Manage Messages"
    );
 }
+
+#[test]
+fn a_copy_that_failed_says_so() {
+   let (gid, owner) = ("100000000000000001", "200000000000000099");
+   let mut h = TestHarnessV2::<PermissionsViewer>::new();
+   h.enable().unwrap();
+   h.dispatch_gateway(&gw(
+      "GUILD_CREATE",
+      &format!(r#"{{"id":"{gid}","name":"Lab","owner_id":"{owner}","roles":[],"members":[]}}"#),
+   ));
+   h.host_mut().grants_v2.remove(&GrantV2::ClipboardWrite);
+   let person = target(MenuKind::User, Some(gid), None, Some(owner), None);
+   h.dispatch_menu_click(ITEM_COPY_USER_PERMS, &person);
+   assert_eq!(h.host().typed_toasts, [(
+      "Failed to copy to clipboard".to_owned(),
+      ToastKind::Failure
+   )]);
+}

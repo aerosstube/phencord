@@ -178,4 +178,4 @@ pub(crate) unsafe fn after(
    }
 }
 
-#[cfg(test)] mod tests;
+#[cfg(test)] pub(super) mod tests;

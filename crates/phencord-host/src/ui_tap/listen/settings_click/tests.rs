@@ -59,6 +59,18 @@ fn click(plugin_click: impl FnOnce()) {
    }
 }
 
+/// How often a button of a plugin that does `plugin_click` presses the gear,
+/// which is on the screen.
+pub(crate) fn presses_of_the_gear(plugin_click: impl FnOnce()) -> usize {
+   let seen = Seen::default();
+   let button = gear(&seen);
+   lay_out(&[Rc::clone(&button)]);
+   click(plugin_click);
+   forget();
+   let presses = seen.borrow().len();
+   presses
+}
+
 #[test]
 fn a_click_goes_on_to_the_settings_button_only_when_asked() {
    let seen = Seen::default();

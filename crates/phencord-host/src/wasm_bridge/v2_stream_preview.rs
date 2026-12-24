@@ -141,7 +141,13 @@ fn notify(text: &str) {
 #[cfg(test)]
 mod tests {
    use super::*;
-   use crate::actions::tests_store::StoreActionsTestGuard;
+   use crate::{
+      actions::tests_store::StoreActionsTestGuard,
+      wasm_bridge::{
+         flush_deferred_policy_side_effects,
+         revoke_plugin_v2_resources,
+      },
+   };
 
    const STREAM: &str = r#"{"userId":"110000000000000005","channelId":"130000000000000009","guildId":"120000000000000001"}"#;
    const CALL: &str =
@@ -149,6 +155,12 @@ mod tests {
 
    fn publish(plugin_id: &str, json: &str) -> Result<(), HostError> {
       maybe_handle_publish(plugin_id, OPEN_PANEL_ID, json).expect("its own panel")
+   }
+
+   fn plugin_lock() -> std::sync::MutexGuard<'static, ()> {
+      crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
    }
 
    #[test]
@@ -176,6 +188,7 @@ mod tests {
 
    #[test]
    fn asks_discord_for_the_stream_and_opens_the_whole_picture() {
+      let _lock = plugin_lock();
       let discord = StoreActionsTestGuard::new();
       discord.set_full_addrs();
       discord.enable_rest_intercept();
@@ -190,8 +203,9 @@ mod tests {
          ),
       ] {
          publish(OWNER_PLUGIN_ID, json).unwrap();
-         flush_pending();
-         flush_pending();
+         // What runs after every click in a plugin.
+         flush_deferred_policy_side_effects();
+         flush_deferred_policy_side_effects();
          discord.drain();
          let calls = discord.take_rest_calls();
          assert_eq!(calls.len(), 1, "one request for one click");
@@ -219,11 +233,12 @@ mod tests {
 
    #[test]
    fn switching_it_off_drops_the_request() {
+      let _lock = plugin_lock();
       let discord = StoreActionsTestGuard::new();
       discord.set_full_addrs();
       discord.enable_rest_intercept();
       publish(OWNER_PLUGIN_ID, STREAM).unwrap();
-      revoke_plugin(OWNER_PLUGIN_ID);
+      revoke_plugin_v2_resources(OWNER_PLUGIN_ID);
       flush_pending();
       discord.drain();
       assert!(discord.take_rest_calls().is_empty());

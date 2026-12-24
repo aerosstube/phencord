@@ -491,6 +491,9 @@ mod tests {
             "shows its page when Discord opens them"
          );
       }
+      let presses = crate::ui_tap::presses_of_the_gear(|| assert!(open_tab(Tab::Plugins)));
+      assert_eq!(presses, 1, "and has the gear open them");
+      let _ = settings::take_pending_for_tests();
       gpui::select_tab(prev_tab);
    }
 

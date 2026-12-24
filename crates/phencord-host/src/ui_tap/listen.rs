@@ -34,6 +34,8 @@ use crate::plugins::api::{
 mod settings_click;
 mod vec;
 pub(super) use settings_click::keep as keep_settings_click;
+#[cfg(test)]
+pub(crate) use settings_click::tests::presses_of_the_gear;
 pub(crate) use settings_click::{
    after as after_plugin_click,
    ask as ask_for_settings,

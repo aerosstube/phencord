@@ -18,6 +18,7 @@ mod alloc;
 #[allow(dead_code)] pub(crate) mod anchors;
 mod hook;
 mod listen;
+#[cfg(test)] pub(crate) use listen::presses_of_the_gear;
 pub(crate) use listen::{
    after_plugin_click,
    ask_for_settings,

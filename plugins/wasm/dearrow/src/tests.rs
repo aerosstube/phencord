@@ -168,14 +168,18 @@ fn answer(h: &mut TestHarnessV2<Dearrow>, title: &str) {
    });
 }
 
-/// What the words of the title say now. Discord draws each one twice, the
-/// second time in elements of its own.
 fn title(h: &mut TestHarnessV2<Dearrow>, words: &[&str]) -> Vec<String> {
+   title_at(h, 0, words)
+}
+
+/// What the words of the title of the card at `place` say now. Discord draws
+/// each one twice, the second time in elements of its own.
+fn title_at(h: &mut TestHarnessV2<Dearrow>, place: usize, words: &[&str]) -> Vec<String> {
    let mut shown = Vec::new();
    for (i, word) in words.iter().enumerate() {
       let name = match i {
-         0 => format!("embed-title-{MESSAGE}-0"),
-         _ => format!("embed-title-{MESSAGE}-0.p{i}"),
+         0 => format!("embed-title-{MESSAGE}-{place}"),
+         _ => format!("embed-title-{MESSAGE}-{place}.p{i}"),
       };
       let path = ["el".to_owned(), name, "{}/word/{}/{}".to_owned()];
       let mut both = [2, 3].map(|depth| {
@@ -284,6 +288,19 @@ fn a_title_that_came_in_new_can_go_back() {
    assert_eq!(title(&mut h, &new), new);
    click(&mut h);
    assert_eq!(title(&mut h, &new), ["YOU WON'T BELIEVE THIS", "", ""]);
+}
+
+#[test]
+fn a_card_of_another_page_before_the_video_keeps_its_title() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   let mut msg: Value = serde_json::from_str(&message("", &[VIDEO])).unwrap();
+   let news = json!({ "url": "https://example.com/news", "title": "News" });
+   msg["embeds"].as_array_mut().unwrap().insert(0, news);
+   h.dispatch_incoming(&msg.to_string());
+   answer(&mut h, "A calm title");
+   assert_eq!(title_at(&mut h, 0, &["News"]), ["News"]);
+   assert_eq!(title_at(&mut h, 1, &WORDS), ["A calm title", "", "", ""]);
 }
 
 #[test]

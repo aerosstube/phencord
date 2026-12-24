@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 129 | 130 | 64 | 44 |
+| Plugins that do something useful today | 129 | 130 | 64 | 45 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -87,7 +87,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoServerEmojis** | Leaves only standard emoji in the suggestions shown while you type. *The option for emoji from the current server gives wrong results.* | ✓ | ✓ | ✓ | ✓ |
 | **petpet** | Saves a petting GIF of an avatar or image to Downloads with /petpet. *Takes only PNG images from Discord and does not send the GIF. An Intel Mac shows no message when it is saved.* | ✓ | ✓ | part | - |
 | **StickerPaste** | Puts a picked sticker into the message box, so you can add text first. *The sticker looks like a text code until you send.* | ✓ | ✓ | - | - |
-| **SuperReactionTweaks** | Opens the reaction picker on Super Reactions and sets how many play together | ✓ | ✓ | ✓ | - |
+| **SuperReactionTweaks** | Opens the reaction picker on Super Reactions and sets how many play together. *Without Nitro the picker opens on normal reactions, because Discord lets only Nitro members send Super Reactions. On Linux the number that play together stays as it is.* | ✓ | ✓ | ✓ | part |
 
 ## Images, files and links
 

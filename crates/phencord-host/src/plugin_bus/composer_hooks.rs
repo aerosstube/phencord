@@ -54,7 +54,7 @@ fn effective_show_all_buttons() -> (bool, bool) {
    (legacy.enabled, legacy.no_reactions)
 }
 
-fn effective_super_reaction_config() -> crate::plugins::chat_input::SuperReactionConfig {
+pub(super) fn effective_super_reaction_config() -> crate::plugins::chat_input::SuperReactionConfig {
    if let Some(cfg) = crate::wasm_bridge::super_reaction_policy() {
       return crate::plugins::chat_input::SuperReactionConfig {
          enabled:                true,

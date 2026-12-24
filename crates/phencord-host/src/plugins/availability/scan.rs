@@ -182,8 +182,9 @@ impl ScanAvailability {
          out.sticker_picker_send = ph.composer.sticker_picker_send.is_some();
          out.masked_url_paste = ph.composer.masked_url_paste_rva.is_some();
          out.burst_playing_count = ph.composer.burst_playing_count_rva.is_some();
-         out.super_react_default =
-            ph.composer.open_emoji_picker_rva.is_some() && ph.composer.toggle_burst_rva.is_some();
+         out.super_react_default = ph.wave3.has_emoji_view()
+            || (ph.composer.open_emoji_picker_rva.is_some()
+               && ph.composer.toggle_burst_rva.is_some());
          out.quick_reactions_take = ph.composer.quick_reactions_take_rva.is_some();
          out.hover_bar_shift = ph.composer.hover_bar_shift_rva.is_some();
          out.jump_gate = ph.message_gates.has_jump_gate();

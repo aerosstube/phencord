@@ -197,6 +197,13 @@ pub(super) unsafe fn install_part2(
          outcome,
          only_active,
       );
+      super::emoji_view_hook::install_emoji_view_hook(
+         &mut summary,
+         base_live,
+         sigs,
+         outcome,
+         only_active,
+      );
    }
 
    summary

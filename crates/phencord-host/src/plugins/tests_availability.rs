@@ -849,6 +849,20 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          |s| !s.super_react_default,
       ),
       (
+         "emoji view instead of the old picker",
+         |r| {
+            let ph = r.plugin_hooks.as_mut().unwrap();
+            ph.composer.open_emoji_picker_rva = None;
+            ph.composer.toggle_burst_rva = None;
+            ph.wave3.emoji_view_new_rva = Some(0x950);
+            ph.wave3.emoji_view_struct_len = Some(0x15A8);
+            ph.wave3.emoji_view_intention_off = Some(0xD8);
+            ph.wave3.emoji_view_burst_off = Some(0x15A2);
+            ph.wave3.emoji_view_sends_burst_rva = Some(0x960);
+         },
+         |s| s.super_react_default,
+      ),
+      (
          "composer quick_react",
          |r| {
             r.plugin_hooks

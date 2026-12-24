@@ -34,7 +34,7 @@ The Phencord, Plugins and Themes pages in the settings have buttons that open th
 
 - **Phencord is broken.** Open the installer. It looks whether all files are there and whether it knows this build of Discord, then it says what is wrong and offers the repair. An open Discord is closed for that and started again.
 - **Phencord is gone after a Discord update.** Open the installer and install it again. Your settings are still there.
-- **Discord does not start or looks wrong.** Open the installer and choose **More**, then **Start without plugins**. All plugins and themes stay off this time, so you can switch off the one that causes it.
+- **Discord does not start or looks wrong.** Open the installer and choose **More**, then **Start without plugins**. If Discord is fine this way, a plugin, a theme or the wallpaper is to blame. The pages of Phencord are missing too this time, so close Discord and open `config.json` in the [folder of Phencord](#files-and-folders). Write `false` next to a plugin under `plugins`, or `null` next to `active_theme`. FakeNitro and the wallpaper have their own `enabled` under `fake_nitro` and `backdrop`. Then start Discord as usual.
 - **A plugin does nothing.** Look it up in [the list](PLUGINS.md), it says what works on which system.
 - **Something else.** [Open an issue](https://github.com/aerosstube/phencord/issues/new) with your system and the lines around the time of the problem from `logs/phencord.log`. Read them before you post them.
 

@@ -56,6 +56,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
       "characterCounter" => HookCaps::UI,
       "clearURLs" => HookCaps(HookCaps::OUTGOING_MESSAGE.0 | HookCaps::EDIT_MESSAGE.0),
       "clientTheme" => HookCaps::DYNAMIC_THEME,
+      "colorSighted" => HookCaps::DYNAMIC_THEME,
       "copyFileContents" => HookCaps(HookCaps::INCOMING_MESSAGE.0 | HookCaps::UI.0),
       "customCommands" => {
          HookCaps(

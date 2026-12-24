@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 129 | 130 | 64 | 45 |
+| Plugins that do something useful today | 129 | 130 | 65 | 46 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -193,7 +193,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterRoleDot** | Copies a role's color code when you click its dot, and can also color names. *Needs role colors shown as dots in Discord's accessibility settings.* | ✓ | ✓ | - | part |
 | **BetterSettings** | Opens and closes pop-ups and dialogs instantly, without the fade | ✓ | ✓ | - | - |
 | **ClientTheme** | Recolors Discord from a single color that you choose | ✓ | ✓ | - | ✓ |
-| **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | - | - |
+| **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | ✓ | ✓ |
 | **IrcColors** | Gives every person's name its own steady color in chat and the member list. | ✓ | ✓ | - | ✓ |
 | **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text | ✓ | ✓ | ✓ | ✓ |
 | **NoF1** | Stops the F1 key from opening Discord's help | ✓ | ✓ | ✓ | - |

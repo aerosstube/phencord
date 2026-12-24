@@ -242,11 +242,23 @@ pub struct Wave3HookSigs {
    /// Whether a pick in that picker goes out as a Super Reaction: `(&picker) ->
    /// bool`, `false` with the switch off or without Nitro.
    pub emoji_view_sends_burst_rva:         Option<u64>,
+   /// Draws an avatar with its status dot: `(sret; &mut props, window, cx)`
+   /// (`ColorSighted`).
+   pub avatar_render_rva:                  Option<u64>,
+   /// Status in these properties, one byte: `0` online, `1` idle, `2` do not
+   /// disturb, `3` offline, `4` streaming, `0xFF` no dot (`0x17a` on
+   /// `2.0.102043`).
+   pub avatar_status_off:                  Option<usize>,
+   /// Whether that person is on a phone, one byte (`0x16c` on `2.0.102043`).
+   pub avatar_mobile_off:                  Option<usize>,
+   /// Color of the dot, `Option<u32>` as `0xRRGGBBAA` with its tag in front
+   /// (`0x68` on `2.0.102043`).
+   pub avatar_color_off:                   Option<usize>,
 }
 
 impl Wave3HookSigs {
-   pub const TOTAL_FIELDS: usize = 72;
-   pub const TOTAL_OFFSET_FIELDS: usize = 14;
+   pub const TOTAL_FIELDS: usize = 73;
+   pub const TOTAL_OFFSET_FIELDS: usize = 17;
 
    /// Returns every scalar Wave 3/4 RVA field paired with its optional RVA.
    pub fn all_fields(&self) -> [(&'static str, Option<u64>); Self::TOTAL_FIELDS] {
@@ -374,6 +386,7 @@ impl Wave3HookSigs {
             "emoji_view_sends_burst_rva",
             self.emoji_view_sends_burst_rva,
          ),
+         ("avatar_render_rva", self.avatar_render_rva),
       ]
    }
 
@@ -400,6 +413,9 @@ impl Wave3HookSigs {
          ("emoji_view_struct_len", self.emoji_view_struct_len),
          ("emoji_view_intention_off", self.emoji_view_intention_off),
          ("emoji_view_burst_off", self.emoji_view_burst_off),
+         ("avatar_status_off", self.avatar_status_off),
+         ("avatar_mobile_off", self.avatar_mobile_off),
+         ("avatar_color_off", self.avatar_color_off),
       ]
    }
 
@@ -438,6 +454,14 @@ impl Wave3HookSigs {
       self.gif_view_new_rva.is_some()
          && self.gif_view_struct_len.is_some()
          && self.gif_view_page_off.is_some()
+   }
+
+   /// Whether the avatar painter and the fields it reads resolved.
+   pub const fn has_avatar_render(&self) -> bool {
+      self.avatar_render_rva.is_some()
+         && self.avatar_status_off.is_some()
+         && self.avatar_mobile_off.is_some()
+         && self.avatar_color_off.is_some()
    }
 
    /// Whether everything about the emoji picker of `2.0.102043` resolved.

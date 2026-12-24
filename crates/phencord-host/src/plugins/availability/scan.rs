@@ -84,6 +84,7 @@ pub struct ScanAvailability {
    pub channel_list:                 bool,
    pub channel_list_refresh:         bool,
    pub channel_page:                 bool,
+   pub avatar_dot:                   bool,
 }
 
 impl ScanAvailability {
@@ -208,6 +209,7 @@ impl ScanAvailability {
          out.channel_list_refresh =
             ph.wave3.channel_list_update_rva.is_some() && ph.wave3.announce_games_rva.is_some();
          out.channel_page = ph.wave3.leaves_channel_rva.is_some();
+         out.avatar_dot = ph.wave3.has_avatar_render();
       }
       if let Ok(act) = &report.actions {
          out.actions_view_raw = crate::actions::has_view_raw_sigs(act);
@@ -327,6 +329,7 @@ impl ScanAvailability {
          channel_list:                 true,
          channel_list_refresh:         true,
          channel_page:                 true,
+         avatar_dot:                   true,
       }
    }
 

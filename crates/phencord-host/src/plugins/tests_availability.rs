@@ -300,6 +300,10 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             gif_view_new_rva: Some(0x940),
             gif_view_struct_len: Some(0x488),
             gif_view_page_off: Some(0x480),
+            avatar_render_rva: Some(0x970),
+            avatar_status_off: Some(0x17A),
+            avatar_mobile_off: Some(0x16C),
+            avatar_color_off: Some(0x68),
             ..Wave3HookSigs::default()
          },
          ..PluginHookSigs::default()
@@ -1031,6 +1035,11 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          "channel page",
          |r| r.plugin_hooks.as_mut().unwrap().wave3.leaves_channel_rva = None,
          |s| !s.channel_page && s.channel_list,
+      ),
+      (
+         "avatar status dot",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.avatar_color_off = None,
+         |s| !s.avatar_dot && s.channel_page,
       ),
       (
          "message_gates jump_gate",

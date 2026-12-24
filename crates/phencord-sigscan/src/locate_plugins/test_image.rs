@@ -32,6 +32,7 @@ pub(super) enum Op {
    Str(&'static str),
    /// Code of one system, nothing on the others.
    Arm(&'static [u32]),
+   X64(&'static [u8]),
    Pe(&'static [u8]),
    Elf(&'static [u8]),
    Pad(usize),
@@ -81,6 +82,7 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
       (Arch::X64, Op::Call(_)) => [&[0xE8][..], &rel32(5)].concat(),
       // lea rax, [rip + ...]
       (Arch::X64, Op::Loc(_) | Op::Str(_)) => [&[0x48, 0x8D, 0x05][..], &rel32(7)].concat(),
+      (Arch::X64, Op::X64(code)) => code.to_vec(),
       (Arch::X64, Op::Pe(code)) if format == BinaryFormat::Pe => code.to_vec(),
       (Arch::X64, Op::Elf(code)) if format == BinaryFormat::Elf => code.to_vec(),
       (Arch::X64, Op::Pad(n)) => vec![0x90; n],

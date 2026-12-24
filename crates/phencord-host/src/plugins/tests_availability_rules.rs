@@ -259,6 +259,11 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
          "Discord composer text action hooks",
       ),
       (
+         "colorSighted",
+         |s| s.avatar_dot = false,
+         "avatar status dot hook",
+      ),
+      (
          "betterGifPicker",
          |s| s.gif_picker_new = false,
          "GIF picker hook",

@@ -14,6 +14,7 @@
 
 #[forbid(unsafe_code)] mod alert_queue;
 mod audio_voice;
+mod avatar_render_hook;
 mod client_actions;
 pub(crate) mod composer_hooks;
 mod emoji_view_hook;

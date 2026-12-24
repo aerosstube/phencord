@@ -1,10 +1,14 @@
-//! Detours on the three questions Discord asks before it keeps a video in a
-//! small floating player (`pictureInPicture`). Discord ships this player and
-//! keeps it closed behind an experiment.
+//! Detours on the two questions Discord asks before it keeps a video in a small
+//! floating player (`pictureInPicture`). Discord ships this player and keeps it
+//! closed behind an experiment.
 //!
-//! The first answer is the one the drawing code uses, so all three open
-//! together or not at all. With only the other two the video would leave the
-//! chat and its card would be thrown away.
+//! The first answer is the one the drawing code uses, so both open together or
+//! not at all. With only the other one the video would leave the chat and its
+//! card would be thrown away.
+//!
+//! A third question decides whether the settings show the switch "Sticky media
+//! playback". It stays closed, the switch would stand there off and do nothing
+//! while the plugin keeps the player on.
 
 use std::{
    ffi::c_void,
@@ -35,7 +39,6 @@ const NO_PLAYER: u64 = 2 << 40;
 
 static ORIG_DRAWING: AtomicUsize = AtomicUsize::new(0);
 static ORIG_FLOATING: AtomicUsize = AtomicUsize::new(0);
-static ORIG_SETTINGS_PAGE: AtomicUsize = AtomicUsize::new(0);
 static SAVED_VALUES_FN: AtomicUsize = AtomicUsize::new(0);
 
 type ValuesFn = unsafe extern "C" fn(*const c_void) -> u64;
@@ -72,11 +75,6 @@ pub(super) unsafe fn install_media_pip_hooks(
          detour_floating as *const () as usize,
          &ORIG_FLOATING,
       ),
-      (
-         sigs.media_pip_gate_3_rva,
-         detour_settings_page as *const () as usize,
-         &ORIG_SETTINGS_PAGE,
-      ),
    ] {
       // SAFETY: Each target takes the session and answers in one register, as
       // its detour does.
@@ -106,27 +104,14 @@ unsafe extern "C" fn detour_drawing(session: *const c_void) -> u64 {
 }
 
 unsafe extern "C" fn detour_floating(session: *const c_void) -> u8 {
-   // SAFETY: Called with Discord's own argument.
-   unsafe { open_or_ask(&ORIG_FLOATING, session) }
-}
-
-unsafe extern "C" fn detour_settings_page(session: *const c_void) -> u8 {
-   // SAFETY: Called with Discord's own argument.
-   unsafe { open_or_ask(&ORIG_SETTINGS_PAGE, session) }
-}
-
-/// # Safety
-/// `slot` must hold `0` or the trampoline of a `fn(session) -> bool`, `session`
-/// its live argument.
-unsafe fn open_or_ask(slot: &AtomicUsize, session: *const c_void) -> u8 {
    if is_policy_enabled(POLICY_PICTURE_IN_PICTURE) {
       return 1;
    }
-   let tramp = slot.load(Ordering::Acquire);
+   let tramp = ORIG_FLOATING.load(Ordering::Acquire);
    if tramp == 0 {
       return 0;
    }
-   // SAFETY: Upheld by the caller.
+   // SAFETY: Published by `attach_into` for `media_pip_gate_2`.
    let orig: BoolFn = unsafe { std::mem::transmute(tramp) };
    // SAFETY: Forwarding Discord's original argument unchanged.
    unsafe { orig(session) }
@@ -166,12 +151,7 @@ mod tests {
 
    impl Drop for Reset {
       fn drop(&mut self) {
-         for slot in [
-            &ORIG_DRAWING,
-            &ORIG_FLOATING,
-            &ORIG_SETTINGS_PAGE,
-            &SAVED_VALUES_FN,
-         ] {
+         for slot in [&ORIG_DRAWING, &ORIG_FLOATING, &SAVED_VALUES_FN] {
             slot.store(0, Ordering::Release);
          }
          reset_policy_state();
@@ -187,34 +167,26 @@ mod tests {
       reset_policy_state();
       ORIG_DRAWING.store(closed as *const () as usize, Ordering::Release);
       ORIG_FLOATING.store(no as *const () as usize, Ordering::Release);
-      ORIG_SETTINGS_PAGE.store(no as *const () as usize, Ordering::Release);
       SAVED_VALUES_FN.store(saved as *const () as usize, Ordering::Release);
       let answers = || {
          let session = 0x77 as *const c_void;
          // SAFETY: The slots hold the functions above, they only look at the
          // number they get.
-         unsafe {
-            (
-               detour_drawing(session),
-               detour_floating(session),
-               detour_settings_page(session),
-            )
-         }
+         unsafe { (detour_drawing(session), detour_floating(session)) }
       };
 
-      assert_eq!(answers(), (NO_PLAYER, 0, 0));
+      assert_eq!(answers(), (NO_PLAYER, 0));
       set_policy_state(POLICY_PICTURE_IN_PICTURE, 200, 0);
       // The saved size and corner stay, only the state changes.
-      assert_eq!(answers(), (SAVED | STATE_ON, 1, 1));
+      assert_eq!(answers(), (SAVED | STATE_ON, 1));
       reset_policy_state();
-      assert_eq!(answers(), (NO_PLAYER, 0, 0));
+      assert_eq!(answers(), (NO_PLAYER, 0));
    }
 
    #[test]
    fn a_build_without_the_first_question_gets_none_of_the_detours() {
       let sigs = Wave3HookSigs {
          media_pip_gate_2_rva: Some(1),
-         media_pip_gate_3_rva: Some(1),
          media_pip_settings_rva: Some(1),
          ..Wave3HookSigs::default()
       };

@@ -483,7 +483,6 @@ impl Wave3HookSigs {
    pub const fn has_media_pip(&self) -> bool {
       self.media_pip_gate_1_rva.is_some()
          && self.media_pip_gate_2_rva.is_some()
-         && self.media_pip_gate_3_rva.is_some()
          && self.media_pip_settings_rva.is_some()
    }
 

@@ -3,6 +3,7 @@
 #![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]
 #![deny(unsafe_code)]
 
+mod card;
 mod diff;
 mod gateway;
 mod store;
@@ -14,13 +15,13 @@ use std::collections::{
    HashSet,
 };
 
+pub use card::removal_card;
 pub use diff::{
    RelationshipNotifierSettings,
    RelationshipRemovalEvent,
    RelationshipRemovalKind,
    RelationshipSnapshot,
    diff_relationship_snapshots,
-   removal_notifications,
 };
 use gateway::{
    ChannelDeletePayload,
@@ -47,6 +48,9 @@ use store::{
 };
 
 const MAX_MANUAL_REMOVALS: usize = 4096;
+/// How long a card stays. The next one takes its place and says again what it
+/// said.
+const CARD_MS: u64 = 7_000;
 
 #[phencord_sdk::plugin(
     id = "relationshipNotifier",
@@ -56,7 +60,7 @@ const MAX_MANUAL_REMOVALS: usize = 4096;
     tags = ["Friends", "Notifications"],
     default_enabled = false,
     requires_restart = false,
-    needs = [LocalStore, Notifications, Gateway],
+    needs = [LocalStore, Notifications, Gateway, Time],
 )]
 #[derive(Debug, Default)]
 pub struct RelationshipNotifier {
@@ -64,6 +68,8 @@ pub struct RelationshipNotifier {
    snapshots:        BTreeMap<String, RelationshipSnapshot>,
    store_book:       StoreBookkeeping,
    manually_removed: BTreeMap<String, HashSet<String>>,
+   /// What the card on the screen says, and since when.
+   told:             Vec<(u64, RelationshipRemovalEvent)>,
 }
 
 fn user_display_name(u: &UserPayload) -> Option<&str> {
@@ -179,12 +185,23 @@ impl RelationshipNotifier {
    }
 
    fn emit_removals(
+      &mut self,
       cx: &mut Cx<'_, RelationshipNotifierSettings>,
       events: &[RelationshipRemovalEvent],
    ) {
-      for (title, body) in removal_notifications(events) {
-         let _ = cx.ui().show_toast(&title, &body);
+      if events.is_empty() {
+         return;
       }
+      let now = cx.time().now_ms().unwrap_or(0);
+      self
+         .told
+         .retain(|(at, _)| now.saturating_sub(*at) < CARD_MS);
+      self
+         .told
+         .extend(events.iter().map(|event| (now, event.clone())));
+      let told: Vec<_> = self.told.iter().map(|(_, event)| event).collect();
+      let (title, body) = removal_card(&told);
+      let _ = cx.ui().show_toast(&title, &body);
    }
 
    /// Replaces the snapshot for `account`, emits removal notifications, and
@@ -212,7 +229,7 @@ impl RelationshipNotifier {
          let mut store = cx.store();
          persist_snapshots(&mut store, &self.snapshots, account, &mut self.store_book);
       }
-      Self::emit_removals(cx, &events);
+      self.emit_removals(cx, &events);
       events
    }
 
@@ -243,7 +260,7 @@ impl RelationshipNotifier {
          let mut store = cx.store();
          persist_snapshots(&mut store, &self.snapshots, &account, &mut self.store_book);
       }
-      Self::emit_removals(cx, &events);
+      self.emit_removals(cx, &events);
    }
 }
 
@@ -260,6 +277,7 @@ impl Plugin for RelationshipNotifier {
       self.snapshots = snapshots;
       self.store_book = store_book;
       self.manually_removed.clear();
+      self.told.clear();
       self.enabled = true;
       Ok(())
    }

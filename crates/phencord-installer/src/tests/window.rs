@@ -157,6 +157,12 @@ impl Stage {
       self.read(|installer| installer.model.asking)
    }
 
+   /// Whether the keys work on the card.
+   fn has_card(&mut self) -> bool {
+      let card = self.read(|installer| installer.focus.card.clone());
+      self.cx.update(|window, _| card.is_focused(window))
+   }
+
    /// Answers the dialog of the system, `None` closes it.
    fn show_place(&mut self, path: Option<&str>) -> Vec<Command> {
       assert!(self.cx.did_prompt_for_paths());
@@ -371,6 +377,21 @@ fn the_list_of_discords_waits_for_the_dialog() {
       (Asking::Nothing, Sheet::None)
    );
    assert_eq!(stage.press("enter").len(), 1, "the main button works again");
+}
+
+#[test]
+fn the_keys_only_reach_what_can_be_pressed() {
+   let mut stage = fine();
+   stage.press("tab");
+   assert!(stage.has_card());
+   assert_eq!(stage.press("enter"), starts());
+   // It only says how far the work is.
+   assert!(!stage.has_card());
+   stage.press("tab");
+   assert!(!stage.has_card());
+   stage.tell(News::Idle);
+   stage.press("tab");
+   assert!(stage.has_card());
 }
 
 #[test]

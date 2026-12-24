@@ -236,8 +236,12 @@ impl Installer {
          .pr(self.fit.label * 0.55)
          .child(text.clone());
       button("card", CARD, text, units)
-         .track_focus(&self.focus.card)
-         .when(is_ready, |card| card.cursor_pointer())
+         .when(is_ready, |card| {
+            card
+               .track_focus(&self.focus.card)
+               .cursor_pointer()
+               .on_click(cx.listener(|this, _, window, cx| this.press_main(window, cx)))
+         })
          .on_hover(cx.listener(|this, is_there, _, cx| this.point_at_card(*is_there, cx)))
          .on_mouse_down(
             MouseButton::Left,
@@ -247,7 +251,6 @@ impl Installer {
             MouseButton::Left,
             cx.listener(|this, _, _, cx| this.press(CARD_BUTTON, false, cx)),
          )
-         .on_click(cx.listener(|this, _, window, cx| this.press_main(window, cx)))
          .child(label)
          .children(ring(&self.focus.card, units, window))
    }

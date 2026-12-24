@@ -11,7 +11,10 @@ mod wasm_sync;
 use std::{
    env,
    fs,
-   path::PathBuf,
+   path::{
+      Path,
+      PathBuf,
+   },
 };
 
 use anyhow::{
@@ -21,6 +24,7 @@ use anyhow::{
 use phencord_common::{
    PhencordConfig,
    PhencordPaths,
+   processes::close_discord,
 };
 use phencord_sigscan::patcher;
 use phencord_updater::{
@@ -88,6 +92,19 @@ fn resolve_loader_library(explicit: Option<PathBuf>) -> Result<PathBuf> {
    bail!(
       "could not locate {lib_name} beside phencord binary; build workspace first or pass --dylib <path>"
    )
+}
+
+/// Changes a closed Discord and starts it again when it was open.
+fn change_closed(app_path: &Path, change: impl FnOnce() -> Result<String>) -> Result<String> {
+   let exe = platform::resolve_executable(app_path)?;
+   let was_open = close_discord(&exe, || println!("Closing Discord"))?;
+   let changed = change();
+   if !was_open {
+      return changed;
+   }
+   println!("Starting Discord again");
+   let started = platform::open_discord(&exe);
+   changed.and_then(|msg| started.map(|()| msg))
 }
 
 fn cmd_run(app_arg: Option<PathBuf>, dylib_arg: Option<PathBuf>, safe_mode: bool) -> Result<()> {
@@ -217,7 +234,7 @@ fn main() -> Result<()> {
          if let Ok(exe_path) = platform::resolve_executable(&app_path) {
             phencord_sigscan::prewarm_executable(&paths, &exe_path);
          }
-         let msg = patcher::patch_install(&app_path, &loader_lib)?;
+         let msg = change_closed(&app_path, || patcher::patch_install(&app_path, &loader_lib))?;
          #[cfg(target_os = "windows")]
          if let Ok(exe_path) = platform::resolve_executable(&app_path) {
             let self_exe = env::current_exe().ok();
@@ -236,7 +253,7 @@ fn main() -> Result<()> {
       "uninstall" => {
          let paths = PhencordPaths::resolve()?;
          let msg = match platform::find_phoenix_app(app_arg) {
-            Ok(app_path) => patcher::unpatch_install(&app_path)?,
+            Ok(app_path) => change_closed(&app_path, || patcher::unpatch_install(&app_path))?,
             Err(_) => {
                "Discord Phoenix binary already removed; cleaned up Phencord registration".to_owned()
             },

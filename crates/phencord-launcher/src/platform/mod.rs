@@ -1,8 +1,14 @@
 mod launch;
 
-use std::path::{
-   Path,
-   PathBuf,
+use std::{
+   path::{
+      Path,
+      PathBuf,
+   },
+   process::{
+      Command,
+      Stdio,
+   },
 };
 
 use anyhow::{
@@ -132,6 +138,30 @@ pub fn find_phoenix_app(explicit: Option<PathBuf>) -> Result<PathBuf> {
 
 pub fn resolve_executable(app_path: &Path) -> Result<PathBuf> {
    phencord_sigscan::patcher::resolve_executable(app_path)
+}
+
+/// Starts Discord as a double click on it does.
+pub fn open_discord(exe: &Path) -> Result<()> {
+   #[cfg(target_os = "macos")]
+   let mut start = {
+      let bundle = exe
+         .ancestors()
+         .find(|dir| dir.extension().is_some_and(|e| e == "app"));
+      let mut open = Command::new("/usr/bin/open");
+      open.arg("--").arg(bundle.unwrap_or(exe));
+      open
+   };
+   #[cfg(not(target_os = "macos"))]
+   let mut start = Command::new(phencord_common::windows_shell::strip_verbatim_prefix(exe));
+   // Discord stays when the terminal goes.
+   #[cfg(unix)]
+   std::os::unix::process::CommandExt::process_group(&mut start, 0);
+   start
+      .stdin(Stdio::null())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .spawn()?;
+   Ok(())
 }
 
 #[cfg(target_os = "macos")]

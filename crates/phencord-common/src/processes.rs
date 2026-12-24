@@ -1,0 +1,181 @@
+//! Closes a Discord Phoenix that is open. Windows locks the files of a running
+//! program, and on every system Phencord gets into Discord or out of it only
+//! with a start.
+
+use std::{
+   fs,
+   path::Path,
+   thread,
+   time::{
+      Duration,
+      Instant,
+   },
+};
+
+use anyhow::{
+   Context,
+   Result,
+   bail,
+};
+use sysinfo::{
+   Process,
+   ProcessRefreshKind,
+   ProcessStatus,
+   ProcessesToUpdate,
+   Signal,
+   System,
+   UpdateKind,
+};
+
+/// First Discord is asked to go, then it is ended.
+const ATTEMPTS: [(Signal, Duration); 2] = [
+   (Signal::Term, Duration::from_secs(3)),
+   (Signal::Kill, Duration::from_secs(7)),
+];
+
+/// The bundle or the folder with all programs of this Discord.
+fn home_of(exe: &Path) -> Option<&Path> {
+   let bundle =
+      |dir: &&Path| cfg!(target_os = "macos") && dir.extension().is_some_and(|e| e == "app");
+   exe.ancestors().find(bundle).or_else(|| exe.parent())
+}
+
+/// `home` can hold other programs too when somebody unpacked Discord into a
+/// folder of their own, so the name counts as well.
+fn belongs_to(exe: &Path, home: &Path) -> bool {
+   let named_discord = exe
+      .file_name()
+      .is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("discord"));
+   named_discord && fs::canonicalize(exe).is_ok_and(|exe| exe.starts_with(home))
+}
+
+fn running<'a>(system: &'a mut System, home: &Path) -> Vec<&'a Process> {
+   system.refresh_processes_specifics(
+      ProcessesToUpdate::All,
+      true,
+      ProcessRefreshKind::nothing()
+         .with_exe(UpdateKind::Always)
+         .without_tasks(),
+   );
+   system
+      .processes()
+      .values()
+      // Has ended, only the program that started it has not asked how.
+      .filter(|process| process.status() != ProcessStatus::Zombie)
+      .filter(|process| process.exe().is_some_and(|exe| belongs_to(exe, home)))
+      .collect()
+}
+
+/// Closes the Discord with this executable and says whether it was open.
+/// `on_open` is called before the closing.
+pub fn close_discord(exe: &Path, on_open: impl FnOnce()) -> Result<bool> {
+   let exe = fs::canonicalize(exe).with_context(|| format!("{} is not there", exe.display()))?;
+   let home = home_of(&exe).context("Discord has no folder")?;
+   let mut system = System::new().context("the running programs cannot be listed")?;
+   if running(&mut system, home).is_empty() {
+      return Ok(false);
+   }
+   on_open();
+   for (signal, patience) in ATTEMPTS {
+      for process in running(&mut system, home) {
+         // Windows has no signal that asks.
+         if process.kill_with(signal).is_none() {
+            process.kill();
+         }
+      }
+      let until = Instant::now() + patience;
+      while Instant::now() < until {
+         thread::sleep(Duration::from_millis(100));
+         if running(&mut system, home).is_empty() {
+            return Ok(true);
+         }
+      }
+   }
+   bail!("Discord does not close (close Discord Phoenix first)")
+}
+
+#[cfg(test)]
+mod tests {
+   use std::{
+      env,
+      process::{
+         Child,
+         Command,
+         Stdio,
+      },
+   };
+
+   use super::*;
+   use crate::test_dir::TestDir;
+
+   const STAND_IN: &str = "PHENCORD_TEST_STAND_IN";
+
+   /// Does nothing on its own. Copies of this program run it with the variable
+   /// set and stand in for an open Discord.
+   #[test]
+   fn stand_in_for_discord() {
+      if env::var_os(STAND_IN).is_some() {
+         thread::sleep(Duration::from_secs(60));
+      }
+   }
+
+   fn open(exe: &Path) -> Child {
+      fs::create_dir_all(exe.parent().unwrap()).unwrap();
+      fs::copy(env::current_exe().unwrap(), exe).unwrap();
+      let child = Command::new(exe)
+         .args(["--exact", "processes::tests::stand_in_for_discord"])
+         .env(STAND_IN, "1")
+         .stdout(Stdio::null())
+         .spawn()
+         .unwrap();
+      thread::sleep(Duration::from_millis(300));
+      child
+   }
+
+   #[test]
+   fn only_the_programs_of_this_discord_are_closed() {
+      let dir = TestDir::new("close");
+      let root = dir.path();
+      let (exe, helper) = if cfg!(target_os = "macos") {
+         (
+            "Discord Development.app/Contents/MacOS/Discord Development",
+            "Discord Development.app/Contents/Frameworks/Discord Development Helper.app/Contents/\
+             MacOS/Discord Development Helper",
+         )
+      } else {
+         ("DiscordDevelopment.exe", "discord_media.exe")
+      };
+      let this = root.join("this").join(exe);
+      let told = std::cell::Cell::new(0);
+      let close = || close_discord(&this, || told.set(told.get() + 1)).unwrap();
+
+      let mut other_discord = open(&root.join("other").join(exe));
+      let mut neighbour = open(&this.with_file_name("notes.exe"));
+      fs::write(&this, b"").unwrap();
+      assert!(!close(), "this Discord is not open");
+      assert_eq!(told.get(), 0);
+
+      let mut discord = open(&this);
+      let mut helper = open(&root.join("this").join(helper));
+      // Outside Windows the file of an open Discord may have been replaced.
+      #[cfg(unix)]
+      {
+         fs::remove_file(&this).unwrap();
+         fs::write(&this, b"new").unwrap();
+      }
+      assert!(close());
+      assert_eq!(told.get(), 1);
+      for child in [&mut discord, &mut helper] {
+         assert!(!child.wait().unwrap().success());
+      }
+      // Windows lets go of the file only when the program is gone.
+      fs::write(&this, b"new").unwrap();
+
+      for child in [&mut other_discord, &mut neighbour] {
+         let still_open = child.try_wait().unwrap().is_none();
+         child.kill().unwrap();
+         child.wait().unwrap();
+         assert!(still_open);
+      }
+   }
+}

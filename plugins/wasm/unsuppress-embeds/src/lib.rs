@@ -23,6 +23,7 @@ use phencord_sdk::{
    StoreSnapshotEntry,
    ToastKind,
    UiActionEvent,
+   UiColor,
    UiElement,
    UiIconButtonSpec,
    UiInsert,
@@ -50,22 +51,40 @@ use state::{
 
 pub const ACTION_TOGGLE_EMBEDS: &str = "toggle_embeds";
 
-const TARGET_HOVER_BAR: u16 = 0;
-const TARGET_EMBED_ARTICLE: u16 = 1;
-const TARGET_EMBED_ROW: u16 = 2;
+/// How many elements lie between the caption of a button and the bar over a
+/// message. It differs from one Discord version to the next, see
+/// [`is_message_bar`].
+const BAR_DEPTHS: std::ops::RangeInclusive<u8> = 1..=3;
 
-/// `2.0.101686`-compatible hover-bar and embed observation targets.
+const TARGET_EMBED_ARTICLE: u16 = 0;
+const TARGET_EMBED_ROW: u16 = 1;
+
+/// The embeds and, after them, the bar over a message.
 pub fn unsuppress_targets() -> Vec<UiTarget> {
-   vec![
-      UiTarget::ParentOf(ParentTarget {
-         child: UiLeafTarget::IdOrAutomation("bar-text-{}-{}".to_owned()),
-         depth: 1,
-      }),
+   let embeds = [
       UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
          "embed-article-".to_owned(),
       )),
       UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix("chat-row-".to_owned())),
-   ]
+   ];
+   let bar = BAR_DEPTHS.map(|depth| {
+      UiTarget::ParentOf(ParentTarget {
+         child: UiLeafTarget::IdOrAutomation("bar-text-{}-{}".to_owned()),
+         depth,
+      })
+   });
+   embeds.into_iter().chain(bar).collect()
+}
+
+/// Whether `node` is the message bar itself and not the box around one of its
+/// buttons. Discord names the element around the bar and puts the boxes into
+/// the bar without a name.
+pub fn is_message_bar(node: &UiNodeSnapshot) -> bool {
+   node
+      .ancestors
+      .first()
+      .and_then(|outer| outer.label.as_deref())
+      .is_some_and(|label| !label.is_empty())
 }
 
 #[phencord_sdk::plugin_v2(
@@ -161,7 +180,7 @@ impl UnsuppressEmbeds {
             tooltip:      Some(tooltip.to_owned()),
             target_id:    Some(msg_id.to_string()),
             payload_json: None,
-            color:        None,
+            color:        Some(UiColor::SemanticToken("muted".to_owned())),
             active:       is_suppressed,
          },
       )))
@@ -309,17 +328,6 @@ impl PluginV2 for UnsuppressEmbeds {
          return Vec::new();
       };
       match node.matched_target_idx {
-         TARGET_HOVER_BAR => {
-            self
-               .hover_button_for(cx, msg_id)
-               .map(|element| {
-                  vec![UiOp::InsertElement(UiInsert {
-                     index: node.child_count.saturating_sub(1),
-                     element,
-                  })]
-               })
-               .unwrap_or_default()
-         },
          TARGET_EMBED_ARTICLE => {
             self.cache.record_visible_embed(msg_id);
             Vec::new()
@@ -337,6 +345,17 @@ impl PluginV2 for UnsuppressEmbeds {
                self.cache.record_visible_embed(msg_id);
             }
             Vec::new()
+         },
+         _ if is_message_bar(node) => {
+            self
+               .hover_button_for(cx, msg_id)
+               .map(|element| {
+                  vec![UiOp::InsertElement(UiInsert {
+                     index: node.child_count.saturating_sub(1),
+                     element,
+                  })]
+               })
+               .unwrap_or_default()
          },
          _ => Vec::new(),
       }

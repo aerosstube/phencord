@@ -40,6 +40,43 @@ use crate::{
    test_host::TestHostV2,
 };
 
+/// What Discord 2.0.102043 draws over a message, seen in a live window. `at`
+/// is `0` for the box around a button and `1` for the bar.
+fn bar_node(message: u64, at: usize) -> UiNodeSnapshot {
+   let el = |label: Option<&str>| {
+      UiAncestorInfo {
+         id_name:       Some("el".to_owned()),
+         id_number:     Some(7),
+         automation_id: None,
+         label:         label.map(str::to_owned),
+      }
+   };
+   let around = [
+      el(None),
+      el(Some("Message Actions")),
+      el(None),
+      UiAncestorInfo {
+         id_name:       Some("msg".to_owned()),
+         id_number:     Some(message),
+         automation_id: Some(format!("chat-messages-130000000000000002-{message}")),
+         label:         Some("Mia , hi , 7:06 PM".to_owned()),
+      },
+   ];
+   UiNodeSnapshot {
+      node_handle:        1,
+      matched_target_idx: 3 + u16::try_from(at).unwrap(),
+      id_name:            Some("el".to_owned()),
+      id_number:          Some(8),
+      automation_id:      None,
+      label:              None,
+      child_count:        [2, 8][at],
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          around[at..].to_vec(),
+   }
+}
+
 #[test]
 fn manifest_and_hover_button_toggle_embeds_via_rest_patch() {
    let m = <UnsuppressEmbeds as PluginV2>::manifest_v2();
@@ -70,7 +107,7 @@ fn manifest_and_hover_button_toggle_embeds_via_rest_patch() {
    let mut plugin = UnsuppressEmbeds::default();
    let mut cx2 = CxV2::new(&mut host);
    plugin.apply_enable(&mut cx2).unwrap();
-   assert_eq!(host.ui_targets.len(), 3);
+   assert_eq!(host.ui_targets.len(), 5);
 
    // Plain message yields no button.
    let mut cx = Cx::new(&mut host);
@@ -346,7 +383,7 @@ fn checks_author_manage_messages_perms_and_20101686_message_row_ancestors() {
    host.store_available = false;
    let embed_node = UiNodeSnapshot {
       node_handle:        1,
-      matched_target_idx: 1,
+      matched_target_idx: 0,
       id_name:            Some("embed-article-9".to_owned()),
       id_number:          None,
       automation_id:      None,
@@ -367,13 +404,16 @@ fn checks_author_manage_messages_perms_and_20101686_message_row_ancestors() {
          .on_ui(&mut CxV2::new(&mut host), &embed_node)
          .is_empty()
    );
-   let bar_node = UiNodeSnapshot {
-      matched_target_idx: 0,
-      child_count: 4,
-      ..embed_node
-   };
-   let ops = plugin.on_ui(&mut CxV2::new(&mut host), &bar_node);
-   assert!(matches!(ops.as_slice(), [UiOp::InsertElement(ins)] if ins.index == 3));
+   let ops = plugin.on_ui(
+      &mut CxV2::new(&mut host),
+      &bar_node(140_000_000_000_000_299, 1),
+   );
+   assert!(matches!(ops.as_slice(), [UiOp::InsertElement(ins)] if ins.index == 7));
+   let ops = plugin.on_ui(
+      &mut CxV2::new(&mut host),
+      &bar_node(140_000_000_000_000_299, 0),
+   );
+   assert!(ops.is_empty(), "a second button in the box of another one");
 }
 
 #[test]
@@ -509,7 +549,7 @@ fn transient_perm_errors_stay_uncached_missing_roles_deny_backfills_channel_and_
    // `channel_id`, and dedups PATCH.
    let embed_node = UiNodeSnapshot {
       node_handle:        1,
-      matched_target_idx: 1,
+      matched_target_idx: 0,
       id_name:            None,
       id_number:          None,
       automation_id:      Some(format!("embed-article-{MSG_VISIBLE}-0")),

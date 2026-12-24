@@ -97,7 +97,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **Dearrow** | Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back. *Changes only messages that load while it is on.* | ✓ | ✓ | part | - |
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |
 | **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless copies of larger ones. *Uses more data. Pictures that are already loaded stay as they are.* | ✓ | ✓ | ✓ | - |
-| **HideMedia** | Adds a button that hides the pictures, files and embeds of one message | ✓ | ✓ | - | ✓ |
+| **HideMedia** | Adds a button that hides the pictures, files, stickers and embeds of one message | ✓ | ✓ | - | ✓ |
 | **ImageFilename** | Writes the file name, or the full link, on pictures and GIFs in chat. *The text is always visible, not only when you hover.* | ✓ | ✓ | - | part |
 | **ImageLink** | Keeps the address visible when a message holds nothing but a picture link | ✓ | ✓ | ✓ | part |
 | **ImageZoom** | Zooms in on images in the viewer up to 50x, with adjustable scroll speed | ✓ | ✓ | ✓ | ✓ |
@@ -105,7 +105,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **OpenInApp** | Opens Spotify, Steam, Epic Games, Tidal and Apple Music links in their desktop apps | ✓ | ✓ | ✓ | - |
 | **ReplaceGoogleSearch** | Opens Google search links in another engine, such as DuckDuckGo or your own. *Changes nothing until you choose an engine in the settings.* | ✓ | ✓ | ✓ | - |
 | **ReverseImageSearch** | Adds Google Lens, TinEye, Yandex and three more searches to the image menu | ✓ | ✓ | - | - |
-| **UnsuppressEmbeds** | Adds a message button that hides link previews or brings them back. *On other people's messages it works only where you are allowed to manage messages.* | ✓ | ✓ | - | - |
+| **UnsuppressEmbeds** | Adds a message button that hides link previews or brings them back. *On other people's messages it works only where you are allowed to manage messages. It brings back previews only in messages loaded while it is on.* | ✓ | ✓ | - | - |
 
 ## Voice and sound
 
@@ -215,7 +215,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **Experiments** | Shows Discord's hidden Experiments, Build Overrides and Developer Options pages in settings | ✓ | ✓ | ✓ | ✓ |
 | **PermissionsViewer** | Lists what a member or a role may do, and what @everyone may do in a channel, from the right-click menu. *The pop-up names six permissions. You can copy the full list for a member or channel.* | ✓ | ✓ | - | - |
 | **ShowTimeoutDuration** | Shows the time left beside a timed-out member's name in the member list. *It only knows about timeouts given while Discord is open. The choice In the Tooltip shows only an icon, without the time.* | ✓ | ✓ | - | - |
-| **ViewRaw** | Copies the data behind a message, server, channel or person as JSON text. *Opens no viewer, and knows only messages loaded while it is on.* | ✓ | ✓ | - | - |
+| **ViewRaw** | Copies the data behind a message, server, channel or person as JSON text. *Opens no viewer.* | ✓ | ✓ | - | - |
 
 ## Waiting for a fix
 

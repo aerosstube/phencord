@@ -7,10 +7,7 @@ use std::collections::{
    VecDeque,
 };
 
-use phencord_sdk::{
-   UiAncestorInfo,
-   UiNodeSnapshot,
-};
+use phencord_sdk::UiAncestorInfo;
 
 use crate::decode::{
    AttachmentPayload,
@@ -26,8 +23,7 @@ pub const MAX_CACHED_MESSAGES: usize = 512;
 pub const MAX_REST_BODY_BYTES: usize = 1024 * 1024;
 const MAX_FILENAME_BYTES: usize = 128;
 const MAX_URL_BYTES: usize = 256;
-pub const MAX_LABEL_BYTES: usize = 192;
-pub const MAX_TOOLTIP_BYTES: usize = 384;
+pub const MAX_LABEL_BYTES: usize = 384;
 
 const IMAGE_EXTENSIONS: &[&str] = &[
    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".gifv", ".avif", ".bmp", ".svg", ".apng", ".jxl",
@@ -238,9 +234,9 @@ pub(crate) fn extract_message_media(msg: &MessagePayload) -> Option<(u64, Vec<Me
    Some((msg_id, entries))
 }
 
-/// Formats display text and tooltip for `entry`, always showing full URL for
+/// Formats the caption of `entry`, always showing full URL for
 /// GIFs.
-pub fn format_media_label(entry: &MediaEntry, show_full_url: bool) -> (String, String) {
+pub fn format_media_label(entry: &MediaEntry, show_full_url: bool) -> String {
    let base = if entry.is_gif || show_full_url {
       if !entry.url.is_empty() {
          entry.url.as_str()
@@ -256,9 +252,7 @@ pub fn format_media_label(entry: &MediaEntry, show_full_url: bool) -> (String, S
       (Some(w), Some(h)) => format!("{base} ({w}x{h})"),
       _ => base.to_owned(),
    };
-   let label = clamp_utf8(&full, MAX_LABEL_BYTES);
-   let tooltip = clamp_utf8(&full, MAX_TOOLTIP_BYTES);
-   (label, tooltip)
+   clamp_utf8(&full, MAX_LABEL_BYTES)
 }
 
 #[derive(Debug, Default)]
@@ -330,7 +324,7 @@ fn parse_prefixed_u64(s: &str, prefix: &str) -> Option<u64> {
    head.parse::<u64>().ok().filter(|&n| n != 0)
 }
 
-fn ancestor_message_id(ancestors: &[UiAncestorInfo]) -> Option<u64> {
+pub(crate) fn ancestor_message_id(ancestors: &[UiAncestorInfo]) -> Option<u64> {
    for anc in ancestors {
       for field in [anc.id_name.as_deref(), anc.automation_id.as_deref()]
          .into_iter()
@@ -345,41 +339,6 @@ fn ancestor_message_id(ancestors: &[UiAncestorInfo]) -> Option<u64> {
       if anc.id_name.as_deref() == Some("msg") {
          if let Some(id) = anc.id_number.filter(|&n| n != 0) {
             return Some(id);
-         }
-      }
-   }
-   None
-}
-
-pub(crate) fn node_message_id(node: &UiNodeSnapshot) -> Option<u64> {
-   ancestor_message_id(&node.ancestors).or_else(|| {
-      [node.id_name.as_deref(), node.automation_id.as_deref()]
-         .into_iter()
-         .flatten()
-         .find_map(|field| {
-            parse_prefixed_u64(field, "chat-row-")
-               .or_else(|| parse_prefixed_u64(field, "embed-article-"))
-         })
-   })
-}
-
-pub(crate) fn node_attachment_id(node: &UiNodeSnapshot) -> Option<u64> {
-   if let Some(num) = node.id_number.filter(|&n| n != 0) {
-      return Some(num);
-   }
-   for field in [node.id_name.as_deref(), node.automation_id.as_deref()]
-      .into_iter()
-      .flatten()
-   {
-      for suffix in ["-img", "-tile"] {
-         if let Some(head) = field.strip_suffix(suffix) {
-            if !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()) {
-               if let Ok(id) = head.parse::<u64>() {
-                  if id != 0 {
-                     return Some(id);
-                  }
-               }
-            }
          }
       }
    }

@@ -98,7 +98,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |
 | **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless copies of larger ones. *Uses more data. Pictures that are already loaded stay as they are.* | ✓ | ✓ | ✓ | - |
 | **HideMedia** | Adds a button that hides the pictures, files, stickers and embeds of one message | ✓ | ✓ | - | ✓ |
-| **ImageFilename** | Writes the file name, or the full link, on pictures and GIFs in chat. *The text is always visible, not only when you hover.* | ✓ | ✓ | - | part |
+| **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat. *Only in messages loaded while it is on.* | ✓ | ✓ | - | part |
 | **ImageLink** | Keeps the address visible when a message holds nothing but a picture link | ✓ | ✓ | ✓ | part |
 | **ImageZoom** | Zooms in on images in the viewer up to 50x, with adjustable scroll speed | ✓ | ✓ | ✓ | ✓ |
 | **NoMosaic** | Shows the pictures in a message one below the other, uncropped, instead of tiling them | ✓ | ✓ | - | ✓ |

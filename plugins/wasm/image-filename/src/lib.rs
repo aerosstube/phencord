@@ -12,7 +12,6 @@ pub use cache::{
    MAX_MEDIA_PER_MSG,
    MAX_MESSAGES_PER_BATCH,
    MAX_REST_BODY_BYTES,
-   MAX_TOOLTIP_BYTES,
    MediaEntry,
    format_media_label,
    sanitize_filename,
@@ -20,8 +19,8 @@ pub use cache::{
 };
 use cache::{
    MediaCache,
-   node_attachment_id,
-   node_message_id,
+   ancestor_message_id,
+   clamp_utf8,
 };
 use decode::{
    MessagePayload,
@@ -39,8 +38,10 @@ use phencord_sdk::{
    RestInterceptClass,
    RestInterceptEvent,
    Settings,
+   UiBoxSpec,
    UiColor,
    UiElement,
+   UiInsert,
    UiLeafElement,
    UiLeafTarget,
    UiNodeSnapshot,
@@ -50,7 +51,10 @@ use phencord_sdk::{
    Verdict,
 };
 
-const TARGET_EMBED_ARTICLE: u16 = 2;
+const TARGET_ATTACHMENTS: u16 = 0;
+const TARGET_MESSAGE: u16 = 1;
+/// As much as the host takes in one text.
+const MAX_LINE_BYTES: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Settings)]
 pub struct ImageFilenameSettings {
@@ -63,39 +67,67 @@ pub struct ImageFilenameSettings {
    pub show_full_url: bool,
 }
 
-/// Verified `2.0.101686`-compatible targets for image and GIF media nodes.
+/// The box around the pictures of a message, and the message itself for the
+/// pictures behind links, which have no box with a name.
 pub fn image_filename_targets() -> Vec<UiTarget> {
    vec![
-      UiTarget::Leaf(UiLeafTarget::Id("{}-img".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::Id("{}-tile".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
-         "embed-article-".to_owned(),
+      UiTarget::Leaf(UiLeafTarget::AutomationPrefix(
+         "MessageMediaMosaic.module__visualMediaItemContainer".to_owned(),
       )),
+      UiTarget::Leaf(UiLeafTarget::Id("{}/reveal".to_owned())),
    ]
 }
 
-fn select_entry(
-   entries: &[MediaEntry],
-   attachment_id: Option<u64>,
-   prefer_embed: bool,
-) -> Option<&MediaEntry> {
-   if let Some(id) = attachment_id {
-      if let Some(found) = entries.iter().find(|e| e.id == Some(id)) {
-         return Some(found);
+/// Whether `node` holds the parts of a message, one below the other.
+fn is_message(node: &UiNodeSnapshot) -> bool {
+   node
+      .ancestors
+      .first()
+      .and_then(|around| around.id_name.as_deref())
+      .is_some_and(|name| name.starts_with("chat-visit-"))
+}
+
+/// The caption for the pictures: their names in one line, every link in a line
+/// of its own.
+fn caption<'a>(entries: impl Iterator<Item = &'a MediaEntry>, full_url: bool) -> Option<UiElement> {
+   let mut names = String::new();
+   let mut links = Vec::new();
+   for entry in entries {
+      let label = format_media_label(entry, full_url);
+      if entry.is_gif || full_url {
+         links.push(label);
+         continue;
       }
-   }
-   if prefer_embed {
-      if let Some(found) = entries.iter().find(|e| e.is_embed) {
-         return Some(found);
+      if !names.is_empty() {
+         names.push_str(", ");
       }
+      names.push_str(&label);
    }
-   entries.first()
+   let lines: Vec<UiLeafElement> = Some(names)
+      .filter(|names| !names.is_empty())
+      .into_iter()
+      .chain(links)
+      .map(|text| {
+         UiLeafElement::Text(UiTextSpec {
+            text:         clamp_utf8(&text, MAX_LINE_BYTES),
+            color:        Some(UiColor::SemanticToken("muted".to_owned())),
+            font_size_px: Some(12.0),
+            bold:         false,
+            tooltip:      None,
+         })
+      })
+      .collect();
+   (!lines.is_empty()).then_some(UiElement::Column(UiBoxSpec {
+      gap_px:     None,
+      padding_px: None,
+      children:   lines,
+   }))
 }
 
 #[phencord_sdk::plugin_v2(
     id = "imageFilename",
     name = "ImageFilename",
-    description = "Display the file name of images & GIFs as a tooltip when hovering over them",
+    description = "Display the file name of images & GIFs below them",
     authors = ["aerosstube"],
     tags = ["Media", "Utility"],
     default_enabled = false,
@@ -207,32 +239,27 @@ impl PluginV2 for ImageFilename {
    }
 
    fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
-      if !self.enabled || node.matched_target_idx > TARGET_EMBED_ARTICLE {
+      let embeds = match node.matched_target_idx {
+         TARGET_ATTACHMENTS => false,
+         TARGET_MESSAGE if is_message(node) => true,
+         _ => return Vec::new(),
+      };
+      let entries = ancestor_message_id(&node.ancestors).and_then(|id| self.cache.get(id));
+      let Some(entries) = entries.filter(|_| self.enabled) else {
          return Vec::new();
+      };
+      let wanted = entries.iter().filter(|e| e.is_embed == embeds);
+      let Some(element) = caption(wanted, cx.settings().show_full_url) else {
+         return Vec::new();
+      };
+      if embeds {
+         // The last part are the reactions.
+         return vec![UiOp::InsertElement(UiInsert {
+            index: node.child_count.saturating_sub(1),
+            element,
+         })];
       }
-      let Some(msg_id) = node_message_id(node) else {
-         return Vec::new();
-      };
-      let Some(entries) = self.cache.get(msg_id) else {
-         return Vec::new();
-      };
-      let prefer_embed = node.matched_target_idx == TARGET_EMBED_ARTICLE;
-      let Some(entry) = select_entry(entries, node_attachment_id(node), prefer_embed) else {
-         return Vec::new();
-      };
-      let (text, tooltip) = format_media_label(entry, cx.settings().show_full_url);
-      // Live `ui_bridge.rs` currently renders `text` inline and drops
-      // `tooltip`; keep `tooltip` populated for future hover-tooltip host
-      // support.
-      vec![UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(
-         UiTextSpec {
-            text,
-            color: Some(UiColor::SemanticToken("muted".to_owned())),
-            font_size_px: Some(11.0),
-            bold: false,
-            tooltip: Some(tooltip),
-         },
-      )))]
+      vec![UiOp::PushElement(element)]
    }
 }
 

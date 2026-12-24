@@ -10,7 +10,6 @@ use phencord_sdk::{
    SettingKind,
    SettingValue,
    UiAncestorInfo,
-   UiColor,
    UiElement,
    UiLeafElement,
    UiNodeSnapshot,
@@ -47,25 +46,51 @@ fn rest(
    }
 }
 
-fn media_node(target_idx: u16, msg_id: u64, node_id: &str, id_num: Option<u64>) -> UiNodeSnapshot {
+/// The box around the pictures of `msg_id` or, with [`TARGET_MESSAGE`], the
+/// message itself, as Discord 2.0.102043 draws them in a live window.
+fn media_node(target_idx: u16, msg_id: u64) -> UiNodeSnapshot {
+   let named = |name: &str, number: u64| {
+      UiAncestorInfo {
+         id_name:       Some(name.to_owned()),
+         id_number:     Some(number),
+         automation_id: None,
+         label:         None,
+      }
+   };
+   let around = [
+      named("el", 7),
+      named("chat-visit-{}", 6),
+      named("msg", msg_id),
+   ];
    UiNodeSnapshot {
       node_handle:        1,
       matched_target_idx: target_idx,
-      id_name:            Some(node_id.to_owned()),
-      id_number:          id_num,
-      automation_id:      Some(node_id.to_owned()),
+      id_name:            Some("el".to_owned()),
+      id_number:          Some(8),
+      automation_id:      None,
       label:              None,
-      child_count:        1,
+      child_count:        6,
       background_rgba:    None,
       view_id:            Some(1),
       nearest_id:         None,
-      ancestors:          vec![UiAncestorInfo {
-         id_name:       Some(format!("message-row-{msg_id}")),
-         id_number:     Some(msg_id),
-         automation_id: Some(format!("message-row-{msg_id}")),
-         label:         None,
-      }],
+      ancestors:          around[usize::from(target_idx)..].to_vec(),
    }
+}
+
+fn lines(element: &UiElement) -> Vec<&str> {
+   let UiElement::Column(column) = element else {
+      panic!("not one below the other, {element:?}");
+   };
+   column
+      .children
+      .iter()
+      .map(|leaf| {
+         match leaf {
+            UiLeafElement::Text(text) => text.text.as_str(),
+            other => panic!("not a text, {other:?}"),
+         }
+      })
+      .collect()
 }
 
 fn make_harness(show_full_url: bool) -> TestHarnessV2<ImageFilename> {
@@ -87,7 +112,7 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(m.base.name, "ImageFilename");
    assert_eq!(
       m.base.description,
-      "Display the file name of images & GIFs as a tooltip when hovering over them"
+      "Display the file name of images & GIFs below them"
    );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Media", "Utility"]);
@@ -120,7 +145,7 @@ fn manifest_matches_catalog_parity() {
 #[test]
 fn enable_and_disable_manage_targets_rest_subs_and_cache() {
    let mut h = make_harness(false);
-   assert_eq!(h.host().ui_targets.len(), 3);
+   assert_eq!(h.host().ui_targets.len(), 2);
    assert_eq!(h.host().rest_intercept_subs, vec![
       RestInterceptClass::ChannelMessages
    ]);
@@ -359,6 +384,12 @@ fn ui_renders_filename_or_full_url_and_always_full_url_for_gifs() {
                   "height": 600
               },
               {
+                  "id": "11",
+                  "filename": "dog.png",
+                  "url": "https://cdn.discordapp.com/attachments/1/11/dog.png",
+                  "content_type": "image/png"
+              },
+              {
                   "id": "20",
                   "filename": "loop.gif",
                   "url": "https://cdn.discordapp.com/attachments/1/20/loop.gif",
@@ -368,60 +399,58 @@ fn ui_renders_filename_or_full_url_and_always_full_url_for_gifs() {
       }),
    ));
 
-   // Live GPUI `NamedInteger` targets match `id_name` literally (`"{}-img"` /
-   // `"{}-tile"`) with the numeric attachment snowflake in `id_number`.
-   let targets = image_filename_targets();
-   assert_eq!(
-      targets[0],
-      phencord_sdk::UiTarget::Leaf(phencord_sdk::UiLeafTarget::Id("{}-img".to_owned()))
-   );
-   assert_eq!(
-      targets[1],
-      phencord_sdk::UiTarget::Leaf(phencord_sdk::UiLeafTarget::Id("{}-tile".to_owned()))
-   );
-
-   let ops_img = h.dispatch_ui(&media_node(0, 700, "{}-img", Some(10)));
-   assert_eq!(ops_img.len(), 1);
-   match &ops_img[0] {
-      UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t))) => {
-         assert_eq!(t.text, "cat.png (800x600)");
-         assert_eq!(t.tooltip.as_deref(), Some("cat.png (800x600)"));
-         assert_eq!(t.color, Some(UiColor::SemanticToken("muted".to_owned())));
-      },
-      other => panic!("expected text label, got {other:?}"),
-   }
-
-   // GIF always shows full URL even when showFullUrl = false.
-   let ops_gif = h.dispatch_ui(&media_node(1, 700, "{}-tile", Some(20)));
-   assert_eq!(ops_gif.len(), 1);
-   match &ops_gif[0] {
-      UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t))) => {
-         assert_eq!(
-            t.text,
-            "https://cdn.discordapp.com/attachments/1/20/loop.gif"
-         );
-      },
-      other => panic!("expected gif full url label, got {other:?}"),
-   }
-
-   // showFullUrl = true shows full URL for regular images too.
-   h.set_setting("showFullUrl", SettingValue::Bool(true));
-   let ops_full = h.dispatch_ui(&media_node(0, 700, "{}-img", Some(10)));
-   match &ops_full[0] {
-      UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t))) => {
-         assert_eq!(
-            t.text,
-            "https://cdn.discordapp.com/attachments/1/10/cat.png (800x600)"
-         );
-      },
-      other => panic!("expected full url label, got {other:?}"),
-   }
-
-   // Uncached message returns empty ops.
+   // Under all pictures of the message, GIFs with their link.
+   let under = |h: &mut TestHarnessV2<ImageFilename>, id| {
+      let ops = h.dispatch_ui(&media_node(TARGET_ATTACHMENTS, id));
+      match ops.as_slice() {
+         [] => Vec::new(),
+         [UiOp::PushElement(element)] => lines(element).into_iter().map(str::to_owned).collect(),
+         other => panic!("expected one caption, got {other:?}"),
+      }
+   };
+   let gif = "https://cdn.discordapp.com/attachments/1/20/loop.gif";
+   assert_eq!(under(&mut h, 700), ["cat.png (800x600), dog.png", gif]);
    assert!(
-      h.dispatch_ui(&media_node(0, 9999, "{}-img", None))
-         .is_empty()
+      h.dispatch_ui(&media_node(TARGET_MESSAGE, 700)).is_empty(),
+      "a second caption"
    );
+
+   h.set_setting("showFullUrl", SettingValue::Bool(true));
+   assert_eq!(under(&mut h, 700), [
+      "https://cdn.discordapp.com/attachments/1/10/cat.png (800x600)",
+      "https://cdn.discordapp.com/attachments/1/11/dog.png",
+      gif
+   ]);
+   assert!(under(&mut h, 9999).is_empty());
+}
+
+#[test]
+fn pictures_behind_links_get_their_caption_above_the_reactions() {
+   let mut h = make_harness(false);
+   h.dispatch_gateway(&gw(
+      "MESSAGE_CREATE",
+      json!({
+          "id": "700",
+          "embeds": [{
+              "type": "image",
+              "url": "https://example.com/a.png",
+              "thumbnail": { "url": "https://example.com/a.png", "width": 400, "height": 200 }
+          }]
+      }),
+   ));
+   let ops = h.dispatch_ui(&media_node(TARGET_MESSAGE, 700));
+   let [UiOp::InsertElement(ins)] = ops.as_slice() else {
+      panic!("no caption, {ops:?}");
+   };
+   assert_eq!(
+      (ins.index, lines(&ins.element)),
+      (5, vec!["a.png (400x200)"])
+   );
+
+   // An own embed has a box with the same name inside the message.
+   let mut inner = media_node(TARGET_MESSAGE, 700);
+   inner.ancestors = media_node(TARGET_ATTACHMENTS, 700).ancestors;
+   assert!(h.dispatch_ui(&inner).is_empty());
 }
 
 #[test]
@@ -454,9 +483,9 @@ fn sanitizes_traversal_bidi_controls_and_utf8_boundaries() {
       width:    Some(100),
       height:   Some(200),
    };
-   let (label, tooltip) = format_media_label(&entry, true);
+   let label = format_media_label(&entry, true);
    assert!(label.len() <= MAX_LABEL_BYTES);
-   assert!(tooltip.len() <= MAX_TOOLTIP_BYTES);
+   assert!(label.ends_with(" (100x200)"), "the size is cut off");
 }
 
 #[test]

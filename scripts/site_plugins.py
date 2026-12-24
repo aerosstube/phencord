@@ -101,7 +101,6 @@ WITHOUT_EFFECT = {
     "show-me-your-name": ("friendNicknames",),
     "user-voice-show": ("showInUserProfileModal", "showInMemberList"),
     "usrbg": ("voiceBackground",),
-    "view-raw": ("clickMethod",),
 }
 # Discord asks once, while it starts, whether to send crash reports (wasm_bridge/restart.rs in the host).
 ASKED_AT_START = "no-telemetry"

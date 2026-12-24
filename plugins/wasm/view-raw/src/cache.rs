@@ -12,6 +12,7 @@ use phencord_sdk::{
    ParentTarget,
    UiAncestorInfo,
    UiLeafTarget,
+   UiNodeSnapshot,
    UiTarget,
 };
 use serde_json::Value;
@@ -46,11 +47,45 @@ pub(crate) fn validate_snowflake(raw: &str) -> Option<&str> {
       .map(|_| trimmed)
 }
 
+/// How many elements lie between the caption of a button and the bar over a
+/// message. It differs from one Discord version to the next, see
+/// [`is_message_bar`].
+const BAR_DEPTHS: std::ops::RangeInclusive<u8> = 1..=3;
+
 pub(crate) fn hover_bar_targets() -> Vec<UiTarget> {
-   vec![UiTarget::ParentOf(ParentTarget {
-      child: UiLeafTarget::Id(BAR_TEXT_ID.to_owned()),
-      depth: 1,
-   })]
+   BAR_DEPTHS
+      .map(|depth| {
+         UiTarget::ParentOf(ParentTarget {
+            child: UiLeafTarget::IdOrAutomation(BAR_TEXT_ID.to_owned()),
+            depth,
+         })
+      })
+      .collect()
+}
+
+/// Whether `node` is the message bar itself and not the box around one of its
+/// buttons. Discord names the element around the bar and puts the boxes into
+/// the bar without a name.
+pub(crate) fn is_message_bar(node: &UiNodeSnapshot) -> bool {
+   node
+      .ancestors
+      .first()
+      .and_then(|outer| outer.label.as_deref())
+      .is_some_and(|label| !label.is_empty())
+}
+
+/// The channel of `message_id`, Discord writes it into the name of the row,
+/// `chat-messages-<channel>-<message>`.
+pub(crate) fn ancestor_channel_id(ancestors: &[UiAncestorInfo], message_id: u64) -> Option<&str> {
+   let message = message_id.to_string();
+   ancestors.iter().find_map(|a| {
+      let (channel, row) = a
+         .automation_id
+         .as_deref()?
+         .strip_prefix("chat-messages-")?
+         .split_once('-')?;
+      validate_snowflake(channel).filter(|_| row == message)
+   })
 }
 
 pub(crate) fn parse_prefixed_snowflake(s: &str, prefix: &str) -> Option<u64> {

@@ -16,8 +16,10 @@ pub(crate) use cache::MAX_RAW_MESSAGE_CACHE_TOTAL_BYTES;
 use cache::{
    MAX_RAW_MESSAGE_COMPACT_BYTES,
    RawMessageCache,
+   ancestor_channel_id,
    ancestor_message_id,
    hover_bar_targets,
+   is_message_bar,
    validate_snowflake,
 };
 use format::format_raw_json_owned;
@@ -34,6 +36,7 @@ use phencord_sdk::{
    Cx,
    CxV2,
    DynamicMenuItem,
+   GetMessageRoute,
    HostError,
    MenuKind,
    MenuTarget,
@@ -42,11 +45,14 @@ use phencord_sdk::{
    PluginManifest,
    PluginManifestV2,
    PluginV2,
+   RestResponse,
+   RestRoute,
    SettingValue,
    StoreQuery,
    StoreSnapshotEntry,
    ToastKind,
    UiActionEvent,
+   UiColor,
    UiElement,
    UiIconButtonSpec,
    UiInsert,
@@ -65,6 +71,8 @@ const ITEM_CHANNEL: &str = "phencord-view-raw-channel";
 const ITEM_USER: &str = "phencord-view-raw-user";
 const ACTION_COPY_RAW: &str = "view-raw-copy";
 const MAX_PENDING_REQUESTS: usize = 8;
+const COPIED_MESSAGE: &str = "Copied to clipboard!";
+const MESSAGE_NOT_FOUND: &str = "Discord did not give this message";
 const MAX_CLIPBOARD_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
@@ -78,6 +86,7 @@ enum PendingRawKind {
    Guild,
    Channel,
    User,
+   Message,
 }
 
 #[phencord_sdk::plugin_v2(
@@ -89,7 +98,7 @@ enum PendingRawKind {
     default_enabled = false,
     requires_restart = false,
     needs = [IncomingMessage, DynamicTheme, Notifications, UiSurface],
-    needs_v2 = [UiTapLayout, ContextMenus, ClipboardWrite, DiscordStoreRead],
+    needs_v2 = [UiTapLayout, ContextMenus, ClipboardWrite, DiscordStoreRead, DiscordRestRead],
     hooks = [IncomingMessage, UiLayout, MenuContributor, AsyncCallbacks, UiAction],
 )]
 #[derive(Debug, Default)]
@@ -191,19 +200,62 @@ impl ViewRaw {
       }
    }
 
-   fn copy_cached_message(&self, cx: &mut CxV2<'_, ViewRawSettings>, message_id: &str) {
+   /// Copies a message the plugin knows. Others were there before it was on,
+   /// Discord is asked for them once.
+   fn copy_message(
+      &mut self,
+      cx: &mut CxV2<'_, ViewRawSettings>,
+      channel_id: Option<&str>,
+      message_id: &str,
+   ) {
       let settings = cx.settings().clone();
       if !settings.show_raw_message {
          return;
       }
-      match self.cached_raw_message(message_id, &settings) {
-         Some(json) => Self::copy_and_toast(cx, &json, "Copied to clipboard!"),
+      if let Some(json) = self.cached_raw_message(message_id, &settings) {
+         Self::copy_and_toast(cx, &json, COPIED_MESSAGE);
+         return;
+      }
+      let sent = match (
+         channel_id.and_then(validate_snowflake),
+         validate_snowflake(message_id),
+      ) {
+         (Some(channel_id), Some(message_id)) => {
+            cx.rest()
+               .rest_send(&RestRoute::GetMessage(GetMessageRoute {
+                  channel_id: channel_id.to_owned(),
+                  message_id: message_id.to_owned(),
+               }))
+               .ok()
+         },
+         _ => None,
+      };
+      match sent {
+         Some(req_id) => self.remember_request(cx, req_id, PendingRawKind::Message),
          None => {
             let _ = cx
                .system()
-               .show_typed_toast("Raw message JSON not cached yet", ToastKind::Failure);
+               .show_typed_toast(MESSAGE_NOT_FOUND, ToastKind::Failure);
          },
       }
+   }
+
+   fn remember_request(
+      &mut self,
+      cx: &mut CxV2<'_, ViewRawSettings>,
+      req_id: u64,
+      kind: PendingRawKind,
+   ) {
+      while self.pending.len() >= MAX_PENDING_REQUESTS {
+         let Some(old) = self.pending_order.pop_front() else {
+            break;
+         };
+         if self.pending.remove(&old).is_some() {
+            let _ = cx.rest().cancel_request(old);
+         }
+      }
+      self.pending_order.push_back(req_id);
+      self.pending.insert(req_id, kind);
    }
 
    fn enqueue_store_read(
@@ -213,18 +265,7 @@ impl ViewRaw {
       query: StoreQuery,
    ) {
       match cx.rest().store_read(&[query]) {
-         Ok(req_id) => {
-            while self.pending.len() >= MAX_PENDING_REQUESTS {
-               let Some(old) = self.pending_order.pop_front() else {
-                  break;
-               };
-               if self.pending.remove(&old).is_some() {
-                  let _ = cx.rest().cancel_request(old);
-               }
-            }
-            self.pending_order.push_back(req_id);
-            self.pending.insert(req_id, kind);
-         },
+         Ok(req_id) => self.remember_request(cx, req_id, kind),
          Err(_) => {
             let _ = cx
                .system()
@@ -289,19 +330,20 @@ impl PluginV2 for ViewRaw {
    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
       if action.action_id == ACTION_COPY_RAW {
          if let Some(id) = action.target_id.as_deref() {
-            self.copy_cached_message(cx, id);
+            self.copy_message(cx, action.payload_json.as_deref(), id);
          }
       }
    }
 
    fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
-      if !cx.settings().show_raw_message || node.matched_target_idx != 0 {
+      if !cx.settings().show_raw_message || !is_message_bar(node) {
          return Vec::new();
       }
       let Some(msg_id) = ancestor_message_id(&node.ancestors) else {
          return Vec::new();
       };
-      if !self.has_cached_raw_message(msg_id) {
+      let channel_id = ancestor_channel_id(&node.ancestors, msg_id);
+      if channel_id.is_none() && !self.has_cached_raw_message(msg_id) {
          return Vec::new();
       }
       vec![UiOp::InsertElement(UiInsert {
@@ -311,8 +353,8 @@ impl PluginV2 for ViewRaw {
             icon_name:    "AngleBrackets".to_owned(),
             tooltip:      Some("Copy Raw JSON".to_owned()),
             target_id:    Some(msg_id.to_string()),
-            payload_json: None,
-            color:        None,
+            payload_json: channel_id.map(str::to_owned),
+            color:        Some(UiColor::SemanticToken("muted".to_owned())),
             active:       false,
          })),
       })]
@@ -389,7 +431,7 @@ impl PluginV2 for ViewRaw {
       match item_id {
          ITEM_MSG if s.show_raw_message && s.message_context_menu => {
             if let Some(mid) = target.message_id.as_deref().and_then(validate_snowflake) {
-               self.copy_cached_message(cx, mid);
+               self.copy_message(cx, target.channel_id.as_deref(), mid);
             }
          },
          ITEM_GUILD if s.show_raw_guild => {
@@ -419,6 +461,32 @@ impl PluginV2 for ViewRaw {
       }
    }
 
+   fn on_rest_response(
+      &mut self,
+      cx: &mut CxV2<'_, Self::Settings>,
+      req_id: u64,
+      res: Result<&RestResponse, HostError>,
+   ) {
+      if self.pending.remove(&req_id).is_none() {
+         return;
+      }
+      self.pending_order.retain(|&id| id != req_id);
+      let found = res
+         .ok()
+         .filter(|resp| (200..300).contains(&resp.status_code))
+         .and_then(|resp| serde_json::from_str::<Value>(&resp.body_json).ok());
+      let Some(message) = found else {
+         let _ = cx
+            .system()
+            .show_typed_toast(MESSAGE_NOT_FOUND, ToastKind::Failure);
+         return;
+      };
+      let sort_keys = cx.settings().sort_keys;
+      let strip_sensitive = cx.settings().strip_sensitive_data;
+      let formatted = format_raw_json_owned(message, sort_keys, strip_sensitive);
+      Self::copy_and_toast(cx, &formatted, COPIED_MESSAGE);
+   }
+
    fn on_store_response(
       &mut self,
       cx: &mut CxV2<'_, Self::Settings>,
@@ -432,6 +500,7 @@ impl PluginV2 for ViewRaw {
       let (not_found, copied_toast) = match kind {
          PendingRawKind::Guild => ("Guild not found in store", "Copied raw guild JSON!"),
          PendingRawKind::Channel => ("Channel not found in store", "Copied raw channel JSON!"),
+         PendingRawKind::Message => (MESSAGE_NOT_FOUND, COPIED_MESSAGE),
          PendingRawKind::User => ("User not found in store", "Copied raw user JSON!"),
       };
       let Ok(entries) = res else {

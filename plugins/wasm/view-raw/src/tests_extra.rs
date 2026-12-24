@@ -44,7 +44,7 @@ fn handles_dotted_chat_row_copy_failures_oversized_snapshot_and_short_snowflakes
          id_name:       None,
          id_number:     None,
          automation_id: Some(format!("chat-row-{mid}.3.0.0.0.0.ktext-0.1")),
-         label:         None,
+         label:         Some("Message Actions".to_owned()),
       }],
    });
    assert_eq!(ops.len(), 1);
@@ -73,12 +73,12 @@ fn handles_dotted_chat_row_copy_failures_oversized_snapshot_and_short_snowflakes
 
    // copy_text error must emit Failure toast, never Success.
    host.copy_ok = Some(Err(HostError::LimitExceeded));
-   p.copy_cached_message(&mut CxV2::new(&mut host), &mid.to_string());
+   p.copy_message(&mut CxV2::new(&mut host), None, &mid.to_string());
    assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Failure)]));
 
    host.toasts.clear();
    host.copy_ok = Some(Ok(false));
-   p.copy_cached_message(&mut CxV2::new(&mut host), &mid.to_string());
+   p.copy_message(&mut CxV2::new(&mut host), None, &mid.to_string());
    assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Failure)]));
 
    // Oversized store snapshot (> 256 KiB pretty JSON) emits Failure toast

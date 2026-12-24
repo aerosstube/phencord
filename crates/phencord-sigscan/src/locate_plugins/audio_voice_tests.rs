@@ -10,8 +10,10 @@ use super::{
          self,
          Arm,
          Call,
+         Elf,
          Jump,
          Pad,
+         Pe,
          X64,
       },
       Prog,
@@ -20,6 +22,26 @@ use super::{
    },
 };
 
+// Saves all four register arguments `(window, channel_id, flag, app)` before
+// the first call, matching Discord's prologue on every target.
+const SAVE_FOUR_ARGS: [Op; 3] = [
+   // mov x22, x0; mov x21, x1; mov w20, w2; mov x19, x3
+   Arm(&[0xAA00_03F6, 0xAA01_03F5, 0x2A02_03F4, 0xAA03_03F3]),
+   // mov r14, rcx; mov rdi, rdx; mov ebx, r8d; mov rsi, r9
+   Pe(&[
+      0x49, 0x89, 0xCE, 0x48, 0x89, 0xD7, 0x44, 0x89, 0xC3, 0x4C, 0x89, 0xCE,
+   ]),
+   // mov r15, rdi; mov r14, rsi; mov ebp, edx; mov rbx, rcx
+   Elf(&[
+      0x49, 0x89, 0xFF, 0x49, 0x89, 0xF6, 0x89, 0xD5, 0x48, 0x89, 0xCB,
+   ]),
+];
+// Overwrites the fourth argument register before it could be saved.
+const CLOBBER_ARG3: [Op; 3] = [
+   Arm(&[0x5280_0023]),
+   Pe(&[0x41, 0xB9, 0x01, 0x00, 0x00, 0x00]),
+   Elf(&[0xB9, 0x01, 0x00, 0x00, 0x00]),
+];
 // Leaves early when the last call answered nothing.
 const BRANCH: [Op; 2] = [Arm(&[0x3400_0040]), X64(&[0x84, 0xC0, 0x74, 0x01, 0x90])];
 
@@ -68,6 +90,7 @@ fn all(found: &[Option<&str>], name: Option<&str>) -> bool {
 /// Asks once and leaves early, then calls `more` times.
 fn asks(more: usize) -> Vec<Op> {
    [
+      &SAVE_FOUR_ARGS[..],
       &[Call("answer")],
       &BRANCH[..],
       &vec![Call("answer"); more],
@@ -79,10 +102,18 @@ fn asks(more: usize) -> Vec<Op> {
 #[test]
 fn the_guard_is_found_with_the_calls_it_got_later() {
    let answers = |count: usize| vec![Call("answer"); count];
-   let before = [answers(1), BRANCH.to_vec(), answers(1), vec![Pad(0x40)]].concat();
+   let before = [
+      SAVE_FOUR_ARGS.to_vec(),
+      answers(1),
+      BRANCH.to_vec(),
+      answers(1),
+      vec![Pad(0x40)],
+   ]
+   .concat();
    let before = found(&before, &[]);
    assert!(all(&before, Some("guard")), "{before:?}");
    let since_102043 = [
+      SAVE_FOUR_ARGS.to_vec(),
       vec![Call("global"), Call("answer")],
       BRANCH.to_vec(),
       vec![Call("global")],
@@ -95,10 +126,20 @@ fn the_guard_is_found_with_the_calls_it_got_later() {
 
 #[test]
 fn what_only_looks_like_the_guard_is_not_taken() {
-   assert!(all(&found(&asks(7), &[]), Some("guard")));
-   let never_leaves = vec![Call("answer"), Call("answer"), Pad(0x40)];
-   for (what, other) in [("calls too much", asks(8)), ("leaves never", never_leaves)] {
-      let found = found(&other, &[]);
+   assert!(all(&found(&asks(7), &[Call("global")]), Some("guard")));
+   let never_leaves = [SAVE_FOUR_ARGS.to_vec(), vec![
+      Call("answer"),
+      Call("answer"),
+      Pad(0x40),
+   ]]
+   .concat();
+   let clobbered = [CLOBBER_ARG3.to_vec(), asks(1)].concat();
+   for (what, other) in [
+      ("calls too much", asks(8)),
+      ("leaves never", never_leaves),
+      ("clobbers an argument before saving it", clobbered),
+   ] {
+      let found = found(&other, &[Call("global")]);
       assert!(all(&found, None), "{what}: {found:?}");
    }
    let join = vec![Pad(8), Call("guard"), Pad(0x140)];
@@ -134,4 +175,31 @@ fn the_guard_is_found_behind_a_jump() {
       ]),
    ]);
    assert!(all(&found, Some("guard")), "{found:?}");
+
+   // Two distinct tail-jump targets are ambiguous and must fail closed.
+   let two_thunks = found_in(&vec![
+      ("answer", vec![Pad(16)]),
+      ("guard", asks(1)),
+      ("other_guard", asks(2)),
+      ("to guard", to("guard")),
+      ("to other", to("other_guard")),
+      ("join 1", vec![Pad(8), Call("to guard"), Pad(0x140)]),
+      ("join 2", vec![Pad(8), Call("to other"), Pad(0x140)]),
+   ]);
+   assert!(all(&two_thunks, None), "two tail thunks: {two_thunks:?}");
+
+   // A single stray tail-jump thunk must not override direct callers.
+   let direct_wins = found_in(&vec![
+      ("answer", vec![Pad(16)]),
+      ("guard", asks(1)),
+      ("stray", asks(2)),
+      ("to stray", to("stray")),
+      ("join 1", vec![Pad(8), Call("guard"), Pad(0x140)]),
+      ("join 2", vec![Pad(8), Call("guard"), Pad(0x140)]),
+      ("join 3", vec![Pad(8), Call("to stray"), Pad(0x140)]),
+   ]);
+   assert!(
+      all(&direct_wins, Some("guard")),
+      "stray thunk: {direct_wins:?}"
+   );
 }

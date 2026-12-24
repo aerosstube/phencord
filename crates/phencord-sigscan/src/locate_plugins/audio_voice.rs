@@ -8,6 +8,8 @@ use std::collections::{
 use crate::{
    func_decode::{
       self,
+      Change,
+      Step,
       StepOp,
    },
    image::{
@@ -25,7 +27,7 @@ pub(super) fn locate_voice_join_guard(
    voice_join_funcs: &BTreeSet<(u64, u64)>,
 ) -> Option<u64> {
    let mut direct_counts = std::collections::BTreeMap::<u64, usize>::new();
-   let mut tail_thunks = Vec::<u64>::new();
+   let mut tail_thunks = BTreeSet::<u64>::new();
    for &(start, end) in voice_join_funcs {
       let size = end.saturating_sub(start);
       if !(0x120..=0x450).contains(&size) {
@@ -56,7 +58,7 @@ pub(super) fn locate_voice_join_guard(
                      if (0x30..=0x120).contains(&isize)
                         && looks_like_voice_join_guard(img, inner.start, inner.end)
                      {
-                        tail_thunks.push(inner.start);
+                        tail_thunks.insert(inner.start);
                         break;
                      }
                   }
@@ -69,11 +71,6 @@ pub(super) fn locate_voice_join_guard(
             break;
          }
       }
-   }
-   // `2.0.101081`: `select_voice_channel` calls a tiny tail-jump thunk into
-   // `voice_join_guard` as its first guard call.
-   if let Some(&va) = tail_thunks.first() {
-      return Some(img.va_to_rva(va));
    }
    // `2.0.101686+`: all `select_voice_channel` monomorphizations call
    // `voice_join_guard` directly as their first call (count >= 4). Exclude
@@ -98,13 +95,19 @@ pub(super) fn locate_voice_join_guard(
          return Some(img.va_to_rva(top[0]));
       }
    }
+   // `2.0.101081`: `select_voice_channel` calls a tiny tail-jump thunk into
+   // `voice_join_guard` as its first guard call.
+   if tail_thunks.len() == 1 {
+      return tail_thunks.into_iter().next().map(|va| img.va_to_rva(va));
+   }
    None
 }
 
-/// Checks `voice_join_guard(window, channel_id, flag, app) -> bool`: 2..=8
-/// direct calls, at least one conditional branch (short-circuit check before
-/// calling the modal helper), and normal return. `2.0.102043` made calls of
-/// what was inlined before.
+/// Checks `voice_join_guard(window, channel_id, flag, app) -> bool`: saves its
+/// four register arguments before the first call, makes 2..=8 direct calls, has
+/// at least one conditional branch (short-circuit check before calling the
+/// modal helper), and returns normally. `2.0.102043` made calls of what was
+/// inlined before.
 fn looks_like_voice_join_guard(img: &BinaryImage<'_>, start: u64, end: u64) -> bool {
    let steps = func_decode::decode_func(img, start, end);
    let calls = steps
@@ -115,7 +118,70 @@ fn looks_like_voice_join_guard(img: &BinaryImage<'_>, start: u64, end: u64) -> b
       .iter()
       .any(|s| matches!(s.op, StepOp::CondBranch { .. }));
    let has_ret = steps.iter().any(|s| matches!(s.op, StepOp::Ret));
-   (2..=8).contains(&calls) && has_branch && has_ret
+   (2..=8).contains(&calls) && has_branch && has_ret && keeps_four_register_args(img, &steps)
+}
+
+/// All four arguments arrive in registers and stay live across the first call.
+fn keeps_four_register_args(img: &BinaryImage<'_>, steps: &[Step]) -> bool {
+   let args = [
+      func_decode::arg0_reg(img),
+      func_decode::arg1_reg(img),
+      func_decode::arg2_reg(img),
+      func_decode::arg3_reg(img),
+   ];
+   let mut saved = HashSet::new();
+   let mut clobbered = HashSet::new();
+   for step in steps {
+      if matches!(
+         step.op,
+         StepOp::Call { .. } | StepOp::CondBranch { .. } | StepOp::Jump { .. } | StepOp::Ret
+      ) {
+         break;
+      }
+      if let Some((rd, rm)) = reg_move(img, step) {
+         if !args.contains(&rd) && !clobbered.contains(&rm) {
+            saved.insert(rm);
+         }
+         clobbered.insert(rd);
+         continue;
+      }
+      match step.op {
+         StepOp::MovImm { reg, .. }
+         | StepOp::Load { reg, .. }
+         | StepOp::Addr { reg, .. }
+         | StepOp::AddImm { rd: reg, .. } => {
+            clobbered.insert(reg);
+         },
+         StepOp::Other if img.arch == Arch::X64 => {
+            for arg in args {
+               if func_decode::change_of(img, step, arg) != Change::No {
+                  clobbered.insert(arg);
+               }
+            }
+         },
+         _ => {},
+      }
+   }
+   args.iter().all(|arg| saved.contains(arg))
+}
+
+fn reg_move(img: &BinaryImage<'_>, step: &Step) -> Option<(u8, u8)> {
+   if let StepOp::MovReg { rd, rm } = step.op {
+      return Some((rd, rm));
+   }
+   // Windows arm64 moves the bool flag with 32-bit `mov w20, w2` (`orr w20,
+   // wzr, w2`).
+   if img.arch == Arch::Arm64 && step.op == StepOp::Other {
+      let word = img.read_u32(step.va)?;
+      if (word & 0xFFE0_FFE0) == 0x2A00_03E0 {
+         let rd = (word & 0x1F) as u8;
+         let rm = ((word >> 16) & 0x1F) as u8;
+         if rd != 31 && rm != 31 {
+            return Some((rd, rm));
+         }
+      }
+   }
+   None
 }
 
 pub(super) fn locate_sound_cmd_send(

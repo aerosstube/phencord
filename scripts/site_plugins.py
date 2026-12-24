@@ -88,7 +88,7 @@ OWN_POWERS = {
     "shiki-codeblocks": "Load your own theme from raw.githubusercontent.com, unpkg.com or cdn.jsdelivr.net",
     "translate": "Send the messages and drafts you want translated to translate.googleapis.com, or with your key to api-free.deepl.com, api.deepl.com or translate.kagi.com",
     "user-messages-pronouns": "Send the IDs of people whose messages you load to pronoundb.org",
-    "usrbg": "Load its list of banners from usrbg.is-hardly.online",
+    "usrbg": "Send the IDs of people whose profiles you open to usrbg.is-hardly.online",
 }
 
 # Settings the program shows that change nothing people can see. Their values only reach style sheets and labels

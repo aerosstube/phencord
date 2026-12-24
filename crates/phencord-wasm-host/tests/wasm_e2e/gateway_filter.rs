@@ -601,15 +601,14 @@ fn large_answers_do_not_stop_the_plugins_that_asked() {
    assert_eq!(host.plugin_health("betterSessions"), PluginHealth::Active);
    assert!(!backend.store_snapshot("betterSessions").is_empty());
 
-   let banners: serde_json::Map<String, Value> = (0..8_000)
-      .map(|n| (snowflake(n), json!("0123456789abcdef0123456789abcdef")))
+   let decorations: Vec<Value> = (0..5_000)
+      .map(
+         |n| json!({ "hash": format!("a_0123456789abcdef0123456789ab{n:04x}"), "animated": true }),
+      )
       .collect();
-   let list = json!({
-      "endpoint": "https://usrbg.is-hardly.online", "bucket": "usrbg", "prefix": "/usrbg/",
-      "users": banners
-   });
-   let (mut host, backend) = host_with_pilot("usrbg");
-   host.enable_plugin("usrbg").expect("enable");
+   let presets = json!([{ "id": "PACK", "name": "Pack", "decorations": decorations }]);
+   let (mut host, backend) = host_with_pilot("decor");
+   host.enable_plugin("decor").expect("enable");
    let (_, req_id, _) = backend
       .snapshot()
       .v2
@@ -618,18 +617,18 @@ fn large_answers_do_not_stop_the_plugins_that_asked() {
       .expect("a request");
    answer(
       &host,
-      "usrbg",
+      "decor",
       Answer::Http(HttpResponseEvent {
          req_id,
          status: 200,
          headers: Vec::new(),
-         body: list.to_string().into_bytes(),
+         body: presets.to_string().into_bytes(),
          error: None,
       }),
    );
-   assert_eq!(host.plugin_health("usrbg"), PluginHealth::Active);
-   let css = &backend.snapshot().css["usrbg"];
-   assert!(css.contains("entries: 2048"), "{css}");
+   assert_eq!(host.plugin_health("decor"), PluginHealth::Active);
+   let css = &backend.snapshot().css["decor"];
+   assert!(css.contains("presets: 256"), "{css}");
 
    const ID: &str = "faultyPluginV2";
    let (mut host, backend) = host_with_faulty_v2();

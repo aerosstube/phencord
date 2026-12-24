@@ -67,6 +67,7 @@ const ALLOWED_REQUEST_HEADERS: &[&str] = &[
    "content-type",
    "user-agent",
    "authorization",
+   "range",
 ];
 
 /// Hard-forbidden request headers rejected case-insensitively before sending.
@@ -162,7 +163,7 @@ pub const DEFAULT_PUBLIC_HTTP_HOSTS: &[HttpHostRule] = &[
    ),
    host_rule(
       "usrbg.is-hardly.online",
-      &["/users"],
+      &["/usrbg/v2/"],
       HTTP_METHOD_GET,
       false,
    ),
@@ -662,7 +663,7 @@ mod tests {
          "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=abc",
          "https://pronoundb.org/api/v2/lookup?ids=123",
          "https://manti.vendicated.dev/api/reviewdb/users/123/reviews",
-         "https://usrbg.is-hardly.online/users",
+         "https://usrbg.is-hardly.online/usrbg/v2/110000000000000001",
          "https://decor.fieryflames.dev/api/users",
          "https://cdn.decor.fieryflames.dev/hash.png",
          "https://raw.githubusercontent.com/org/repo/main/data.json",

@@ -514,37 +514,44 @@ fn channel_map_plus_0x50_rejects_contains_key_x64_and_mark_guilds_read_fallback_
    starts_mac.pop();
    add_x64(&mut text_mac, &mut starts_mac, text_va, &lea_vt, 0x200);
    starts_mac.push(text_va + text_mac.len() as u64);
-   let img_mac = BinaryImage {
-      text: Section {
-         name:       ".text".to_owned(),
-         va:         text_va,
-         bytes:      &text_mac,
-         executable: true,
-      },
-      rodata: vec![Section {
-         name:       ".rdata".to_owned(),
-         va:         ro_va,
-         bytes:      &rodata,
-         executable: false,
-      }],
-      data: vec![Section {
-         name:       ".data".to_owned(),
-         va:         data_va,
-         bytes:      &data,
-         executable: false,
-      }],
-      function_starts: starts_mac,
-      relocs: Vec::new(),
-      build_id: None,
-      ..img
+   // One that does not keep its arguments takes others.
+   let mut text_other = text.clone();
+   text_other[(caller_fn - text_va) as usize..][..12].fill(0x90);
+   let found_in = |bytes, function_starts| {
+      let img = BinaryImage {
+         text: Section {
+            name: ".text".to_owned(),
+            va: text_va,
+            bytes,
+            executable: true,
+         },
+         rodata: vec![Section {
+            name:       ".rdata".to_owned(),
+            va:         ro_va,
+            bytes:      &rodata,
+            executable: false,
+         }],
+         data: vec![Section {
+            name:       ".data".to_owned(),
+            va:         data_va,
+            bytes:      &data,
+            executable: false,
+         }],
+         function_starts,
+         relocs: Vec::new(),
+         build_id: None,
+         ..img
+      };
+      let sigs = anchors
+         .locate_all_actions(&img, &refs, None, None, None, None, None, None)
+         .expect("PE x64 actions scan succeeds");
+      sigs.ops.mark_guilds_read_fn_rva
    };
-   let sigs_mac = anchors
-      .locate_all_actions(&img_mac, &refs, None, None, None, None, None, None)
-      .expect("PE x64 actions scan succeeds");
    assert_eq!(
-      sigs_mac.ops.mark_guilds_read_fn_rva,
+      found_in(&text_mac, starts_mac),
       Some(img.va_to_rva(caller_fn))
    );
+   assert_eq!(found_in(&text_other, img.function_starts.clone()), None);
    assert_eq!(sigs.ops.mark_guilds_read_fut_size, None);
    assert_eq!(sigs.ops.mark_guilds_read_spawn_rva, None);
    assert_eq!(sigs.ops.mark_guilds_read_detach_rva, None);

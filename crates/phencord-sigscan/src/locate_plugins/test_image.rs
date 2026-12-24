@@ -26,6 +26,8 @@ const DATA_VA: u64 = 0x30_0000;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Op {
    Call(&'static str),
+   /// Goes on in this function instead of coming back.
+   Jump(&'static str),
    /// Use of a `core::panic::Location` of this source file.
    Loc(&'static str),
    /// Another place of this source file.
@@ -74,6 +76,7 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
    let rel32 = |len: u64| ((target as i64 - (pc + len) as i64) as i32).to_le_bytes();
    match (arch, op) {
       (Arch::Arm64, Op::Call(_)) => words(&[branch(0x9400_0000)]),
+      (Arch::Arm64, Op::Jump(_)) => words(&[branch(0x1400_0000)]),
       // adrp x9, page; add x9, x9, #off
       (Arch::Arm64, Op::Loc(_) | Op::Loc2(_) | Op::Str(_) | Op::Table(_)) => {
          let pages = ((target >> 12) as i64 - (pc >> 12) as i64) as u32;
@@ -85,6 +88,7 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
       (Arch::Arm64, Op::Arm(code)) => words(code),
       (Arch::Arm64, Op::Pad(n)) => words(&vec![0xD503_201F; n / 4]),
       (Arch::X64, Op::Call(_)) => [&[0xE8][..], &rel32(5)].concat(),
+      (Arch::X64, Op::Jump(_)) => [&[0xE9][..], &rel32(5)].concat(),
       // lea rax, [rip + ...]
       (Arch::X64, Op::Loc(_) | Op::Loc2(_) | Op::Str(_) | Op::Table(_)) => {
          [&[0x48, 0x8D, 0x05][..], &rel32(7)].concat()
@@ -178,7 +182,7 @@ pub(super) fn with_tables<R>(
       let mut pc = *start;
       for op in ops {
          let target = match op {
-            Op::Call(name) | Op::Table(name) => names.at(name).unwrap(),
+            Op::Call(name) | Op::Jump(name) | Op::Table(name) => names.at(name).unwrap(),
             Op::Loc(_) | Op::Loc2(_) | Op::Str(_) => spots.iter().find(|(k, _)| k == op).unwrap().1,
             _ => pc,
          };

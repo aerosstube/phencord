@@ -10,9 +10,11 @@ use super::{
          self,
          Arm,
          Call,
+         Jump,
          Pad,
          X64,
       },
+      Prog,
       targets,
       with_image,
    },
@@ -35,10 +37,16 @@ fn found(guard: &[Op], reads_global: &[Op]) -> Vec<Option<&'static str>> {
       ("join 3", joins(&[])),
       ("join 4", joins(&[])),
    ];
+   found_in(&program)
+}
+
+/// The same for a whole program, whose functions that join are called so.
+fn found_in(program: &Prog) -> Vec<Option<&'static str>> {
    let found_on = |target| {
-      let at = with_image(target, &program, |_| ()).1;
-      let (rva, at) = with_image(target, &program, |img| {
-         let functions = program[3..].iter().map(|(name, _)| {
+      let at = with_image(target, program, |_| ()).1;
+      let (rva, at) = with_image(target, program, |img| {
+         let joining = program.iter().filter(|(name, _)| name.starts_with("join"));
+         let functions = joining.map(|(name, _)| {
             let function = img.find_function(at.at(name).unwrap()).unwrap();
             (function.start, function.end)
          });
@@ -57,6 +65,17 @@ fn all(found: &[Option<&str>], name: Option<&str>) -> bool {
    !found.is_empty() && found.iter().all(|&found| found == name)
 }
 
+/// Asks once and leaves early, then calls `more` times.
+fn asks(more: usize) -> Vec<Op> {
+   [
+      &[Call("answer")],
+      &BRANCH[..],
+      &vec![Call("answer"); more],
+      &[Pad(0x20)],
+   ]
+   .concat()
+}
+
 #[test]
 fn the_guard_is_found_with_the_calls_it_got_later() {
    let answers = |count: usize| vec![Call("answer"); count];
@@ -72,4 +91,47 @@ fn the_guard_is_found_with_the_calls_it_got_later() {
    ];
    let since_102043 = found(&since_102043.concat(), &[Call("global")]);
    assert!(all(&since_102043, Some("guard")), "{since_102043:?}");
+}
+
+#[test]
+fn what_only_looks_like_the_guard_is_not_taken() {
+   assert!(all(&found(&asks(7), &[]), Some("guard")));
+   let never_leaves = vec![Call("answer"), Call("answer"), Pad(0x40)];
+   for (what, other) in [("calls too much", asks(8)), ("leaves never", never_leaves)] {
+      let found = found(&other, &[]);
+      assert!(all(&found, None), "{what}: {found:?}");
+   }
+   let join = vec![Pad(8), Call("guard"), Pad(0x140)];
+   let found = found_in(&vec![
+      ("answer", vec![Pad(16)]),
+      ("guard", asks(1)),
+      ("join", join),
+   ]);
+   assert!(all(&found, None), "one place that calls it: {found:?}");
+}
+
+/// Up to `2.0.101081` a function of two instructions stands in between.
+#[test]
+fn the_guard_is_found_behind_a_jump() {
+   let to = |name| {
+      vec![
+         Arm(&[0x5280_0022]),
+         X64(&[0x41, 0xB8, 1, 0, 0, 0]),
+         Jump(name),
+      ]
+   };
+   let found = found_in(&vec![
+      ("answer", vec![Pad(16)]),
+      ("other", vec![Call("answer"), Call("answer"), Pad(0x40)]),
+      ("guard", asks(1)),
+      ("to other", to("other")),
+      ("to guard", to("guard")),
+      ("join", vec![
+         Pad(8),
+         Call("to other"),
+         Call("to guard"),
+         Pad(0x140),
+      ]),
+   ]);
+   assert!(all(&found, Some("guard")), "{found:?}");
 }

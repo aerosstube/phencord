@@ -488,14 +488,14 @@ mod tests {
 
       ORIG_OUTLINED_SRET.store(0, Ordering::Release);
       {
-         let _hook = unsafe {
+         let _hook = crate::tests::retry_busy(|| unsafe {
             InlineHook::attach_sret_into(
                target,
                detour_outlined_sret as *const () as usize,
                &ORIG_OUTLINED_SRET,
             )
-            .expect("attach_sret_into on outlined prologue")
-         };
+         })
+         .expect("attach_sret_into on outlined prologue");
          let mut hooked_out = [0u64; 4];
          unsafe { call_fn(&mut hooked_out, 3, 5) };
          assert_eq!(hooked_out, [38, 13, 25, 0x43]);

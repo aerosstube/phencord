@@ -258,7 +258,10 @@ impl Installer {
          multiple:    false,
          prompt:      Some("Choose Discord Phoenix".into()),
       });
-      self.model.sheet = Sheet::None;
+      // The list of Discords stays, somebody may close the dialog again.
+      if self.model.sheet != Sheet::Chooser {
+         self.model.sheet = Sheet::None;
+      }
       self.show(cx);
       cx.spawn_in(window, async move |this, cx| {
          if let Ok(answer) = answer.await {

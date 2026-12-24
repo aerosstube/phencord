@@ -573,6 +573,26 @@ fn phencord_only_comes_out_of_the_usual_discord() {
 }
 
 #[test]
+fn nothing_covers_a_failure() {
+   let mut model = with(vec![
+      install(HERE, InstalledBuild::Current),
+      install(OTHER, InstalledBuild::None),
+   ]);
+   model.act(Act::AskChoose);
+   assert_eq!(model.sheet, Sheet::Chooser);
+   fails(&mut model);
+   assert_eq!(model.screen().title, "It did not work");
+   assert_eq!((model.asking, model.sheet), (Asking::Nothing, Sheet::None));
+
+   // The page did not open in the browser.
+   let mut model = one(InstalledBuild::Current);
+   hear(&mut model, update(false));
+   model.act(Act::GetUpdate);
+   fails(&mut model);
+   assert_eq!(model.screen().note, "");
+}
+
+#[test]
 fn a_sheet_goes_when_it_has_nothing_to_show() {
    let mut model = unknown();
    model.act(Act::More);

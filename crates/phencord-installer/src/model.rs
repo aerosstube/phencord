@@ -258,6 +258,10 @@ impl Model {
             let act = self.running.as_ref().and_then(|running| running.act);
             self.failure = Some((failure, act));
             self.news = None;
+            // Nothing may cover it, and the browser may be what has failed.
+            self.asking = Asking::Nothing;
+            self.sheet = Sheet::None;
+            self.in_browser = false;
          },
          News::Update(update) => self.update = Some(update),
          News::Idle => self.running = None,

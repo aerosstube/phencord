@@ -155,6 +155,30 @@ impl Stage {
    fn asking(&mut self) -> Asking {
       self.read(|installer| installer.model.asking)
    }
+
+   /// Answers the dialog of the system, `None` closes it.
+   fn show_place(&mut self, path: Option<&str>) -> Vec<Command> {
+      assert!(self.cx.did_prompt_for_paths());
+      let paths = path.map(|path| vec![PathBuf::from(path)]);
+      self.cx.simulate_path_prompt_response(|options| {
+         // An app of a Mac is a file for its dialog, elsewhere it is a folder.
+         assert!(options.directories && !options.multiple);
+         paths
+      });
+      self.cx.run_until_parked();
+      self.commands()
+   }
+
+   /// Not every Linux has such a dialog. Returns what the window says then.
+   fn cannot_ask(&mut self) -> String {
+      let installer = self.window.downcast::<Installer>().unwrap();
+      let error = Err(anyhow!("no portal"));
+      let said = installer.update(&mut *self.cx, |installer, _, cx| {
+         installer.choose_place(error, cx);
+         installer.screen.title.clone()
+      });
+      said.unwrap()
+   }
 }
 
 fn fine() -> Stage {
@@ -293,38 +317,59 @@ fn the_window_stays_open_until_discord_is_whole_again() {
 
 #[test]
 fn another_place_is_asked_for_in_the_dialog_of_the_system() {
-   let answer = |stage: &mut Stage, path: Option<&str>| {
-      assert!(stage.cx.did_prompt_for_paths());
-      let paths = path.map(|path| vec![PathBuf::from(path)]);
-      stage.cx.simulate_path_prompt_response(|options| {
-         // An app of a Mac is a file for its dialog, elsewhere it is a folder.
-         assert!(options.directories && !options.multiple);
-         paths
-      });
-      stage.cx.run_until_parked();
-      stage.commands()
-   };
    // "I have Discord Phoenix already" is the only row.
    let mut stage = Stage::with(vec![]);
    stage.click(TAG);
    assert_eq!(stage.press("down enter"), []);
-   assert_eq!(answer(&mut stage, Some(OTHER)), looks_at(OTHER));
+   assert_eq!(stage.show_place(Some(OTHER)), looks_at(OTHER));
 
    let mut stage = Stage::with(vec![]);
    stage.click(TAG);
    stage.press("down enter");
-   assert_eq!(answer(&mut stage, None), []);
-
-   // Not every Linux has such a dialog.
-   let window = stage.window;
-   let installer = window.downcast::<Installer>().unwrap();
-   let error = Err(anyhow!("no portal"));
-   let refused = installer.update(&mut *stage.cx, |installer, _, cx| {
-      installer.choose_place(error, cx);
-      installer.screen.title.clone()
-   });
-   assert_eq!(refused.unwrap(), "The system cannot show a window for this");
+   assert_eq!(stage.show_place(None), []);
+   assert_eq!(
+      stage.cannot_ask(),
+      "The system cannot show a window for this"
+   );
    assert_eq!(stage.click(CARD), [Command::Setup]);
+}
+
+#[test]
+fn the_list_of_discords_waits_for_the_dialog() {
+   let asked = || {
+      let mut stage = Stage::with(vec![
+         install(HERE, InstalledBuild::None),
+         install(OTHER, InstalledBuild::None),
+      ]);
+      stage.click(TAG);
+      stage.press("down enter");
+      // "Another place"
+      assert_eq!(stage.click(CARD), []);
+      stage
+   };
+   // Somebody closes the dialog and takes one from the list after all.
+   let mut stage = asked();
+   assert_eq!(stage.show_place(None), []);
+   assert_eq!(stage.sheet(), Sheet::Chooser);
+   assert_eq!(stage.press("down enter"), looks_at(OTHER));
+
+   let mut stage = asked();
+   assert_eq!(stage.show_place(Some("/new")), looks_at("/new"));
+   assert_eq!(
+      (stage.asking(), stage.sheet()),
+      (Asking::Nothing, Sheet::None)
+   );
+
+   let mut stage = asked();
+   assert_eq!(
+      stage.cannot_ask(),
+      "The system cannot show a window for this"
+   );
+   assert_eq!(
+      (stage.asking(), stage.sheet()),
+      (Asking::Nothing, Sheet::None)
+   );
+   assert_eq!(stage.press("enter").len(), 1, "the main button works again");
 }
 
 #[test]

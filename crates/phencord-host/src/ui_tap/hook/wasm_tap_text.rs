@@ -48,15 +48,25 @@ const MAX_TEXT_RUN_SNAPSHOTS: usize = 256;
 /// one, which is still there, it gives the name of the author no id.
 const LOWERED_ROW: &str = "discord_desktop_message_row::chat::row_body::Lowered";
 
-/// Whose name `text` is in a [`LOWERED_ROW`]. Names are buttons labelled with
+/// A text of a [`LOWERED_ROW`] that plugins look for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InRow {
+   Author,
+   RepliedTo,
+   Time,
+}
+
+/// What `text` is in a [`LOWERED_ROW`]. Names are buttons labelled with
 /// themselves: the author three plain elements deep in the row, the author of
 /// the message it replies to two. The compact mode has the author's in the
-/// content of the message.
-fn name_in_lowered_row(
+/// content of the message. From Discord 2.0.102043 on the time is such a button
+/// too. The header around both is labelled with the name first and the time
+/// last.
+fn find_in_lowered_row(
    text: &str,
    ancestors: &[(Option<&str>, Option<&str>, Option<&str>)],
    id_path: &[Option<&str>],
-) -> Option<WitTextContext> {
+) -> Option<InRow> {
    let row = id_path.iter().position(|&name| name == Some(LOWERED_ROW))?;
    // The element right in it, `{}/reveal`, has an id of its own.
    let inside = id_path.get(row + 2..)?;
@@ -64,14 +74,17 @@ fn name_in_lowered_row(
    if ancestors[depth] != (Some("el"), None, Some(text)) {
       return None;
    }
+   let header = ancestors[depth + 1..].iter().find_map(|&(.., label)| label);
+   let is_last = header.is_some_and(|all| all.ends_with(text) && !all.starts_with(text));
    match (inside, depth) {
-      ([Some("el"), Some("el"), Some("el")], 2) => Some(WitTextContext::MessageAuthor),
+      ([Some("el"), Some("el"), Some("el")], 2) if is_last => Some(InRow::Time),
+      ([Some("el"), Some("el"), Some("el")], 2) => Some(InRow::Author),
       ([Some("el"), Some(content), Some("el"), Some("el")], 2)
          if content.starts_with(anchors::MESSAGE_CONTENT_PREFIX) =>
       {
-         Some(WitTextContext::MessageAuthor)
+         Some(InRow::Author)
       },
-      ([Some("el"), Some("el")], 0) => Some(WitTextContext::ReplyAuthor),
+      ([Some("el"), Some("el")], 0) => Some(InRow::RepliedTo),
       _ => None,
    }
 }
@@ -85,18 +98,27 @@ fn place_of(text: &UiText<'_>, ctx: TextContext) -> (WitTextContext, Vec<String>
       .map(|a| (a.id_name, a.automation_id, a.label))
       .collect();
    let names: Vec<Option<&str>> = text.id_path().take(MAX_ID_PATH_LEN).collect();
-   let in_row = name_in_lowered_row(text.text(), &ancestors, &names);
-   let context = in_row.unwrap_or_else(|| infer_text_context(ctx, &ancestors, &names));
+   let in_row = find_in_lowered_row(text.text(), &ancestors, &names);
+   let context = match in_row {
+      Some(InRow::Author) => WitTextContext::MessageAuthor,
+      Some(InRow::RepliedTo) => WitTextContext::ReplyAuthor,
+      Some(InRow::Time) => WitTextContext::Unknown,
+      None => infer_text_context(ctx, &ancestors, &names),
+   };
    let mut id_path: Vec<String> = names
       .into_iter()
       .flatten()
       .map(|s| clamp_utf8(s, MAX_SNAPSHOT_STR_BYTES))
       .collect();
-   if in_row == Some(WitTextContext::MessageAuthor) {
-      // Plugins know the author by the id the name has in the other rows.
-      if let Some(message) = text.ancestor_message_id() {
-         id_path.push(format!("{}{message}", anchors::MESSAGE_AUTHOR_PREFIX));
-      }
+   // Plugins know the author and the time by the ids they have in the other
+   // rows.
+   let prefix = match in_row {
+      Some(InRow::Author) => Some(anchors::MESSAGE_AUTHOR_PREFIX),
+      Some(InRow::Time) => Some(anchors::MESSAGE_TIME_PREFIX),
+      _ => None,
+   };
+   if let (Some(prefix), Some(message)) = (prefix, text.ancestor_message_id()) {
+      id_path.push(format!("{prefix}{message}"));
    }
    (context, id_path)
 }
@@ -338,6 +360,32 @@ mod tests {
       let (context, path) = place("Alice", &compact, &[NONE, NONE, named("Alice"), NONE, EL]);
       assert_eq!(context, WitTextContext::MessageAuthor);
       assert_eq!(path.last().unwrap(), "message-author-42");
+
+      // From 2.0.102043 on the time is a button too, in a header that says
+      // both.
+      let header = named("Alice 3:08 PM");
+      let (context, path) = place("Alice", &["el", "el", "el"], &[
+         NONE,
+         NONE,
+         named("Alice"),
+         NONE,
+         NONE,
+         NONE,
+         header,
+         EL,
+      ]);
+      assert_eq!(context, WitTextContext::MessageAuthor);
+      assert_eq!(path.last().unwrap(), "message-author-42");
+      let (context, path) = place("3:08 PM", &["el", "el", "el"], &[
+         NONE,
+         NONE,
+         named("3:08 PM"),
+         NONE,
+         header,
+         EL,
+      ]);
+      assert_eq!(context, WitTextContext::Unknown);
+      assert_eq!(path.last().unwrap(), "message-time-42");
 
       // Above a reply, the one it answers. The id is of the message below.
       let (context, path) = place("@Alice", &["el", "el"], &[named("@Alice"), NONE, EL]);

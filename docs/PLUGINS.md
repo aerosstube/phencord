@@ -150,7 +150,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **FakeProfileThemes** | Turns two colors into invisible text for your bio with the /fakeprofiletheme command. *Profiles in Phencord stay uncolored. Only other client mods can show the colors.* | part | part | part | - |
 | **FriendInvites** | Makes, lists and cancels friend invite links through commands typed in the message box. *Type the whole command yourself, for example /friendinvite create.* | ✓ | ✓ | - | - |
 | **ImplicitRelationships** | Ranks people you interact with often but have not added as friends. *Open it with /implicit-relationships. It may stop working once it tracks more than about 60 people.* | ✓ | ✓ | - | - |
-| **MutualGroupDMs** | Adds the group chats you share with someone to their right-click menu. *Shows up to four, and nothing on the profile itself.* | part | part | - | - |
+| **MutualGroupDMs** | Lists the group chats you share with someone on their small profile, and opens them from the right-click menu. *The profile names up to five, the menu four.* | ✓ | ✓ | - | - |
 | **NoProfileThemes** | Shows profiles in the normal Discord colors instead of their Nitro ones. *Your own profile loses its colors on your screen too.* | ✓ | ✓ | - | - |
 | **PlatformIndicators** | Adds a computer, phone or browser icon after names in chat messages. *Shows in chat only, not in the member list or on profiles.* | ✓ | ✓ | ✓ | - |
 | **ReviewDB** | Shows a person's ReviewDB reviews on their profile. *You can only read reviews, not write them.* | part | part | - | part |

@@ -115,6 +115,11 @@ pub(crate) fn allowlisted_icon_name(name: &str) -> Option<&'static str> {
       "PuzzlePiece" => "PuzzlePiece",
       "Wrench" => "Wrench",
       "File" => "File",
+      "Browser" => "Browser",
+      "Clock" => "Clock",
+      "MobilePhone" => "MobilePhone",
+      "Screen" => "Screen",
+      "VoiceNormal" => "VoiceNormal",
       _ => return None,
    })
 }

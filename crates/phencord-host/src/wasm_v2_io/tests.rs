@@ -1572,11 +1572,16 @@ fn allowlisted_icons_cover_at_and_all_wasm_plugin_icons() {
       "At",
       "AngleBrackets",
       "BellSlash",
+      "Browser",
+      "Clock",
       "Copy",
       "Crown",
       "Eye",
       "EyeSlash",
       "Folder",
+      "MobilePhone",
+      "Screen",
+      "VoiceNormal",
    ] {
       assert_eq!(
          ui_bridge::allowlisted_icon_name(icon),

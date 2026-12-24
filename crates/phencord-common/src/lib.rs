@@ -7,9 +7,6 @@
 #[forbid(unsafe_code)] pub mod logging;
 #[forbid(unsafe_code)] pub mod paths;
 #[forbid(unsafe_code)] pub mod private_file;
-#[cfg(feature = "processes")]
-#[forbid(unsafe_code)]
-pub mod processes;
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod test_dir;

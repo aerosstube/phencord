@@ -219,6 +219,7 @@ A plugin gets nothing it does not ask for in `needs`. The [140 built-in plugins]
 | `crates/phencord-backdrop` | The wallpaper window and the update notice |
 | `crates/phencord-updater` | Looks for releases, downloads Phoenix |
 | `crates/phencord-common` | Paths, settings, log |
+| `crates/phencord-processes` | Closes an open Discord Phoenix |
 | `crates/phencord-launcher` | The program `phencord` |
 | `crates/phencord-installer` | The installer window |
 | `plugins/` | `plugins/wasm/` with 140 plugins, `plugins/fakenitro/`, `plugins/catalog/` |

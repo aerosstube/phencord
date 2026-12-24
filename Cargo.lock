@@ -2258,7 +2258,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "sysinfo",
  "winreg",
 ]
 
@@ -2305,6 +2304,7 @@ dependencies = [
  "anyhow",
  "muda",
  "phencord-common",
+ "phencord-processes",
  "phencord-sigscan",
  "phencord-updater",
  "serde",
@@ -2321,6 +2321,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "phencord-common",
+ "phencord-processes",
  "phencord-sigscan",
  "phencord-updater",
  "serde_json",
@@ -3484,6 +3485,15 @@ dependencies = [
  "phencord-sdk",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "phencord-processes"
+version = "0.3.6"
+dependencies = [
+ "anyhow",
+ "phencord-common",
+ "sysinfo",
 ]
 
 [[package]]

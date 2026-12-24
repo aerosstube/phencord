@@ -4,17 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[features]
-# Lists and ends programs. The library inside Discord goes without it.
-processes = ["dep:sysinfo"]
-
 [dependencies]
 anyhow.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sysinfo = { version = "0.40.5", default-features = false, features = ["system"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.56"

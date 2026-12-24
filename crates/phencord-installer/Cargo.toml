@@ -10,7 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-phencord-common = { workspace = true, features = ["processes"] }
+phencord-common.workspace = true
+phencord-processes.workspace = true
 phencord-sigscan = { workspace = true, features = ["all-targets"] }
 phencord-updater = { workspace = true, features = ["phoenix-download"] }
 serde.workspace = true

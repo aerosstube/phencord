@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/phencord-common",
     "crates/phencord-hook",
+    "crates/phencord-processes",
     "crates/phencord-sigscan",
     "crates/phencord-themes",
     "crates/phencord-backdrop",
@@ -77,6 +78,7 @@ wry = "0.58"
 
 phencord-common = { path = "crates/phencord-common" }
 phencord-hook = { path = "crates/phencord-hook" }
+phencord-processes = { path = "crates/phencord-processes" }
 phencord-sigscan = { path = "crates/phencord-sigscan" }
 phencord-themes = { path = "crates/phencord-themes" }
 phencord-backdrop = { path = "crates/phencord-backdrop" }

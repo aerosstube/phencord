@@ -1,6 +1,10 @@
 //! Closes a Discord Phoenix that is open. Windows locks the files of a running
 //! program, and on every system Phencord gets into Discord or out of it only
 //! with a start.
+//!
+//! The installer and the launcher use this. The library inside Discord must not
+//! depend on it, or it would bring `sysinfo` into Discord.
+#![forbid(unsafe_code)]
 
 use std::{
    fs,
@@ -20,6 +24,7 @@ use anyhow::{
    Result,
    bail,
 };
+use phencord_common::PhencordPaths;
 #[cfg(windows)] use sysinfo::Pid;
 use sysinfo::{
    Process,
@@ -30,8 +35,6 @@ use sysinfo::{
    System,
    UpdateKind,
 };
-
-use crate::PhencordPaths;
 
 /// First Discord is asked to go, then it is ended.
 const ATTEMPTS: [(Signal, Duration); 2] = [
@@ -148,8 +151,13 @@ fn close_all_in(homes: &[PathBuf], on_open: impl FnOnce()) -> Result<bool> {
 }
 
 #[cfg(test)]
+#[path = "../../phencord-common/src/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
    use std::{
+      collections::BTreeMap,
       env,
       process::{
          Child,
@@ -176,7 +184,7 @@ mod tests {
       fs::create_dir_all(exe.parent().unwrap()).unwrap();
       fs::copy(env::current_exe().unwrap(), exe).unwrap();
       let child = Command::new(exe)
-         .args(["--exact", "processes::tests::stand_in_for_discord"])
+         .args(["--exact", "tests::stand_in_for_discord"])
          .env(STAND_IN, "1")
          .stdout(Stdio::null())
          .spawn()
@@ -237,6 +245,39 @@ mod tests {
       }
    }
 
+   /// `cargo tree` cannot tell this. The scripts build all of Phencord with one
+   /// command, and then every crate gets the features any of them asks for.
+   #[test]
+   fn the_library_inside_discord_does_not_list_programs() {
+      let lock = include_str!("../../../Cargo.lock");
+      let mut needs = BTreeMap::<&str, Vec<&str>>::new();
+      for package in lock.split("[[package]]").skip(1) {
+         // `name = "a"` comes first, ` "b",` or ` "b 1.0.0",` are what it
+         // needs.
+         let mut names = package.lines().filter_map(|line| {
+            let line = line.strip_prefix("name = ").or(line.strip_prefix(' '))?;
+            line.trim_matches(['"', ',']).split(' ').next()
+         });
+         let name = names.next().unwrap();
+         needs.entry(name).or_default().extend(names);
+      }
+      let mut inside = vec!["phencord-loader"];
+      let mut at = 0;
+      while let Some(name) = inside.get(at) {
+         let new: Vec<&str> = needs[name]
+            .iter()
+            .filter(|name| !inside.contains(name))
+            .copied()
+            .collect();
+         inside.extend(new);
+         at += 1;
+      }
+      assert!(inside.contains(&"phencord-common"));
+      for unwanted in ["phencord-processes", "sysinfo"] {
+         assert!(!inside.contains(&unwanted), "{unwanted} is inside Discord");
+      }
+   }
+
    /// Windows looks for a program beside the one that calls it first.
    #[cfg(windows)]
    #[test]
@@ -245,7 +286,7 @@ mod tests {
       let installer = dir.path().join("installer.exe");
       fs::copy(env::current_exe().unwrap(), &installer).unwrap();
       fs::write(dir.path().join("taskkill.exe"), b"").unwrap();
-      let test = "processes::tests::only_the_programs_of_this_discord_are_closed";
+      let test = "tests::only_the_programs_of_this_discord_are_closed";
       let closed = Command::new(installer).args(["--exact", test]).status();
       assert!(closed.unwrap().success());
    }

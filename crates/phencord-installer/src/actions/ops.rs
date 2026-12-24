@@ -15,8 +15,8 @@ use anyhow::{
 use phencord_common::{
    PhencordConfig,
    PhencordPaths,
-   processes,
 };
+use phencord_processes as processes;
 use phencord_sigscan::{
    Arch,
    BinaryFormat,

@@ -24,8 +24,8 @@ use anyhow::{
 use phencord_common::{
    PhencordConfig,
    PhencordPaths,
-   processes::close_discord,
 };
+use phencord_processes::close_discord;
 use phencord_sigscan::patcher;
 use phencord_updater::{
    BUILD_CHANNEL,

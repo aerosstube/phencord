@@ -125,7 +125,7 @@ tar -czf phencord-plugins-wasm.tar.gz plugins-manifest.json *.wasm
 cd ../..
 ```
 
-In PowerShell write `(Get-ChildItem *.wasm).Name` instead of `*.wasm`. Then the script for your system builds the rest and leaves the installer in `dist/`. Without the steps above it packs an installer with FakeNitro only.
+In PowerShell write `(Get-ChildItem *.wasm).Name` instead of `*.wasm`. On a Mac leave the `tar` line out, `package-macos.sh` packs the plugins itself. Then the script for your system builds the rest and leaves the installer in `dist/`. Without the steps above it packs an installer with FakeNitro only.
 
 | System | Script |
 |---|---|
@@ -202,7 +202,7 @@ Build it and copy `brb.wasm` into the `plugins` folder of Phencord. It appears o
 cargo run --release -p phencord-wasm-build -- --plugin brb --out my-plugins
 ```
 
-A plugin gets nothing it does not ask for in `needs`. The [140 built-in plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
+A plugin gets nothing it does not ask for in `needs`. The [140 built-in WebAssembly plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
 
 ## Repository layout
 

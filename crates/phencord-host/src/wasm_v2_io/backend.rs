@@ -365,6 +365,10 @@ pub(crate) fn rest_send(plugin_id: &str, route: &RestRoute) -> Result<u64, HostE
    let (method, path, body) = rest_store_bridge::build_rest_request(&normalized)?;
    let (req_id, cancelled) = state::alloc_request(plugin_id, RequestKind::Rest)?;
    let pid = plugin_id.to_owned();
+   let wanted = match normalized {
+      RestRoute::GetMessage(m) => Some(m.message_id),
+      _ => None,
+   };
 
    let queued = crate::actions::rest(method, &path, body, move |res| {
       if cancelled.load(Ordering::Acquire) || !state::finish_request(req_id, &pid) {
@@ -375,9 +379,13 @@ pub(crate) fn rest_send(plugin_id: &str, route: &RestRoute) -> Result<u64, HostE
          Ok(resp) => {
             String::from_utf8(resp.body)
                .map(|body_json| {
-                  RestResponse {
+                  let resp = RestResponse {
                      status_code: resp.status,
                      body_json,
+                  };
+                  match &wanted {
+                     Some(id) => rest_store_bridge::pick_message(id, resp),
+                     None => resp,
                   }
                })
                .map_err(|_| HostError::Internal)

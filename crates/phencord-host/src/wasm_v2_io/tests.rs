@@ -677,6 +677,28 @@ fn menus_composer_picker_and_upload_filename_adapters() {
 }
 
 #[test]
+fn one_message_is_taken_out_of_the_list_discord_answers_with() {
+   let answer = |status_code: u16, body_json: &str| {
+      rest_store_bridge::pick_message("20", RestResponse {
+         status_code,
+         body_json: body_json.to_owned(),
+      })
+   };
+   assert_eq!(
+      answer(200, r#"[{"id":"19"},{"id":"20","content":"hi"}]"#).body_json,
+      r#"{"content":"hi","id":"20"}"#
+   );
+   // The nearest message stands in for one that is gone.
+   assert_eq!(answer(200, r#"[{"id":"19"}]"#).status_code, 404);
+   assert_eq!(answer(200, "[]").status_code, 404);
+   let refused = answer(403, r#"{"code":50001}"#);
+   assert_eq!(
+      (refused.status_code, refused.body_json.as_str()),
+      (403, r#"{"code":50001}"#)
+   );
+}
+
+#[test]
 fn rest_send_store_read_and_scan_availability_rest_intercept() {
    let _g = ResetGuard::new();
    let actions_guard = StoreActionsTestGuard::new();
@@ -754,11 +776,15 @@ fn rest_send_store_read_and_scan_availability_rest_intercept() {
    actions_guard.drain();
    let calls = actions_guard.take_rest_calls();
    assert_eq!(calls.len(), 1);
+   assert_eq!(
+      calls[0].path,
+      "/channels/123456789012345678/messages?limit=1&around=234567890123456789"
+   );
    actions_guard.deliver_rest(
       calls[0].slot_id,
       Ok(HostRestResponse {
          status: 200,
-         body:   br#"{"id":"234567890123456789"}"#.to_vec(),
+         body:   br#"[{"id":"234567890123456789"}]"#.to_vec(),
       }),
    );
    actions_guard.drain();

@@ -196,6 +196,13 @@ fn manifest_targets_and_store_roundtrip() {
       )))
    );
 
+   // Discord 2.0.102043 has the bar two elements above the captions, other
+   // versions have it elsewhere.
+   for depth in 1..=3 {
+      let child = UiLeafTarget::IdOrAutomation("bar-text-{}-{}".to_owned());
+      assert!(targets.contains(&UiTarget::ParentOf(ParentTarget { child, depth })));
+   }
+
    let ids =
       parse_store(r#"{"hidden_ids":["0","2","not a snowflake",3,"1"],"revealed_ids":["9"]}"#);
    assert_eq!(ids.into_iter().collect::<Vec<_>>(), vec![1, 2]);

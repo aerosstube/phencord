@@ -53,8 +53,7 @@ use super::{
 
 /// What the scanner finds in this Discord, from the cache when it has looked at
 /// it before.
-fn scan_report(app_path: &Path) -> Result<ScanReport> {
-   let target = validate_phoenix_target(app_path)?;
+fn scan_report(target: &ValidatedPhoenixTarget) -> Result<ScanReport> {
    let scan_exe = resolve_scan_executable(&target.canon_exe);
    let bytes =
       fs::read(&scan_exe).with_context(|| format!("Failed to read {}", scan_exe.display()))?;
@@ -79,7 +78,8 @@ pub(super) fn fits(report: &ScanReport) -> bool {
 /// Looks whether this Phencord can work in this Discord. A new Discord moves
 /// things around, and Phencord finds them only when it was made for that build.
 pub fn scan_phoenix_binary(app_path: &Path) -> Result<ScanSummary> {
-   let r = scan_report(app_path)?;
+   let target = validate_phoenix_target(app_path)?;
+   let r = scan_report(&target)?;
    let fits = fits(&r);
    let access = r
       .access_gate
@@ -125,10 +125,9 @@ pub fn scan_phoenix_binary(app_path: &Path) -> Result<ScanSummary> {
       };
       detail.push_str(&format!("\n{name} {word}, {text}"));
    }
-   let starts = patcher::is_startable(&validate_phoenix_target(app_path)?.canon_exe);
    Ok(ScanSummary {
       fits,
-      starts,
+      starts: patcher::is_startable(&target.canon_exe),
       detail,
    })
 }

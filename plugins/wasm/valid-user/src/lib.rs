@@ -4,8 +4,8 @@
 #![deny(unsafe_code)]
 
 mod cache;
-mod mentions;
 mod parse;
+mod unknown;
 
 use cache::PendingUserRead;
 pub use cache::{
@@ -19,11 +19,6 @@ pub use cache::{
    UserLruCache,
    UserState,
    is_valid_snowflake,
-};
-use mentions::{
-   Mentions,
-   Place,
-   is_unknown_user,
 };
 use parse::{
    GuildCreatePayload,
@@ -56,7 +51,14 @@ use phencord_sdk::{
    UiTextOp,
    UiTextSnapshot,
    Verdict,
+   mentions::{
+      Mention,
+      Mentions,
+      Place,
+      word_around,
+   },
 };
+use unknown::is_unknown_user;
 
 /// The texts of a message.
 pub fn valid_user_scopes() -> Vec<UiTarget> {
@@ -168,13 +170,23 @@ impl ValidUser {
       None
    }
 
-   /// Learns the people of a message and whom it mentions. True if the screen
-   /// waits for that.
-   fn read_message(&mut self, msg: &MessageUsersPayload) -> bool {
-      msg.apply(&mut self.state);
-      match msg.id.as_deref() {
-         Some(id) if msg.content.is_some() => self.mentions.read(id, msg.texts()),
-         _ => false,
+   /// Whom an unknown mention at `place` stands for.
+   fn whose(&self, place: &Place, mention: Option<Mention>) -> Option<String> {
+      match mention {
+         Some(Mention::User(id)) => Some(id),
+         Some(_) => None,
+         // Something here only looks like a mention, or not all of them have
+         // been drawn yet. One person needs no order.
+         None => {
+            let mut users = self.mentions.around(place).iter().filter_map(|m| {
+               match m {
+                  Mention::User(id) => Some(id),
+                  _ => None,
+               }
+            });
+            let first = users.next()?;
+            users.all(|id| id == first).then(|| first.clone())
+         },
       }
    }
 }
@@ -286,9 +298,10 @@ impl PluginV2 for ValidUser {
    ) -> Verdict {
       if self.enabled {
          if let Ok(msg) = serde_json::from_str::<MessageUsersPayload>(payload_json) {
-            if self.read_message(&msg) {
-               let _ = cx.ui().request_refresh();
-            }
+            msg.apply(&mut self.state);
+         }
+         if self.mentions.read(payload_json) {
+            let _ = cx.ui().request_refresh();
          }
       }
       Verdict::Pass
@@ -318,15 +331,18 @@ impl PluginV2 for ValidUser {
       if !self.enabled || !snap.text.starts_with('@') {
          return Vec::new();
       }
-      let Some(place) = Place::from_path(&snap.id_path) else {
+      let Some(place) = word_around(&snap.id_path).and_then(Place::of) else {
          return Vec::new();
       };
       let unknown = is_unknown_user(&snap.text);
-      let (user_id, others_wait) = self.mentions.look_up(&place, unknown);
+      let (mention, others_wait) = self.mentions.look_up(&place, unknown);
       if others_wait {
          let _ = cx.ui().request_refresh();
       }
-      let Some(user_id) = user_id.filter(|_| unknown) else {
+      if !unknown {
+         return Vec::new();
+      }
+      let Some(user_id) = self.whose(&place, mention) else {
          return Vec::new();
       };
       let now_ms = cx.time().now_ms().unwrap_or(0);

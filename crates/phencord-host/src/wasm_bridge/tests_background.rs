@@ -606,21 +606,40 @@ fn answers_reach_the_plugin_that_asked_by_themselves() {
          MockStore,
          StoreActionsTestGuard,
       },
-      plugins::api::{
-         actions::StoreGuild,
-         set_current_user_id,
+      plugins::{
+         api::{
+            actions::{
+               StoreGuild,
+               StoreUser,
+            },
+            set_current_user_id,
+         },
+         permissions_rpc_dev::{
+            select_server_info_guild,
+            server_info_picker_snapshot,
+         },
       },
    };
    const GUILD: u64 = 110_000_000_000_000_001;
+   const OTHER: u64 = 110_000_000_000_000_002;
+   const OWNER: u64 = 110_000_000_000_000_003;
 
    let wasm = build_plugin("plugins/wasm/server-info", "phencord-plugin-server-info");
    let _g = Guard::acquire();
    let actions = StoreActionsTestGuard::new();
    actions.set_full_addrs();
    let mut store = MockStore::default();
-   store.guilds.insert(GUILD, StoreGuild {
-      id: GUILD,
-      name: "Server".to_owned(),
+   for (id, name) in [(GUILD, "Server"), (OTHER, "Another")] {
+      store.guilds.insert(id, StoreGuild {
+         id,
+         name: name.to_owned(),
+         owner_id: OWNER,
+         ..Default::default()
+      });
+   }
+   store.users.insert(OWNER, StoreUser {
+      id: OWNER,
+      username: "kai".to_owned(),
       ..Default::default()
    });
    actions.set_mock_store(store);
@@ -639,6 +658,20 @@ fn answers_reach_the_plugin_that_asked_by_themselves() {
    }
    let panel = panel().expect("nobody handed it the answers");
    assert!(panel.contains("\"Server\""), "{panel}");
+
+   // The card on the Phencord page shows them, and its buttons choose one.
+   select_server_info_guild(&GUILD.to_string());
+   for _ in 0..3 {
+      crate::actions::on_ui_thread();
+   }
+   let (guilds, selected, extras) = server_info_picker_snapshot();
+   let names: Vec<_> = guilds.iter().map(|g| g.name.as_str()).collect();
+   assert_eq!(names, ["Another", "Server"]);
+   assert_eq!(selected, Some(GUILD.to_string()));
+   assert_eq!(
+      extras[&GUILD.to_string()].owner_name.as_deref(),
+      Some("kai")
+   );
 }
 
 #[test]

@@ -81,10 +81,10 @@ fn dispatch_ui_action(plugin_id: &str, ev: &UiActionEvent) {
 }
 
 /// Tells a plugin that its button on a Phencord page was clicked.
-pub(crate) fn press_plugin_button(plugin_id: &str, action_id: &str) {
+pub(crate) fn press_plugin_button(plugin_id: &str, action_id: &str, target_id: Option<&str>) {
    dispatch_ui_action(plugin_id, &UiActionEvent {
       action_id:    action_id.to_owned(),
-      target_id:    None,
+      target_id:    target_id.map(str::to_owned),
       payload_json: None,
    });
 }

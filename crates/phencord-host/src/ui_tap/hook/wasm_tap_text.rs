@@ -101,6 +101,30 @@ fn find_in_lowered_row(
    }
 }
 
+/// The names from the root to a text. Behind the element of a message stands
+/// `chat-messages-<channel>-<message>`, the name it has for tests, because its
+/// id does not say the channel.
+fn path_with_message(
+   names: &[Option<&str>],
+   ancestors: &[(Option<&str>, Option<&str>, Option<&str>)],
+) -> Vec<String> {
+   let has_ids = |name: &&str| {
+      name
+         .strip_prefix(anchors::MESSAGE_NAME_PREFIX)
+         .is_some_and(|ids| ids.starts_with(|c: char| c.is_ascii_digit()))
+   };
+   let message = ancestors
+      .iter()
+      .find_map(|&(_, name, _)| name.filter(has_ids));
+   names
+      .iter()
+      .flatten()
+      .flat_map(|&name| [Some(name), message.filter(|_| name == anchors::LEGACY_MSG)])
+      .flatten()
+      .map(|s| clamp_utf8(s, MAX_SNAPSHOT_STR_BYTES))
+      .collect()
+}
+
 /// What plugins get to know about the place of `text`: what it is and the names
 /// of the elements around it, from the root on.
 fn place_of(text: &UiText<'_>, ctx: TextContext) -> (WitTextContext, Vec<String>) {
@@ -117,11 +141,7 @@ fn place_of(text: &UiText<'_>, ctx: TextContext) -> (WitTextContext, Vec<String>
       Some(InRow::Time) => WitTextContext::Unknown,
       None => infer_text_context(ctx, &ancestors, &names),
    };
-   let mut id_path: Vec<String> = names
-      .into_iter()
-      .flatten()
-      .map(|s| clamp_utf8(s, MAX_SNAPSHOT_STR_BYTES))
-      .collect();
+   let mut id_path = path_with_message(&names, &ancestors);
    // Plugins know the author and the time by the ids they have in the other
    // rows.
    let prefix = match in_row {
@@ -518,6 +538,23 @@ mod tests {
          assert_eq!(context, WitTextContext::Unknown, "{text} in {inside:?}");
          assert!(!path.iter().any(|name| name.starts_with("message-author-")));
       }
+   }
+
+   #[test]
+   fn the_path_of_a_text_says_channel_and_message() {
+      let path = [Some("chat-messages"), None, Some("msg"), Some("el")];
+      let message = (Some("msg"), Some("chat-messages-13-42"), Some("Mia, hi"));
+      let list = (Some("chat"), Some("chat-messages-list"), None);
+      let plain = ["chat-messages", "msg", "el"];
+      assert_eq!(
+         path_with_message(&path, &[(None, None, None), message, list]),
+         ["chat-messages", "msg", "chat-messages-13-42", "el"]
+      );
+      assert_eq!(path_with_message(&path, &[list]), plain);
+      let elsewhere = [Some("member"), Some("name")];
+      assert_eq!(path_with_message(&elsewhere, &[message]), [
+         "member", "name"
+      ]);
    }
 
    #[test]

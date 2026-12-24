@@ -17,6 +17,7 @@ pub(crate) const MESSAGE_HEADER_PREFIX: &str = "message-header-";
 pub(crate) const MESSAGE_AUTHOR: &str = "author";
 pub(crate) const MESSAGE_AUTHOR_PREFIX: &str = "message-author-";
 pub(crate) const MESSAGE_CONTENT_PREFIX: &str = "message-content-";
+pub(crate) const MESSAGE_NAME_PREFIX: &str = "chat-messages-";
 pub(crate) const MESSAGE_TIME_PREFIX: &str = "message-time-";
 pub(crate) const USERNAME_BADGES: &str = "username-badges";
 pub(crate) const USERNAME_BADGES_PREFIX: &str = "username-badges-";

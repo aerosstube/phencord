@@ -127,7 +127,7 @@ fn find_path_number(path: &[String], name: &str) -> Option<u64> {
         "TYPING_START",
         "MESSAGE_CREATE",
     ],
-    hooks = [GatewayEvent, UiLayout, UiText, AsyncCallbacks],
+    hooks = [GatewayEvent, UiLayout, UiText, AsyncCallbacks, TimerCallback],
 )]
 #[derive(Debug, Default)]
 pub struct TypingIndicator {

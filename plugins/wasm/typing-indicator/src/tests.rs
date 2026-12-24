@@ -338,6 +338,7 @@ fn manifest_asks_for_what_the_dots_need() {
    assert!(m.hooks.contains(ImplementedHooks::UI_LAYOUT));
    assert!(m.hooks.contains(ImplementedHooks::UI_TEXT));
    assert!(m.hooks.contains(ImplementedHooks::ASYNC_CALLBACKS));
+   assert!(m.hooks.contains(ImplementedHooks::TIMER_CALLBACK));
 }
 
 #[test]

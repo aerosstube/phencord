@@ -119,13 +119,6 @@ pub fn encode_query_component(raw: &str) -> String {
    out
 }
 
-/// The text of the message `id` in the page of messages that Discord sends.
-pub fn text_in_page(page_json: &str, id: &str) -> Option<String> {
-   let page: Vec<serde_json::Value> = serde_json::from_str(page_json).ok()?;
-   let message = page.iter().find(|m| m["id"].as_str() == Some(id))?;
-   message["content"].as_str().map(str::to_owned)
-}
-
 /// Extracts the nearest Discord message snowflake from `node.ancestors`.
 pub fn ancestor_message_id(ancestors: &[UiAncestorInfo]) -> Option<String> {
    let row = ancestors

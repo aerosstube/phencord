@@ -25,7 +25,6 @@ use parse::{
    ancestor_message_id,
    is_snowflake,
    parse_message_payload,
-   text_in_page,
 };
 use phencord_sdk::{
    BoundedCache,
@@ -474,12 +473,14 @@ impl PluginV2 for Translate {
       let found = res
          .ok()
          .filter(|r| (200..300).contains(&r.status_code))
-         .and_then(|r| text_in_page(&r.body_json, &msg_id));
+         .and_then(|r| parse_message_payload(&r.body_json));
       match found {
-         Some(text) if text.trim().is_empty() => Self::warn(cx, "This message has no text"),
-         Some(text) => {
-            self.translate(cx, JobKind::Message(msg_id.clone()), &text);
-            self.msg_texts.insert(msg_id, text);
+         Some(message) if message.content.trim().is_empty() => {
+            Self::warn(cx, "This message has no text")
+         },
+         Some(message) => {
+            self.translate(cx, JobKind::Message(msg_id.clone()), &message.content);
+            self.msg_texts.insert(msg_id, message.content);
          },
          None => Self::warn(cx, "The message could not be read. Try again in a moment."),
       }

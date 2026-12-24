@@ -375,15 +375,13 @@ fn a_message_from_before_the_plugin_is_asked_for() {
    let (req_id, route) = h.host().rest_requests[0].clone();
    assert!(matches!(route, RestRoute::GetMessage(m) if m.message_id == MID));
    assert_eq!(words(&h.dispatch_ui(&node(1))).len(), 1);
-   let page = json!([
-      {"id": "140000000000000041", "content": "neighbor"},
-      {"id": MID, "content": "bonjour"}
-   ]);
+   // Phencord takes the message out of the list Discord answers with.
+   let message = json!({"id": MID, "content": "bonjour"});
    h.dispatch_rest_response(
       req_id,
       Ok(&RestResponse {
          status_code: 200,
-         body_json:   page.to_string(),
+         body_json:   message.to_string(),
       }),
    );
    assert!(h.host().http_requests[0].1.url.ends_with("q=bonjour"));

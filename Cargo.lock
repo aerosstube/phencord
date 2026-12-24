@@ -4392,6 +4392,7 @@ dependencies = [
  "phencord-backdrop",
  "phencord-common",
  "phencord-hook",
+ "phencord-plugin-translate",
  "phencord-sdk",
  "phencord-sigscan",
  "phencord-themes",

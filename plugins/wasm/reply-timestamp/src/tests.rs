@@ -401,3 +401,26 @@ fn a_reply_shows_when_its_original_was_written() {
    assert!(h.host().ui_targets.is_empty());
    assert_eq!(h.plugin().reply_ref_count(), 0);
 }
+
+#[test]
+fn a_time_is_written_anew_once_the_clock_is_known() {
+   let ref_ms = 1_741_482_000_000u64;
+   let quoted = make_snowflake(ref_ms, 1);
+   let answer = make_snowflake(ref_ms + 60_000, 2);
+   let mut host = MockHostV2::for_plugin::<ReplyTimestamp>();
+   host.v1.unix_ms = ref_ms + 120_000;
+   host.local_utc_offset_secs = Some(0);
+   let mut h = TestHarnessV2::<ReplyTimestamp>::with_host(host);
+   h.enable().unwrap();
+   let _ = h.dispatch_incoming(&format!(
+      r#"{{"id":"{answer}","message_reference":{{"message_id":"{quoted}"}}}}"#
+   ));
+   // The label of a long message is cut off before the time.
+   for (label, time) in [("Mia , So I", " 01:00"), ("Mia , Me , 7:50 PM", " 1:00 AM")] {
+      let ops = h.dispatch_ui(&quote_line(&answer, label));
+      let [UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(shown)))] = &ops[..] else {
+         panic!("{ops:?}");
+      };
+      assert_eq!(shown.text, time);
+   }
+}

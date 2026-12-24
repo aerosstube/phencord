@@ -132,6 +132,24 @@ pub(crate) struct RawMessageCache {
    total_bytes: usize,
 }
 
+fn merge_message_json(previous: String, incoming: String) -> String {
+   let (Ok(Value::Object(mut base)), Ok(Value::Object(patch))) = (
+      serde_json::from_str::<Value>(&previous),
+      serde_json::from_str::<Value>(&incoming),
+   ) else {
+      return incoming;
+   };
+   let incoming_replaces_body = patch.contains_key("content") || patch.contains_key("author");
+   for (key, value) in patch {
+      base.insert(key, value);
+   }
+   match serde_json::to_string(&Value::Object(base)) {
+      Ok(merged) if merged.len() <= MAX_RAW_MESSAGE_COMPACT_BYTES => merged,
+      _ if incoming_replaces_body => incoming,
+      _ => previous,
+   }
+}
+
 impl RawMessageCache {
    pub(crate) fn has_id(&self, message_id: u64) -> bool {
       message_id != 0 && self.ids.contains(&message_id)
@@ -161,8 +179,7 @@ impl RawMessageCache {
    }
 
    pub(crate) fn insert(&mut self, id: &str, compact_json: String) {
-      let added = id.len().saturating_add(compact_json.len());
-      if let Some(pos) = self.entries.iter().position(|e| e.id == id) {
+      let compact_json = if let Some(pos) = self.entries.iter().position(|e| e.id == id) {
          if let Some(removed) = self.entries.remove(pos) {
             self.total_bytes = self
                .total_bytes
@@ -170,8 +187,14 @@ impl RawMessageCache {
             if let Some(n) = removed.id_num {
                self.ids.remove(&n);
             }
+            merge_message_json(removed.compact_json, compact_json)
+         } else {
+            compact_json
          }
-      }
+      } else {
+         compact_json
+      };
+      let added = id.len().saturating_add(compact_json.len());
       while self.entries.len() >= MAX_RAW_MESSAGE_CACHE_ENTRIES
          || self.total_bytes.saturating_add(added) > MAX_RAW_MESSAGE_CACHE_TOTAL_BYTES
       {

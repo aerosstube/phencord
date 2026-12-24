@@ -108,7 +108,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **ImageZoom** | Zooms in on images in the viewer up to 50x, with adjustable scroll speed | ✓ | ✓ | ✓ | ✓ |
 | **NoMosaic** | Shows the pictures in a message one below the other, uncropped, instead of tiling them | ✓ | ✓ | - | ✓ |
 | **OpenInApp** | Opens Spotify, Steam, Epic Games, Tidal and Apple Music links in their desktop apps | ✓ | ✓ | ✓ | - |
-| **PictureInPicture** | Keeps a playing video or sound in a small floating player when you scroll away or change the channel | ✓ | ✓ | ✓ | ✓ |
+| **PictureInPicture** | Keeps a playing video or sound in a small floating player when you scroll away or change the channel. *The player opens over the top of the channel list.* | ✓ | ✓ | ✓ | ✓ |
 | **ReplaceGoogleSearch** | Opens Google search links in another engine, such as DuckDuckGo or your own. *Changes nothing until you choose an engine in the settings.* | ✓ | ✓ | ✓ | - |
 | **ReverseImageSearch** | Adds Google Lens, TinEye, Yandex and three more searches to the menu of a picture, in chat and in the viewer | ✓ | ✓ | - | - |
 | **UnsuppressEmbeds** | Adds a message button that hides link previews or brings them back. *On other people's messages it works only where you are allowed to manage messages.* | ✓ | ✓ | - | - |

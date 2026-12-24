@@ -20,6 +20,7 @@ use phencord_sdk::{
    SettingReader,
    UiActionEvent,
    UiAncestorInfo,
+   UiInsert,
    UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
@@ -32,12 +33,9 @@ use crate::{
    HideAttachments,
    MAX_HIDDEN,
    STORE_KEY,
-   TARGET_HOVER_BAR,
-   TARGET_STICKER,
    bar_button,
    hide_attachments_targets,
    insert_bounded,
-   is_media,
    parse_store,
 };
 
@@ -188,12 +186,15 @@ fn manifest_targets_and_store_roundtrip() {
    );
 
    let targets = hide_attachments_targets();
-   assert_eq!(targets.len(), 8);
    assert!(targets.contains(&UiTarget::ParentOf(ParentTarget {
-      child: UiLeafTarget::Id("mh-upper".to_owned()),
-      depth: 2,
+      child: UiLeafTarget::Id("{}-img".to_owned()),
+      depth: 4,
    })));
-   assert!(targets.contains(&UiTarget::Leaf(UiLeafTarget::Id("{}-{}".to_owned()))));
+   assert!(
+      targets.contains(&UiTarget::Leaf(UiLeafTarget::AutomationPrefix(
+         "MessageMediaMosaic.module__visualMediaItemContainer".to_owned()
+      )))
+   );
 
    let ids =
       parse_store(r#"{"hidden_ids":["0","2","not a snowflake",3,"1"],"revealed_ids":["9"]}"#);
@@ -209,121 +210,176 @@ fn manifest_targets_and_store_roundtrip() {
    assert!(bounded.contains(&(MAX_HIDDEN as u64 + 1)));
 }
 
+const MESSAGE: u64 = 1_580_000_000_000_000_101;
+
+fn target(wanted: &UiTarget) -> u16 {
+   let at = hide_attachments_targets().iter().position(|t| t == wanted);
+   u16::try_from(at.expect("a known target")).unwrap()
+}
+
+fn inside(name: &str, depth: u8) -> u16 {
+   let child = if name.ends_with('-') {
+      UiLeafTarget::IdPrefix(name.to_owned())
+   } else {
+      UiLeafTarget::Id(name.to_owned())
+   };
+   target(&UiTarget::ParentOf(ParentTarget { child, depth }))
+}
+
+fn el(label: Option<&str>) -> UiAncestorInfo {
+   UiAncestorInfo {
+      id_name:       Some("el".to_owned()),
+      id_number:     Some(7),
+      automation_id: None,
+      label:         label.map(str::to_owned),
+   }
+}
+
+/// An element of a message as Discord 2.0.102043 draws it, seen in a live
+/// window. `between` is what lies between it and the stack of message parts.
+fn node(at: u16, id_name: Option<&str>, between: Vec<UiAncestorInfo>) -> UiNodeSnapshot {
+   let mut ancestors = between;
+   ancestors.push(el(None));
+   for (name, number) in [("chat-visit-{}", 6), ("msg", MESSAGE)] {
+      ancestors.push(UiAncestorInfo {
+         id_name: Some(name.to_owned()),
+         id_number: Some(number),
+         ..el(None)
+      });
+   }
+   UiNodeSnapshot {
+      node_handle: 1,
+      matched_target_idx: at,
+      id_name: id_name.map(str::to_owned),
+      id_number: None,
+      automation_id: None,
+      label: None,
+      child_count: 8,
+      background_rgba: None,
+      view_id: None,
+      nearest_id: None,
+      ancestors,
+   }
+}
+
 #[test]
-fn toggles_persists_hides_media_and_gates_stickers_and_text() {
+fn hides_every_kind_of_media_and_nothing_else() {
+   let mosaic = target(&UiTarget::Leaf(UiLeafTarget::AutomationPrefix(
+      "MessageMediaMosaic.module__visualMediaItemContainer".to_owned(),
+   )));
+   let embed = target(&UiTarget::Leaf(UiLeafTarget::IdPrefix(
+      "embed-article-".to_owned(),
+   )));
+   let media = [
+      ("pictures", node(mosaic, Some("el"), vec![])),
+      // The own ones lie in a box with a cross.
+      (
+         "own embed",
+         node(embed, Some("embed-article-1-0"), vec![el(None)]),
+      ),
+      ("file", node(inside("chat-row-", 4), None, vec![])),
+      ("text file", node(inside("chat-row-", 2), None, vec![])),
+      (
+         "voice message",
+         node(inside("voice-message-cover", 2), None, vec![]),
+      ),
+      ("sound", node(inside("{}-{}", 3), None, vec![])),
+      ("sticker", node(inside("{}-{}", 1), Some("el"), vec![])),
+      ("GIF", node(inside("{}-tile", 2), Some("el"), vec![])),
+      (
+         "picture behind a link",
+         node(inside("{}-img", 4), Some("el"), vec![]),
+      ),
+   ];
+   let text = node(inside("chat-row-", 2), Some("message-content-1"), vec![]);
+   let author = UiNodeSnapshot {
+      label: Some("Mia 7:06 PM".to_owned()),
+      ..node(inside("{}-{}", 3), Some("el"), vec![])
+   };
+   let whole = UiNodeSnapshot {
+      ancestors: node(0, None, vec![]).ancestors.split_off(1),
+      ..node(inside("chat-row-", 4), Some("el"), vec![])
+   };
+   let deeper = node(inside("{}-img", 4), Some("el"), vec![el(None)]);
+
+   let mut host = TestHostV2::new();
+   for (what, node) in &media {
+      let mut plugin = HideAttachments::default();
+      plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+      assert!(
+         plugin.on_ui(&mut CxV2::new(&mut host), node).is_empty(),
+         "{what}"
+      );
+      assert!(plugin.has_media(MESSAGE), "{what} is not noticed");
+      plugin.toggle_id(MESSAGE);
+      let ops = plugin.on_ui(&mut CxV2::new(&mut host), node);
+      assert_eq!(ops, vec![UiOp::Hide], "{what}");
+   }
+   for (what, node) in [
+      ("text", text),
+      ("author", author),
+      ("whole message", whole),
+      ("part of a picture", deeper),
+   ] {
+      let mut plugin = HideAttachments::default();
+      plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+      plugin.toggle_id(MESSAGE);
+      assert!(
+         plugin.on_ui(&mut CxV2::new(&mut host), &node).is_empty(),
+         "{what}"
+      );
+      assert!(!plugin.has_media(MESSAGE), "{what} counts as media");
+   }
+}
+
+#[test]
+fn toggles_persists_and_puts_one_button_into_the_bar() {
    assert_eq!(bar_button(7, false, false), None);
    assert!(bar_button(7, false, true).is_some());
    assert!(bar_button(7, true, false).is_some());
 
-   assert!(is_media(
-      TARGET_STICKER,
-      Some("Sticker, Wave, Hello"),
-      false
-   ));
-   assert!(!is_media(TARGET_STICKER, None, false));
-   assert!(!is_media(TARGET_STICKER, Some(""), false));
-   assert!(is_media(1, None, false));
-   assert!(!is_media(1, None, true));
-
    let mut host = TestHostV2::new();
-   let msg = 1_580_000_000_000_000_101u64;
    host
       .inner
       .store
-      .insert(STORE_KEY.to_owned(), format!(r#"["{msg}"]"#));
+      .insert(STORE_KEY.to_owned(), format!(r#"["{MESSAGE}"]"#));
    let mut plugin = HideAttachments::default();
    plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
-   assert_eq!(host.ui_targets.len(), 8);
-   assert!(plugin.is_hidden(msg));
+   assert!(plugin.is_hidden(MESSAGE));
 
-   // Media node under hidden `message-row-<id>` emits UiOp::Hide.
-   let media_node = UiNodeSnapshot {
-      node_handle:        1,
-      matched_target_idx: 4,
-      id_name:            None,
-      id_number:          None,
-      automation_id:      Some("embed-article-1".to_owned()),
-      label:              None,
-      child_count:        1,
-      background_rgba:    None,
-      view_id:            None,
-      nearest_id:         None,
-      ancestors:          vec![UiAncestorInfo {
-         id_name:       None,
-         id_number:     None,
-         automation_id: Some(format!("message-row-{msg}")),
-         label:         None,
-      }],
-   };
-   assert_eq!(plugin.on_ui(&mut CxV2::new(&mut host), &media_node), vec![
-      UiOp::Hide
+   let last = u16::try_from(host.ui_targets.len() - 1).unwrap();
+   let bar = node(last, Some("el"), vec![el(Some("Message Actions"))]);
+   assert_eq!(plugin.on_ui(&mut CxV2::new(&mut host), &bar), vec![
+      UiOp::InsertElement(UiInsert {
+         index:   7,
+         element: bar_button(MESSAGE, true, false).unwrap(),
+      })
    ]);
-   assert!(plugin.has_media(msg));
-
-   // Node id_name / automation_id fallback works with static `message-row`
-   // ancestor.
-   let fallback_node = UiNodeSnapshot {
-      node_handle:        2,
-      matched_target_idx: 4,
-      id_name:            Some(format!("embed-article-{msg}-0")),
-      id_number:          None,
-      automation_id:      None,
-      label:              None,
-      child_count:        1,
-      background_rgba:    None,
-      view_id:            None,
-      nearest_id:         None,
-      ancestors:          vec![UiAncestorInfo {
-         id_name:       Some("message-row".to_owned()),
-         id_number:     None,
-         automation_id: None,
-         label:         None,
-      }],
-   };
-   assert_eq!(
-      plugin.on_ui(&mut CxV2::new(&mut host), &fallback_node),
-      vec![UiOp::Hide]
+   let button_box = node(last, Some("el"), vec![
+      el(None),
+      el(Some("Message Actions")),
+   ]);
+   assert!(
+      plugin
+         .on_ui(&mut CxV2::new(&mut host), &button_box)
+         .is_empty()
    );
-   let chat_row_fallback = UiNodeSnapshot {
-      matched_target_idx: 5,
-      id_name: None,
-      automation_id: Some(format!("chat-row-{msg}-0")),
-      ..fallback_node
-   };
-   assert_eq!(
-      plugin.on_ui(&mut CxV2::new(&mut host), &chat_row_fallback),
-      vec![UiOp::Hide]
-   );
-
-   // Hover bar node injects Show Media button before More.
-   let bar_node = UiNodeSnapshot {
-      matched_target_idx: TARGET_HOVER_BAR,
-      child_count: 4,
-      ..media_node.clone()
-   };
-   let ops = plugin.on_ui(&mut CxV2::new(&mut host), &bar_node);
-   assert!(matches!(ops.as_slice(), [UiOp::InsertElement(ins)] if ins.index == 3));
 
    // Toggle off persists empty list and requests refresh.
    plugin.on_ui_action(&mut Cx::new(&mut host), &UiActionEvent {
       action_id:    ACTION_TOGGLE_HIDE.to_owned(),
-      target_id:    Some(msg.to_string()),
+      target_id:    Some(MESSAGE.to_string()),
       payload_json: None,
    });
-   assert!(!plugin.is_hidden(msg));
+   assert!(!plugin.is_hidden(MESSAGE));
    assert_eq!(
       host.inner.store.get(STORE_KEY).map(String::as_str),
       Some("[]")
    );
    assert_eq!(host.inner.refresh_requests, 1);
-   assert!(
-      plugin
-         .on_ui(&mut CxV2::new(&mut host), &media_node)
-         .is_empty()
-   );
+   assert!(plugin.on_ui(&mut CxV2::new(&mut host), &bar).is_empty());
 
    // Disable clears memory and unregisters targets.
    plugin.apply_disable(&mut CxV2::new(&mut host));
-   assert!(!plugin.has_media(msg));
    assert!(host.ui_targets.is_empty());
 }

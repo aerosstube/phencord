@@ -21,6 +21,7 @@ use phencord_sdk::{
    PluginV2,
    UiActionEvent,
    UiAncestorInfo,
+   UiColor,
    UiElement,
    UiIconButtonSpec,
    UiInsert,
@@ -37,8 +38,10 @@ pub const MAX_WITH_MEDIA: usize = 4096;
 pub const STORE_KEY: &str = "hidden_ids";
 pub const ACTION_TOGGLE_HIDE: &str = "toggle_hide_media";
 
-pub const TARGET_HOVER_BAR: u16 = 0;
-pub const TARGET_STICKER: u16 = 7;
+/// How many elements lie between the caption of a button and the bar over a
+/// message. It differs from one Discord version to the next, see
+/// [`is_message_bar`].
+const BAR_DEPTHS: std::ops::RangeInclusive<u8> = 1..=3;
 
 const MESSAGE_PREFIXES: &[&str] = &[
    "message-row-",
@@ -48,32 +51,81 @@ const MESSAGE_PREFIXES: &[&str] = &[
    "chat-row-",
 ];
 
-/// Verified `2.0.101686`-compatible targets for message hover bar and media
-/// elements.
+const NAMED_MEDIA: usize = 2;
+
+/// Media that Discord gives a name of its own, hidden as it is.
+fn named_media() -> [UiLeafTarget; NAMED_MEDIA] {
+   [
+      // Pictures and videos, all of one message together.
+      UiLeafTarget::AutomationPrefix(
+         "MessageMediaMosaic.module__visualMediaItemContainer".to_owned(),
+      ),
+      UiLeafTarget::IdPrefix("embed-article-".to_owned()),
+   ]
+}
+
+/// What lies inside media without a name, and how deep. The part of the
+/// message around it is hidden, see [`is_message_part`].
+const INSIDE_MEDIA: [(&str, u8); 7] = [
+   // A file with a card, and one with a preview of its text.
+   ("chat-row-", 4),
+   ("chat-row-", 2),
+   ("voice-message-cover", 2),
+   // A sound file and a sticker.
+   ("{}-{}", 3),
+   ("{}-{}", 1),
+   // A GIF and a picture behind a link.
+   ("{}-tile", 2),
+   ("{}-img", 4),
+];
+
 pub fn hide_attachments_targets() -> Vec<UiTarget> {
-   vec![
+   let inside = INSIDE_MEDIA.map(|(name, depth)| {
+      UiTarget::ParentOf(ParentTarget {
+         child: if name.ends_with('-') {
+            UiLeafTarget::IdPrefix(name.to_owned())
+         } else {
+            UiLeafTarget::Id(name.to_owned())
+         },
+         depth,
+      })
+   });
+   let bar = BAR_DEPTHS.map(|depth| {
       UiTarget::ParentOf(ParentTarget {
          child: UiLeafTarget::IdOrAutomation("bar-text-{}-{}".to_owned()),
-         depth: 1,
-      }),
-      UiTarget::ParentOf(ParentTarget {
-         child: UiLeafTarget::Id("{}-img".to_owned()),
-         depth: 1,
-      }),
-      UiTarget::ParentOf(ParentTarget {
-         child: UiLeafTarget::Id("mh-upper".to_owned()),
-         depth: 2,
-      }),
-      UiTarget::Leaf(UiLeafTarget::Id("{}-tile".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
-         "embed-article-".to_owned(),
-      )),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix("chat-row-".to_owned())),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
-         "voice-message-{}-{}-{}".to_owned(),
-      )),
-      UiTarget::Leaf(UiLeafTarget::Id("{}-{}".to_owned())),
-   ]
+         depth,
+      })
+   });
+   named_media()
+      .map(UiTarget::Leaf)
+      .into_iter()
+      .chain(inside)
+      .chain(bar)
+      .collect()
+}
+
+/// Whether `node` is the message bar itself and not the box around one of its
+/// buttons. Discord names the element around the bar and puts the boxes into
+/// the bar without a name.
+pub fn is_message_bar(node: &UiNodeSnapshot) -> bool {
+   node
+      .ancestors
+      .first()
+      .and_then(|outer| outer.label.as_deref())
+      .is_some_and(|label| !label.is_empty())
+}
+
+/// Whether `node` is one of the parts that Discord stacks in a message. The
+/// line with the name has a label and the text has a name, the media have
+/// neither.
+pub fn is_message_part(node: &UiNodeSnapshot) -> bool {
+   node.label.is_none()
+      && node.id_name.as_deref().is_none_or(|name| name == "el")
+      && node
+         .ancestors
+         .get(1)
+         .and_then(|a| a.id_name.as_deref())
+         .is_some_and(|name| name.starts_with("chat-visit-"))
 }
 
 fn parse_prefixed_u64(s: &str, prefix: &str) -> Option<u64> {
@@ -103,30 +155,6 @@ pub fn ancestor_message_id(ancestors: &[UiAncestorInfo]) -> Option<u64> {
       }
    }
    None
-}
-
-fn node_message_id(node: &UiNodeSnapshot) -> Option<u64> {
-   ancestor_message_id(&node.ancestors).or_else(|| {
-      [node.id_name.as_deref(), node.automation_id.as_deref()]
-         .into_iter()
-         .flatten()
-         .find_map(|field| {
-            parse_prefixed_u64(field, "chat-row-")
-               .or_else(|| parse_prefixed_u64(field, "embed-article-"))
-         })
-   })
-}
-
-fn has_message_text_ancestor(ancestors: &[UiAncestorInfo]) -> bool {
-   ancestors.iter().any(|anc| {
-      anc.id_name
-         .as_deref()
-         .is_some_and(|s| s.starts_with("message-content-"))
-         || anc
-            .automation_id
-            .as_deref()
-            .is_some_and(|s| s.starts_with("message-content-"))
-   })
 }
 
 pub fn insert_bounded(ids: &mut BTreeSet<u64>, id: u64) {
@@ -174,11 +202,6 @@ pub fn serialize_store(ids: &BTreeSet<u64>) -> String {
    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned())
 }
 
-/// Whether an element found for `target_idx` is media of its message.
-pub fn is_media(target_idx: u16, label: Option<&str>, in_text: bool) -> bool {
-   !(target_idx == TARGET_STICKER && label.is_none_or(str::is_empty)) && !in_text
-}
-
 /// Hover-bar button for `msg`; `None` when there is nothing to hide or show.
 pub fn bar_button(msg: u64, hidden: bool, has_media: bool) -> Option<UiElement> {
    if !hidden && !has_media {
@@ -196,7 +219,7 @@ pub fn bar_button(msg: u64, hidden: bool, has_media: bool) -> Option<UiElement> 
          tooltip:      Some(tooltip.to_owned()),
          target_id:    Some(msg.to_string()),
          payload_json: None,
-         color:        None,
+         color:        Some(UiColor::SemanticToken("muted".to_owned())),
          active:       hidden,
       },
    )))
@@ -324,10 +347,14 @@ impl PluginV2 for HideAttachments {
       if !self.enabled {
          return Vec::new();
       }
-      let Some(msg) = node_message_id(node) else {
+      let Some(msg) = ancestor_message_id(&node.ancestors) else {
          return Vec::new();
       };
-      if node.matched_target_idx == TARGET_HOVER_BAR {
+      let target = usize::from(node.matched_target_idx);
+      if target >= NAMED_MEDIA + INSIDE_MEDIA.len() {
+         if !is_message_bar(node) {
+            return Vec::new();
+         }
          return bar_button(msg, self.is_hidden(msg), self.has_media(msg))
             .map(|element| {
                vec![UiOp::InsertElement(UiInsert {
@@ -337,11 +364,7 @@ impl PluginV2 for HideAttachments {
             })
             .unwrap_or_default();
       }
-      if !is_media(
-         node.matched_target_idx,
-         node.label.as_deref(),
-         has_message_text_ancestor(&node.ancestors),
-      ) {
+      if target >= NAMED_MEDIA && !is_message_part(node) {
          return Vec::new();
       }
       self.note_media(msg);

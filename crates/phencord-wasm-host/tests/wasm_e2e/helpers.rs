@@ -63,7 +63,6 @@ pub const EXPECTED_V1_PLUGIN_IDS: &[&str] = &[
    "noReplyMention",
    "notificationVolume",
    "onePingPerDM",
-   "platformIndicators",
    "relationshipNotifier",
    "secretRingTone",
    "showMeYourName",

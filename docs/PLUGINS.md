@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 125 | 126 | 64 | 44 |
+| Plugins that do something useful today | 125 | 126 | 63 | 44 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -152,7 +152,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **ImplicitRelationships** | Ranks people you interact with often but have not added as friends. *Open it with /implicit-relationships. It may stop working once it tracks more than about 60 people.* | ✓ | ✓ | - | - |
 | **MutualGroupDMs** | Lists the group chats you share with someone on their small profile, and opens them from the right-click menu. *The profile names up to five, the menu four.* | ✓ | ✓ | - | - |
 | **NoProfileThemes** | Shows profiles in the normal Discord colors instead of their Nitro ones. *Your own profile loses its colors on your screen too.* | ✓ | ✓ | - | - |
-| **PlatformIndicators** | Adds a computer, phone or browser icon after names in chat messages. *Shows in chat only, not in the member list or on profiles.* | ✓ | ✓ | ✓ | - |
+| **PlatformIndicators** | Shows whether people use Discord on a computer, a phone or in a browser, in the member list, on profiles and after names in chat. *Not for yourself.* | ✓ | ✓ | - | - |
 | **ReviewDB** | Shows a person's ReviewDB reviews on their profile. *You can only read reviews, not write them.* | part | part | - | part |
 | **ShowConnections** | Shows linked accounts as icons on small profiles and next to direct messages. Click an icon to open the account's page. *The icons are plain symbols, not brand logos. If an account has no page, a click copies its name.* | ✓ | ✓ | - | part |
 | **ShowMeYourName** | Shows usernames beside nicknames in chat, or only one of the two. *Works in chat only, not in the member list.* | ✓ | ✓ | ✓ | - |

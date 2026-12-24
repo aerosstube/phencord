@@ -31,6 +31,17 @@ fn surfaces_stay_solid_and_only_tints_keep_alpha_over_a_wallpaper() {
       pal_with_plugin.get("background-brand").copied(),
       Some(Color::rgba(0xFF, 0x55, 0x00, 255))
    );
+   // Colors of Discord by their own name, and those an older name stands for.
+   eng.set_plugin_css(
+      "clientTheme",
+      ":root { --text-normal: #102030; --text-code-keyword: #a01020; }",
+   );
+   let pal = eng.effective_palette();
+   assert_eq!(pal["text-code-keyword"], Color::rgba(0xA0, 0x10, 0x20, 255));
+   assert_eq!(
+      pal["interactive-text-default"],
+      Color::rgba(0x10, 0x20, 0x30, 255)
+   );
    eng.remove_plugin_css("clientTheme");
    assert_eq!(eng.plugin_override_count(), 0);
 }

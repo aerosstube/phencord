@@ -53,7 +53,9 @@ pub(super) fn locate_voice_join_guard(
                if let Some(inner_va) = tail_target {
                   if let Some(inner) = img.find_function(inner_va) {
                      let isize = inner.end.saturating_sub(inner.start);
-                     if (0x30..=0x120).contains(&isize) {
+                     if (0x30..=0x120).contains(&isize)
+                        && looks_like_voice_join_guard(img, inner.start, inner.end)
+                     {
                         tail_thunks.push(inner.start);
                         break;
                      }
@@ -99,9 +101,10 @@ pub(super) fn locate_voice_join_guard(
    None
 }
 
-/// Checks `voice_join_guard(window, channel_id, flag, app) -> bool`: 2..=4
+/// Checks `voice_join_guard(window, channel_id, flag, app) -> bool`: 2..=8
 /// direct calls, at least one conditional branch (short-circuit check before
-/// calling the modal helper), and normal return.
+/// calling the modal helper), and normal return. `2.0.102043` made calls of
+/// what was inlined before.
 fn looks_like_voice_join_guard(img: &BinaryImage<'_>, start: u64, end: u64) -> bool {
    let steps = func_decode::decode_func(img, start, end);
    let calls = steps
@@ -112,7 +115,7 @@ fn looks_like_voice_join_guard(img: &BinaryImage<'_>, start: u64, end: u64) -> b
       .iter()
       .any(|s| matches!(s.op, StepOp::CondBranch { .. }));
    let has_ret = steps.iter().any(|s| matches!(s.op, StepOp::Ret));
-   (2..=4).contains(&calls) && has_branch && has_ret
+   (2..=8).contains(&calls) && has_branch && has_ret
 }
 
 pub(super) fn locate_sound_cmd_send(

@@ -13,6 +13,7 @@
 //! - Telemetry upload futures (`NoTrack`)
 
 mod audio_voice;
+#[cfg(test)] mod audio_voice_tests;
 mod avatar_render;
 #[cfg(test)] mod avatar_render_tests;
 mod channel_list;

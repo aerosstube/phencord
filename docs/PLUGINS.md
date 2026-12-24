@@ -198,7 +198,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **AlwaysAnimate** | Keeps GIFs, emoji and stickers moving even when Discord's settings would stop them. *Covers GIFs, emoji and stickers only, not avatars or server icons. They still pause while the Discord window is in the background.* | ✓ | ✓ | ✓ | ✓ |
 | **BetterRoleDot** | Copies a role's color code when you click its dot, and can color names in chat and in the member list as well. *Needs role colors shown as dots in Discord's accessibility settings. Names above replies keep their color.* | ✓ | ✓ | - | part |
 | **BetterSettings** | Opens menus and pop-ups instantly, without the fade. *The Settings screen and dialogs still fade in.* | ✓ | ✓ | - | - |
-| **ClientTheme** | Recolors Discord from a single color that you choose | ✓ | ✓ | - | ✓ |
+| **ClientTheme** | Recolors Discord from a single color that you choose. *Choose a dark one for the dark look of Discord and a light one for the light look, else some words are hard to read.* | ✓ | ✓ | - | ✓ |
 | **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | ✓ | ✓ |
 | **IrcColors** | Gives every person's name its own steady color in chat and the member list. | ✓ | ✓ | - | ✓ |
 | **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text. *Discord shows that screen only when it has nothing saved yet, for example after you log in.* | ✓ | ✓ | ✓ | ✓ |

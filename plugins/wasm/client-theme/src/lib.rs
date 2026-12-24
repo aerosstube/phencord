@@ -67,7 +67,8 @@ pub struct ClientTheme {
    enabled: bool,
 }
 
-/// Generates a full harmonious Discord Phoenix semantic palette (56 tokens)
+/// Generates a full harmonious Discord Phoenix semantic palette (64 tokens,
+/// as many as the host takes)
 /// from `hex`.
 pub fn build_client_theme_palette(hex: &str) -> BTreeMap<String, Color> {
    let base = safe_parse_hex_color(hex)
@@ -119,6 +120,8 @@ pub fn build_client_theme_palette(hex: &str) -> BTreeMap<String, Color> {
       )
    };
    let text_link = text(90.0, if is_light { 40.0 } else { 62.0 }, 4.5);
+   let red_light = if is_light { 42.0 } else { 70.0 };
+   let red = readable_on(&text_bgs, is_light, 358.0, 75.0, red_light, 4.5);
 
    let mut tokens = BTreeMap::new();
    // Primary Phoenix SemanticColors surface tokens.
@@ -184,8 +187,16 @@ pub fn build_client_theme_palette(hex: &str) -> BTreeMap<String, Color> {
       ("border-muted", border_muted),
       ("app-frame-background", base_lowest),
       ("app-frame-border", border_subtle),
+      ("text-feedback-critical", red),
+      ("icon-feedback-critical", red),
    ] {
       tokens.insert(name.to_owned(), color);
+   }
+   // The words and icons on gray buttons.
+   for part in ["text", "icon"] {
+      for state in ["default", "hover", "active"] {
+         tokens.insert(format!("control-secondary-{part}-{state}"), text_strong);
+      }
    }
    tokens
 }

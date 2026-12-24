@@ -69,7 +69,7 @@ fn client_theme_generates_full_harmonious_palette_for_default_and_custom_hex() {
    harness.enable().expect("enable");
 
    let default_tokens = &harness.host().semantic_tokens;
-   assert_eq!(default_tokens.len(), 56);
+   assert_eq!(default_tokens.len(), 64);
    for tok in default_tokens {
       assert_eq!(tok.rgba_hex.len(), 9, "expected #rrggbbaa for {}", tok.name);
       assert!(tok.rgba_hex.starts_with('#'));
@@ -138,7 +138,7 @@ fn client_theme_keeps_text_and_icons_readable_on_light_dark_and_mid_colours() {
       "313338", "1b2a4a", "f2f3f5", "ffffff", "000000", "ff0000", "808080",
    ] {
       let pal = build_client_theme_palette(hex);
-      assert_eq!(pal.len(), 56, "unexpected token count for {hex}");
+      assert_eq!(pal.len(), 64, "unexpected token count for {hex}");
       let bg = pal["background-base-low"];
       for tok in [
          "text-strong",
@@ -154,6 +154,10 @@ fn client_theme_keeps_text_and_icons_readable_on_light_dark_and_mid_colours() {
          "channel-icon",
          "channels-default",
          "input-text-default",
+         "control-secondary-text-default",
+         "control-secondary-icon-hover",
+         "text-feedback-critical",
+         "icon-feedback-critical",
       ] {
          let ratio = contrast_ratio(pal[tok], bg);
          assert!(ratio >= 4.5, "{tok} on {hex}: contrast {ratio:.2}");
@@ -177,7 +181,7 @@ fn enable_setting_changed_and_disable_via_cached_plugin() {
    let mut host = MockHost::for_plugin::<ClientTheme>();
    let mut cached = CachedPlugin::enable(ClientTheme::default(), &mut host).expect("enable");
    assert!(host.css.is_some());
-   assert_eq!(host.semantic_tokens.len(), 56);
+   assert_eq!(host.semantic_tokens.len(), 64);
 
    let new_color = SettingValue::String("#224466".to_owned());
    host.settings.insert("color".to_owned(), new_color.clone());

@@ -80,7 +80,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterGifAltText** | Gives GIFs a description made from their file name or link | ✓ | ✓ | ✓ | - |
 | **BetterGifPicker** | Opens the GIF picker on your favorites | ✓ | ✓ | ✓ | ✓ |
 | **CopyEmojiMarkdown** | Adds a right-click option that copies an emoji as text with its name and ID, in messages and in the picker | ✓ | ✓ | - | - |
-| **ExpressionManager** | Adds right-click options that clone emoji to your server and save, rename or delete emoji and stickers. *Stickers cannot be cloned. You type new names in the plugin settings.* | ✓ | ✓ | - | - |
+| **ExpressionManager** | Adds options to the right-click menu of a message that clone its emoji to your server and save, rename or delete its emoji and stickers. *Stickers cannot be cloned. You type new names in the plugin settings. The emoji picker does not show these options.* | ✓ | ✓ | - | - |
 | **FakeNitro** | Sends emoji and stickers from any server as pictures and unlocks Nitro themes, app icons and stream quality. *Other people get a picture or a link, not a real emoji.* | ✓ | ✓ | ✓ | part |
 | **FavoriteEmojiFirst** | Lists your favorite emoji on top when you type a colon and a name | ✓ | ✓ | ✓ | ✓ |
 | **GifPaste** | Puts a chosen GIF's link in the message box so you can add text | ✓ | ✓ | - | - |

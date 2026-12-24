@@ -24,7 +24,7 @@ fn manifest_exposes_only_close_others_and_client_policy_grant() {
    assert_eq!(m.base.name, "BetterFolders");
    assert_eq!(
       m.base.description,
-      "Shows server folders on dedicated sidebar and adds folder related improvements"
+      "Closes the other server folders when you open one"
    );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Organisation", "Servers", "Appearance"]);
@@ -39,7 +39,7 @@ fn manifest_exposes_only_close_others_and_client_policy_grant() {
    assert_eq!(s.key, "closeOthers");
    assert_eq!(s.label, "Close Others");
    assert_eq!(s.description, "Close other folders when opening a folder");
-   assert_eq!(s.kind, SettingKind::Bool(false));
+   assert_eq!(s.kind, SettingKind::Bool(true));
    assert!(!s.requires_restart);
 }
 
@@ -48,10 +48,6 @@ fn close_others_toggles_policy_live_and_disable_clears() {
    let mut h = TestHarnessV2::<BetterFoldersPlugin>::new();
    h.enable().unwrap();
    assert!(h.plugin().is_active());
-   assert_eq!(h.host().wave3_client_policy, Some((0, None, None)));
-   assert_eq!(h.host().v1.css, None);
-
-   h.set_setting("closeOthers", SettingValue::Bool(true));
    assert!(h.plugin().current_settings().close_others);
    assert_eq!(
       h.host().wave3_client_policy,

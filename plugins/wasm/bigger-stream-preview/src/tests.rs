@@ -107,6 +107,20 @@ fn a_click_names_the_stream_to_the_host() {
 }
 
 #[test]
+fn a_stream_on_a_server_one_has_just_joined_is_known() {
+   let mut h = TestHarnessV2::<BiggerStreamPreview>::new();
+   h.enable().unwrap();
+   tell(
+      &mut h,
+      "GUILD_CREATE",
+      json!({ "id": OWLS, "voice_states": [
+         { "user_id": KAI, "channel_id": LATE_SHIFT, "self_stream": true },
+      ] }),
+   );
+   assert_eq!(entries(&mut h, KAI), 1);
+}
+
+#[test]
 fn nothing_stays_after_it_is_switched_off() {
    let mut h = with_kai_streaming();
    h.disable();

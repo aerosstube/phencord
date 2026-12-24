@@ -110,6 +110,10 @@ pub const PERMISSION_FLAGS: &[(u64, &str)] = &[
    (USE_EXTERNAL_SOUNDS, "Use External Sounds"),
 ];
 
+/// A toast has two lines and cuts off the rest. This leaves room for the count
+/// of the names that did not fit.
+const MAX_TOAST_CHARS: usize = 52;
+
 pub const ALL_PERMISSIONS: u64 = {
    let mut mask = 0u64;
    let mut i = 0usize;
@@ -282,28 +286,37 @@ pub fn permission_names(mask: u64) -> Vec<&'static str> {
       .collect()
 }
 
-/// Formats a compact single-line toast summary capped at `max_bytes` on a UTF-8
-/// boundary.
-pub fn format_toast_summary(header: &str, mask: u64, max_bytes: usize) -> String {
+/// `header` and as many of `names` as the two lines of a toast have room for.
+pub fn fit_names(header: &str, names: &[&str]) -> String {
+   let mut out = format!("{header}: ");
+   let mut shown = 0;
+   for name in names {
+      let used = out.chars().count() + name.chars().count();
+      if shown > 0 && used > MAX_TOAST_CHARS {
+         break;
+      }
+      if shown > 0 {
+         out.push_str(", ");
+      }
+      out.push_str(name);
+      shown += 1;
+   }
+   match names.len() - shown {
+      0 => out,
+      more => format!("{out} and {more} more"),
+   }
+}
+
+/// What a toast says about the permissions in `mask`.
+pub fn format_toast_summary(header: &str, mask: u64) -> String {
    let names = permission_names(mask);
-   let body = if (mask & ADMINISTRATOR) != 0 {
-      format!("{header}: Administrator (all {} permissions)", names.len())
+   if (mask & ADMINISTRATOR) != 0 {
+      format!("{header}: Administrator, so all permissions")
    } else if names.is_empty() {
       format!("{header}: No permissions")
    } else {
-      let preview: Vec<&str> = names.iter().copied().take(6).collect();
-      let extra = names.len().saturating_sub(preview.len());
-      if extra > 0 {
-         format!(
-            "{header} ({}): {}, +{extra} more",
-            names.len(),
-            preview.join(", ")
-         )
-      } else {
-         format!("{header} ({}): {}", names.len(), preview.join(", "))
-      }
-   };
-   clamp_utf8(&body, max_bytes)
+      fit_names(&format!("{header} ({})", names.len()), &names)
+   }
 }
 
 /// Formats a detailed multi-line breakdown suitable for clipboard copy.

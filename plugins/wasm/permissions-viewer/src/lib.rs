@@ -66,11 +66,8 @@ use phencord_sdk::{
    Settings,
    StoreSnapshotEntry,
    ToastKind,
-   UiPanelItem,
 };
 use state::PermissionsStore;
-const PANEL_ID: &str = "permissions-viewer";
-const MAX_TOAST_BYTES: usize = 512;
 const MAX_CLIPBOARD_BYTES: usize = 16 * 1024;
 const MAX_PENDING_CHANNELS: usize = 8;
 
@@ -111,7 +108,7 @@ enum PendingQuery {
     tags = ["Servers", "Roles", "Utility"],
     default_enabled = false,
     requires_restart = false,
-    needs = [Gateway, Notifications, UiSurface],
+    needs = [Gateway, Notifications],
     needs_v2 = [ContextMenus, ClipboardWrite, DiscordStoreRead],
     gateway_events = [
         "READY",
@@ -161,37 +158,22 @@ impl PermissionsViewer {
          .evaluate_user(guild_id, user_id, channel_id, order)
    }
 
-   fn publish_panel(
-      &self,
+   /// Says it in a toast, or puts all of it on the clipboard and says that.
+   fn show_or_copy(
       cx: &mut CxV2<'_, PermissionsViewerSettings>,
-      title: String,
-      subtitle: String,
+      toast: &str,
+      report: Option<&str>,
    ) {
-      let item = UiPanelItem {
-         id:        PANEL_ID.to_owned(),
-         title:     perms::clamp_utf8(&title, 128),
-         subtitle:  Some(perms::clamp_utf8(&subtitle, 512)),
-         action_id: None,
+      let Some(report) = report else {
+         let _ = cx.system().show_typed_toast(toast, ToastKind::Info);
+         return;
       };
-      let _ = cx.ui().upsert_panel_item(&item);
-   }
-
-   fn notify_and_panel(
-      &self,
-      cx: &mut CxV2<'_, PermissionsViewerSettings>,
-      title: &str,
-      toast_body: &str,
-      copy_body: Option<&str>,
-   ) {
-      let bounded_toast = perms::clamp_utf8(toast_body, MAX_TOAST_BYTES);
-      let _ = cx
-         .system()
-         .show_typed_toast(&bounded_toast, ToastKind::Info);
-      self.publish_panel(cx, title.to_owned(), bounded_toast);
-      if let Some(full) = copy_body {
-         let bounded = perms::clamp_utf8(full, MAX_CLIPBOARD_BYTES);
-         let _ = cx.system().copy_text(&bounded);
-      }
+      let bounded = perms::clamp_utf8(report, MAX_CLIPBOARD_BYTES);
+      let (text, kind) = match cx.system().copy_text(&bounded) {
+         Ok(true) => ("Copied the list of permissions", ToastKind::Success),
+         _ => ("Failed to copy to clipboard", ToastKind::Failure),
+      };
+      let _ = cx.system().show_typed_toast(text, kind);
    }
 
    fn show_user_perms(
@@ -213,9 +195,9 @@ impl PermissionsViewer {
          Some(c) => format!("User {user_id} in #{c}"),
          None => format!("User {user_id}"),
       };
-      let toast = format_toast_summary(&header, mask, MAX_TOAST_BYTES);
+      let toast = format_toast_summary("Permissions", mask);
       let report = copy.then(|| format_detailed_report(&header, mask, &sources));
-      self.notify_and_panel(cx, &header, &toast, report.as_deref());
+      Self::show_or_copy(cx, &toast, report.as_deref());
       true
    }
 
@@ -241,9 +223,9 @@ impl PermissionsViewer {
          return false;
       };
       let header = format!("#{cname} (@everyone)");
-      let toast = format_toast_summary(&header, mask, MAX_TOAST_BYTES);
+      let toast = format_toast_summary(&header, mask);
       let report = copy.then(|| format_detailed_report(&header, mask, &[]));
-      self.notify_and_panel(cx, &header, &toast, report.as_deref());
+      Self::show_or_copy(cx, &toast, report.as_deref());
       true
    }
 }
@@ -283,7 +265,6 @@ impl PluginV2 for PermissionsViewer {
          let _ = cx.rest().cancel_request(req_id);
       }
       let _ = cx.ui_tap().unregister_menu_contributors();
-      let _ = cx.ui().remove_panel_item(PANEL_ID);
    }
 
    fn on_gateway_event_v2(&mut self, _cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {

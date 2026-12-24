@@ -74,6 +74,9 @@ use crate::{
    },
 };
 
+/// Where the first filter keeps how many there are.
+const SEARCH_PEOPLE_LEN_OFF: usize = 0x30;
+
 #[test]
 fn pipeline1_label_dedup_skips_native_auto_id_items() {
    let _g = MenuTestGuard::new();
@@ -279,13 +282,17 @@ fn an_order_picked_by_hand_stays_for_this_search() {
       include_nsfw: None,
       sort:         SearchSortMode::Oldest,
    };
-   // What Discord is asked for when it wants `sort` for `text`.
-   let asked = |text: &str, sort: u8| {
+   // What Discord is asked for when it wants `sort` for `text` from `people`.
+   // Without a text its two other words hold whatever was there before.
+   let asked_from = |people: usize, text: Option<&str>, before: &str, sort: u8| {
       let mut query = [0u8; 0x160];
+      let is_text = text.is_some();
+      let text = text.unwrap_or(before);
+      query[SEARCH_PEOPLE_LEN_OFF..][..8].copy_from_slice(&people.to_le_bytes());
       query[SEARCH_TEXT_PTR_OFF..SEARCH_TEXT_LEN_OFF]
          .copy_from_slice(&(text.as_ptr() as usize).to_le_bytes());
       query[SEARCH_TEXT_LEN_OFF..SEARCH_OFFSET_OFF].copy_from_slice(&text.len().to_le_bytes());
-      if text.is_empty() {
+      if !is_text {
          query[SEARCH_TEXT_OFF..SEARCH_TEXT_PTR_OFF].fill(0xFF);
       }
       query[SEARCH_SORT_OFF] = sort;
@@ -294,6 +301,7 @@ fn an_order_picked_by_hand_stays_for_this_search() {
       assert_eq!(saved.0, sort);
       query[SEARCH_SORT_OFF]
    };
+   let asked = |text: &str, sort: u8| asked_from(0, Some(text), "", sort);
    let (newest, oldest, relevant) = (0, 1, 2);
    // Every page of a new search.
    assert_eq!(
@@ -304,6 +312,11 @@ fn an_order_picked_by_hand_stays_for_this_search() {
    assert_eq!(asked("cabin", newest), newest);
    assert_eq!(asked("tents", newest), oldest);
    assert_eq!(asked("", newest), oldest);
+
+   // Only filters, without a text.
+   assert_eq!(asked_from(1, None, "cabin", relevant), relevant);
+   assert_eq!(asked_from(1, None, "tents", newest), newest, "the same");
+   assert_eq!(asked_from(2, None, "cabin", newest), oldest, "more people");
 }
 
 #[test]

@@ -176,14 +176,20 @@ fn read_regular_text(path: &Path, label: &str) -> Result<String> {
    Ok(raw.trim().to_owned())
 }
 
-pub(super) fn verify_identity_in_keychain(id: &LocalSignerIdentity) -> Result<()> {
+/// Whether this keychain holds the identity, or without one any keychain macOS
+/// searches. A locked keychain lists what is in it too.
+fn is_listed(sha1: &str, keychain: Option<&Path>) -> Result<bool> {
    let found = run_cmd_checked(
       Command::new("/usr/bin/security")
          .args(["find-identity", "-p", "codesigning"])
-         .arg(&id.keychain_path),
+         .args(keychain),
       "security find-identity",
    )?;
-   if !found.to_ascii_uppercase().contains(&id.sha1) {
+   Ok(found.to_ascii_uppercase().contains(sha1))
+}
+
+pub(super) fn verify_identity_in_keychain(id: &LocalSignerIdentity) -> Result<()> {
+   if !is_listed(&id.sha1, Some(&id.keychain_path))? {
       bail!(
          "signing identity {} not found in {}",
          id.sha1,
@@ -193,6 +199,9 @@ pub(super) fn verify_identity_in_keychain(id: &LocalSignerIdentity) -> Result<()
    Ok(())
 }
 
+/// The recorded identity, or `None` when there is none any more. Somebody can
+/// delete the key in Keychain Access, and then nothing brings it back: the next
+/// signature needs a new one, and macOS asks for its permissions again.
 fn load_existing_identity_locked(
    signing_dir: &Path,
    target_keychain: &Path,
@@ -212,19 +221,20 @@ fn load_existing_identity_locked(
    }
    let sha1_raw = read_regular_text(&sha_path, "signing identity")?;
    let sha1 = validate_sha1_hex(&sha1_raw)?;
-   let id = LocalSignerIdentity {
-      keychain_path: target_keychain.to_path_buf(),
-      sha1,
-   };
-   verify_identity_in_keychain(&id).with_context(|| {
-      format!(
-         "recorded signing identity {} is missing from {}; \
+   if is_listed(&sha1, Some(target_keychain))? {
+      return Ok(Some(LocalSignerIdentity {
+         keychain_path: target_keychain.to_path_buf(),
+         sha1,
+      }));
+   }
+   if is_listed(&sha1, None)? {
+      bail!(
+         "recorded signing identity {sha1} is missing from {}, another keychain has it; \
           refusing to rotate certificate automatically so macOS permissions are not reset",
-         id.sha1,
-         id.keychain_path.display()
-      )
-   })?;
-   Ok(Some(id))
+         target_keychain.display()
+      );
+   }
+   Ok(None)
 }
 
 pub(crate) fn ensure_local_signer_in(
@@ -291,10 +301,10 @@ fn codesign_adhoc(target: &Path, deep: bool) -> Result<()> {
 /// and stored in `target_keychain`.
 ///
 /// When `create_if_missing` is `true`, provisions the local signer once if no
-/// `identity.sha1` exists yet. If `identity.sha1` ALREADY exists on disk but
-/// the certificate is missing or unreadable in `target_keychain`, fails closed
-/// rather than silently downgrading to ad-hoc signing (which would reset macOS
-/// TCC permissions).
+/// `identity.sha1` exists yet or its key was deleted. If `identity.sha1`
+/// exists and the keychain cannot be read, or another keychain holds the key,
+/// fails closed rather than silently downgrading to ad-hoc signing (which would
+/// reset macOS TCC permissions).
 pub(crate) fn sign_macos_target_in(
    target: &Path,
    deep: bool,

@@ -390,6 +390,45 @@ fn missing_identity_in_keychain_fails_closed_without_rotating() {
 }
 
 #[test]
+fn a_deleted_key_is_made_anew_and_a_locked_one_is_still_there() {
+   let root = TempTestDir::new("deleted-key");
+   let signing_dir = root.path().join("signing");
+   let test_kc = TestKeychain::new_unregistered(root.path());
+   let app = root.path().join("Dummy.app");
+   build_dummy_app_bundle(&app, Path::new("/usr/bin/true"), "com.phencord.deleted");
+   let recorded = || {
+      let text = fs::read_to_string(signing_dir.join(IDENTITY_SHA1_FILE)).unwrap();
+      text.trim().to_owned()
+   };
+   let security = |args: &[&str]| {
+      let run = Command::new("/usr/bin/security")
+         .args(args)
+         .arg(&test_kc.path)
+         .status();
+      assert!(run.unwrap().success(), "security {args:?}");
+   };
+   let first =
+      ensure_local_signer_in(&signing_dir, &test_kc.path, Some(&test_kc.password)).unwrap();
+
+   security(&["lock-keychain"]);
+   let locked = load_existing_signer_in(&signing_dir, &test_kc.path).unwrap();
+   assert_eq!(locked.map(|id| id.sha1).as_ref(), Some(&first.sha1));
+
+   security(&["unlock-keychain", "-p", &test_kc.password]);
+   security(&["delete-identity", "-Z", &first.sha1]);
+   // Taking Phencord out again needs no key.
+   let removal =
+      sign_macos_target_in(&app, true, &signing_dir, &test_kc.path, false, None).unwrap();
+   assert_eq!(removal, MacosSignMode::AdHocFallback);
+   assert_eq!(recorded(), first.sha1);
+
+   let second =
+      ensure_local_signer_in(&signing_dir, &test_kc.path, Some(&test_kc.password)).unwrap();
+   assert_ne!(second.sha1, first.sha1);
+   assert_eq!(recorded(), second.sha1);
+}
+
+#[test]
 fn existing_only_mode_uses_adhoc_without_provisioning_new_cert() {
    let root = TempTestDir::new("existing-only");
    let signing_dir = root.path().join("signing");

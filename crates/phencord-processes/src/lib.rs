@@ -43,20 +43,64 @@ const ATTEMPTS: [(Signal, Duration); 2] = [
    (Signal::Kill, Duration::from_secs(7)),
 ];
 
-/// The bundle or the folder with all programs of this Discord.
-fn home_of(exe: &Path) -> Option<&Path> {
-   let bundle =
-      |dir: &&Path| cfg!(target_os = "macos") && dir.extension().is_some_and(|e| e == "app");
-   exe.ancestors().find(bundle).or_else(|| exe.parent())
+/// Which programs are part of this Discord.
+struct Parts {
+   exe:   PathBuf,
+   /// Nothing but Discord is in these folders.
+   whole: Vec<PathBuf>,
 }
 
-/// `home` can hold other programs too when somebody unpacked Discord into a
-/// folder of their own, so the name counts as well.
-fn belongs_to(exe: &Path, home: &Path) -> bool {
-   let named_discord = exe
-      .file_name()
-      .is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("discord"));
-   named_discord && fs::canonicalize(exe).is_ok_and(|exe| exe.starts_with(home))
+impl Parts {
+   /// On a Mac `phencord run` starts a copy of the app out of `shadow`.
+   fn of(exe: &Path, shadow: Option<&Path>) -> Result<Self> {
+      let exe = fs::canonicalize(exe).with_context(|| format!("{} is not there", exe.display()))?;
+      let bundle = exe
+         .ancestors()
+         .find(|dir| cfg!(target_os = "macos") && dir.extension().is_some_and(|e| e == "app"))
+         .map(Path::to_path_buf);
+      let shadow = shadow.and_then(|dir| fs::canonicalize(dir).ok());
+      Ok(Self {
+         whole: bundle.into_iter().chain(shadow).collect(),
+         exe,
+      })
+   }
+
+   fn have(&self, program: &Path) -> bool {
+      let name = program
+         .file_name()
+         .map(|name| name.to_string_lossy().to_lowercase())
+         .unwrap_or_default();
+      if !name.starts_with("discord") {
+         return false;
+      }
+      let Ok(program) = fs::canonicalize(program) else {
+         return false;
+      };
+      self.whole.iter().any(|dir| program.starts_with(dir))
+         || is_program_itself(&program, &self.exe)
+         || (is_helper(&name) && is_beside(&program, &self.exe))
+   }
+}
+
+/// On Linux Phencord gives the program another name and puts a script in its
+/// place.
+fn is_program_itself(program: &Path, exe: &Path) -> bool {
+   let mut renamed = exe.as_os_str().to_owned();
+   renamed.push(".phencord-orig");
+   program == exe || program == Path::new(&renamed)
+}
+
+/// `/usr/bin` can hold the usual `discord` too, and the downloads
+/// `DiscordSetup.exe`. The helpers of Discord Phoenix are `discord_media.exe`,
+/// `DiscordHookHelper64.exe` and the like.
+fn is_helper(name: &str) -> bool {
+   name.starts_with("discord_") || name.contains("helper")
+}
+
+/// Only `modules` has programs further down, `discord_clips.exe` for example.
+fn is_beside(program: &Path, exe: &Path) -> bool {
+   exe.parent()
+      .is_some_and(|dir| program.parent() == Some(dir) || program.starts_with(dir.join("modules")))
 }
 
 fn owner(process: &Process) -> Option<String> {
@@ -99,11 +143,7 @@ fn is_foreign(owner: Option<&str>, us: &[String]) -> bool {
 
 /// The open programs of this Discord, or an error when another person has it
 /// open. Their Discord is never closed.
-fn running<'a>(
-   system: &'a mut System,
-   homes: &[PathBuf],
-   us: &[String],
-) -> Result<Vec<&'a Process>> {
+fn running<'a>(system: &'a mut System, parts: &Parts, us: &[String]) -> Result<Vec<&'a Process>> {
    system.refresh_processes_specifics(
       ProcessesToUpdate::All,
       true,
@@ -117,11 +157,7 @@ fn running<'a>(
       .values()
       // Has ended, only the program that started it has not asked how.
       .filter(|process| process.status() != ProcessStatus::Zombie)
-      .filter(|process| {
-         process
-            .exe()
-            .is_some_and(|exe| homes.iter().any(|home| belongs_to(exe, home)))
-      })
+      .filter(|process| process.exe().is_some_and(|exe| parts.have(exe)))
       .collect();
    if open
       .iter()
@@ -156,38 +192,25 @@ fn end(pid: Pid) {
       .status();
 }
 
-/// Where the programs of this Discord are. On a Mac `phencord run` starts a
-/// copy of the app out of `shadow`.
-fn homes_of(exe: &Path, shadow: Option<&Path>) -> Result<Vec<PathBuf>> {
-   let exe = fs::canonicalize(exe).with_context(|| format!("{} is not there", exe.display()))?;
-   let mut homes = vec![
-      home_of(&exe)
-         .context("Discord has no folder")?
-         .to_path_buf(),
-   ];
-   homes.extend(shadow.and_then(|dir| fs::canonicalize(dir).ok()));
-   Ok(homes)
-}
-
 /// Closes the Discord with this executable and says whether it was open.
 /// `on_open` is called before the closing.
 pub fn close_discord(exe: &Path, on_open: impl FnOnce()) -> Result<bool> {
    let shadow = PhencordPaths::resolve().ok().map(|paths| paths.shadow_dir);
-   close_all_in(
-      &homes_of(exe, shadow.as_deref())?,
+   close_all(
+      &Parts::of(exe, shadow.as_deref())?,
       &who_runs_this(),
       on_open,
    )
 }
 
-fn close_all_in(homes: &[PathBuf], us: &[String], on_open: impl FnOnce()) -> Result<bool> {
+fn close_all(parts: &Parts, us: &[String], on_open: impl FnOnce()) -> Result<bool> {
    let mut system = System::new().context("the running programs cannot be listed")?;
-   if running(&mut system, homes, us)?.is_empty() {
+   if running(&mut system, parts, us)?.is_empty() {
       return Ok(false);
    }
    on_open();
    for (signal, patience) in ATTEMPTS {
-      for process in running(&mut system, homes, us)? {
+      for process in running(&mut system, parts, us)? {
          #[cfg(windows)]
          {
             let _ = signal;
@@ -199,7 +222,7 @@ fn close_all_in(homes: &[PathBuf], us: &[String], on_open: impl FnOnce()) -> Res
       let until = Instant::now() + patience;
       while Instant::now() < until {
          thread::sleep(Duration::from_millis(100));
-         if running(&mut system, homes, us)?.is_empty() {
+         if running(&mut system, parts, us)?.is_empty() {
             return Ok(true);
          }
       }
@@ -267,8 +290,8 @@ mod tests {
       let shadow = root.join("shadow");
       let told = std::cell::Cell::new(0);
       let close = || {
-         let homes = homes_of(&this, Some(&shadow)).unwrap();
-         close_all_in(&homes, &who_runs_this(), || told.set(told.get() + 1)).unwrap()
+         let parts = Parts::of(&this, Some(&shadow)).unwrap();
+         close_all(&parts, &who_runs_this(), || told.set(told.get() + 1)).unwrap()
       };
 
       let mut other_discord = open(&root.join("other").join(exe));
@@ -303,13 +326,64 @@ mod tests {
    }
 
    #[test]
+   fn programs_that_only_lie_beside_discord_are_none_of_its_parts() {
+      let dir = TestDir::new("parts");
+      let file = |name: &str| {
+         let path = dir.path().join(name);
+         fs::create_dir_all(path.parent().unwrap()).unwrap();
+         fs::write(&path, b"").unwrap();
+         path
+      };
+      // All programs of the build for Windows with Discord in their name.
+      let windows = Parts::of(&file("Downloads/DiscordDevelopment.exe"), None).unwrap();
+      for part in [
+         "Downloads/DiscordDevelopment.exe",
+         "Downloads/discord_media.exe",
+         "Downloads/DiscordHookHelper.exe",
+         "Downloads/DiscordHookHelper64.exe",
+         "Downloads/DiscordSystemHelper.exe",
+         "Downloads/Discord Development Helper (Crash Handler).exe",
+         "Downloads/modules/discord_clips-0/discord_clips/discord_clips.exe",
+      ] {
+         assert!(windows.have(&file(part)), "{part}");
+      }
+      for other in [
+         "Downloads/DiscordSetup.exe",
+         "Downloads/Discord.exe",
+         "Downloads/DiscordCanary.exe",
+         "Downloads/old/DiscordDevelopment.exe",
+         "Downloads/old/discord_media.exe",
+         "Downloads/notes.exe",
+         "discord_media.exe",
+      ] {
+         assert!(!windows.have(&file(other)), "{other}");
+      }
+
+      let linux = Parts::of(&file("usr/bin/discord-phoenix"), None).unwrap();
+      for part in [
+         "usr/bin/discord-phoenix",
+         "usr/bin/discord-phoenix.phencord-orig",
+      ] {
+         assert!(linux.have(&file(part)), "{part}");
+      }
+      for other in [
+         "usr/bin/discord",
+         "usr/bin/discord-canary",
+         "usr/bin/discord.phencord-orig",
+         "usr/bin/discordo",
+      ] {
+         assert!(!linux.have(&file(other)), "{other}");
+      }
+   }
+
+   #[test]
    fn a_discord_of_another_person_stays_open() {
       let dir = TestDir::new("foreign");
       let exe = dir.path().join("DiscordDevelopment.exe");
       let mut discord = open(&exe);
-      let homes = homes_of(&exe, None).unwrap();
+      let parts = Parts::of(&exe, None).unwrap();
       let somebody_else = ["12345".to_owned()];
-      let said = close_all_in(&homes, &somebody_else, || panic!("nothing is closed"));
+      let said = close_all(&parts, &somebody_else, || panic!("nothing is closed"));
       let still_open = discord.try_wait().unwrap().is_none();
       discord.kill().unwrap();
       discord.wait().unwrap();

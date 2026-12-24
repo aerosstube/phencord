@@ -10,10 +10,9 @@ use crate::decode::{
    CachedGuildSummary,
 };
 
-/// Verified GPUI account-panel `Div` / `Stateful<Div>` anchors (`2.0.101686`).
-pub const ANCHOR_ACCOUNT_TRIGGER: &str = "user-panel-account-trigger";
-pub const ANCHOR_ACCOUNT_TARGET: &str = "account-target";
-pub const ANCHOR_ACCOUNT_ROW: &str = "account-row";
+/// The avatar and the name at the bottom left. The row around them holds the
+/// microphone, headphone and settings buttons too.
+pub const ANCHOR_ACCOUNT_TRIGGER: &str = "account-trigger";
 pub const ACTION_ALT_CLICK: &str = "apsp-account-alt-click";
 pub const ACTION_PRIMARY_CLICK: &str = "apsp-account-primary-click";
 pub const ITEM_VIEW_SERVER_PROFILE: &str = "phencord-apsp-view-server-profile";

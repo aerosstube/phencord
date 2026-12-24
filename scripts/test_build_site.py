@@ -362,6 +362,11 @@ class SiteTests(unittest.TestCase):
         self.assertNotIn("<", found)
         self.assertEqual(json.loads(found)["@graph"], [{"text": words}])
 
+    def test_without_scripts_there_is_no_control_that_does_nothing(self):
+        self.assertIn("<noscript><style>.filter, .compare input, .pull i { display: none; }</style></noscript>", HTML["index.html"])
+        for control in ('class="pull" aria-hidden="true"><i>', '<input type="range"'):
+            self.assertIn(control, HTML["index.html"].partition('class="compare"')[2])
+
     def test_words_are_calm(self):
         for path, page in PAGES.items():
             text = "".join(page.text)

@@ -39,6 +39,7 @@ use phencord_updater::{
 };
 
 use super::{
+   InstalledBuild,
    ScanSummary,
    launcher_name,
    loader_name,
@@ -218,13 +219,19 @@ pub(super) fn cleanup_managed_dirs(paths: &PhencordPaths) -> Result<()> {
 }
 
 /// Discord comes first. When Phencord cannot be taken out of it, it needs its
-/// files. Files that stay afterwards do no harm, so they are only told.
+/// files. They are the same for all Discords, so they stay as long as another
+/// one has Phencord. Files that stay afterwards do no harm, so they are only
+/// told.
 pub(super) fn uninstall_with(
    unpatch: impl FnOnce() -> Result<String>,
-   paths: Option<&PhencordPaths>,
+   is_last: impl FnOnce() -> bool,
+   clean_up: impl FnOnce() -> Result<()>,
 ) -> Result<String> {
    let mut msg = unpatch()?;
-   if let Some(Err(e)) = paths.map(cleanup_managed_dirs) {
+   if !is_last() {
+      return Ok(msg);
+   }
+   if let Err(e) = clean_up() {
       msg.push_str(&format!(" (some files of Phencord are still there: {e:#})"));
    }
    Ok(msg)
@@ -232,23 +239,22 @@ pub(super) fn uninstall_with(
 
 pub fn uninstall_phencord(phoenix_app: &Path) -> Result<String> {
    let target = validate_phoenix_target(phoenix_app)?;
-   let unpatch = || -> Result<String> {
-      #[cfg(target_os = "macos")]
-      {
-         patcher::unpatch_install(&target.macos_bundle)
-      }
-      #[cfg(target_os = "windows")]
-      {
-         let msg = patcher::unpatch_install(&target.canon_app)?;
+   #[cfg(target_os = "macos")]
+   let app = &target.macos_bundle;
+   #[cfg(not(target_os = "macos"))]
+   let app = &target.canon_app;
+   uninstall_with(
+      || patcher::unpatch_install(app),
+      || {
+         let installs = find_all_phoenix_installs(None);
+         installs.iter().all(|i| i.phencord == InstalledBuild::None)
+      },
+      || {
+         #[cfg(target_os = "windows")]
          phencord_common::windows_shell::unregister_windows_installation();
-         Ok(msg)
-      }
-      #[cfg(all(unix, not(target_os = "macos")))]
-      {
-         patcher::unpatch_install(&target.canon_app)
-      }
-   };
-   uninstall_with(unpatch, PhencordPaths::resolve().ok().as_ref())
+         cleanup_managed_dirs(&PhencordPaths::resolve()?)
+      },
+   )
 }
 
 pub fn launch_phencord(target: &ValidatedPhoenixTarget, safe_mode: bool) -> Result<()> {

@@ -521,29 +521,32 @@ fn an_uninstall_takes_the_files_only_after_discord_is_clean() {
       fs::write(&plugin, b"B").unwrap();
    };
    let clean = || Ok("Discord is clean.".to_owned());
+   let clean_up = || cleanup_managed_dirs(&paths);
 
    // Discord cannot be changed, and Phencord in it goes on with its plugins.
    put_plugin();
-   let failed = uninstall_with(|| Err(anyhow::anyhow!("locked")), Some(&paths));
+   let failed = uninstall_with(|| Err(anyhow::anyhow!("locked")), || true, clean_up);
    assert_eq!(failed.unwrap_err().to_string(), "locked");
    assert!(plugin.exists() && paths.cache_dir.exists());
 
-   assert_eq!(
-      uninstall_with(clean, Some(&paths)).unwrap(),
-      "Discord is clean."
-   );
+   // Another Discord goes on with the same plugins.
+   let said = uninstall_with(clean, || false, clean_up);
+   assert_eq!(said.unwrap(), "Discord is clean.");
+   assert!(plugin.exists() && paths.cache_dir.exists());
+
+   let said = uninstall_with(clean, || true, clean_up);
+   assert_eq!(said.unwrap(), "Discord is clean.");
    assert!(!plugin.exists() && !paths.cache_dir.exists());
-   assert_eq!(uninstall_with(clean, None).unwrap(), "Discord is clean.");
 
    // Something is in the way of the plugins. The rest goes all the same.
    fs::create_dir_all(&paths.cache_dir).unwrap();
    fs::write(paths.builtin_plugins_dir(), b"a file").unwrap();
-   let said = uninstall_with(clean, Some(&paths)).unwrap();
+   let said = uninstall_with(clean, || true, clean_up).unwrap();
    assert!(said.starts_with("Discord is clean. (some files"), "{said}");
    assert!(!paths.cache_dir.exists());
    fs::remove_file(paths.builtin_plugins_dir()).unwrap();
    fs::write(&paths.cache_dir, b"a file").unwrap();
-   let said = uninstall_with(clean, Some(&paths)).unwrap();
+   let said = uninstall_with(clean, || true, clean_up).unwrap();
    assert!(said.contains("failed to remove"), "{said}");
 
    let _ = fs::remove_dir_all(&root);

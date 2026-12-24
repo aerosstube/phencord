@@ -34,6 +34,10 @@ use crate::{
    },
    plugins::{
       PluginSupport,
+      api::{
+         ALL_PLUGIN_TAGS,
+         PluginSpec,
+      },
       canonical_plugin_id,
       plugin_support,
    },
@@ -70,7 +74,7 @@ fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
 /// Matches a pre-trimmed, lowercased search query against a plugin card's
 /// visible metadata and badge text only, without allocating.
 pub(crate) fn plugin_matches_search(
-   spec: &crate::plugins::api::PluginSpec,
+   spec: &PluginSpec,
    support: &PluginSupport,
    query_lower: &str,
 ) -> bool {
@@ -145,6 +149,32 @@ pub(super) fn wasm_plugin_matches_filter(
       PluginFilter::Enabled => enabled,
       PluginFilter::Disabled => !enabled,
    }
+}
+
+/// The choices of the `Filter by Tags` menu, only tags that some plugin has.
+/// The chosen one stays even after its last plugin is gone.
+pub(super) fn tag_options(
+   specs: &[&PluginSpec],
+   wasm: &[DiscoveredPlugin],
+   active_tag: &str,
+) -> Vec<(String, String)> {
+   let used = |tag: &str| {
+      tag.eq_ignore_ascii_case(active_tag)
+         || specs
+            .iter()
+            .any(|spec| !spec.hidden && spec.tags.contains(&tag))
+         || wasm
+            .iter()
+            .any(|plugin| plugin.manifest.tags.iter().any(|t| t == tag))
+   };
+   let mut options = vec![("all".to_owned(), "Filter by Tags".to_owned())];
+   options.extend(
+      ALL_PLUGIN_TAGS
+         .iter()
+         .filter(|tag| used(tag))
+         .map(|&tag| (tag.to_owned(), tag.to_owned())),
+   );
+   options
 }
 
 pub(super) fn is_favorite_plugin(cfg: &PhencordConfig, pid: &str) -> bool {
@@ -286,11 +316,8 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
       ("enabled".to_owned(), "Show Enabled".to_owned()),
       ("disabled".to_owned(), "Show Disabled".to_owned()),
    ];
-   let mut tag_opts = Vec::with_capacity(crate::plugins::api::ALL_PLUGIN_TAGS.len() + 1);
-   tag_opts.push(("all".to_owned(), "Filter by Tags".to_owned()));
-   for &tag in crate::plugins::api::ALL_PLUGIN_TAGS {
-      tag_opts.push((tag.to_owned(), tag.to_owned()));
-   }
+   let all_specs = crate::plugins::all_specs_including_fakenitro();
+   let tag_opts = tag_options(&all_specs, &wasm_snap.plugins, &active_tag);
    let mut controls_row = b.h_row(12.0, false, false);
    let left_half = if let Some(sel) = b.native_select(
       "pc-pl-filter-sel",
@@ -329,7 +356,6 @@ pub(super) fn render_plugins_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
    }
 
    let mut entries: Vec<CardEntry> = Vec::new();
-   let all_specs = crate::plugins::all_specs_including_fakenitro();
 
    for spec in &all_specs {
       if spec.required || spec.hidden || is_shadowed_in_snapshot(&wasm_snap, spec.id) {

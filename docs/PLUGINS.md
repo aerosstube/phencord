@@ -24,7 +24,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 140 | 140 | 69 | 51 |
+| Plugins that do something useful today | 141 | 140 | 69 | 51 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -39,7 +39,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **FullSearchContext** | Adds jump, copy link and copy ID to the right-click menu of search results. *No reply, reaction, edit or delete entries.* | ✓ | ✓ | - | - |
 | **iLoveSpam** | Shows messages from accounts Discord marked as spammers instead of collapsing them. *Only messages that arrive while Discord is open. Older ones stay collapsed.* | ✓ | ✓ | ✓ | - |
 | **JumpToTop** | Puts a button in the channel header that opens the oldest message | ✓ | ✓ | - | - |
-| **MentionAvatars** | Puts a small picture into each mention, the avatar or the role's icon | - | ✓ | - | - |
+| **MentionAvatars** | Puts a small picture into each mention, the avatar or the role's icon | ✓ | ✓ | - | - |
 | **MessageLatency** | Shows the delay on messages that arrived two or more seconds late. *Marks only messages from other people, not your own.* | ✓ | ✓ | ✓ | - |
 | **MessageLinkEmbeds** | Shows the author and text of a linked message under the link. *A message that Discord had not loaded before is shown as plain lines without a card. On an Intel Mac it is not shown at all.* | ✓ | ✓ | part | - |
 | **MessageLogger** | Shows the crossed-out old text above messages that other people edited. *Keeps edits, not deleted messages, and forgets them after a restart.* | ✓ | ✓ | ✓ | - |

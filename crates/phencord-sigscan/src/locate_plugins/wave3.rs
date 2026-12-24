@@ -74,7 +74,6 @@ pub(crate) struct Wave3Anchors {
    wave4_profile_mentions: super::wave4_profile_mentions::Wave4ProfileMentionsAnchors,
    wave4_actions:          super::wave4_actions::Wave4ActionsAnchors,
    wave4_chat_ops:         super::wave4_chat_ops::Wave4ChatOpsAnchors,
-   wave4_mention_subfuncs: super::wave4_mention_subfuncs::Wave4MentionSubfuncAnchors,
    channel_list:           super::channel_list::ChannelListAnchors,
    expression_view:        super::expression_view::ExpressionViewAnchors,
    relative_time:          super::relative_time::RelativeTimeAnchors,
@@ -110,9 +109,6 @@ impl Wave3Anchors {
             super::wave4_profile_mentions::Wave4ProfileMentionsAnchors::collect(img),
          wave4_actions:          super::wave4_actions::Wave4ActionsAnchors::collect(img),
          wave4_chat_ops:         super::wave4_chat_ops::Wave4ChatOpsAnchors::collect(img),
-         wave4_mention_subfuncs: super::wave4_mention_subfuncs::Wave4MentionSubfuncAnchors::collect(
-            img,
-         ),
          channel_list:           super::channel_list::ChannelListAnchors::collect(img),
          expression_view:        super::expression_view::ExpressionViewAnchors::collect(img),
          relative_time:          super::relative_time::RelativeTimeAnchors::collect(img),
@@ -141,7 +137,6 @@ impl Wave3Anchors {
       self.wave4_profile_mentions.extend_targets(out);
       self.wave4_actions.extend_targets(out);
       self.wave4_chat_ops.extend_targets(out);
-      self.wave4_mention_subfuncs.extend_targets(out);
       self.channel_list.extend_targets(out);
       self.expression_view.extend_targets(out);
       self.relative_time.extend_targets(out);
@@ -290,12 +285,6 @@ pub(crate) fn locate_wave3_with_gpui(
    super::wave4_chat_ops::populate_wave4_chat_ops(
       img,
       &anchors.wave4_chat_ops,
-      all_refs,
-      &mut sigs,
-   );
-   super::wave4_mention_subfuncs::populate_wave4_mention_subfuncs(
-      img,
-      &anchors.wave4_mention_subfuncs,
       all_refs,
       &mut sigs,
    );

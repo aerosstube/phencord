@@ -14,7 +14,6 @@ mod host_caches;
 mod host_impl;
 mod host_ui;
 mod live;
-mod mention_avatars_bridge;
 mod registry;
 mod restart;
 mod settings_diff;

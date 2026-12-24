@@ -17,6 +17,7 @@ SCHEMA_V50 = 50
 SCHEMA_V51 = 51
 SCHEMA_V52 = 52
 SCHEMA_V53 = 53
+SCHEMA_V54 = 54
 
 SECTIONS = (
     "access_gate", "mana_theme", "gateway", "settings", "gpui",
@@ -219,6 +220,14 @@ PH_WAVE4E_REQUIRED_FIELDS = (
     "user_mention_vtable_rva",
     "role_mention_vtable_rva",
 )
+# Nobody looks for them since schema 54.
+PH_WAVE4E_UNTIL_V53_FIELDS = frozenset({
+    "mention_bounds_overlay_rva",
+    "mention_div_children_rva",
+    "bind_user_mention_rva",
+    "user_mention_vtable_rva",
+    "role_mention_vtable_rva",
+})
 PH_WAVE4E_MACOS_ARM64_ONLY_FIELDS = frozenset({
     "nav_upload_file_typeid_rva",
     "nav_upload_file_handler_rva",

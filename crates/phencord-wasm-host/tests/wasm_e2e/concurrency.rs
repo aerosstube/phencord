@@ -350,14 +350,11 @@ fn hook_call_that_takes_long_events_asks_for_a_frame() {
 
 #[test]
 fn long_event_of_a_plugin_with_a_panel_asks_for_a_frame() {
-   const ID: &str = "mentionAvatars";
+   const ID: &str = "serverInfo";
    let (mut host, backend) = host_with(&[fixtures().pilot_bytes(ID)]);
    host.sync_enabled(&ids(&[ID]));
-   let message = json!({
-      "author": { "id": "3001", "avatar": "abc" },
-      "content": "x".repeat(20 * 1024),
-   });
-   host.dispatch_gateway_event(&event("MESSAGE_CREATE", message.to_string()));
+   let server = json!({ "id": "9001", "name": "Owls", "description": "x".repeat(20 * 1024) });
+   host.dispatch_gateway_event(&event("GUILD_UPDATE", server.to_string()));
    assert!(host.is_active(ID));
    assert_eq!(backend.snapshot().refreshes, [ID]);
 }

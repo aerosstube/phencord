@@ -307,15 +307,7 @@ fn plugin_switched_on_later_shows_the_same_and_reports_no_old_news() {
    assert_eq!(done(&late), done(&calm), "old news");
 
    for id in &ids {
-      match id.as_str() {
-         // Its panels hold only what is new since the last ones.
-         "mentionAvatars" => {
-            let panel = shown(&late, id).concat();
-            assert!(panel.contains("role-icons/200000000000000001/"), "{panel}");
-            assert!(panel.contains("role-icons/400000000000000001/"), "{panel}");
-         },
-         _ => assert_eq!(shown(&late, id), shown(&early, id), "{id}"),
-      }
+      assert_eq!(shown(&late, id), shown(&early, id), "{id}");
    }
 }
 

@@ -186,26 +186,6 @@ pub struct Wave3HookSigs {
    pub chat_pane_reply_rva:                Option<u64>,
    /// `ChatPaneOps` slot `+0x10` Edit handler RVA.
    pub chat_pane_edit_rva:                 Option<u64>,
-   /// Monomorphized mention-pill icon builders referencing `"mention-icon"`,
-   /// `"mention-guild-icon"`, and `"game-mention-icon"` (`mentionAvatars`).
-   pub mention_pill_builder_rvas:          Vec<u64>,
-   /// Bounds-reporter overlay builder invoked inside the `leyline`
-   /// `{}/word-splits` + `{}/link-target` pill renderer (`mentionAvatars`).
-   pub mention_bounds_overlay_rva:         Option<u64>,
-   /// `Div::children` push helper immediately following
-   /// `mention_bounds_overlay_rva` (`mentionAvatars`).
-   pub mention_div_children_rva:           Option<u64>,
-   /// `user-mention:` binder reachable at minimum call depth from the
-   /// `message-content` renderer (`mentionAvatars`).
-   pub bind_user_mention_rva:              Option<u64>,
-   /// Chat `message-content` `user-mention:` `Rc<dyn Fn() -> SharedString>`
-   /// closure vtable (`size == 8, align == 8`, `mentionAvatars` direct capture
-   /// read).
-   pub user_mention_vtable_rva:            Option<u64>,
-   /// Chat `message-content` `role-mention:` `Rc<dyn Fn() -> SharedString>`
-   /// closure vtable (`size == 8, align == 8`, `mentionAvatars` direct capture
-   /// read).
-   pub role_mention_vtable_rva:            Option<u64>,
    /// Hands out the channel list of a server, from its cache while nothing has
    /// changed: `(state, guild_id, &key, now_ms, ..4) -> [usize; 3]`
    /// (`showHiddenChannels`).
@@ -278,7 +258,7 @@ pub struct Wave3HookSigs {
 }
 
 impl Wave3HookSigs {
-   pub const TOTAL_FIELDS: usize = 79;
+   pub const TOTAL_FIELDS: usize = 74;
    pub const TOTAL_OFFSET_FIELDS: usize = 17;
 
    /// Returns every scalar Wave 3/4 RVA field paired with its optional RVA.
@@ -388,14 +368,6 @@ impl Wave3HookSigs {
          ("chat_pane_ops_get_rva", self.chat_pane_ops_get_rva),
          ("chat_pane_reply_rva", self.chat_pane_reply_rva),
          ("chat_pane_edit_rva", self.chat_pane_edit_rva),
-         (
-            "mention_bounds_overlay_rva",
-            self.mention_bounds_overlay_rva,
-         ),
-         ("mention_div_children_rva", self.mention_div_children_rva),
-         ("bind_user_mention_rva", self.bind_user_mention_rva),
-         ("user_mention_vtable_rva", self.user_mention_vtable_rva),
-         ("role_mention_vtable_rva", self.role_mention_vtable_rva),
          ("channel_list_memo_rva", self.channel_list_memo_rva),
          ("channel_list_rows_rva", self.channel_list_rows_rva),
          ("channel_access_rva", self.channel_access_rva),
@@ -447,8 +419,7 @@ impl Wave3HookSigs {
    }
 
    /// Counts how many Wave 3/4 targets resolved (scalar RVAs, offsets, and
-   /// non-empty list fields `blocked_row_builder_rvas` /
-   /// `mention_pill_builder_rvas`).
+   /// `blocked_row_builder_rvas` when it is not empty).
    pub fn resolved_count(&self) -> usize {
       self
          .all_fields()
@@ -461,7 +432,6 @@ impl Wave3HookSigs {
             .filter(|(_, v)| v.is_some())
             .count()
          + usize::from(!self.blocked_row_builder_rvas.is_empty())
-         + usize::from(!self.mention_pill_builder_rvas.is_empty())
    }
 
    /// Whether both `AlwaysTrust` gates (`link_open_checked_rva` and

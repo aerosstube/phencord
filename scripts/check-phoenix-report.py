@@ -43,6 +43,7 @@ from phoenix_report_fields import (
     PH_WAVE4D_REQUIRED_FIELDS,
     PH_WAVE4E_MACOS_ARM64_ONLY_FIELDS,
     PH_WAVE4E_REQUIRED_FIELDS,
+    PH_WAVE4E_UNTIL_V53_FIELDS,
     PH_WAVE4_REQUIRED_FIELDS,
     PLUGIN_HOOKS_ELF_OPTIONAL_INTS,
     PLUGIN_HOOKS_ELF_OPTIONAL_PATCHES,
@@ -61,6 +62,7 @@ from phoenix_report_fields import (
     SCHEMA_V50,
     SCHEMA_V52,
     SCHEMA_V53,
+    SCHEMA_V54,
     SECTIONS,
     SETTINGS_REQUIRED_INTS,
     THEME_P2_FONT_FIELDS,
@@ -279,10 +281,11 @@ def validate_wave3(
     if schema_int >= SCHEMA_V48 and not is_elf:
         req_4e = tuple(
             n for n in PH_WAVE4E_REQUIRED_FIELDS
-            if is_osx_arm64 or n not in PH_WAVE4E_MACOS_ARM64_ONLY_FIELDS
+            if (is_osx_arm64 or n not in PH_WAVE4E_MACOS_ARM64_ONLY_FIELDS)
+            and (schema_int < SCHEMA_V54 or n not in PH_WAVE4E_UNTIL_V53_FIELDS)
         )
         require_fields(w3, req_4e, "plugin_hooks.wave3", errors)
-        if not is_nonempty_pos_int_list(w3.get("mention_pill_builder_rvas")):
+        if schema_int < SCHEMA_V54 and not is_nonempty_pos_int_list(w3.get("mention_pill_builder_rvas")):
             errors.append("plugin_hooks.wave3.mention_pill_builder_rvas must be a non-empty list of positive integers")
     if schema_int >= SCHEMA_V49 and not is_elf:
         require_fields(w3, PH_IMAGE_ZOOM_V49_REQUIRED_FIELDS, "plugin_hooks.wave3", errors)

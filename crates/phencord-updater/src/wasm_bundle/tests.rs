@@ -774,6 +774,54 @@ fn refuses_symlinked_builtin_plugins_dir_on_sync_and_remove() {
    let _ = fs::remove_dir_all(&base);
 }
 
+/// A check says how the plugins are and changes nothing, so it also makes no
+/// folders.
+#[cfg(unix)]
+#[test]
+fn a_check_does_not_follow_a_link_on_the_way_to_the_plugins() {
+   use std::os::unix::fs::symlink;
+
+   let base = temp_dir("check-links");
+   let real = PhencordPaths::from_root(base.join("real"));
+   let (bundle, _) = build_valid_bundle(&[("a", "a.wasm", fake_component(b"a"))], false);
+   sync_builtin_plugins_from_bundle(&real, &bundle, None, None, false).unwrap();
+   let good = Some(BuiltinPluginsCheck { all: 1, bad: 0 });
+   assert_eq!(check_builtin_plugins(&real), good);
+   let slash = PathBuf::from(format!("{}/", real.root.display()));
+   assert_eq!(
+      check_builtin_plugins(&PhencordPaths::from_root(slash)),
+      good
+   );
+
+   // The whole home, also with a slash behind it.
+   let link = base.join("link");
+   symlink(&real.root, &link).unwrap();
+   for root in [link.clone(), PathBuf::from(format!("{}/", link.display()))] {
+      let paths = PhencordPaths::from_root(root);
+      assert_eq!(check_builtin_plugins(&paths), None);
+   }
+
+   // Only the folder with the plugins, outside of the home and inside.
+   let home = PhencordPaths::from_root(base.join("home"));
+   assert_eq!(check_builtin_plugins(&home), None);
+   assert!(!home.root.exists());
+   fs::create_dir(&home.root).unwrap();
+   let inside = home.root.join("other");
+   symlink(&real.plugins_dir, &home.plugins_dir).unwrap();
+   assert_eq!(check_builtin_plugins(&home), None);
+   fs::remove_file(&home.plugins_dir).unwrap();
+   fs::rename(&real.plugins_dir, &inside).unwrap();
+   symlink(&inside, &home.plugins_dir).unwrap();
+   assert_eq!(check_builtin_plugins(&home), None);
+
+   // The same files without a link.
+   fs::remove_file(&home.plugins_dir).unwrap();
+   fs::rename(&inside, &home.plugins_dir).unwrap();
+   assert_eq!(check_builtin_plugins(&home), good);
+
+   let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn rejects_case_insensitive_collisions_and_windows_illegal_or_reserved_names() {
    let root = temp_dir("win-names");

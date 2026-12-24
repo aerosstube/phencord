@@ -243,7 +243,6 @@ ABOUT = {
     "super-reaction-tweaks.superReactByDefault": "Open the reaction picker on Super Reactions",
     "text-replace.stringRules": 'One rule such as find=>replace, or several as [{"find":"a","replace":"b"}]',
     "text-replace.regexRules": "The same with regular expressions, such as /pattern/gi=>replace",
-    "typing-indicator.indicatorMode": "The first two both show dots. Avatars shows how many people are typing",
     "unlocked-avatar-zoom.zoomMultiplier": "How much further you can zoom in",
     "user-voice-show.showInMessages": "Show the channel next to names in chat. Applies to messages loaded from now on",
     "usrbg.nitroFirst": "USRBG banner also marks people who have a Nitro banner",

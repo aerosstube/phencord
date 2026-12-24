@@ -139,7 +139,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **ServerListIndicators** | Shows how many friends are online, how many servers you have, or both | ✓ | ✓ | - | - |
 | **ShowHiddenChannels** | Lists channels you have no access to and shows who is in the voice channels. *The channels' names, topics and messages stay hidden, because Discord does not send them.* | ✓ | ✓ | part | part |
 | **ShowHiddenThings** | Marks timed-out people in the member list and adds a Mod View menu item. *Does not mark servers with paused invites yet.* | part | part | part | part |
-| **TypingIndicator** | Marks channels, direct messages and servers where somebody is typing. *Shows dots or a number, no avatars.* | ✓ | ✓ | - | - |
+| **TypingIndicator** | Shows who is typing in your channels, as pictures and dots in the channel list and as dots beside servers and direct messages. *The dots do not move.* | ✓ | ✓ | - | - |
 
 ## People and profiles
 

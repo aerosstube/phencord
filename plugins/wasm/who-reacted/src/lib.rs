@@ -14,6 +14,7 @@ use cache::{
    PendingRestFetch,
    ReactionGatewayPayload,
    ReactorUserPayload,
+   ancestor_channel_id,
    is_snowflake,
    is_valid_emoji_segment,
 };
@@ -57,6 +58,9 @@ use phencord_sdk::{
 
 const WHO_REACTED_FETCH_LIMIT: u8 = 10;
 const WHO_REACTED_MAX_IN_FLIGHT: usize = 3;
+/// Phencord lets a plugin ask Discord eight times in a row and then once in
+/// this time.
+const NEXT_QUESTION_MS: u64 = 2_500;
 
 /// `2.0.101686`-compatible reaction pill target matching `element_id` or
 /// `automation_id`.
@@ -141,7 +145,7 @@ pub fn encode_reaction_emoji_segment(emoji: &str) -> String {
     default_enabled = false,
     requires_restart = false,
     needs = [IncomingMessage, Gateway, Time],
-    needs_v2 = [UiTapLayout, DiscordRestRead, Navigation],
+    needs_v2 = [UiTapLayout, DiscordRestRead, Navigation, Timers],
     gateway_events = [
         "MESSAGE_REACTION_ADD",
         "MESSAGE_REACTION_REMOVE",
@@ -154,6 +158,10 @@ pub fn encode_reaction_emoji_segment(emoji: &str) -> String {
 pub struct WhoReacted {
    enabled: bool,
    cache:   WhoReactedCache,
+   /// A reaction on the screen still has to be asked for.
+   waiting: bool,
+   /// Draws the window again when it may be asked for.
+   timer:   Option<u64>,
 }
 
 impl WhoReacted {
@@ -170,7 +178,17 @@ impl WhoReacted {
    pub fn apply_disable(&mut self, cx: &mut CxV2<'_, NoSettings>) {
       self.enabled = false;
       self.cache.clear();
+      self.waiting = false;
+      if let Some(timer) = self.timer.take() {
+         let _ = cx.system().cancel_timer(timer);
+      }
       let _ = cx.ui_tap().set_ui_targets(&[]);
+   }
+
+   /// Nobody is asked before `until_ms`.
+   fn pause(&mut self, until_ms: u64) {
+      self.cache.backoff_until_ms = Some(until_ms);
+      self.waiting = true;
    }
 
    fn dispatch_reaction_fetch(
@@ -212,10 +230,10 @@ impl WhoReacted {
          Err(err) => {
             self.cache.in_flight.remove(&key);
             if matches!(err, HostError::LimitExceeded) {
-               self.cache.backoff_until_ms =
-                  Some(now_ms.saturating_add(WHO_REACTED_RATE_LIMIT_BACKOFF_MS));
+               self.pause(now_ms.saturating_add(NEXT_QUESTION_MS));
+            } else {
+               self.cache.record(key.0, key.1, Vec::new(), now_ms);
             }
-            self.cache.record(key.0, key.1, Vec::new(), now_ms);
          },
       }
    }
@@ -244,13 +262,17 @@ impl WhoReacted {
          .get(&key)
          .and_then(|list| format_reactor_names(list));
 
-      let should_fetch = !self.cache.is_fresh(&key, now_ms)
-         && !self.cache.in_flight.contains(&key)
-         && self.cache.in_flight.len() < WHO_REACTED_MAX_IN_FLIGHT
-         && self
-            .cache
-            .backoff_until_ms
-            .is_none_or(|until| now_ms >= until);
+      let wanted = !self.cache.is_fresh(&key, now_ms) && !self.cache.in_flight.contains(&key);
+      let paused_ms = self
+         .cache
+         .backoff_until_ms
+         .map_or(0, |until| until.saturating_sub(now_ms));
+      let free = self.cache.in_flight.len() < WHO_REACTED_MAX_IN_FLIGHT;
+      let should_fetch = wanted && free && paused_ms == 0;
+      self.waiting |= wanted && !should_fetch;
+      if wanted && paused_ms > 0 && self.timer.is_none() {
+         self.timer = cx.system().set_timer(paused_ms.max(1_000), false).ok();
+      }
 
       if should_fetch {
          if !is_valid_emoji_segment(&api_emoji) {
@@ -286,10 +308,10 @@ impl WhoReacted {
                   Err(err) => {
                      self.cache.in_flight.remove(&key);
                      if matches!(err, HostError::LimitExceeded) {
-                        self.cache.backoff_until_ms =
-                           Some(now_ms.saturating_add(WHO_REACTED_RATE_LIMIT_BACKOFF_MS));
+                        self.pause(now_ms.saturating_add(NEXT_QUESTION_MS));
+                     } else {
+                        self.cache.record(key.0, key.1, Vec::new(), now_ms);
                      }
-                     self.cache.record(key.0, key.1, Vec::new(), now_ms);
                   },
                }
             },
@@ -432,6 +454,14 @@ impl PluginV2 for WhoReacted {
       else {
          return Vec::new();
       };
+      if !self.cache.msg_channels.contains_key(&msg_id) {
+         let channel = ancestor_channel_id(&node.ancestors);
+         if channel.is_some() {
+            self
+               .cache
+               .record_msg_meta(msg_id.clone(), channel, Vec::new());
+         }
+      }
       let now_ms = cx.time().now_ms().unwrap_or(0);
       let Some(names) = self.observe_reaction_pill_with_label(
          cx,
@@ -445,7 +475,8 @@ impl PluginV2 for WhoReacted {
       };
       vec![UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(
          UiTextSpec {
-            text:         names,
+            // The number before it has no room of its own.
+            text:         format!("\u{a0}{names}"),
             color:        Some(UiColor::SemanticToken("muted".to_owned())),
             font_size_px: Some(11.0),
             bold:         false,
@@ -486,19 +517,30 @@ impl PluginV2 for WhoReacted {
                let _ = cx.ui().request_refresh();
             }
          },
-         Ok(resp) if resp.status_code == 429 => {
-            self.cache.backoff_until_ms =
-               Some(now_ms.saturating_add(WHO_REACTED_RATE_LIMIT_BACKOFF_MS));
-         },
-         Err(HostError::LimitExceeded) => {
-            self.cache.backoff_until_ms =
-               Some(now_ms.saturating_add(WHO_REACTED_RATE_LIMIT_BACKOFF_MS));
+         Ok(RestResponse {
+            status_code: 429, ..
+         })
+         | Err(HostError::LimitExceeded) => {
+            self.pause(now_ms.saturating_add(WHO_REACTED_RATE_LIMIT_BACKOFF_MS));
          },
          _ => {
             self
                .cache
                .record(pending.key.0, pending.key.1, Vec::new(), now_ms);
          },
+      }
+      // The next frame asks for those that had to wait.
+      if std::mem::take(&mut self.waiting) {
+         let _ = cx.ui().request_refresh();
+      }
+   }
+
+   fn on_timer(&mut self, cx: &mut CxV2<'_, Self::Settings>, timer_id: u64, _now_ms: u64) {
+      if self.timer == Some(timer_id) {
+         self.timer = None;
+         if std::mem::take(&mut self.waiting) {
+            let _ = cx.ui().request_refresh();
+         }
       }
    }
 

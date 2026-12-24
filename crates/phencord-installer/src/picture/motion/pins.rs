@@ -45,17 +45,28 @@ impl Motion {
       self.travel(|scene| &mut scene.hop, f64::from(hopping), step, CORDS) || hopping || moving
    }
 
+   fn is_missing(&self, i: usize) -> bool {
+      let scene = &self.scene;
+      let pin = scene.loose[i].pin;
+      // The repair comes to each of them at another time.
+      let first = scene.bird.to.iter().position(|&to| to == pin);
+      let mended =
+         self.goal.work == Work::Tighten && first.is_some_and(|first| scene.tight > first as f64);
+      i < self.goal.lost && !mended && scene.all_laid() && scene.lift == 0.0
+   }
+
    fn move_loose_pin(&mut self, i: usize, dt: f64) -> bool {
       let [back_home, grip] = [self.pace(1.0 / 0.55) * dt, self.pace(2.5) * dt];
+      let missing = self.is_missing(i);
+      // They come back one after the other, but none of them waits for one that
+      // stays away.
+      let is_next = i == 0
+         || self.is_missing(i - 1)
+         || !self.scene.loose[i - 1].is_away()
+         || self.scene.loose[i - 1].back > 0.5;
       let scene = &mut self.scene;
       let mut loose = scene.loose[i];
       let place = scene.bird.pins[loose.pin];
-      // The repair comes to them one after the other.
-      let first = scene.bird.to.iter().position(|&pin| pin == loose.pin);
-      let mended =
-         self.goal.work == Work::Tighten && first.is_some_and(|first| scene.tight > first as f64);
-      let missing = i < self.goal.lost && !mended && scene.all_laid() && scene.lift == 0.0;
-      let is_next = i == 0 || !scene.loose[i - 1].is_away() || scene.loose[i - 1].back > 0.5;
       let (mut moving, mut sprang) = (false, false);
       if missing {
          if loose.back > 0.0 {

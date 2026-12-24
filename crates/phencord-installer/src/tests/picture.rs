@@ -313,6 +313,58 @@ fn without_motion_everything_is_there_at_once() {
    }
 }
 
+fn damaged(lost: usize) -> Look {
+   Look {
+      card: 0.31,
+      lost,
+      ..PLUGGED
+   }
+}
+
+fn is_there(motion: &Motion, pin: usize) -> bool {
+   !motion.scene.loose[pin].is_away()
+}
+
+/// The pins in the order in which they come back, each with its frame.
+fn come_back(motion: &mut Motion) -> Vec<(usize, usize)> {
+   let mut there: Vec<(usize, usize)> = Vec::new();
+   for frame in 0..60 * 60 {
+      motion.advance(FRAME);
+      for pin in 0..3 {
+         if is_there(motion, pin) && there.iter().all(|&(before, _)| before != pin) {
+            there.push((pin, frame));
+         }
+      }
+   }
+   there
+}
+
+#[test]
+fn a_pin_does_not_wait_for_one_that_stays_away() {
+   for lost in 0..3 {
+      let mut motion = settled(damaged(3), "damaged");
+      assert!((0..3).all(|pin| !is_there(&motion, pin)));
+      motion.show(damaged(lost));
+      let there = come_back(&mut motion);
+      assert_eq!(there.len(), 3 - lost);
+      for (i, &(pin, frame)) in there.iter().enumerate() {
+         assert_eq!(pin, lost + i);
+         // One after the other.
+         assert!(i == 0 || frame > there[i - 1].1 + 10, "{there:?}");
+      }
+   }
+
+   // The repair pulls the string tight and comes to the last of them first.
+   let mut motion = settled(damaged(3), "damaged");
+   motion.show(Look {
+      slack: 0.6,
+      work: Work::Tighten,
+      ..damaged(3)
+   });
+   let order: Vec<usize> = come_back(&mut motion).iter().map(|&(pin, _)| pin).collect();
+   assert_eq!(order, [2, 1, 0]);
+}
+
 #[test]
 fn a_still_picture_is_not_painted_again() {
    for (name, look) in LOOKS {

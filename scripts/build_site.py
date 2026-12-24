@@ -592,7 +592,8 @@ def head(page, url, proofs):
     lines += [f'<meta property="og:{name}" content="{escape(content)}">' for name, content in (("type", "website"), ("site_name", "Phencord"), ("title", title), ("description", description), ("url", address), ("image", f"{url}media/{page.image}"), ("image:width", "1280"), ("image:height", "640"))]
     lines.append('<meta name="twitter:card" content="summary_large_image">')
     data = {"@context": "https://schema.org", "@graph": [absolute(item, url) for item in page.data]}
-    lines.append(f'<script type="application/ld+json">{json.dumps(data, ensure_ascii=False).replace("</", "<\\/")}</script>')
+    # With "<!--" and "<script" inside, a browser would not see the end of the script.
+    lines.append(f'<script type="application/ld+json">{json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")}</script>')
     return "\n".join(lines)
 
 

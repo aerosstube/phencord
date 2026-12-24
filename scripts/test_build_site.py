@@ -335,6 +335,12 @@ class SiteTests(unittest.TestCase):
             self.assertNotRegex(re.sub(r"<script.*?</script>", "", text, flags=re.DOTALL), r"&(?!#?\w+;)", path)
         self.assertIn("Enable Client Themes &amp; App Icons", HTML["plugins/fakenitro/index.html"])
 
+    def test_text_cannot_leave_the_structured_data(self):
+        words = "Write <!-- <script> or </script>"
+        found = re.search(r'<script type="application/ld\+json">(.*)</script>$', site.head(site.Page("", "T", "D", "", (), ({"text": words},)), URL, ()))[1]
+        self.assertNotIn("<", found)
+        self.assertEqual(json.loads(found)["@graph"], [{"text": words}])
+
     def test_words_are_calm(self):
         for path, page in PAGES.items():
             text = "".join(page.text)

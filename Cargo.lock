@@ -5342,6 +5342,7 @@ name = "phencord-plugin-show-me-your-name"
 version = "0.3.6"
 dependencies = [
  "phencord-sdk",
+ "serde",
  "serde_json",
 ]
 

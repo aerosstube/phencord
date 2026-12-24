@@ -242,9 +242,6 @@ class RepositoryTests(unittest.TestCase):
         music = sp.read_code(docs.ROOT / sp.WASM / "music-rich-presence")
         self.assertIn("build_music_rpc_snapshot(&settings, validated_lb, None)", music)
         self.assertIn("not filled in yet", sp.ABOUT["music-rich-presence.statusName"])
-        names = sp.read_code(docs.ROOT / sp.WASM / "show-me-your-name")
-        self.assertEqual(names.count("set_friend_nickname("), 1)
-        self.assertEqual(PLUGINS["ShowMeYourName"].silent, ("Friend Nicknames",))
         self.assertIn('format_fake_link(url, "sticker"', (docs.ROOT / sp.NATIVE / "outgoing.rs").read_text(encoding="utf-8"))
         # A field for settings keeps one line, so "one rule per line" would lead people wrong.
         fields = (docs.ROOT / "crates/phencord-host/src/native_input/state.rs").read_text(encoding="utf-8")

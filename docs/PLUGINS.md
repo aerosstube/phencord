@@ -24,7 +24,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 140 | 140 | 70 | 51 |
+| Plugins that do something useful today | 140 | 140 | 69 | 51 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -163,7 +163,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **PlatformIndicators** | Shows whether people use Discord on a computer, a phone or in a browser, in the member list, on profiles and after names in chat. *Not for yourself.* | ✓ | ✓ | - | - |
 | **ReviewDB** | Shows a person's ReviewDB reviews on their profile. *You can only read reviews, not write them.* | part | part | - | part |
 | **ShowConnections** | Shows linked accounts as icons on small profiles and next to direct messages. Click an icon to open the account's page. *The icons are plain symbols, not brand logos. If an account has no page, a click copies its name.* | ✓ | ✓ | - | part |
-| **ShowMeYourName** | Shows usernames beside nicknames in chat, or only one of the two. *Works in chat only, not in the member list.* | ✓ | ✓ | ✓ | - |
+| **ShowMeYourName** | Shows usernames beside nicknames in chat, or only one of the two. *Works in chat only, not in the member list.* | ✓ | ✓ | - | - |
 | **SortFriendRequests** | Puts the newest friend requests on top and can show when each one arrived | ✓ | ✓ | - | - |
 | **UnlockedAvatarZoom** | Lets you zoom in further, up to 16x, while cropping a new avatar | ✓ | ✓ | - | - |
 | **USRBG** | Marks profiles of people who have a banner on USRBG. *Shows only the words USRBG Banner, not the picture. People who also have a Nitro banner are left out unless you set Nitro First to USRBG banner.* | part | part | - | part |

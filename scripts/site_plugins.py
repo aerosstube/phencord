@@ -96,7 +96,6 @@ OWN_POWERS = {
 WITHOUT_EFFECT = {
     "call-timer": ("showInHoverCard",),
     "fake-profile-themes": ("nitroFirst",),
-    "show-me-your-name": ("friendNicknames",),
     "usrbg": ("voiceBackground",),
 }
 # Discord asks once, while it starts, whether to send crash reports (wasm_bridge/restart.rs in the host).
@@ -235,6 +234,7 @@ ABOUT = {
     "show-hidden-channels.channelFilter": "Which hidden channels to list",
     "show-hidden-things.showTimeouts": "Mark timed-out people in the member list and in chat",
     "show-hidden-things.showModView": "Add Open in Mod View to the right-click menu of people on every server",
+    "show-me-your-name.friendNicknames": "Where to use the nicknames you gave your friends",
     "show-me-your-name.inReplies": "Also change the names in reply previews",
     "show-timeout-duration.displayStyle": "Where the time shows. In the Tooltip leaves only a clock in the member list, point at it to see the time",
     "silent-message-toggle.persistState": "Keep the bell on when you open another channel",

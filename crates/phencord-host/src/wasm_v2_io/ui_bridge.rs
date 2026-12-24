@@ -223,7 +223,12 @@ fn convert_leaf(plugin_id: &str, leaf: &UiLeafElement) -> Option<Ui> {
             WitMouseButton::Left,
             WitDispatchPhase::Bubble,
          );
-         Ui::icon_button(icon, b.tooltip.clone().unwrap_or_default(), action)
+         let button = Ui::icon_button(icon, b.tooltip.clone().unwrap_or_default(), action);
+         match &b.color {
+            Some(color) => button.color(convert_ui_color(color)),
+            None if b.active => button.color(HostUiColor::Strong),
+            None => button,
+         }
       },
       UiLeafElement::Button(b) => {
          let action = bind_action_slot(
@@ -253,16 +258,22 @@ pub(crate) fn convert_ui_element(plugin_id: &str, el: &UiElement) -> Option<Ui> 
    match el {
       UiElement::Leaf(leaf) => convert_leaf(plugin_id, leaf),
       UiElement::Row(spec) => {
-         Some(Ui::row(
-            spec.gap_px.unwrap_or(4.0),
-            convert_box_children(plugin_id, spec),
-         ))
+         Some(
+            Ui::row(
+               spec.gap_px.unwrap_or(4.0),
+               convert_box_children(plugin_id, spec),
+            )
+            .padding(spec.padding_px.unwrap_or(0.0)),
+         )
       },
       UiElement::Column(spec) => {
-         Some(Ui::column(
-            spec.gap_px.unwrap_or(4.0),
-            convert_box_children(plugin_id, spec),
-         ))
+         Some(
+            Ui::column(
+               spec.gap_px.unwrap_or(4.0),
+               convert_box_children(plugin_id, spec),
+            )
+            .padding(spec.padding_px.unwrap_or(0.0)),
+         )
       },
    }
 }

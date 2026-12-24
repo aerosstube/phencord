@@ -63,6 +63,7 @@ use phencord_sdk::{
       MouseButton,
       ParentTarget,
       TextContext,
+      UiBoxSpec,
       UiButtonSpec,
       UiElement,
       UiIconButtonSpec,
@@ -99,6 +100,7 @@ use crate::{
    plugins::api::{
       MOD_SHIFT,
       Ui,
+      UiColor as HostUiColor,
       actions::{
          RestResponse as HostRestResponse,
          StoreChannel,
@@ -1375,6 +1377,49 @@ fn parent_of_child_helper_and_wasm_ui_table_indexing() {
       1
    );
    assert_eq!(table.scope_mask(Some("msg"), None, None, &mut scratch), 1);
+}
+
+#[test]
+fn color_state_and_padding_of_an_element_reach_the_window() {
+   let _g = ResetGuard::new();
+   let button = |color: Option<WitUiColor>, active| {
+      let spec = UiIconButtonSpec {
+         action_id: "mute".into(),
+         icon_name: "Bell".into(),
+         tooltip: None,
+         target_id: None,
+         payload_json: None,
+         color,
+         active,
+      };
+      match ui_bridge::convert_ui_element(
+         "silentMessageToggle",
+         &UiElement::Leaf(UiLeafElement::IconButton(spec)),
+      ) {
+         Some(Ui::IconButton { color, .. }) => color,
+         other => panic!("{other:?}"),
+      }
+   };
+   assert_eq!(button(None, false), None);
+   assert_eq!(button(None, true), Some(HostUiColor::Strong));
+   let red = Some(WitUiColor::SemanticToken("status-danger".into()));
+   assert_eq!(button(red, true), Some(HostUiColor::Error));
+
+   let boxed = |padding_px| {
+      UiBoxSpec {
+         gap_px: None,
+         padding_px,
+         children: Vec::new(),
+      }
+   };
+   for (px, want) in [(None, 0.0), (Some(6.0), 6.0)] {
+      for element in [UiElement::Row(boxed(px)), UiElement::Column(boxed(px))] {
+         match ui_bridge::convert_ui_element("reviewDB", &element) {
+            Some(Ui::Row { padding, .. } | Ui::Column { padding, .. }) => assert_eq!(padding, want),
+            other => panic!("{other:?}"),
+         }
+      }
+   }
 }
 
 #[test]

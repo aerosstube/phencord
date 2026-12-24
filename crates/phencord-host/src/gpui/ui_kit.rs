@@ -291,10 +291,12 @@ impl Builder {
             fallback,
             tooltip,
             size,
+            color,
             action,
          } => {
             let id = ui_button_element_id(plugin, *action);
             let icon = icon_id(icon);
+            let color = color.and_then(|c| hsla_to_rgba_u32(self.ui_color(c)));
             let mut btn = self.icon_button_styled(
                &id,
                icon,
@@ -302,7 +304,7 @@ impl Builder {
                "",
                *size,
                None,
-               Some(FG_ICON_MUTED),
+               Some(color.map_or(FG_ICON_MUTED, |c| (c, c))),
                Action::Noop,
             );
             // The label of an icon-only button is its tooltip; without an icon
@@ -320,12 +322,24 @@ impl Builder {
             self.set_click(&mut btn, plugin, *action)?;
             self.push_button(self.raw_div(), btn)
          },
-         Ui::Row { gap, children } | Ui::Column { gap, children } => {
+         Ui::Row {
+            gap,
+            padding,
+            children,
+         }
+         | Ui::Column {
+            gap,
+            padding,
+            children,
+         } => {
             let column = matches!(ui, Ui::Column { .. });
             let base = self.flex(self.raw_div());
             let base = if column { self.flex_col(base) } else { base };
             let mut d = self.style_div(base, |s| {
                s.gap(*gap, *gap);
+               if *padding > 0.0 {
+                  s.padding(*padding, *padding, *padding, *padding);
+               }
                if !column {
                   s.align_items(ALIGN_CENTER);
                }

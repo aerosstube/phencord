@@ -216,7 +216,14 @@ fn signs_stand_after_names_in_chat_and_follow_the_person() {
 fn settings_choose_the_places_and_nothing_stays_when_it_is_off() {
    let mut h = start();
    let member = UiTarget::Leaf(UiLeafTarget::Id("member".to_owned()));
-   assert_eq!(h.host().ui_targets.len(), 2);
+   // The line around the name on a profile, and not the name alone.
+   assert_eq!(h.host().ui_targets, [
+      member.clone(),
+      UiTarget::ParentOf(ParentTarget {
+         child: UiLeafTarget::Id("profile-open-name".to_owned()),
+         depth: 2,
+      })
+   ]);
    assert_eq!(h.host().ui_text_scopes.len(), 1);
    h.set_setting("badges", SettingValue::Bool(false));
    assert_eq!(h.host().ui_targets, [member]);
@@ -535,4 +542,17 @@ fn friend_comes_online_for_an_account_that_does_not_hear_of_it() {
       harness.dispatch_gateway(&event);
    }
    assert!(harness.plugin().platforms_for_user("9").is_some());
+}
+
+#[test]
+fn a_presence_without_a_person_belongs_to_the_member_around_it() {
+   let mut h = TestHarnessV2::<PlatformIndicators>::new();
+   h.enable().unwrap();
+   let member =
+      json!({ "user": { "id": "5" }, "presence": { "client_status": { "web": "online" } } });
+   h.dispatch_gateway(&gw(
+      "GUILD_MEMBER_LIST_UPDATE",
+      json!({ "guild_id": "1", "ops": [{ "op": "INSERT", "item": { "member": member } }] }),
+   ));
+   assert!(h.plugin().platforms_for_user("5").is_some());
 }

@@ -28,6 +28,7 @@ use crate::{
    BetterRoleContext,
    PermissionFlag,
    build_role_context_actions,
+   format_role_permissions_summary,
 };
 
 #[derive(Default)]
@@ -376,4 +377,10 @@ fn registers_role_menu_items_handles_store_reads_and_cleans_up() {
 
    p.apply_disable(&mut CxV2::new(&mut host));
    assert!(host.menus.is_empty());
+}
+
+#[test]
+fn a_single_permission_is_not_called_permissions() {
+   let (_, notice) = format_role_permissions_summary("1", "Moderator", 1 << 13);
+   assert_eq!(notice, "Copied 1 permission of Moderator");
 }

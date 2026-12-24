@@ -3,61 +3,55 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
 <title>Phencord Installer</title>
 <style>
 __PHENCORD_INSTALLER_CSS__
 </style>
 </head>
-<body>
-  <div class="header">
-    <img class="app-icon" id="appIcon" alt="Phencord" src="__PHENCORD_ICON_DATA_URI__" />
-    <div class="header-text">
-      <h1 class="title">Phencord Installer</h1>
-      <div class="meta-row" id="metaRow">
-        <span id="installerVer">Installer v0.3.5</span>
-        <span class="sep">|</span>
-        <span id="releaseStatus">Checking latest Phencord build...</span>
+<body class="waiting">
+  <!-- The board, the shadows on it, the cords that lie still, and what moves. -->
+  <canvas class="layer" id="board" aria-hidden="true"></canvas>
+  <canvas class="layer" id="shade" aria-hidden="true"></canvas>
+  <canvas class="layer" id="cords" aria-hidden="true"></canvas>
+  <canvas class="layer" id="live" aria-hidden="true"></canvas>
+
+  <main id="stage">
+    <div id="words" role="status">
+      <h1 id="title">One moment</h1>
+      <p id="text">Looking for Discord Phoenix on this computer.</p>
+    </div>
+
+    <!-- The card the cord is wound on, and the tag that hangs on it. -->
+    <button id="mainBtn" type="button" disabled>
+      <canvas id="mainPaper" aria-hidden="true"></canvas><b id="mainLabel"></b>
+    </button>
+    <button id="tagBtn" type="button" hidden>
+      <canvas id="tagPaper" aria-hidden="true"></canvas><b id="tagLabel"></b>
+    </button>
+
+    <div id="foot">
+      <span id="note"></span>
+      <button id="dyeBtn" type="button" hidden></button>
+      <span id="version"></span>
+      <button id="updateBtn" class="link" type="button" hidden></button>
+    </div>
+
+    <section id="sheet" hidden>
+      <canvas id="sheetPaper" aria-hidden="true"></canvas>
+      <div id="rows"></div>
+      <div id="details">
+        <pre id="tech" tabindex="0"></pre>
+        <button id="copyBtn" class="link" type="button">Copy</button>
+        <button id="closeBtn" class="link" type="button">Close</button>
       </div>
-    </div>
-  </div>
-
-  <div class="install-card">
-    <div class="card-head">
-      <h2 class="card-title">Select a Discord Phoenix Install</h2>
-      <button class="btn-secondary" id="refreshBtn">Refresh</button>
-    </div>
-    <div class="install-list" id="installList">
-      <div class="empty-note">Scanning for Discord Phoenix installations...</div>
-    </div>
-  </div>
-
-  <div class="action-bar">
-    <button class="accent-btn btn-green" id="installBtn">Install</button>
-    <button class="accent-btn btn-blue" id="repairBtn">Reinstall / Repair</button>
-    <button class="accent-btn btn-red" id="uninstallBtn">Uninstall</button>
-    <button class="accent-btn btn-aqua" id="phoenixBtn">Download Phoenix</button>
-  </div>
-
-  <div class="footer">
-    <button class="footer-link" id="sigscanLink">Check Compatibility</button>
-    <span class="sep">|</span>
-    <button class="footer-link" id="launchLink">Launch Phencord</button>
-    <span class="sep">|</span>
-    <button class="footer-link" id="safeLink">Launch Safe Mode</button>
-  </div>
-
-  <div class="modal-backdrop" id="modalBackdrop">
-    <div class="modal">
-      <div style="display:flex;align-items:center;gap:10px">
-        <div class="spinner" id="modalSpinner" style="display:none"></div>
-        <h3 class="modal-title" id="modalTitle">Working...</h3>
-      </div>
-      <p class="modal-msg" id="modalMsg"></p>
-      <pre class="modal-extra" id="modalExtra" style="display:none"></pre>
-      <div class="modal-actions" id="modalActions"></div>
-    </div>
-  </div>
+      <form id="chooser">
+        <h2 id="chooserTitle"></h2>
+        <div id="found"></div>
+        <label id="other">Another place<input id="otherPath" type="text" spellcheck="false" autocomplete="off" /></label>
+      </form>
+    </section>
+  </main>
 
 <script>
 __PHENCORD_INSTALLER_JS__

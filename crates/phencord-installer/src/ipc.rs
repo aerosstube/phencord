@@ -1,17 +1,31 @@
 use std::{
-   path::PathBuf,
+   path::{
+      Path,
+      PathBuf,
+   },
    sync::atomic::{
       AtomicBool,
       Ordering,
    },
 };
 
+use anyhow::{
+   Error,
+   Result,
+};
 use serde::Deserialize;
+use serde_json::{
+   Value,
+   json,
+};
 use tao::event_loop::EventLoopProxy;
 
 use crate::{
    UiEvent,
-   actions,
+   actions::{
+      self,
+      InstalledBuild,
+   },
 };
 
 static MUTATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -36,29 +50,46 @@ impl Drop for InFlightGuard {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(crate) enum IpcCommand {
-   Init,
-   Scan { path: String },
-   Install { path: String, repair: bool },
-   Uninstall { path: String },
-   Launch { path: String, safe: bool },
-   DownloadPhoenix,
+   /// Says what is installed. `path` adds a Discord Phoenix the program did not
+   /// find on its own.
+   Init {
+      #[serde(default)]
+      path: Option<String>,
+   },
+   /// Downloads Discord Phoenix and installs Phencord into it.
+   Setup,
+   Install {
+      path:   String,
+      repair: bool,
+   },
+   Uninstall {
+      path: String,
+   },
+   Launch {
+      path: String,
+      safe: bool,
+   },
    CheckUpdate,
    SelfUpdate,
-   OpenUrl { url: String },
+   OpenUrl {
+      url: String,
+   },
    Quit,
 }
 
 impl IpcCommand {
+   /// Commands the page waits for. They run one at a time, and each of them
+   /// ends with the event `idle`.
    pub(crate) fn requires_in_flight_guard(&self) -> bool {
-      matches!(
-         self,
-         Self::Scan { .. }
-            | Self::Install { .. }
-            | Self::Uninstall { .. }
-            | Self::Launch { .. }
-            | Self::DownloadPhoenix
-            | Self::SelfUpdate
-      )
+      match self {
+         Self::Init { path } => path.is_some(),
+         Self::Setup
+         | Self::Install { .. }
+         | Self::Uninstall { .. }
+         | Self::Launch { .. }
+         | Self::SelfUpdate => true,
+         Self::CheckUpdate | Self::OpenUrl { .. } | Self::Quit => false,
+      }
    }
 }
 
@@ -67,37 +98,257 @@ pub(crate) fn is_mutation_in_flight() -> bool {
 }
 
 pub(crate) fn notify_busy_cannot_quit(proxy: &EventLoopProxy<UiEvent>) {
-   push_event(
-      proxy,
-      serde_json::json!({
-          "type": "busy",
-          "label": "Operation in progress. Please wait until it finishes before closing."
-      }),
-   );
+   Page(proxy.clone()).send(json!({ "type": "wait" }));
 }
 
-fn push_event(proxy: &EventLoopProxy<UiEvent>, payload: serde_json::Value) {
-   let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
-   let _ = proxy.send_event(UiEvent::EvalJson(json));
+/// The parts of the way, the page shows them differently.
+const STEP_PHOENIX: &str = "phoenix";
+const STEP_PHENCORD: &str = "phencord";
+const STEP_START: &str = "start";
+
+const REMOVED: &str = "removed";
+
+/// macOS asks this while `codesign` runs, and it calls the key like that
+/// whatever its name is.
+const SIGNING_NOTE: &str = if cfg!(target_os = "macos") {
+   "macOS may ask whether codesign can use the key privateKey. Phencord made it on this Mac to sign \
+    the changed Discord. Enter your Mac password and click Always Allow."
+} else {
+   ""
+};
+
+#[derive(Clone)]
+struct Page(EventLoopProxy<UiEvent>);
+
+impl Page {
+   fn send(&self, event: Value) {
+      let _ = self.0.send_event(UiEvent::EvalJson(event.to_string()));
+   }
+
+   fn snapshot(&self, chosen: Option<&Path>) {
+      match actions::collect_snapshot(chosen) {
+         Ok(snap) => {
+            let look_at = snap
+               .installs
+               .iter()
+               .find(|i| Some(&i.path) == snap.chosen.as_ref())
+               .filter(|i| i.phencord != InstalledBuild::None)
+               .map(|i| PathBuf::from(&i.path));
+            self.send(json!({ "type": "snapshot", "data": snap }));
+            // Takes a moment for a Discord that is new here, so it comes after.
+            if let Some(path) = look_at {
+               if let Ok(found) = actions::scan_phoenix_binary(&path) {
+                  self.send(json!({
+                      "type": "knows_discord",
+                      "known": found.fits,
+                      "starts": found.starts,
+                      "detail": found.detail,
+                  }));
+               }
+            }
+         },
+         Err(e) => self.send(failure("This Discord cannot be used", "", &e)),
+      }
+   }
+
+   fn work(&self, step: &str, label: &str, note: &str) {
+      self.send(json!({ "type": "work", "step": step, "label": label, "note": note }));
+   }
+
+   fn finished(&self, what: &str, message: &str) {
+      self.send(json!({ "type": "finished", "what": what, "message": message }));
+   }
+
+   /// `hint` says what to do. Without one the page shows the error itself.
+   fn failed(&self, title: &str, hint: &str, error: &Error) {
+      self.send(failure(title, hint, error));
+   }
+
+   fn closing(&self) {
+      self.work(STEP_START, "Closing Discord", "");
+   }
+
+   /// Says whether Discord starts.
+   fn start(&self, path: &Path, safe: bool) -> bool {
+      self.work(STEP_START, "Starting Discord", "");
+      match actions::launch_phencord(path, safe) {
+         Ok(detail) => {
+            self.finished("started", &detail);
+            true
+         },
+         Err(e) => {
+            self.failed("Discord did not start", "", &e);
+            false
+         },
+      }
+   }
+
+   /// Closes Discord, changes it and starts it again when it was open.
+   fn change(
+      &self,
+      path: &Path,
+      mut was_open: bool,
+      news: &str,
+      trouble: &str,
+      change: impl FnOnce() -> Result<String>,
+   ) {
+      let changed = actions::close_discord(path, || self.closing()).and_then(|open| {
+         was_open |= open;
+         change()
+      });
+      match changed {
+         Ok(detail) => {
+            self.snapshot(Some(path));
+            // A start has its own news, only a removal is worth more.
+            if !was_open || (self.start(path, false) && news == REMOVED) {
+               self.finished(news, &detail);
+            }
+         },
+         Err(e) => {
+            if was_open {
+               self.start(path, false);
+            }
+            self.failed(trouble, "", &e);
+         },
+      }
+   }
+
+   fn install(&self, path: &Path, repair: bool, was_open: bool) {
+      let trouble = "Phencord could not be installed";
+      self.change(path, was_open, "installed", trouble, || {
+         let label = if repair {
+            "Installing Phencord again"
+         } else {
+            "Installing Phencord"
+         };
+         self.work(STEP_PHENCORD, label, SIGNING_NOTE);
+         actions::install_phencord(path, repair)
+      });
+   }
+
+   fn uninstall(&self, path: &Path) {
+      let trouble = "Phencord could not be removed";
+      self.change(path, false, REMOVED, trouble, || {
+         self.work("", "Removing Phencord", SIGNING_NOTE);
+         actions::uninstall_phencord(path)
+      });
+   }
+
+   fn setup(&self) {
+      let trouble = "Discord Phoenix could not be downloaded";
+      let open = match actions::close_every_discord(|| self.closing()) {
+         Ok(open) => open,
+         Err(e) => return self.failed(trouble, "", &e),
+      };
+      self.work(STEP_PHOENIX, "Asking Discord for the newest Phoenix", "");
+      let mut shown = None;
+      let downloaded = actions::download_official_phoenix(|version, done, total| {
+         if let Some(event) = download_event(version, done, total, &mut shown) {
+            self.send(event);
+         }
+      });
+      match downloaded {
+         Ok(path) => {
+            self.snapshot(Some(&path));
+            self.install(&path, false, open.is_some());
+         },
+         Err(e) => {
+            if let Some(path) = open {
+               self.start(&path, false);
+            }
+            self.failed(
+               trouble,
+               "Check your internet connection and the free space on your disk, then try again.",
+               &e,
+            );
+         },
+      }
+   }
+}
+
+/// Lets go of the guard and tells the page, also when a command panics.
+struct EndOfWork {
+   guard: Option<InFlightGuard>,
+   page:  Page,
+}
+
+impl Drop for EndOfWork {
+   fn drop(&mut self) {
+      if self.guard.take().is_some() {
+         self.page.send(json!({ "type": "idle" }));
+      }
+   }
+}
+
+pub(crate) fn failure(title: &str, hint: &str, error: &Error) -> Value {
+   let all = format!("{error:#}");
+   // From `close_discord`, and from `patcher` for a file somebody else holds.
+   let (title, message) = if all.contains("close Discord Phoenix first") {
+      (
+         "Discord Phoenix is still open",
+         "The installer could not close it. Quit it yourself, also next to the clock, and try \
+          again."
+            .to_owned(),
+      )
+   } else if all.contains("codesign (persistent local signer) failed") {
+      (
+         "macOS did not let Phencord use the key",
+         "Without this signature Discord does not start. Try again, enter your Mac password and \
+          click Always Allow."
+            .to_owned(),
+      )
+   } else if hint.is_empty() {
+      (title, error.to_string())
+   } else {
+      (title, hint.to_owned())
+   };
+   let detail = if all == message { "" } else { all.as_str() };
+   json!({ "type": "failed", "title": title, "message": message, "detail": detail })
+}
+
+/// The next state of a running download, or `None` while the page would show
+/// the same megabyte again. Every event is a script the window has to run.
+pub(crate) fn download_event(
+   version: &str,
+   done: u64,
+   total: Option<u64>,
+   shown: &mut Option<u64>,
+) -> Option<Value> {
+   if total.is_some_and(|total| done >= total) {
+      return Some(json!({
+          "type": "work",
+          "step": STEP_PHOENIX,
+          "label": "Checking and unpacking Discord Phoenix",
+      }));
+   }
+   let megabyte = done / 1_000_000;
+   if shown.replace(megabyte) == Some(megabyte) {
+      return None;
+   }
+   Some(json!({
+       "type": "work",
+       "step": STEP_PHOENIX,
+       "label": format!("Downloading Discord Phoenix {version}"),
+       "done": done,
+       "total": total,
+   }))
 }
 
 pub(crate) fn handle_ipc(raw: String, proxy: EventLoopProxy<UiEvent>) {
+   let page = Page(proxy);
    let cmd: IpcCommand = match serde_json::from_str(&raw) {
       Ok(c) => c,
       Err(e) => {
-         push_event(
-            &proxy,
-            serde_json::json!({ "type": "modal_error", "title": "Oh No :(", "message": format!("IPC error: {e}") }),
-         );
+         page.failed("This does not work", "", &Error::new(e));
          return;
       },
    };
 
    if matches!(cmd, IpcCommand::Quit) {
       if is_mutation_in_flight() {
-         notify_busy_cannot_quit(&proxy);
+         notify_busy_cannot_quit(&page.0);
       } else {
-         let _ = proxy.send_event(UiEvent::Quit);
+         let _ = page.0.send_event(UiEvent::Quit);
       }
       return;
    }
@@ -112,221 +363,55 @@ pub(crate) fn handle_ipc(raw: String, proxy: EventLoopProxy<UiEvent>) {
    };
 
    std::thread::spawn(move || {
-      let _guard = guard;
-      match cmd {
-         IpcCommand::Init => {
-            match actions::collect_snapshot() {
-               Ok(snap) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "snapshot", "data": snap }),
-                  )
-               },
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "modal_error", "title": "Oh No :(", "message": e.to_string() }),
-                  )
-               },
-            }
-         },
-         IpcCommand::Scan { path } => {
-            push_event(
-               &proxy,
-               serde_json::json!({ "type": "busy", "label": "Checking Discord Phoenix compatibility (sigscan)..." }),
-            );
-            match actions::scan_phoenix_binary(&PathBuf::from(path)) {
-               Ok(sig) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "sigscan", "data": sig }),
-                  )
-               },
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "modal_error", "title": "Compatibility Check Failed", "message": e.to_string() }),
-                  )
-               },
-            }
-         },
-         IpcCommand::Install { path, repair } => {
-            let label = if repair {
-               "Repairing shadow copy and reinstalling Phencord..."
-            } else {
-               "Installing Phencord..."
-            };
-            push_event(
-               &proxy,
-               serde_json::json!({ "type": "busy", "label": label }),
-            );
-            match actions::install_phencord(&PathBuf::from(&path), repair) {
-               Ok(msg) => {
-                  if let Ok(snap) = actions::collect_snapshot() {
-                     push_event(
-                        &proxy,
-                        serde_json::json!({ "type": "snapshot", "data": snap }),
-                     );
-                  }
-                  push_event(
-                     &proxy,
-                     serde_json::json!({
-                         "type": "modal_success",
-                         "title": if repair { "Repaired!" } else { "Installed!" },
-                         "message": "Phencord was successfully installed!",
-                         "extra": msg,
-                         "launch_path": path
-                     }),
-                  );
-               },
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "modal_error", "title": "Install Failed", "message": e.to_string() }),
-                  )
-               },
-            }
-         },
-         IpcCommand::Uninstall { path } => {
-            push_event(
-               &proxy,
-               serde_json::json!({ "type": "busy", "label": "Uninstalling Phencord..." }),
-            );
-            match actions::uninstall_phencord(&PathBuf::from(path)) {
-               Ok(msg) => {
-                  if let Ok(snap) = actions::collect_snapshot() {
-                     push_event(
-                        &proxy,
-                        serde_json::json!({ "type": "snapshot", "data": snap }),
-                     );
-                  }
-                  push_event(
-                     &proxy,
-                     serde_json::json!({
-                         "type": "modal_success",
-                         "title": "Uninstalled",
-                         "message": "Phencord has been uninstalled!",
-                         "extra": msg
-                     }),
-                  );
-               },
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "modal_error", "title": "Uninstall Failed", "message": e.to_string() }),
-                  )
-               },
-            }
-         },
-         IpcCommand::Launch { path, safe } => {
-            push_event(
-               &proxy,
-               serde_json::json!({ "type": "busy", "label": "Launching Phencord..." }),
-            );
-            match actions::launch_phencord(&PathBuf::from(path), safe) {
-               Ok(msg) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({
-                         "type": "modal_success",
-                         "title": "Launched!",
-                         "message": "Discord Phoenix started with Phencord.",
-                         "extra": msg
-                     }),
-                  )
-               },
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "modal_error", "title": "Launch Failed", "message": e.to_string() }),
-                  )
-               },
-            }
-         },
-         IpcCommand::DownloadPhoenix => {
-            push_event(
-               &proxy,
-               serde_json::json!({ "type": "busy", "label": "Downloading official Discord Phoenix from updates.discord.com & verifying SHA-256..." }),
-            );
-            match actions::download_official_phoenix() {
-               Ok((ver, path)) => {
-                  if let Ok(snap) = actions::collect_snapshot() {
-                     push_event(
-                        &proxy,
-                        serde_json::json!({ "type": "snapshot", "data": snap }),
-                     );
-                  }
-                  push_event(
-                     &proxy,
-                     serde_json::json!({
-                         "type": "modal_success",
-                         "title": "Discord Phoenix Ready!",
-                         "message": format!("Downloaded official Discord Phoenix v{ver}."),
-                         "extra": path
-                     }),
-                  );
-               },
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "modal_error", "title": "Download Failed", "message": e.to_string() }),
-                  )
-               },
-            }
-         },
-         IpcCommand::CheckUpdate => {
-            match actions::check_updates_summary() {
-               Ok(val) => push_event(&proxy, serde_json::json!({ "type": "update", "data": val })),
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({ "type": "update_err", "message": e.to_string() }),
-                  )
-               },
-            }
-         },
-         IpcCommand::SelfUpdate => {
-            push_event(
-               &proxy,
-               serde_json::json!({ "type": "busy", "label": "Downloading, installing, and restarting Phencord Installer..." }),
-            );
-            match actions::self_update_installer() {
-               Ok(outcome) => {
-                  if outcome.relaunched {
-                     std::process::exit(0);
-                  }
-                  push_event(
-                     &proxy,
-                     serde_json::json!({
-                         "type": "modal_success",
-                         "title": "Installer Update Ready",
-                         "message": outcome.message,
-                         "extra": outcome.detail,
-                     }),
-                  );
-               },
-               Err(e) => {
-                  push_event(
-                     &proxy,
-                     serde_json::json!({
-                         "type": "modal_error",
-                         "title": "Installer Update Failed",
-                         "message": e.to_string(),
-                         "offer_release_url": true,
-                     }),
-                  )
-               },
-            }
-         },
-         IpcCommand::OpenUrl { url } => {
-            if let Err(e) = actions::open_external_url(&url) {
-               push_event(
-                  &proxy,
-                  serde_json::json!({ "type": "modal_error", "title": "Blocked URL", "message": e.to_string() }),
-               );
-            }
-         },
-         IpcCommand::Quit => {},
-      }
+      let end = EndOfWork { guard, page };
+      run(cmd, &end.page);
    });
+}
+
+fn run(cmd: IpcCommand, page: &Page) {
+   match cmd {
+      IpcCommand::Init { path } => page.snapshot(path.as_deref().map(Path::new)),
+      IpcCommand::Setup => page.setup(),
+      IpcCommand::Install { path, repair } => page.install(&PathBuf::from(path), repair, false),
+      IpcCommand::Uninstall { path } => page.uninstall(&PathBuf::from(path)),
+      IpcCommand::Launch { path, safe } => {
+         let path = PathBuf::from(path);
+         // One that is open would only come to the front, with all its plugins.
+         if safe {
+            if let Err(e) = actions::close_discord(&path, || page.closing()) {
+               return page.failed("Discord did not start", "", &e);
+            }
+         }
+         page.start(&path, safe);
+      },
+      IpcCommand::CheckUpdate => {
+         // Without an answer the page just shows the version of this installer.
+         if let Ok(update) = actions::check_updates_summary() {
+            page.send(json!({ "type": "update", "data": update }));
+         }
+      },
+      IpcCommand::SelfUpdate => {
+         page.work("", "Downloading the new installer", "");
+         match actions::self_update_installer() {
+            Ok(outcome) if outcome.relaunched => std::process::exit(0),
+            Ok(outcome) => {
+               page.finished(
+                  "updated",
+                  &format!("{} {}", outcome.message, outcome.detail),
+               )
+            },
+            Err(e) => {
+               let mut event = failure("The new installer could not be downloaded", "", &e);
+               event["offer_release"] = true.into();
+               page.send(event);
+            },
+         }
+      },
+      IpcCommand::OpenUrl { url } => {
+         if let Err(e) = actions::open_external_url(&url) {
+            page.failed("This page cannot be opened", "", &e);
+         }
+      },
+      IpcCommand::Quit => {},
+   }
 }

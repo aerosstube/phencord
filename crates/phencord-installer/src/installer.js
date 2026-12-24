@@ -1,292 +1,443 @@
+// The conversation with the program. It answers with events
+// (`window.__phencordEvent`), the page sends commands. What is installed is
+// always read from the last snapshot, so the one main button can do the next
+// thing that is needed.
+
 let snapshot = null;
-let latestReleaseUrl = '';
-let selectedIdx = 0; // 0..installs.length-1, or installs.length for custom location
-let customPath = '';
+let chosen = '';
+let running = null; // the command that runs right now
+let work = {}; // what the program says about it
+let progress = []; // the last seconds of a download
+let secondsLeft = Infinity; // as long as nobody can know
+let asking = ''; // '', 'uninstall' or 'choose'
+let failure = null;
+let news = ''; // 'removed' or 'started'
+let startedSafe = false;
+let unknown = null; // findings about a Discord that this Phencord does not know
+let refused = false; // the system does not start this Discord
+let update = null;
+let hasDyed = false; // the bird has had other colors
+let wantsFocus = false; // the main button had the focus when it was switched off
+let now = {}; // the screen that is shown
 
-function send(obj) {
-  window.ipc.postMessage(JSON.stringify(obj));
+function send(command) {
+  window.ipc.postMessage(JSON.stringify(command));
 }
 
-function selectedPath() {
-  if (!snapshot) return '';
-  if (selectedIdx < snapshot.installs.length) {
-    return snapshot.installs[selectedIdx].path;
-  }
-  return customPath.trim();
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
 }
 
-function updateButtons() {
-  const hasTarget = !!selectedPath();
-  const cur = snapshot && selectedIdx < snapshot.installs.length ? snapshot.installs[selectedIdx] : null;
-  document.getElementById('installBtn').disabled = !hasTarget;
-  document.getElementById('repairBtn').disabled = !hasTarget;
-  document.getElementById('uninstallBtn').disabled = !hasTarget || (cur ? !cur.is_patched : false);
+function target() {
+  return (snapshot && snapshot.installs.find((i) => i.path === chosen)) || null;
 }
 
-function renderList() {
-  const list = document.getElementById('installList');
-  const installs = snapshot?.installs || [];
-  const frag = document.createDocumentFragment();
+// ---- What can be done ----
 
-  if (installs.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'empty-note';
-    empty.append('No Discord Phoenix installs found. Click ');
-    const strong = document.createElement('strong');
-    strong.textContent = 'Download Phoenix';
-    empty.append(
-      strong,
-      ' below to fetch the official build from Discord, or enter a custom location.'
-    );
-    frag.appendChild(empty);
-  }
-
-  installs.forEach((inst, i) => {
-    const row = document.createElement('div');
-    row.className = selectedIdx === i ? 'install-row selected' : 'install-row';
-    row.dataset.idx = String(i);
-
-    const radioLine = document.createElement('div');
-    radioLine.className = 'radio-line';
-
-    const dot = document.createElement('span');
-    dot.className = 'radio-dot';
-    radioLine.appendChild(dot);
-
-    const labelSpan = document.createElement('span');
-    labelSpan.textContent = String(inst.label ?? '');
-    radioLine.appendChild(labelSpan);
-
-    if (inst.is_patched) {
-      const badge = document.createElement('span');
-      badge.className = 'badge-installed';
-      badge.textContent = '[Phencord Installed]';
-      radioLine.appendChild(badge);
-    }
-
-    const pathDiv = document.createElement('div');
-    pathDiv.className = 'install-path';
-    pathDiv.textContent = String(inst.path ?? '');
-
-    row.append(radioLine, pathDiv);
-    row.addEventListener('click', () => {
-      selectedIdx = i;
-      renderList();
-      updateButtons();
-    });
-    frag.appendChild(row);
-  });
-
-  const customIdx = installs.length;
-  const customRow = document.createElement('div');
-  customRow.className = selectedIdx === customIdx ? 'install-row selected' : 'install-row';
-  customRow.dataset.idx = String(customIdx);
-
-  const customRadioLine = document.createElement('div');
-  customRadioLine.className = 'radio-line';
-
-  const customDot = document.createElement('span');
-  customDot.className = 'radio-dot';
-  const customLabel = document.createElement('span');
-  customLabel.textContent = 'Custom Install Location';
-  customRadioLine.append(customDot, customLabel);
-  customRow.appendChild(customRadioLine);
-
-  let customInp = null;
-  if (selectedIdx === customIdx) {
-    customInp = document.createElement('input');
-    customInp.className = 'custom-input';
-    customInp.id = 'customInput';
-    customInp.type = 'text';
-    customInp.placeholder = '/Applications/Discord Development.app';
-    customInp.value = customPath;
-    customInp.addEventListener('input', () => {
-      customPath = customInp.value;
-      updateButtons();
-    });
-    customRow.appendChild(customInp);
-  }
-
-  customRow.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'customInput') return;
-    selectedIdx = customIdx;
-    renderList();
-    updateButtons();
-  });
-  frag.appendChild(customRow);
-
-  list.replaceChildren(frag);
-  if (customInp) {
-    customInp.focus();
-  }
-  updateButtons();
+function run(command) {
+  if (running) return;
+  const t = target();
+  const was = t && command.action !== 'setup' ? t.phencord : 'none';
+  running = { ...command, was, picture: snapshot ? idleScreen().picture : {} };
+  work = { label: 'One moment' };
+  progress = [];
+  secondsLeft = Infinity;
+  asking = '';
+  failure = null;
+  news = '';
+  startedSafe = !!command.safe;
+  render();
+  send(command);
 }
 
-function openModal({ title, msg, extra, kind, busy, launchPath, releaseUrl }) {
-  const bd = document.getElementById('modalBackdrop');
-  const t = document.getElementById('modalTitle');
-  const m = document.getElementById('modalMsg');
-  const ex = document.getElementById('modalExtra');
-  const sp = document.getElementById('modalSpinner');
-  const acts = document.getElementById('modalActions');
-
-  t.textContent = title;
-  t.className = 'modal-title' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
-  m.textContent = msg || '';
-  sp.style.display = busy ? 'block' : 'none';
-
-  if (extra) {
-    ex.textContent = extra;
-    ex.style.display = 'block';
-  } else {
-    ex.style.display = 'none';
-  }
-
-  acts.replaceChildren();
-  if (!busy) {
-    if (launchPath) {
-      const lbtn = document.createElement('button');
-      lbtn.className = 'btn-secondary';
-      lbtn.style.background = 'var(--green)';
-      lbtn.style.color = 'var(--bg-dim)';
-      lbtn.style.borderColor = 'var(--green)';
-      lbtn.textContent = 'Launch Phencord';
-      lbtn.onclick = () => send({ action: 'launch', path: launchPath, safe: false });
-      acts.appendChild(lbtn);
-    }
-    if (releaseUrl) {
-      const rbtn = document.createElement('button');
-      rbtn.className = 'btn-secondary';
-      rbtn.style.background = 'var(--yellow)';
-      rbtn.style.color = 'var(--bg-dim)';
-      rbtn.style.borderColor = 'var(--yellow)';
-      rbtn.textContent = 'Open Release Page';
-      rbtn.onclick = () => send({ action: 'open_url', url: releaseUrl });
-      acts.appendChild(rbtn);
-    }
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'btn-secondary';
-    closeBtn.textContent = 'Close';
-    closeBtn.onclick = () => bd.classList.remove('open');
-    acts.appendChild(closeBtn);
-  }
-  bd.classList.add('open');
+function setup() {
+  run({ action: 'setup' });
 }
-
-window.__phencordEvent = function(evt) {
-  if (evt.type === 'busy') {
-    openModal({ title: 'Please Wait...', msg: evt.label, busy: true });
+function install() {
+  run({ action: 'install', path: chosen, repair: false });
+}
+function repair() {
+  run({ action: 'install', path: chosen, repair: true });
+}
+function start() {
+  run({ action: 'launch', path: chosen, safe: false });
+}
+function startSafe() {
+  run({ action: 'launch', path: chosen, safe: true });
+}
+function uninstall() {
+  run({ action: 'uninstall', path: chosen });
+}
+function ask(what) {
+  return () => {
+    asking = what;
+    failure = null;
+    if (what === 'choose') fillChooser();
+    render();
+  };
+}
+function getUpdate() {
+  if (update.can_self_update) {
+    run({ action: 'self_update' });
     return;
   }
-  if (evt.type === 'snapshot') {
+  send({ action: 'open_url', url: update.url });
+  $('dyeBtn').hidden = true;
+  $('note').hidden = false;
+  setText('note', 'It opens in your browser');
+}
+const ACTION_OF = new Map([
+  [setup, 'setup'],
+  [install, 'install'],
+  [repair, 'install'],
+  [start, 'launch'],
+  [getUpdate, 'self_update'],
+]);
+
+// ---- The words and the buttons ----
+
+function setText(id, text) {
+  const node = $(id);
+  if (node.textContent === text) return false;
+  node.textContent = text;
+  return true;
+}
+
+// A window that nobody sees stands still, its words would stay invisible.
+const mayMove = () => !calm.matches && !document.hidden;
+
+function fadeIn(...ids) {
+  if (!mayMove()) return;
+  for (const id of ids) {
+    $(id).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+  }
+}
+
+function render() {
+  if (!snapshot) {
+    // Even the first answer can be an error, then there is nothing else to show.
+    if (failure) {
+      setText('title', failure.title);
+      setText('text', failure.text);
+    }
+    return;
+  }
+  const first = document.body.classList.contains('waiting');
+  now = currentScreen();
+
+  const changed = setText('title', now.title);
+  setText('text', now.text || '');
+  // The bird is for the mouse, its note does the same for the keyboard.
+  $('note').hidden = !!now.dyeable;
+  $('dyeBtn').hidden = !now.dyeable;
+  setText(now.dyeable ? 'dyeBtn' : 'note', now.note || '');
+  setText('version', `v${snapshot.version}`);
+  if (changed) fadeIn('words', 'mainLabel');
+
+  const main = $('mainBtn');
+  const hadFocus = document.activeElement === main;
+  setText('mainLabel', now.main ? now.main.label : now.busy);
+  main.disabled = !now.main;
+  if (main.disabled) hover.main = 0;
+  // A button that is switched off loses the focus, it gets it back afterwards.
+  if (hadFocus && main.disabled) wantsFocus = true;
+  if (wantsFocus && !main.disabled) {
+    main.focus({ preventScroll: true });
+    wantsFocus = false;
+  }
+
+  const newer = !!update && update.has_update && !running;
+  $('updateBtn').hidden = !newer;
+  $('version').hidden = newer;
+  if (newer) setText('updateBtn', `Get v${update.latest}`);
+
+  renderSheet();
+  (first ? showFirst : show)(now.picture);
+  document.body.classList.remove('waiting');
+  fitWords();
+}
+
+// Between the wing and the card, in units of the stage.
+const ROOM_FOR_WORDS = 138;
+
+// Not every system has a narrow font. Long words get smaller letters, so that a
+// title stays below the wing and a label stays on its paper.
+function fitWords() {
+  const title = $('title');
+  for (let size = 2.7; size >= 1.9; size -= 0.2) {
+    title.style.fontSize = `${size}em`;
+    if ($('words').offsetHeight <= ROOM_FOR_WORDS * view.scale) break;
+  }
+  const wound = Math.max(goal.card, 0.54 * (1 - goal.laid));
+  const room = { mainLabel: CARD.width - labelStart(wound) - 26, tagLabel: 45 };
+  for (const [id, width] of Object.entries(room)) {
+    const label = $(id);
+    label.style.fontSize = '';
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const share = (width * view.scale) / range.getBoundingClientRect().width;
+    if (share < 1) label.style.fontSize = `${parseFloat(getComputedStyle(label).fontSize) * share}px`;
+  }
+}
+
+// ---- The sheet: more to do, the technical text, or the choice of a Discord ----
+
+let sheet = ''; // '', 'more', 'details' or 'chooser'
+
+function rowsOfSheet() {
+  if (now.busy) return [];
+  const details = {
+    label: 'Technical text',
+    hint: 'For a question or a report',
+    run: () => openSheet('details'),
+  };
+  return [...(now.detail ? [details] : []), ...now.more];
+}
+
+function renderSheet() {
+  const rows = rowsOfSheet();
+  if (asking === 'choose' && !running) sheet = 'chooser';
+  else if (sheet === 'chooser' || !rows.length || (sheet === 'details' && !now.detail)) sheet = '';
+
+  const tag = now.tag || (rows.length ? { label: 'More', run: () => openSheet(sheet ? '' : 'more') } : null);
+  $('tagBtn').hidden = !tag;
+  $('tagBtn').onclick = tag && tag.run;
+  setText('tagLabel', tag ? tag.label : '');
+  $('tagBtn').toggleAttribute('aria-haspopup', !!tag && tag.label === 'More');
+
+  // Only when they are others, else a new event would take the focus away.
+  const list = JSON.stringify(rows.map((row) => [row.label, row.hint]));
+  if ($('rows').dataset.list !== list) {
+    $('rows').dataset.list = list;
+    $('rows').replaceChildren(...rows.map(buildRow));
+  }
+  setText('tech', now.detail || '');
+  showSheet();
+}
+
+function buildRow({ label, hint, run: act }) {
+  const row = el('button', 'row');
+  row.type = 'button';
+  row.append(el('b', '', label), el('small', '', hint));
+  row.addEventListener('click', () => {
+    closeSheet();
+    act();
+  });
+  return row;
+}
+
+function openSheet(what) {
+  sheet = what;
+  showSheet();
+  if (what === 'details') $('tech').focus();
+}
+
+function showSheet() {
+  const node = $('sheet');
+  const wasHidden = node.hidden;
+  $('rows').hidden = sheet !== 'more';
+  $('details').hidden = sheet !== 'details';
+  $('chooser').hidden = sheet !== 'chooser';
+  node.hidden = !sheet;
+  $('tagBtn').setAttribute('aria-expanded', String(!!sheet));
+  // The sheet lies on the words and is never lower than they are. The ends of
+  // their last letters would still look out below it.
+  $('words').style.visibility = sheet ? 'hidden' : '';
+  if (!sheet) return;
+  node.style.minHeight = `${$('words').offsetHeight + 12 * view.scale}px`;
+  soil('sheet');
+  wake();
+  if (wasHidden && mayMove()) {
+    const from = { transform: 'rotate(-2.2deg) translateY(-10px) scale(1.03)' };
+    node.animate([from, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.3,1.25)' });
+  }
+}
+
+function closeSheet() {
+  sheet = '';
+  showSheet();
+}
+
+function copyDetails() {
+  const { textContent: text } = $('tech');
+  const select = () => {
+    getSelection().selectAllChildren($('tech'));
+    document.execCommand('copy');
+    getSelection().removeAllRanges();
+  };
+  // The clipboard needs a secure page, not every engine takes ours for one.
+  if (navigator.clipboard) navigator.clipboard.writeText(text).catch(select);
+  else select();
+  $('copyBtn').textContent = 'Copied';
+  setTimeout(() => ($('copyBtn').textContent = 'Copy'), 1600);
+}
+
+function dyeBird() {
+  hasDyed = true;
+  takeNextPalette();
+  render();
+}
+
+function useChosen() {
+  const path = $('otherPath').value.trim();
+  const picked = document.querySelector('#found input:checked');
+  if (path) run({ action: 'init', path });
+  else if (picked) run({ action: 'init', path: picked.value });
+  else $('otherPath').focus();
+}
+
+function fillChooser() {
+  $('chooserTitle').textContent = snapshot.installs.length ? 'Which Discord?' : 'Where is Discord Phoenix?';
+  $('otherPath').placeholder = snapshot.path_example;
+  $('found').replaceChildren(
+    ...snapshot.installs.map((install) => {
+      const row = el('label', 'row');
+      const radio = el('input');
+      radio.type = 'radio';
+      radio.name = 'discord';
+      radio.value = install.path;
+      radio.checked = install.path === chosen;
+      // A long path may break after each folder.
+      const folders = install.path.match(/[^\\/]*[\\/]?/g).flatMap((part) => [part, el('wbr')]);
+      const path = el('small');
+      path.append(...folders);
+      row.append(radio, el('b', '', install.label), path);
+      return row;
+    }),
+  );
+}
+
+// ---- What the program says ----
+
+function follow({ done, total }) {
+  const at = performance.now();
+  progress.push({ at, done });
+  while (progress.length > 2 && at - progress[1].at > 10000) progress.shift();
+  const [first] = progress;
+  const seconds = (at - first.at) / 1000;
+  if (!total || seconds < 3 || done <= first.done) return;
+  const left = ((total - done) * seconds) / (done - first.done);
+  // The speed goes up and down. The words follow it up only when it has really
+  // become slower, else they would jump there and back.
+  if (left < secondsLeft || left > secondsLeft * 1.6) secondsLeft = left;
+}
+
+const EVENTS = {
+  snapshot(evt) {
     snapshot = evt.data;
-    document.getElementById('installerVer').textContent = `Installer v${snapshot.version} (${snapshot.os}/${snapshot.arch})`;
-    if (snapshot.installs.length > 0 && selectedIdx > snapshot.installs.length) {
-      selectedIdx = 0;
-    }
-    renderList();
-    return;
-  }
-  if (evt.type === 'update') {
-    const d = evt.data;
-    const el = document.getElementById('releaseStatus');
-    const latest = String(d.latest ?? '');
-    latestReleaseUrl = typeof d.url === 'string' ? d.url : '';
-    if (d.has_update) {
-      const strong = document.createElement('strong');
-      strong.className = 'tag-yellow';
-      strong.textContent = `v${latest}`;
-      const btn = document.createElement('button');
-      btn.className = 'update-btn';
-      btn.type = 'button';
-      if (d.can_self_update) {
-        btn.textContent = 'Update Installer';
-        btn.onclick = () => send({ action: 'self_update' });
-      } else {
-        btn.textContent = 'Download Update';
-        btn.onclick = () => {
-          if (latestReleaseUrl) send({ action: 'open_url', url: latestReleaseUrl });
-        };
-      }
-      el.replaceChildren('Latest Phencord: ', strong, btn);
-    } else {
-      const span = document.createElement('span');
-      span.className = 'tag-green';
-      span.textContent = '(Up to date)';
-      el.replaceChildren(`Latest Phencord: v${latest} `, span);
-    }
-    return;
-  }
-  if (evt.type === 'update_err') {
-    const el = document.getElementById('releaseStatus');
-    const span = document.createElement('span');
-    span.className = 'tag-yellow';
-    span.textContent = 'Local Dev Build';
-    el.replaceChildren(span);
-    return;
-  }
-  if (evt.type === 'sigscan') {
-    const s = evt.data;
-    const lines = [
-      `Format:      ${s.format} / ${s.arch} (${s.function_count} functions)`,
-      `access_gate: ${s.access_gate_ok ? 'OK' : 'FAIL'} - ${s.access_gate_detail}`,
-      `mana_theme:  ${s.mana_theme_ok ? 'OK' : 'FAIL'} - ${s.mana_theme_detail}`,
-      `gateway:     ${s.gateway_ok ? 'OK' : 'FAIL'} - ${s.gateway_detail}`,
-      `settings:    ${s.settings_ok ? 'OK' : 'FAIL'} - ${s.settings_detail}`,
-    ].join('\n');
-    openModal({
-      title: 'Compatibility Check',
-      msg: s.access_gate_ok && s.mana_theme_ok ? 'This Discord Phoenix build is compatible with Phencord.' : 'Some signatures did not match.',
-      extra: lines,
-      kind: s.access_gate_ok && s.mana_theme_ok ? 'ok' : 'err'
-    });
-    return;
-  }
-  if (evt.type === 'modal_success') {
-    openModal({
+    if (snapshot.chosen !== chosen) [unknown, refused] = [null, false];
+    chosen = snapshot.chosen || '';
+    render();
+  },
+  knows_discord(evt) {
+    unknown = evt.known ? null : evt.detail;
+    refused = !evt.starts;
+    render();
+  },
+  work(evt) {
+    running = running || { was: 'none', picture: {} };
+    work = { ...evt, hint: work.hint };
+    if (evt.done > 0) follow(evt);
+    render();
+  },
+  // Comes after every command, also when it failed.
+  idle() {
+    running = null;
+    render();
+  },
+  finished(evt) {
+    news = evt.what;
+  },
+  failed(evt) {
+    failure = {
       title: evt.title,
-      msg: evt.message,
-      extra: evt.extra,
-      kind: 'ok',
-      launchPath: evt.launch_path
-    });
-    return;
-  }
-  if (evt.type === 'modal_error') {
-    openModal({
-      title: evt.title || 'Oh No :(',
-      msg: evt.message,
-      kind: 'err',
-      releaseUrl: evt.offer_release_url ? latestReleaseUrl : ''
-    });
-  }
+      text: evt.message,
+      detail: evt.detail,
+      offer_release: evt.offer_release,
+      action: running && running.action,
+    };
+    news = '';
+    render();
+  },
+  wait() {
+    work.hint = 'Please wait until this is finished, then close the window.';
+    render();
+  },
+  update(evt) {
+    update = evt.data;
+    render();
+  },
 };
 
-document.getElementById('refreshBtn').addEventListener('click', () => send({ action: 'init' }));
-document.getElementById('installBtn').addEventListener('click', () => {
-  const p = selectedPath();
-  if (p) send({ action: 'install', path: p, repair: false });
+window.__phencordEvent = (evt) => {
+  const handler = EVENTS[evt.type];
+  if (handler) handler(evt);
+};
+
+// ---- Hands ----
+
+for (const [id, name] of [
+  ['mainBtn', 'main'],
+  ['tagBtn', 'tag'],
+]) {
+  const button = $(id);
+  const raise = (height) => () => {
+    hover[name] = button.disabled ? 0 : height;
+    wake();
+  };
+  button.addEventListener('pointerenter', raise(1));
+  button.addEventListener('pointerleave', raise(0));
+  button.addEventListener('pointerdown', raise(-1.4));
+  button.addEventListener('pointerup', raise(1));
+}
+$('mainBtn').addEventListener('pointerenter', () => {
+  if (now.main && now.dyeable) playChord(3, 0.5, true);
 });
-document.getElementById('repairBtn').addEventListener('click', () => {
-  const p = selectedPath();
-  if (p) send({ action: 'install', path: p, repair: true });
+$('mainBtn').addEventListener('click', () => now.main && now.main.run());
+$('updateBtn').addEventListener('click', getUpdate);
+$('dyeBtn').addEventListener('click', dyeBird);
+$('copyBtn').addEventListener('click', copyDetails);
+$('closeBtn').addEventListener('click', closeSheet);
+$('chooser').addEventListener('submit', (event) => {
+  event.preventDefault();
+  useChosen();
 });
-document.getElementById('uninstallBtn').addEventListener('click', () => {
-  const p = selectedPath();
-  if (p) send({ action: 'uninstall', path: p });
+
+const isOverPage = (event) => !!event.target.closest('button, #sheet');
+let lastPoint = null;
+window.addEventListener('pointermove', (event) => {
+  const point = toStage(event.clientX, event.clientY);
+  const over = !isOverPage(event);
+  if (lastPoint && over) pluck(lastPoint, point);
+  lastPoint = point;
+  document.body.style.cursor = now.dyeable && over && isOverBird(point) ? 'pointer' : '';
 });
-document.getElementById('phoenixBtn').addEventListener('click', () => send({ action: 'download_phoenix' }));
-document.getElementById('sigscanLink').addEventListener('click', () => {
-  const p = selectedPath();
-  if (p) send({ action: 'scan', path: p });
+document.documentElement.addEventListener('pointerleave', () => (lastPoint = null));
+window.addEventListener('pointerdown', (event) => {
+  if (sheet && sheet !== 'chooser' && !isOverPage(event)) closeSheet();
 });
-document.getElementById('launchLink').addEventListener('click', () => {
-  const p = selectedPath();
-  if (p) send({ action: 'launch', path: p, safe: false });
+window.addEventListener('click', (event) => {
+  if (now.dyeable && !isOverPage(event) && isOverBird(toStage(event.clientX, event.clientY))) dyeBird();
 });
-document.getElementById('safeLink').addEventListener('click', () => {
-  const p = selectedPath();
-  if (p) send({ action: 'launch', path: p, safe: true });
+
+window.addEventListener('keydown', (event) => {
+  const rows = [...document.querySelectorAll('#rows .row')];
+  if (event.key === 'Escape' && (asking || sheet)) {
+    if (asking) ask('')();
+    else closeSheet();
+    $('tagBtn').focus({ preventScroll: true });
+  } else if (event.key === 'Enter' && document.activeElement === document.body) {
+    // The usual key for the main button. A question wants a real click.
+    if (now.main && !asking) now.main.run();
+  } else if (sheet === 'more' && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+    event.preventDefault();
+    const at = rows.indexOf(document.activeElement);
+    const to = event.key === 'ArrowDown' ? at + 1 : at < 0 ? rows.length - 1 : at - 1;
+    rows[(to + rows.length) % rows.length].focus();
+  }
 });
 
 window.addEventListener('keydown', (e) => {
@@ -295,14 +446,23 @@ window.addEventListener('keydown', (e) => {
   const key = (e.key || '').toLowerCase();
   const isNonAsciiChar = key.length === 1 && key.charCodeAt(0) >= 128;
   const isQuitKey =
-    key === 'q' ||
-    key === 'w' ||
-    (isNonAsciiChar && (e.code === 'KeyQ' || e.code === 'KeyW'));
+    key === 'q' || key === 'w' || (isNonAsciiChar && (e.code === 'KeyQ' || e.code === 'KeyW'));
   if (isQuitKey) {
     e.preventDefault();
     send({ action: 'quit' });
   }
 });
+
+function resize() {
+  fitWindow();
+  const { scale, left, top } = view;
+  Object.assign($('stage').style, { left: `${left}px`, top: `${top}px`, fontSize: `${10 * scale}px` });
+  if (!snapshot) return;
+  fitWords();
+  if (sheet) showSheet();
+}
+window.addEventListener('resize', resize);
+resize();
 
 send({ action: 'init' });
 send({ action: 'check_update' });

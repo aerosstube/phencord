@@ -1,6 +1,9 @@
 use std::{
    fs,
-   path::Path,
+   path::{
+      Path,
+      PathBuf,
+   },
    process::Command,
 };
 
@@ -12,13 +15,16 @@ use anyhow::{
 use phencord_common::{
    PhencordConfig,
    PhencordPaths,
+   processes,
 };
 use phencord_sigscan::{
    BinaryImage,
+   ScanReport,
    locate_all,
    patcher,
    prewarm_executable,
    prewarm_sig_cache,
+   read_sig_cache,
    resolve_scan_executable,
 };
 #[cfg(target_os = "windows")]
@@ -26,78 +32,136 @@ use phencord_updater::CURRENT_VERSION;
 use phencord_updater::{
    current_discord_arch,
    current_discord_platform,
-   download_and_install_phoenix,
+   download_and_install_phoenix_with_progress,
    fetch_phoenix_manifest,
 };
 
 use super::{
-   SigSummary,
+   ScanSummary,
    launcher_name,
    loader_name,
    payload::resolve_bundled_binary,
-   target::validate_phoenix_target,
+   target::{
+      ValidatedPhoenixTarget,
+      find_all_phoenix_installs,
+      validate_phoenix_target,
+   },
    wasm_payload::sync_bundled_wasm_plugins,
 };
 
-pub fn scan_phoenix_binary(app_path: &Path) -> Result<SigSummary> {
+/// What the scanner finds in this Discord, from the cache when it has looked at
+/// it before.
+fn scan_report(app_path: &Path) -> Result<ScanReport> {
    let target = validate_phoenix_target(app_path)?;
    let scan_exe = resolve_scan_executable(&target.canon_exe);
    let bytes =
       fs::read(&scan_exe).with_context(|| format!("Failed to read {}", scan_exe.display()))?;
    let img = BinaryImage::from_bytes(&bytes)?;
-   let r = locate_all(&img);
-   if let Ok(paths) = PhencordPaths::resolve() {
-      prewarm_sig_cache(&paths, &img, &r);
+   let paths = PhencordPaths::resolve()?;
+   if let Some(known) = read_sig_cache(&paths.sig_cache_path(&img.sig_cache_key()), &img) {
+      return Ok(known);
    }
+   let report = locate_all(&img);
+   prewarm_sig_cache(&paths, &img, &report);
+   Ok(report)
+}
 
-   let (ag_ok, ag_det) = match r.access_gate {
-      Ok(g) => (true, format!("{} evaluator(s)", g.evaluator_rvas.len())),
-      Err(e) => (false, e),
-   };
-   let (mt_ok, mt_det) = match r.mana_theme {
-      Ok(m) => {
-         (
-            m.semantic_get_mut_rva.is_some(),
-            format!(
-               "get_mut={:?}, {} refs",
-               m.semantic_get_mut_rva.map(|v| format!("{v:#x}")),
+/// Without these three Discord starts, but Phencord cannot show its pages.
+fn fits(report: &ScanReport) -> bool {
+   report.access_gate.is_ok() && report.settings.is_ok() && report.gpui.is_ok()
+}
+
+/// Looks whether this Phencord can work in this Discord. A new Discord moves
+/// things around, and Phencord finds them only when it was made for that build.
+pub fn scan_phoenix_binary(app_path: &Path) -> Result<ScanSummary> {
+   let r = scan_report(app_path)?;
+   let fits = fits(&r);
+   let access = r
+      .access_gate
+      .map(|g| format!("{} evaluator(s)", g.evaluator_rvas.len()));
+   let settings = r
+      .settings
+      .map(|s| format!("{} refs", s.desktop_phoenix_rvas.len()));
+   let themes = r.mana_theme.and_then(|m| {
+      match m.semantic_get_mut_rva {
+         Some(rva) => {
+            Ok(format!(
+               "get_mut={rva:#x}, {} refs",
                m.mana_theme_ref_rvas.len()
-            ),
-         )
-      },
-      Err(e) => (false, e),
-   };
-   let (gw_ok, gw_det) = match r.gateway {
-      Ok(g) => {
-         (
-            true,
-            format!(
-               "{} adopt, {} dispatch",
-               g.socket_adopt_rvas.len(),
-               g.dispatch_observer_rvas.len()
-            ),
-         )
-      },
-      Err(e) => (false, e),
-   };
-   let (st_ok, st_det) = match r.settings {
-      Ok(s) => (true, format!("{} refs", s.desktop_phoenix_rvas.len())),
-      Err(e) => (false, e),
-   };
+            ))
+         },
+         None => Err("get_mut not found".to_owned()),
+      }
+   });
+   let gateway = r.gateway.map(|g| {
+      format!(
+         "{} adopt, {} dispatch",
+         g.socket_adopt_rvas.len(),
+         g.dispatch_observer_rvas.len()
+      )
+   });
 
-   Ok(SigSummary {
-      format:             format!("{:?}", r.format),
-      arch:               format!("{:?}", r.arch),
-      function_count:     r.function_count,
-      access_gate_ok:     ag_ok,
-      access_gate_detail: ag_det,
-      mana_theme_ok:      mt_ok,
-      mana_theme_detail:  mt_det,
-      gateway_ok:         gw_ok,
-      gateway_detail:     gw_det,
-      settings_ok:        st_ok,
-      settings_detail:    st_det,
+   let pages = r.gpui.map(|_| "all".to_owned());
+
+   let mut detail = format!(
+      "program:  {:?} / {:?}, {} functions",
+      r.format, r.arch, r.function_count
+   );
+   for (name, part) in [
+      ("access:  ", access),
+      ("settings:", settings),
+      ("pages:   ", pages),
+      ("themes:  ", themes),
+      ("gateway: ", gateway),
+   ] {
+      let (word, text) = match &part {
+         Ok(text) => ("found", text),
+         Err(text) => ("missing", text),
+      };
+      detail.push_str(&format!("\n{name} {word}, {text}"));
+   }
+   let starts = is_startable(&validate_phoenix_target(app_path)?);
+   Ok(ScanSummary {
+      fits,
+      starts,
+      detail,
    })
+}
+
+/// macOS refuses a program that does not match its signature, which is what
+/// stays when somebody denies `codesign` the key. The rest of the app does not
+/// count: the updater inside Discord replaces the library without signing anew.
+#[cfg(target_os = "macos")]
+pub(super) fn is_startable(target: &ValidatedPhoenixTarget) -> bool {
+   Command::new("/usr/bin/codesign")
+      .args(["--verify", "--ignore-resources", "--"])
+      .arg(&target.macos_bundle)
+      .output()
+      .map_or(true, |out| out.status.success())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_startable(_target: &ValidatedPhoenixTarget) -> bool {
+   true
+}
+
+/// Closes this Discord Phoenix and says whether it was open. `on_open` is
+/// called before the closing.
+pub fn close_discord(app_path: &Path, on_open: impl FnOnce()) -> Result<bool> {
+   processes::close_discord(&validate_phoenix_target(app_path)?.canon_exe, on_open)
+}
+
+/// Closes every Discord Phoenix the installer knows and returns the one that
+/// was open. A new copy may replace it, and could not start next to it.
+pub fn close_every_discord(on_open: impl Fn()) -> Result<Option<PathBuf>> {
+   let mut open = None;
+   for install in find_all_phoenix_installs(None) {
+      let path = PathBuf::from(install.path);
+      if close_discord(&path, &on_open)? {
+         open = Some(path);
+      }
+   }
+   Ok(open)
 }
 
 fn ensure_starter_home() -> Result<PhencordPaths> {
@@ -216,22 +280,6 @@ pub fn launch_phencord(phoenix_app: &Path, safe_mode: bool) -> Result<String> {
    #[cfg(target_os = "windows")]
    {
       let launch_exe = phencord_common::windows_shell::strip_verbatim_prefix(&target.canon_exe);
-      if !patcher::is_patched(&launch_exe) {
-         if let Some(launcher) = resolve_bundled_binary("phencord.exe") {
-            let mut cmd = Command::new(&launcher);
-            cmd.arg("run").arg("--app").arg(&launch_exe);
-            if safe_mode {
-               cmd.arg("--safe");
-            }
-            let child = cmd.spawn().context("Failed to launch phencord.exe")?;
-            return Ok(format!(
-               "Launched {} for {} (pid={})",
-               launcher.display(),
-               launch_exe.display(),
-               child.id()
-            ));
-         }
-      }
       let child = Command::new(&launch_exe)
          .env("PHENCORD_SAFE_MODE", if safe_mode { "1" } else { "0" })
          .spawn()
@@ -257,13 +305,18 @@ pub fn launch_phencord(phoenix_app: &Path, safe_mode: bool) -> Result<String> {
    }
 }
 
-pub fn download_official_phoenix() -> Result<(String, String)> {
+/// Downloads the newest Discord Phoenix and returns where it is now.
+/// `on_progress` gets its version, the bytes so far and all bytes.
+pub fn download_official_phoenix(
+   mut on_progress: impl FnMut(&str, u64, Option<u64>),
+) -> Result<PathBuf> {
    let paths = PhencordPaths::resolve()?;
    paths.ensure_dirs()?;
    let plat = current_discord_platform();
    let arch = current_discord_arch();
    let manifest = fetch_phoenix_manifest(plat, arch)?;
    let managed = paths.root.join("phoenix");
-   let target = download_and_install_phoenix(&manifest, &managed)?;
-   Ok((manifest.version, target.display().to_string()))
+   download_and_install_phoenix_with_progress(&manifest, &managed, |done, total| {
+      on_progress(&manifest.version, done, total);
+   })
 }

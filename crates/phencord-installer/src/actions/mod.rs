@@ -7,6 +7,8 @@ mod update;
 mod wasm_payload;
 
 pub use ops::{
+   close_discord,
+   close_every_discord,
    download_official_phoenix,
    install_phencord,
    launch_phencord,
@@ -22,12 +24,25 @@ pub use update::{
    self_update_installer,
 };
 
+/// What a Discord Phoenix already has, compared with this installer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstalledBuild {
+   None,
+   Older,
+   Current,
+   Newer,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct DetectedInstall {
-   pub label:      String,
-   pub path:       String,
-   pub is_patched: bool,
-   pub is_managed: bool,
+   pub label:            String,
+   pub path:             String,
+   pub phencord:         InstalledBuild,
+   pub phencord_version: Option<String>,
+   /// Says what is missing from an installed Phencord, for the person.
+   pub trouble:          Option<String>,
+   pub is_managed:       bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -36,23 +51,23 @@ pub struct EnvSnapshot {
    pub os:            String,
    pub arch:          String,
    pub phencord_home: String,
+   /// Phencord has been installed here at some time.
+   pub was_here:      bool,
    pub installs:      Vec<DetectedInstall>,
+   /// Path of the install the page should work on, out of `installs`.
+   pub chosen:        Option<String>,
+   /// Shows how a path looks on this system.
+   pub path_example:  String,
    pub has_loader:    bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct SigSummary {
-   pub format:             String,
-   pub arch:               String,
-   pub function_count:     usize,
-   pub access_gate_ok:     bool,
-   pub access_gate_detail: String,
-   pub mana_theme_ok:      bool,
-   pub mana_theme_detail:  String,
-   pub gateway_ok:         bool,
-   pub gateway_detail:     String,
-   pub settings_ok:        bool,
-   pub settings_detail:    String,
+#[derive(Clone, Debug)]
+pub struct ScanSummary {
+   pub fits:   bool,
+   /// The system does not refuse to start it.
+   pub starts: bool,
+   /// One line for each part of Discord that Phencord has to find.
+   pub detail: String,
 }
 
 pub(super) fn loader_name() -> &'static str {

@@ -1,11 +1,26 @@
+use std::collections::BTreeSet;
+
 use super::{
    ipc::{
       InFlightGuard,
       IpcCommand,
+      download_event,
+      failure,
       is_mutation_in_flight,
    },
    *,
 };
+
+const IPC_RS: &str = include_str!("ipc.rs");
+
+/// Every name between `before` and `after` in a source file.
+fn names<'a>(source: &'a str, before: &str, after: char) -> BTreeSet<&'a str> {
+   source
+      .split(before)
+      .skip(1)
+      .filter_map(|rest| rest.split(after).next())
+      .collect()
+}
 
 #[test]
 fn navigation_handler_allows_only_installer_origin_and_blank() {
@@ -75,18 +90,14 @@ fn in_flight_guard_serializes_concurrent_mutations() {
 
 #[test]
 fn installer_html_has_csp_zero_inner_html_and_macos_gated_quit_shortcut() {
-   let icon_uri = installer_icon_data_uri();
-   assert!(icon_uri.starts_with("data:image/svg+xml;base64,"));
-   let svg_src = std::str::from_utf8(ICON_SVG).expect("assets/phencord.svg must be valid UTF-8");
+   let svg_src = include_str!("../../../assets/phencord.svg");
    assert!(svg_src.starts_with("<svg"));
    assert!(svg_src.contains("</svg>"));
    assert!(!svg_src.to_ascii_lowercase().contains("<image"));
    assert!(!svg_src.to_ascii_lowercase().contains("base64"));
 
-   let rendered = render_installer_html(&icon_uri);
+   let rendered = render_installer_html();
    assert!(rendered.contains("Content-Security-Policy"));
-   assert!(rendered.contains("data:image/svg+xml;base64,"));
-   assert!(!rendered.contains("__PHENCORD_ICON_DATA_URI__"));
    assert!(!rendered.contains("__PHENCORD_INSTALLER_CSS__"));
    assert!(!rendered.contains("__PHENCORD_INSTALLER_JS__"));
    assert!(!rendered.contains("innerHTML"));
@@ -97,4 +108,184 @@ fn installer_html_has_csp_zero_inner_html_and_macos_gated_quit_shortcut() {
    assert!(INSTALLER_JS.contains("isNonAsciiChar"));
    let quit_cmd: IpcCommand = serde_json::from_str(r#"{"action":"quit"}"#).unwrap();
    assert!(!quit_cmd.requires_in_flight_guard());
+}
+
+#[test]
+fn the_page_sends_only_commands_the_program_knows() {
+   let sent = names(INSTALLER_JS, "action: '", '\'');
+   assert_eq!(
+      sent,
+      BTreeSet::from([
+         "check_update",
+         "init",
+         "install",
+         "launch",
+         "open_url",
+         "quit",
+         "self_update",
+         "setup",
+         "uninstall",
+      ])
+   );
+   for action in sent {
+      let raw =
+         format!(r#"{{"action":"{action}","path":"p","url":"u","repair":false,"safe":false}}"#);
+      assert!(serde_json::from_str::<IpcCommand>(&raw).is_ok(), "{action}");
+   }
+   assert!(serde_json::from_str::<IpcCommand>(r#"{"action":"init"}"#).is_ok());
+}
+
+#[test]
+fn the_page_knows_every_event_and_has_every_element() {
+   let handlers = INSTALLER_JS
+      .split_once("const EVENTS = {")
+      .and_then(|(_, rest)| rest.split_once("\n};"))
+      .map(|(body, _)| body)
+      .unwrap();
+   for event in names(IPC_RS, "\"type\": \"", '"') {
+      assert!(
+         handlers.contains(&format!("\n  {event}(")),
+         "no handler for {event}"
+      );
+   }
+   for what in ["removed", "started"] {
+      assert!(
+         IPC_RS.contains(&format!("\"{what}\"")),
+         "{what} is never sent"
+      );
+      assert!(
+         INSTALLER_JS.contains(&format!("news === '{what}'")),
+         "{what}"
+      );
+   }
+
+   // The picture follows the step the program is at, one word has a text of its
+   // own.
+   let steps = names(INSTALLER_JS, "step === '", '\'');
+   assert!(steps.contains("phoenix") && steps.contains("phencord"));
+   for word in steps
+      .into_iter()
+      .chain(names(INSTALLER_JS, "work.label === '", '\''))
+   {
+      assert!(
+         IPC_RS.contains(&format!("\"{word}\"")),
+         "{word:?} is never sent"
+      );
+   }
+
+   let ids = names(INSTALLER_HTML, " id=\"", '"');
+   for id in names(INSTALLER_JS, "$('", '\'') {
+      assert!(ids.contains(id), "no element with the id {id}");
+   }
+}
+
+#[test]
+fn the_page_asks_for_nothing_its_policy_forbids() {
+   // The policy allows no pictures and no connections, the page paints
+   // everything itself.
+   let rendered = render_installer_html();
+   for forbidden in [
+      "url(", "data:", "http:", "https:", "<img", "fetch(", "eval(", "import ", "src=",
+   ] {
+      assert!(!rendered.contains(forbidden), "{forbidden}");
+   }
+}
+
+#[test]
+fn the_window_opens_smaller_on_a_small_screen_and_keeps_its_shape() {
+   assert_eq!(opening_size(None), WINDOW_SIZE);
+   let on = |width, height| opening_size(Some(LogicalSize::new(width, height)));
+   assert_eq!(on(1920.0, 1080.0), WINDOW_SIZE);
+   assert_eq!(on(1366.0, 768.0), WINDOW_SIZE);
+   // 1366x768 at 125 percent: the title bar and the taskbar still fit.
+   let small = on(1093.0, 614.0);
+   assert_eq!(small, LogicalSize::new(719.0, 518.0));
+   let shape = |size: LogicalSize<f64>| size.width / size.height;
+   assert!((shape(small) - shape(WINDOW_SIZE)).abs() < 0.01);
+   // A monitor that stands upright.
+   assert_eq!(on(768.0, 1366.0), LogicalSize::new(768.0, 554.0));
+   // Smaller than the page can be read.
+   assert_eq!(on(800.0, 480.0), MIN_WINDOW_SIZE);
+}
+
+#[test]
+fn a_command_the_page_waits_for_holds_the_guard() {
+   let waits = |raw: &str| {
+      serde_json::from_str::<IpcCommand>(raw)
+         .unwrap()
+         .requires_in_flight_guard()
+   };
+   // `run()` in the page blocks its buttons until `idle`, which only a command
+   // with the guard sends.
+   assert!(waits(r#"{"action":"setup"}"#));
+   assert!(waits(r#"{"action":"init","path":"/a"}"#));
+   assert!(waits(r#"{"action":"self_update"}"#));
+   assert!(waits(r#"{"action":"install","path":"/a","repair":true}"#));
+   assert!(waits(r#"{"action":"uninstall","path":"/a"}"#));
+   assert!(waits(r#"{"action":"launch","path":"/a","safe":true}"#));
+   // The first question of the page must not end a command that runs already.
+   assert!(!waits(r#"{"action":"init"}"#));
+   assert!(!waits(r#"{"action":"check_update"}"#));
+   assert!(!waits(
+      r#"{"action":"open_url","url":"https://github.com"}"#
+   ));
+}
+
+#[test]
+fn a_download_reports_each_megabyte_once_and_then_the_unpacking() {
+   let mut shown = None;
+   let mut at = |done| download_event("2.0.102043", done, Some(3_000_000), &mut shown);
+
+   let first = at(262_144).unwrap();
+   assert_eq!(first["label"], "Downloading Discord Phoenix 2.0.102043");
+   assert_eq!(
+      (&first["done"], &first["total"]),
+      (&262_144.into(), &3_000_000.into())
+   );
+   assert!(at(524_288).is_none());
+   assert!(at(999_999).is_none());
+   assert_eq!(at(1_048_576).unwrap()["done"], 1_048_576);
+   assert!(at(1_310_720).is_none());
+   assert!(at(2_097_152).is_some());
+
+   // All bytes are here, the rest has no number.
+   let last = at(3_000_000).unwrap();
+   assert_eq!(last["label"], "Checking and unpacking Discord Phoenix");
+   assert!(last.get("done").is_none() && last.get("total").is_none());
+
+   let mut shown = None;
+   let unknown = download_event("1", 5_000_000, None, &mut shown).unwrap();
+   assert!(unknown["total"].is_null());
+}
+
+#[test]
+fn an_error_says_what_to_do_and_keeps_the_technical_text_below() {
+   let cause = anyhow::anyhow!("Access is denied. (os error 5)");
+   let open = cause.context("failed to update C:\\x\\phencord.dll (close Discord Phoenix first)");
+   let event = failure("Phencord could not be installed", "", &open);
+   assert_eq!(event["title"], "Discord Phoenix is still open");
+   assert!(
+      event["message"]
+         .as_str()
+         .unwrap()
+         .contains("Quit it yourself")
+   );
+   assert!(event["detail"].as_str().unwrap().contains("os error 5"));
+
+   let net = anyhow::anyhow!("Dns Failed").context("failed to fetch");
+   let event = failure("No download", "Check your internet connection.", &net);
+   assert_eq!(event["title"], "No download");
+   assert_eq!(event["message"], "Check your internet connection.");
+   assert_eq!(event["detail"], "failed to fetch: Dns Failed");
+
+   // One line is enough when there is nothing more to say.
+   let event = failure(
+      "This Discord cannot be used",
+      "",
+      &anyhow::anyhow!("not found: /a"),
+   );
+   assert_eq!(
+      (&event["message"], &event["detail"]),
+      (&"not found: /a".into(), &"".into())
+   );
 }

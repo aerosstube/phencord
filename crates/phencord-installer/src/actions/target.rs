@@ -16,12 +16,23 @@ use anyhow::{
 };
 use phencord_common::PhencordPaths;
 use phencord_sigscan::patcher;
-use phencord_updater::CURRENT_VERSION;
+use phencord_updater::{
+   BUILD_STAMP,
+   BuiltinPluginsCheck,
+   CURRENT_VERSION,
+   check_builtin_plugins,
+   find_build_stamp,
+   is_newer_semver,
+   stamp_version,
+};
 
 use super::{
    DetectedInstall,
    EnvSnapshot,
+   InstalledBuild,
+   loader_name,
    payload::has_bundled_loader,
+   wasm_payload::has_wasm_bundle,
 };
 
 #[derive(Clone, Debug)]
@@ -224,18 +235,57 @@ pub(super) fn push_install_if_unique(
    let Ok(validated) = validate_phoenix_target(&path) else {
       return;
    };
-   if seen.insert(validated.canon_exe) {
-      let patched = patcher::is_patched(&path);
+   if seen.insert(validated.canon_exe.clone()) {
+      let (phencord, phencord_version) = installed_build(&path, &validated.canon_exe);
       found.push(DetectedInstall {
          label: label.to_owned(),
          path: path.display().to_string(),
-         is_patched: patched,
+         phencord,
+         phencord_version,
+         trouble: None,
          is_managed,
       });
    }
 }
 
-pub fn find_all_phoenix_installs() -> Vec<DetectedInstall> {
+fn installed_build(app: &Path, exe: &Path) -> (InstalledBuild, Option<String>) {
+   if !patcher::is_patched(app) {
+      return (InstalledBuild::None, None);
+   }
+   let library = fs::read(exe.with_file_name(loader_name())).unwrap_or_default();
+   compare_build(find_build_stamp(&library))
+}
+
+/// Compares the stamp of an installed library with this installer. Libraries
+/// before v0.3.6 have none. Another commit of the same version counts as
+/// older, so that an installer always brings its own build.
+pub(super) fn compare_build(stamp: Option<&str>) -> (InstalledBuild, Option<String>) {
+   let version = stamp.and_then(stamp_version);
+   let build = if stamp == Some(BUILD_STAMP) {
+      InstalledBuild::Current
+   } else if version.is_some_and(|there| is_newer_semver(CURRENT_VERSION, there)) {
+      InstalledBuild::Newer
+   } else {
+      InstalledBuild::Older
+   };
+   (build, version.map(str::to_owned))
+}
+
+/// What to tell about the built-in plugins, `None` when they are complete.
+pub(super) fn plugin_trouble(check: Option<BuiltinPluginsCheck>) -> Option<String> {
+   match check {
+      Some(BuiltinPluginsCheck { bad: 0, .. }) => None,
+      Some(BuiltinPluginsCheck { bad, all }) if bad < all => {
+         Some(format!(
+            "{bad} of {all} plugin files are missing or damaged."
+         ))
+      },
+      _ => Some("The plugin files are missing.".to_owned()),
+   }
+}
+
+/// `chosen` is looked at too when none of the usual places holds it.
+pub fn find_all_phoenix_installs(chosen: Option<&Path>) -> Vec<DetectedInstall> {
    let mut found = Vec::new();
    let mut seen = std::collections::HashSet::new();
 
@@ -249,21 +299,21 @@ pub fn find_all_phoenix_installs() -> Vec<DetectedInstall> {
       {
          let inner = managed.join("Discord Development.app");
          if inner.exists() {
-            push_if_valid("Discord Phoenix (Downloaded)", inner, true);
+            push_if_valid("Downloaded with Phencord", inner, true);
          } else {
-            push_if_valid("Discord Phoenix (Downloaded)", managed, true);
+            push_if_valid("Downloaded with Phencord", managed, true);
          }
       }
       #[cfg(not(target_os = "macos"))]
       {
-         push_if_valid("Discord Phoenix (Downloaded)", managed, true);
+         push_if_valid("Downloaded with Phencord", managed, true);
       }
    }
 
    #[cfg(target_os = "macos")]
    {
       push_if_valid(
-         "Discord Development (Phoenix)",
+         "Discord Development",
          PathBuf::from("/Applications/Discord Development.app"),
          false,
       );
@@ -275,12 +325,12 @@ pub fn find_all_phoenix_installs() -> Vec<DetectedInstall> {
       if let Some(home) = env::var_os("HOME").filter(|h| !h.is_empty()) {
          let home = PathBuf::from(home);
          push_if_valid(
-            "Discord Development (User)",
+            "Discord Development",
             home.join("Applications/Discord Development.app"),
             false,
          );
          push_if_valid(
-            "Discord Phoenix (User)",
+            "Discord Phoenix",
             home.join("Applications/Discord Phoenix.app"),
             false,
          );
@@ -293,7 +343,7 @@ pub fn find_all_phoenix_installs() -> Vec<DetectedInstall> {
          let local = PathBuf::from(local);
          let dev_dir = local.join("DiscordDevelopment");
          push_if_valid(
-            "Discord Development (Phoenix)",
+            "Discord Development",
             dev_dir.join("DiscordDevelopment.exe"),
             false,
          );
@@ -313,7 +363,7 @@ pub fn find_all_phoenix_installs() -> Vec<DetectedInstall> {
             app_dirs.reverse();
             for dir in app_dirs {
                push_if_valid(
-                  "Discord Development (Phoenix)",
+                  "Discord Development",
                   dir.join("DiscordDevelopment.exe"),
                   false,
                );
@@ -346,17 +396,66 @@ pub fn find_all_phoenix_installs() -> Vec<DetectedInstall> {
       );
    }
 
+   if let Some(path) = chosen {
+      push_if_valid("Chosen by you", path.to_path_buf(), false);
+   }
+
    found
 }
 
-pub fn collect_snapshot() -> Result<EnvSnapshot> {
+fn path_example() -> String {
+   if cfg!(target_os = "macos") {
+      "/Applications/Discord Development.app".to_owned()
+   } else if cfg!(windows) {
+      let local = env::var("LOCALAPPDATA").unwrap_or_else(|_| "C:".to_owned());
+      format!("{local}\\DiscordDevelopment\\DiscordDevelopment.exe")
+   } else {
+      "/opt/discord-development/bin/discord-phoenix".to_owned()
+   }
+}
+
+/// What is installed on this computer. `chosen` is the Discord Phoenix the page
+/// works on, an error says why it cannot be one.
+pub fn collect_snapshot(chosen: Option<&Path>) -> Result<EnvSnapshot> {
    let paths = PhencordPaths::resolve()?;
+   let chosen_exe = chosen
+      .map(validate_phoenix_target)
+      .transpose()?
+      .map(|target| target.canon_exe);
+   let mut installs = find_all_phoenix_installs(chosen);
+   // All of them use the plugins in the folder of Phencord. An older Phencord
+   // gets everything new with the update.
+   let current = |install: &&mut DetectedInstall| install.phencord == InstalledBuild::Current;
+   if has_wasm_bundle() && installs.iter_mut().any(|i| current(&i)) {
+      let trouble = plugin_trouble(check_builtin_plugins(&paths));
+      for install in installs.iter_mut().filter(current) {
+         install.trouble.clone_from(&trouble);
+      }
+   }
+   // Without a word from the page the one that has Phencord comes first.
+   let chosen = match chosen_exe {
+      Some(exe) => {
+         installs.iter().find(|install| {
+            validate_phoenix_target(Path::new(&install.path)).is_ok_and(|t| t.canon_exe == exe)
+         })
+      },
+      None => {
+         installs
+            .iter()
+            .find(|install| install.phencord != InstalledBuild::None)
+            .or_else(|| installs.first())
+      },
+   }
+   .map(|install| install.path.clone());
    Ok(EnvSnapshot {
-      version:       CURRENT_VERSION.to_owned(),
-      os:            env::consts::OS.to_owned(),
-      arch:          env::consts::ARCH.to_owned(),
+      version: CURRENT_VERSION.to_owned(),
+      os: env::consts::OS.to_owned(),
+      arch: env::consts::ARCH.to_owned(),
       phencord_home: paths.root.display().to_string(),
-      installs:      find_all_phoenix_installs(),
-      has_loader:    has_bundled_loader(),
+      was_here: paths.config_file.exists(),
+      installs,
+      chosen,
+      path_example: path_example(),
+      has_loader: has_bundled_loader(),
    })
 }

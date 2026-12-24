@@ -2303,7 +2303,6 @@ name = "phencord-installer"
 version = "0.3.5"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "muda",
  "phencord-common",
  "phencord-sigscan",

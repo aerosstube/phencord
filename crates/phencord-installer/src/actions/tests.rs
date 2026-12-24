@@ -11,19 +11,29 @@ use std::{
 
 use phencord_common::PhencordPaths;
 use phencord_updater::{
+   BUILD_STAMP,
+   BuiltinPluginsCheck,
+   CURRENT_VERSION,
    ReleaseInfo,
    UpdateChannel,
    github::expected_release_asset_pattern,
 };
 
+#[cfg(target_os = "macos")] use super::ops::is_startable;
 use super::{
+   InstalledBuild,
    ops::{
       cleanup_managed_dirs,
       launch_phencord,
       prewarm_signatures,
    },
    payload::materialize_payload_file,
-   target::validate_phoenix_target,
+   target::{
+      collect_snapshot,
+      compare_build,
+      plugin_trouble,
+      validate_phoenix_target,
+   },
    update::{
       can_self_update_release,
       open_external_url,
@@ -594,6 +604,133 @@ fn install_scans_once_and_leaves_the_report_for_the_first_start() {
    fs::write(report, b"{").unwrap();
    assert!(prewarm_signatures(&paths, &exe));
    assert_eq!(fs::read_to_string(report).unwrap(), json.trim_end());
+
+   let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_installer_offers_its_own_build_but_never_goes_back() {
+   let state = |stamp: Option<&str>| compare_build(stamp).0;
+   assert_eq!(
+      compare_build(Some(BUILD_STAMP)),
+      (InstalledBuild::Current, Some(CURRENT_VERSION.to_owned()))
+   );
+   // Libraries before v0.3.6 do not say what they are.
+   assert_eq!(compare_build(None), (InstalledBuild::Older, None));
+   assert_eq!(
+      state(Some("phencord-build[0.0.1 beta 0123abc]")),
+      InstalledBuild::Older
+   );
+   assert_eq!(
+      state(Some("phencord-build[999.0.0 beta 0123abc]")),
+      InstalledBuild::Newer
+   );
+   // A nightly of another day has the same version.
+   let other_day = format!("phencord-build[{CURRENT_VERSION} nightly 0000000]");
+   assert_eq!(state(Some(&other_day)), InstalledBuild::Older);
+}
+
+/// A Discord Phoenix without Phencord, as this system has it.
+fn plain_phoenix(root: &std::path::Path) -> PathBuf {
+   #[cfg(target_os = "macos")]
+   {
+      let app = root.join("Discord Development.app");
+      let exe = app.join("Contents/MacOS/Discord Development");
+      fs::create_dir_all(exe.parent().unwrap()).unwrap();
+      fs::write(app.join("Contents/Info.plist"), b"<plist/>").unwrap();
+      fs::write(&exe, 0xFEED_FACFu32.to_le_bytes()).unwrap();
+      app
+   }
+   #[cfg(target_os = "windows")]
+   {
+      let exe = root.join("DiscordDevelopment.exe");
+      fs::write(&exe, b"MZ\x90\x00").unwrap();
+      exe
+   }
+   #[cfg(all(unix, not(target_os = "macos")))]
+   {
+      let exe = root.join("bin/discord-phoenix");
+      fs::create_dir_all(exe.parent().unwrap()).unwrap();
+      fs::write(&exe, b"\x7fELF\x02\x01\x01\x00").unwrap();
+      exe
+   }
+}
+
+#[test]
+fn a_discord_named_by_the_user_is_on_the_list_and_chosen() {
+   let root = temp_dir("chosen");
+   let app = plain_phoenix(&root);
+
+   let snap = collect_snapshot(Some(&app)).unwrap();
+   let path = app.display().to_string();
+   assert_eq!(snap.chosen.as_deref(), Some(path.as_str()));
+   let install = snap.installs.iter().find(|i| i.path == path).unwrap();
+   assert_eq!(install.label, "Chosen by you");
+   assert_eq!(
+      (install.phencord, install.phencord_version.as_deref()),
+      (InstalledBuild::None, None)
+   );
+
+   // Without a word from the page it is one of the usual places, if any, and a
+   // wrong path is an error.
+   let snap = collect_snapshot(None).unwrap();
+   assert!(snap.installs.iter().all(|i| i.path != path));
+   assert_eq!(snap.chosen.is_some(), !snap.installs.is_empty());
+   assert!(collect_snapshot(Some(&root.join("nothing"))).is_err());
+
+   let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn damaged_plugins_are_told_in_numbers() {
+   let tell = |bad, all| plugin_trouble(Some(BuiltinPluginsCheck { all, bad }));
+   assert_eq!(tell(0, 140), None);
+   assert_eq!(
+      tell(3, 140).unwrap(),
+      "3 of 140 plugin files are missing or damaged."
+   );
+   // Nothing left, or not even the list of them.
+   assert_eq!(tell(140, 140).unwrap(), "The plugin files are missing.");
+   assert_eq!(plugin_trouble(None), tell(140, 140));
+}
+
+/// Signs without a key, so nothing is asked and no keychain is touched.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_discord_that_does_not_match_its_signature_is_noticed() {
+   let root = temp_dir("signature");
+   let app = plain_phoenix(&root);
+   let target = validate_phoenix_target(&app).unwrap();
+   let library = target.canon_exe.with_file_name("libphencord.dylib");
+   fs::write(
+      app.join("Contents/Info.plist"),
+      "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key>\
+       <string>Discord Development</string><key>CFBundleIdentifier</key><string>test</string>\
+       </dict></plist>",
+   )
+   .unwrap();
+   fs::copy("/usr/bin/true", &target.canon_exe).unwrap();
+   fs::copy("/usr/bin/true", &library).unwrap();
+   assert!(
+      std::process::Command::new("/usr/bin/codesign")
+         .args(["--force", "--deep", "--sign", "-", "--"])
+         .arg(&app)
+         .output()
+         .unwrap()
+         .status
+         .success()
+   );
+   assert!(is_startable(&target));
+
+   // The updater inside Discord does this.
+   fs::copy("/usr/bin/false", &library).unwrap();
+   assert!(is_startable(&target));
+
+   // The installer has changed the program and could not sign it.
+   let mut program = fs::read(&target.canon_exe).unwrap();
+   program[40] ^= 1;
+   fs::write(&target.canon_exe, program).unwrap();
+   assert!(!is_startable(&target));
 
    let _ = fs::remove_dir_all(&root);
 }

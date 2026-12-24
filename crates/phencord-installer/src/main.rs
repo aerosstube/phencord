@@ -1,6 +1,5 @@
-//! Cross-platform native GUI Installer for Phencord styled directly after
-//! Vencord Installer (Gruvbox Material Dark palette, install radio list, 4
-//! accent action buttons, modal dialogs).
+//! Cross-platform GUI installer for Phencord: a phoenix strung on a board with
+//! one cord, and one main button for what is needed next.
 #![forbid(unsafe_code)]
 #![cfg_attr(
    all(target_os = "windows", not(debug_assertions)),
@@ -19,7 +18,6 @@ use std::{
 };
 
 use anyhow::Result;
-use base64::Engine as _;
 use tao::{
    dpi::LogicalSize,
    event::{
@@ -47,17 +45,27 @@ use wry::{
 
 const INSTALLER_HTML: &str = include_str!("installer.html");
 const INSTALLER_CSS: &str = include_str!("installer.css");
-const INSTALLER_JS: &str = include_str!("installer.js");
-const ICON_SVG: &[u8] = include_bytes!("../../../assets/phencord.svg");
+/// They become one script. The files in `picture` draw the board and know
+/// nothing about Discord.
+const INSTALLER_JS: &str = concat!(
+   include_str!("picture/bird.js"),
+   "\n",
+   include_str!("picture/paint.js"),
+   "\n",
+   include_str!("picture/paper.js"),
+   "\n",
+   include_str!("picture/cord.js"),
+   "\n",
+   include_str!("picture/scene.js"),
+   "\n",
+   include_str!("picture/motion.js"),
+   "\n",
+   include_str!("screens.js"),
+   "\n",
+   include_str!("installer.js"),
+);
 
-fn installer_icon_data_uri() -> String {
-   format!(
-      "data:image/svg+xml;base64,{}",
-      base64::engine::general_purpose::STANDARD.encode(ICON_SVG)
-   )
-}
-
-fn render_installer_html(icon_uri: &str) -> String {
+fn render_installer_html() -> String {
    INSTALLER_HTML
       .replace(
          "__PHENCORD_INSTALLER_CSS__",
@@ -67,12 +75,37 @@ fn render_installer_html(icon_uri: &str) -> String {
          "__PHENCORD_INSTALLER_JS__",
          INSTALLER_JS.trim_end_matches(['\r', '\n']),
       )
-      .replace("__PHENCORD_ICON_DATA_URI__", icon_uri)
 }
 
 const INSTALLER_PROTOCOL: &str = "phencord";
 const INSTALLER_URL: &str = "phencord://localhost/";
-const GRUVBOX_BG0_RGBA: (u8, u8, u8, u8) = (0x1D, 0x20, 0x21, 0xFF);
+/// `--board` in `installer.css`, seen until the page is there.
+const BOARD_RGBA: (u8, u8, u8, u8) = (0x17, 0x53, 0x5F, 0xFF);
+
+/// The drawing of the page has this size, a larger window makes it larger.
+const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(860.0, 620.0);
+const MIN_WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(700.0, 505.0);
+/// What a title bar and the bars of the desktop take from the height.
+const TAKEN_BY_BARS: f64 = 96.0;
+
+/// The size of the page in a new window. A notebook with 1366x768 pixels at
+/// 125 percent has not enough height for the whole drawing.
+fn opening_size(screen: Option<LogicalSize<f64>>) -> LogicalSize<f64> {
+   let Some(screen) = screen else {
+      return WINDOW_SIZE;
+   };
+   let share = (screen.width / WINDOW_SIZE.width)
+      .min((screen.height - TAKEN_BY_BARS) / WINDOW_SIZE.height)
+      .min(1.0);
+   LogicalSize::new(
+      (WINDOW_SIZE.width * share)
+         .round()
+         .max(MIN_WINDOW_SIZE.width),
+      (WINDOW_SIZE.height * share)
+         .round()
+         .max(MIN_WINDOW_SIZE.height),
+   )
+}
 
 fn is_allowed_navigation(url: &str) -> bool {
    matches!(
@@ -144,17 +177,19 @@ fn main() -> Result<()> {
    #[cfg(target_os = "macos")]
    macos_menu::install_default_menu(proxy.clone());
 
+   let screen = event_loop
+      .primary_monitor()
+      .map(|monitor| monitor.size().to_logical(monitor.scale_factor()));
    let window_builder = WindowBuilder::new()
       .with_title("Phencord Installer")
       .with_theme(Some(Theme::Dark))
-      .with_inner_size(LogicalSize::new(820.0, 560.0))
-      .with_min_inner_size(LogicalSize::new(680.0, 480.0));
+      .with_inner_size(opening_size(screen))
+      .with_min_inner_size(MIN_WINDOW_SIZE);
    #[cfg(target_os = "windows")]
    let window_builder = window_builder.with_window_icon(load_windows_icon());
    let window = window_builder.build(&event_loop)?;
 
-   let icon_uri = installer_icon_data_uri();
-   let html_bytes = Arc::new(render_installer_html(&icon_uri).into_bytes());
+   let html_bytes = Arc::new(render_installer_html().into_bytes());
 
    // On Windows, store WebView2 user data inside LocalAppData/Phencord/cache
    // instead of creating a `<exe>.WebView2` folder beside the standalone
@@ -169,7 +204,7 @@ fn main() -> Result<()> {
    let ipc_proxy = proxy.clone();
    let proto_html = Arc::clone(&html_bytes);
    let builder = builder
-      .with_background_color(GRUVBOX_BG0_RGBA)
+      .with_background_color(BOARD_RGBA)
       .with_custom_protocol(INSTALLER_PROTOCOL.to_owned(), move |_id, req| {
          build_installer_response(&req, &proto_html)
       })

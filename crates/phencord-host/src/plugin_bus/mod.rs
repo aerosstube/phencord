@@ -38,6 +38,7 @@ mod presence_loop;
 mod shiki_hook;
 #[cfg(test)] mod shiki_hook_tests;
 mod spoiler_reveal;
+mod sticker_picked_hook;
 pub(crate) mod telemetry;
 #[cfg(test)] mod tests_detours;
 #[cfg(test)] mod tests_gateway;

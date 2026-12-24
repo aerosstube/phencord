@@ -19,7 +19,6 @@ pub(super) fn uses_discord_actions(id: &str) -> bool {
          | "autoDndWhilePlaying.discordDesktop"
          | "characterCounter"
          | "gifPaste"
-         | "stickerPaste"
          | "quickMention"
          | "unsuppressEmbeds"
          | "whoReacted"
@@ -191,13 +190,13 @@ pub(super) fn apply_plugin_scan_rules(
                 push_unique(scan_missing, "the Discord composer insert action hooks");
             }
         }
-        "stickerPaste" => {
-            if !s.sticker_picker_send {
-                push_unique(scan_missing, "the sticker picker send hook");
-            }
-            if !s.actions_composer_insert {
-                push_unique(scan_missing, "the Discord composer insert action hooks");
-            }
+        "stickerPaste"
+            if !s.sticker_picked
+                && !(actions_platform_supported(platform)
+                    && s.sticker_picker_send
+                    && s.actions_composer_insert) =>
+        {
+            push_unique(scan_missing, "the sticker picker hook");
         }
         "quickMention" if !s.actions_composer_mention => {
             push_unique(scan_missing, "the Discord composer mention action hooks");

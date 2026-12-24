@@ -56,6 +56,7 @@ pub struct ScanAvailability {
    pub gif_picker_send:              bool,
    pub gif_picker_new:               bool,
    pub sticker_picker_send:          bool,
+   pub sticker_picked:               bool,
    pub masked_url_paste:             bool,
    pub burst_playing_count:          bool,
    pub super_react_default:          bool,
@@ -181,6 +182,7 @@ impl ScanAvailability {
          out.gif_picker_send = ph.composer.gif_picker_send.is_some();
          out.gif_picker_new = ph.wave3.has_better_gif_picker();
          out.sticker_picker_send = ph.composer.sticker_picker_send.is_some();
+         out.sticker_picked = ph.composer.sticker_picked_rva.is_some();
          out.masked_url_paste = ph.composer.masked_url_paste_rva.is_some();
          out.burst_playing_count = ph.composer.burst_playing_count_rva.is_some();
          out.super_react_default = ph.wave3.has_emoji_view()
@@ -301,6 +303,7 @@ impl ScanAvailability {
          gif_picker_send:              true,
          gif_picker_new:               true,
          sticker_picker_send:          true,
+         sticker_picked:               true,
          masked_url_paste:             true,
          burst_playing_count:          true,
          super_react_default:          true,

@@ -29,6 +29,7 @@ mod expression_view;
 mod message_gates;
 mod presence;
 #[cfg(test)] mod presence_tests;
+mod sticker_pick;
 mod taskbar_badge;
 mod telemetry;
 #[cfg(test)] mod test_image;

@@ -306,6 +306,18 @@ fn sample_client(line_shift: u32) -> Program {
          Bytes(STICKER_SEND_CLOSURE),
          Pad(0x20),
       ]),
+      ("sticker_spawn", vec![
+         Call("sticker_box_builder"),
+         Pad(0x20),
+      ]),
+      ("sticker_send_now", vec![Call("sticker_spawn"), Pad(0x40)]),
+      ("sticker_picked", vec![
+         Pad(0x80),
+         Call("sticker_send_now"),
+         Pad(0x80),
+      ]),
+      ("sticker_from_picker", vec![Call("sticker_picked")]),
+      ("sticker_from_suggestions", vec![Call("sticker_picked")]),
       ("masked_url_paste", vec![
          Bytes(MASKED_URL_FMT_PIECES),
          Pad(0x90),
@@ -398,7 +410,7 @@ fn sample_client(line_shift: u32) -> Program {
 }
 
 #[test]
-fn all_eight_composer_hooks_resolve_and_survive_arbitrary_line_shifts() {
+fn all_composer_hooks_resolve_and_survive_arbitrary_line_shifts() {
    for arch in archs() {
       for shift in [0u32, 37, 5000] {
          let (sigs, at) = scan(arch, &sample_client(shift));
@@ -423,6 +435,7 @@ fn all_eight_composer_hooks_resolve_and_survive_arbitrary_line_shifts() {
             }),
             "{arch:?}"
          );
+         assert_eq!(sigs.sticker_picked_rva, at("sticker_picked"), "{arch:?}");
          assert_eq!(
             sigs.masked_url_paste_rva,
             at("masked_url_paste"),
@@ -509,12 +522,42 @@ fn duplicate_candidates_fail_closed_to_none() {
 }
 
 #[test]
-fn linux_elf_and_empty_binary_resolve_nothing() {
+fn linux_elf_resolves_only_the_picked_sticker_and_an_empty_binary_nothing() {
    for arch in archs() {
-      let (elf_sigs, _) = scan_as(BinaryFormat::Elf, arch, &sample_client(0));
-      assert_eq!(elf_sigs, ComposerHookSigs::default(), "{arch:?}");
+      let (elf_sigs, at) = scan_as(BinaryFormat::Elf, arch, &sample_client(0));
+      let only_sticker = ComposerHookSigs {
+         sticker_picked_rva: at("sticker_picked"),
+         ..ComposerHookSigs::default()
+      };
+      assert!(only_sticker.sticker_picked_rva.is_some());
+      assert_eq!(elf_sigs, only_sticker, "{arch:?}");
 
       let (empty_sigs, _) = scan(arch, &vec![("only", vec![Op::Pad(0x40)])]);
       assert_eq!(empty_sigs, ComposerHookSigs::default(), "{arch:?}");
+   }
+}
+
+#[test]
+fn picked_sticker_needs_one_way_up_to_its_callers() {
+   type Change = (&'static str, fn(&mut Program));
+   for arch in archs() {
+      let changes: [Change; 3] = [
+         ("a second starter of the task", |prog| {
+            prog.push(("sticker_send_again", vec![Op::Call("sticker_spawn")]));
+         }),
+         ("a second function that sends", |prog| {
+            prog.push(("sticker_other", vec![Op::Call("sticker_send_now")]));
+         }),
+         ("nobody but one asks it", |prog| {
+            prog.retain(|(name, _)| *name != "sticker_from_suggestions");
+         }),
+      ];
+      for (what, change) in changes {
+         let mut prog = sample_client(0);
+         change(&mut prog);
+         let (sigs, _) = scan(arch, &prog);
+         assert_eq!(sigs.sticker_picked_rva, None, "{arch:?}: {what}");
+         assert!(sigs.sticker_picker_send.is_some(), "{arch:?}: {what}");
+      }
    }
 }

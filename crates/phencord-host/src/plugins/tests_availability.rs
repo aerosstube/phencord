@@ -264,6 +264,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             gif_picker_send:           Some(poll),
             gif_url_off:               Some(0x40),
             sticker_picker_send:       Some(poll),
+            sticker_picked_rva:        Some(0x62C),
             masked_url_paste_rva:      Some(0x630),
             burst_playing_count_rva:   Some(0x638),
             open_emoji_picker_rva:     Some(0x63C),
@@ -813,6 +814,11 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
                .sticker_picker_send = None
          },
          |s| !s.sticker_picker_send,
+      ),
+      (
+         "composer sticker_picked",
+         |r| r.plugin_hooks.as_mut().unwrap().composer.sticker_picked_rva = None,
+         |s| !s.sticker_picked && s.sticker_picker_send,
       ),
       (
          "composer masked_paste",

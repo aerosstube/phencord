@@ -176,12 +176,13 @@ pub(crate) fn format_composer_hooks_report(c: &ComposerHookSigs) -> String {
       p.map(|s| format!("{:#x}@{:#x}", s.rva, s.state_offset))
    };
    format!(
-      "       composer     -> ({}/{}) gif_send={:?} (url_off={:?}), sticker_send={:?}, masked_paste={:?}, burst_count={:?}, emoji_picker={:?}, toggle_burst={:?} (picker={:?}, intent={:?}, burst={:?}, takes_picker={}), quick_react={:?}, hover_shift={:?}\n",
+      "       composer     -> ({}/{}) gif_send={:?} (url_off={:?}), sticker_send={:?}, sticker_picked={:?}, masked_paste={:?}, burst_count={:?}, emoji_picker={:?}, toggle_burst={:?} (picker={:?}, intent={:?}, burst={:?}, takes_picker={}), quick_react={:?}, hover_shift={:?}\n",
       c.resolved_count(),
       ComposerHookSigs::TOTAL_HOOKS,
       fmt_poll(c.gif_picker_send),
       c.gif_url_off.map(|o| format!("{o:#x}")),
       fmt_poll(c.sticker_picker_send),
+      fmt_rva(c.sticker_picked_rva),
       fmt_rva(c.masked_url_paste_rva),
       fmt_rva(c.burst_playing_count_rva),
       fmt_rva(c.open_emoji_picker_rva),

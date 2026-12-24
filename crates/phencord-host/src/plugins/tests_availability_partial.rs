@@ -340,7 +340,6 @@ fn discord_actions_pilots_gate_by_os_arch_and_scan() {
       "autoDndWhilePlaying.discordDesktop",
       "characterCounter",
       "gifPaste",
-      "stickerPaste",
       "quickMention",
       "unsuppressEmbeds",
       "whoReacted",

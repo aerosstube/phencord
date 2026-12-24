@@ -17,7 +17,10 @@ use std::{
          Ordering,
       },
    },
-   time::Duration,
+   time::{
+      Duration,
+      Instant,
+   },
 };
 
 use phencord_common::{
@@ -367,8 +370,8 @@ fn typing_message_alert_presence_autodnd_and_idle_policies_and_revoke() {
       None
    ));
 
-   // Auto-DND policy honors exclude_invisible and target_status +
-   // restore_status_on_disable.
+   // Auto-DND policy honors exclude_invisible and target_status, and the
+   // status comes back when the plugin goes off during a game.
    backend
       .set_auto_dnd_policy(
          "autoDnd",
@@ -379,9 +382,6 @@ fn typing_message_alert_presence_autodnd_and_idle_policies_and_revoke() {
          }),
       )
       .unwrap();
-   backend
-      .restore_status_on_disable("autoDnd", Some(UserStatus::Online))
-      .unwrap();
    assert_eq!(v2_policy_state::auto_dnd_status_override(true, 3), None);
    assert_eq!(v2_policy_state::auto_dnd_status_override(true, 0), Some(2));
    assert_eq!(
@@ -391,6 +391,10 @@ fn typing_message_alert_presence_autodnd_and_idle_policies_and_revoke() {
    assert_eq!(
       v2_policy_state::auto_dnd_on_presence_game(false, 2),
       Some(UserStatus::Online)
+   );
+   assert_eq!(
+      v2_policy_state::auto_dnd_on_presence_game(true, 1),
+      Some(UserStatus::Dnd)
    );
 
    // Custom idle policy: timeout & disable_auto_idle override.
@@ -441,8 +445,68 @@ fn typing_message_alert_presence_autodnd_and_idle_policies_and_revoke() {
    assert_eq!(v2_policy_state::auto_dnd_status_override(true, 0), None);
    assert_eq!(v2_policy_state::active_custom_idle_timeout_ms(), None);
    assert_eq!(v2_backend_policy::take_restored_statuses_for_tests(), vec![
-      ("autoDnd".to_owned(), UserStatus::Online)
+      ("autoDnd".to_owned(), UserStatus::Idle)
    ]);
+}
+
+#[test]
+fn auto_dnd_gives_the_status_back_after_discord_was_closed_during_a_game() {
+   use v2_policy_state::auto_dnd_on_presence_game as presence;
+
+   const ONLINE: u8 = 0;
+   const IDLE: u8 = 1;
+   const DND: u8 = 2;
+   const UNKNOWN: u8 = 4;
+   let _g = TestGuard::acquire();
+   let home = TempHome::new("auto-dnd");
+   let paths = home.paths();
+   let policy = AutoDndPolicy {
+      enabled:           true,
+      exclude_invisible: true,
+      target_status:     UserStatus::Dnd,
+   };
+   let start = || {
+      reset_for_tests();
+      v2_policy_state::set_auto_dnd_paths(&paths);
+      v2_policy_state::set_auto_dnd_policy("autoDnd", Some(&policy));
+   };
+   // The disk is written on another thread a little later.
+   let wait_for_disk = |status: Option<UserStatus>| {
+      let until = Instant::now() + Duration::from_secs(10);
+      while v2_policy_state::kept(&paths, "autoDnd") != status {
+         assert!(Instant::now() < until, "{status:?} is not on the disk");
+         std::thread::sleep(Duration::from_millis(20));
+      }
+   };
+   let closed_during_a_game = || {
+      start();
+      assert_eq!(presence(true, IDLE), Some(UserStatus::Dnd));
+      wait_for_disk(Some(UserStatus::Idle));
+      start();
+   };
+
+   closed_during_a_game();
+   assert_eq!(presence(false, UNKNOWN), None, "not signed in yet");
+   assert_eq!(presence(false, DND), Some(UserStatus::Idle));
+   assert_eq!(presence(false, DND), None, "a status picked by hand stays");
+   wait_for_disk(None);
+   start();
+   assert_eq!(presence(false, DND), None);
+
+   closed_during_a_game();
+   assert_eq!(presence(true, DND), None, "the game still runs");
+   assert_eq!(presence(false, DND), Some(UserStatus::Idle));
+
+   closed_during_a_game();
+   assert_eq!(presence(false, ONLINE), None, "changed on another device");
+   assert_eq!(presence(false, DND), None);
+   wait_for_disk(None);
+
+   closed_during_a_game();
+   assert_eq!(presence(true, ONLINE), Some(UserStatus::Dnd));
+   wait_for_disk(Some(UserStatus::Online));
+   assert_eq!(presence(false, DND), Some(UserStatus::Online));
+   wait_for_disk(None);
 }
 
 #[test]

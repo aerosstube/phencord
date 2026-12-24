@@ -238,9 +238,10 @@ pub fn is_patched(app_path: &Path) -> bool {
 
 /// macOS refuses a program or a library that does not match its signature,
 /// which is what stays when somebody denies `codesign` the key. Phencord
-/// changes the program and the library for voice. The rest of the app does not
-/// count: the updater inside Discord replaces the library of Phencord without
-/// signing the app anew.
+/// changes the program and the library for voice, and the program needs the
+/// library of Phencord. The rest of the app does not count: the updater inside
+/// Discord replaces and signs the library of Phencord without signing the app
+/// anew.
 #[cfg(target_os = "macos")]
 pub fn is_startable(app_path: &Path) -> bool {
    let Ok(exe) = resolve_executable(app_path) else {
@@ -258,6 +259,8 @@ pub fn is_startable(app_path: &Path) -> bool {
    };
    matches_signature(bundle.unwrap_or(&exe))
       && resolve_media_core(&exe).is_none_or(|library| matches_signature(&library))
+      && (!macho::loads_phencord(&exe)
+         || matches_signature(&exe.with_file_name("libphencord.dylib")))
 }
 
 #[cfg(not(target_os = "macos"))]

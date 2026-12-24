@@ -448,6 +448,31 @@ fn a_link_to_discord_leads_to_the_program_and_stays_a_link() {
    let _ = fs::remove_dir_all(&root);
 }
 
+/// The least that `codesign` takes for a program, with room for the library of
+/// Phencord. The programs of macOS have none.
+#[cfg(target_os = "macos")]
+fn signable_macho() -> Vec<u8> {
+   let mut buf = vec![0u8; 0x4010];
+   wr_u32(&mut buf, 0, MH_MAGIC_64);
+   wr_u32(&mut buf, 4, 0x0100_000C); // arm64
+   wr_u32(&mut buf, 12, 2); // a program
+   wr_u32(&mut buf, 16, 2); // ncmds
+   wr_u32(&mut buf, 20, 2 * 72); // sizeofcmds
+   for (at, name, start, len) in [
+      (32, b"__TEXT".as_slice(), 0, 0x4000),
+      (32 + 72, b"__LINKEDIT", 0x4000, 0x10),
+   ] {
+      wr_u32(&mut buf, at, LC_SEGMENT_64);
+      wr_u32(&mut buf, at + 4, 72);
+      buf[at + 8..at + 8 + name.len()].copy_from_slice(name);
+      wr_u64(&mut buf, at + 24, 0x1_0000_0000 + start); // vmaddr
+      wr_u64(&mut buf, at + 32, 0x4000); // vmsize
+      wr_u64(&mut buf, at + 40, start); // fileoff
+      wr_u64(&mut buf, at + 48, len); // filesize
+   }
+   buf
+}
+
 /// Signs without a key, so nothing is asked and no keychain is touched.
 #[cfg(target_os = "macos")]
 #[test]
@@ -467,18 +492,27 @@ fn a_discord_that_does_not_match_its_signature_is_noticed() {
        </dict></plist>",
    )
    .unwrap();
-   fs::copy("/usr/bin/true", &exe).unwrap();
-   fs::copy("/usr/bin/true", &library).unwrap();
-   fs::copy("/usr/bin/true", &voice).unwrap();
-   assert!(
-      std::process::Command::new("/usr/bin/codesign")
+   let mut program = signable_macho();
+   let sign = || {
+      let run = std::process::Command::new("/usr/bin/codesign")
          .args(["--force", "--deep", "--sign", "-", "--"])
          .arg(&app)
          .output()
-         .unwrap()
-         .status
-         .success()
-   );
+         .unwrap();
+      assert!(run.status.success(), "{run:?}");
+   };
+   fs::write(&exe, &program).unwrap();
+   fs::copy("/usr/bin/true", &voice).unwrap();
+   sign();
+   assert!(is_startable(&app));
+   // Discord without Phencord does not load what lies beside it.
+   fs::write(&library, b"broken").unwrap();
+   assert!(is_startable(&app));
+
+   macho_inject_load_dylib(&mut program, MACOS_DYLIB_LOAD_PATH).unwrap();
+   fs::write(&exe, &program).unwrap();
+   fs::copy("/usr/bin/true", &library).unwrap();
+   sign();
    assert!(is_startable(&app));
    assert!(is_startable(&exe));
 
@@ -487,7 +521,7 @@ fn a_discord_that_does_not_match_its_signature_is_noticed() {
    assert!(is_startable(&app));
 
    // The installer has changed one of these and could not sign it.
-   for changed in [&voice, &exe] {
+   for changed in [&voice, &exe, &library] {
       let signed = fs::read(changed).unwrap();
       let mut other = signed.clone();
       other[40] ^= 1;
@@ -497,6 +531,11 @@ fn a_discord_that_does_not_match_its_signature_is_noticed() {
       fs::write(changed, signed).unwrap();
       assert!(is_startable(&app));
    }
+
+   // Discord looks for the library and ends when it is not there.
+   fs::remove_file(&library).unwrap();
+   assert!(!is_startable(&app));
+   assert!(!is_startable(&exe));
 
    let _ = fs::remove_dir_all(&root);
 }

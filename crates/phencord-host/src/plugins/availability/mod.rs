@@ -251,11 +251,19 @@ pub(super) fn support_entry(
 
 const WASM_AVAILABILITY_IDS: &[&str] = &[
    "readAllNotificationsButton",
+   "betterGifPicker",
    "betterRoleContext",
+   "colorSighted",
+   "customIdle",
+   "dontRoundMyTimestamps",
    "fixImagesQuality",
+   "moreQuickReactions",
    "noMosaic",
    "permissionsViewer",
+   "pictureInPicture",
    "showHiddenChannels",
+   "stickerPaste",
+   "superReactionTweaks",
 ];
 
 fn wasm_availability_spec(id: &'static str) -> PluginSpec {

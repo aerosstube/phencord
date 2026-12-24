@@ -72,6 +72,13 @@ pub fn reviewdb_ui_targets() -> Vec<UiTarget> {
    ))]
 }
 
+fn reviews(count: usize) -> String {
+   match count {
+      1 => "1 review".to_owned(),
+      _ => format!("{count} reviews"),
+   }
+}
+
 fn resolve_profile_user_id(node: &UiNodeSnapshot) -> Option<String> {
    if let Some(n) = node.id_number.filter(|&n| n != 0) {
       let s = n.to_string();
@@ -285,7 +292,7 @@ impl ReviewDb {
             "ReviewDB: all reviews hidden by your filters".to_owned()
          };
       }
-      let header = format!("ReviewDB ({} review(s)):", list.review_count);
+      let header = format!("ReviewDB ({}):", reviews(list.review_count));
       let mut out = header;
       for line in visible {
          let next = format!("\n- {line}");
@@ -300,7 +307,7 @@ impl ReviewDb {
    fn build_profile_widget(&self, user_id: &str, settings: &ReviewDbSettings) -> UiOp {
       let mut children = Vec::new();
       let summary_text = match self.cache.get(user_id) {
-         Some(list) => format!("ReviewDB • {} review(s)", list.review_count),
+         Some(list) => format!("ReviewDB • {}", reviews(list.review_count)),
          None => "ReviewDB • Loading reviews...".to_owned(),
       };
       children.push(UiLeafElement::Text(UiTextSpec {
@@ -531,7 +538,7 @@ impl PluginV2 for ReviewDb {
          let _ = cx.system().show_typed_toast(&summary, ToastKind::Info);
       } else if pending.is_self_notify && count > 0 {
          let _ = cx.system().show_typed_toast(
-            &format!("ReviewDB: you have {count} review(s)"),
+            &format!("ReviewDB: you have {}", reviews(count)),
             ToastKind::Info,
          );
       }

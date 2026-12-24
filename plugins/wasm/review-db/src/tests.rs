@@ -522,5 +522,5 @@ fn reviews_say_their_day_and_leave_out_the_warning_of_reviewdb() {
          }
       })
       .collect();
-   assert_eq!(texts, ["ReviewDB • 1 review(s)", "Mia, Feb 29, 2000: Fun"]);
+   assert_eq!(texts, ["ReviewDB • 1 review", "Mia, Feb 29, 2000: Fun"]);
 }

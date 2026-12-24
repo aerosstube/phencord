@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins, and each of them works on at least one system. [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins, and each of them works on at least one system. [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart. Discord draws some things once and keeps them, so if a message looks the same after you turn a plugin on or off, open another channel and come back. If that is not enough, restart Discord.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -215,7 +215,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NewGuildSettings** | Mutes every server you join and applies the notification settings you chose | ✓ | ✓ | - | - |
 | **NoPendingCount** | Hides the red numbers for friend requests, message requests and Nitro offers | ✓ | ✓ | - | ✓ |
 | **NoSystemBadge** | Removes the unread badge from the Dock, the taskbar and the tray icon | ✓ | ✓ | ✓ | - |
-| **NotificationVolume** | Adds a slider that makes message, call and interface sounds quieter than voices. *On an Intel Mac it only changes notification sounds.* | ✓ | ✓ | part | - |
+| **NotificationVolume** | Makes message, call and interface sounds quieter than voices, by the percentage you set. *On an Intel Mac it only changes notification sounds.* | ✓ | ✓ | part | - |
 | **ReadAllNotificationsButton** | Puts a check mark above the Home button that marks every server as read | ✓ | ✓ | - | - |
 | **OnePingPerDM** | Plays one sound per direct or group chat until you read it | ✓ | ✓ | - | - |
 | **RelationshipNotifier** | Tells you who unfriended you and which servers or groups you lost. *Also reports friends you removed, requests you declined and servers you left yourself.* | ✓ | ✓ | ✓ | - |

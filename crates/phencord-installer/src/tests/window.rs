@@ -38,6 +38,7 @@ use crate::{
    actions::{
       DetectedInstall,
       InstalledBuild,
+      UpdateSummary,
    },
    fill,
    model::{
@@ -392,6 +393,21 @@ fn the_keys_only_reach_what_can_be_pressed() {
    stage.tell(News::Idle);
    stage.press("tab");
    assert!(stage.has_card());
+}
+
+#[test]
+fn a_long_version_does_not_run_out_of_the_window() {
+   let mut stage = fine();
+   stage.tell(News::Update(UpdateSummary {
+      latest:          "0.3.7-nightly.20261224.512".to_owned(),
+      has_update:      true,
+      url:             "https://page".to_owned(),
+      can_self_update: true,
+   }));
+   // Both are 232 wide here and share 310. The one on the right is whole.
+   assert_eq!(stage.click([535.0, 601.0]), []);
+   assert!(stage.read(|installer| installer.model.has_dyed));
+   assert_eq!(stage.click([615.0, 601.0]), [Command::SelfUpdate]);
 }
 
 #[test]

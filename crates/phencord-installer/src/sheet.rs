@@ -156,7 +156,7 @@ impl Installer {
 
    fn details(&self, units: Units, window: &Window, cx: &mut Context<Self>) -> AnyElement {
       let link = |id: &'static str, label: &'static str, focus: &FocusHandle| {
-         link(id, label.into(), focus, window)
+         link(id, label.into(), focus, ink(), window)
             .underline()
             .mr(units.of(20.0))
             .font(self.fonts.narrow.clone())

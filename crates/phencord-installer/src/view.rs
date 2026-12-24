@@ -302,19 +302,20 @@ impl Installer {
    ) -> impl IntoElement + use<> {
       let note = SharedString::from(self.screen.note.clone());
       let left = if self.screen.dyeable {
-         link("dye", note, &self.focus.dye, window)
+         link("dye", note, &self.focus.dye, cream(), window)
+            .truncate()
             .hover(|link| link.underline())
             .text_color(soft())
             .on_click(cx.listener(|this, _, _, cx| this.dye_bird(cx)))
             .into_any_element()
       } else {
-         div().child(note).into_any_element()
+         div().truncate().child(note).into_any_element()
       };
       let is_working = self.model.running.is_some();
       let right = match (self.model.newer(), &self.model.snapshot) {
          (Some(update), _) if !is_working => {
             let label = SharedString::from(format!("Get v{}", update.latest));
-            link("update", label, &self.focus.link, window)
+            link("update", label, &self.focus.link, cream(), window)
                .underline()
                .text_color(cream())
                .on_click(cx.listener(|this, _, window, cx| {
@@ -336,6 +337,7 @@ impl Installer {
          .bottom(units.of(10.0))
          .flex()
          .justify_between()
+         .gap(units.of(12.0))
          .whitespace_nowrap()
          .text_size(letters(12.5, 12.0, units.0))
          .line_height(relative(TEXT_LINE))
@@ -364,10 +366,12 @@ fn button(id: &'static str, spot: Spot, label: SharedString, units: Units) -> St
       .h(units.of(spot.height))
 }
 
+/// `frame` is the color of the frame around one that the keyboard has reached.
 pub(crate) fn link(
    id: &'static str,
    label: SharedString,
    focus: &FocusHandle,
+   frame: Rgba,
    window: &Window,
 ) -> Stateful<Div> {
    let is_reached = focus.is_focused(window) && window.last_input_was_keyboard();
@@ -378,7 +382,7 @@ pub(crate) fn link(
       .occlude()
       .track_focus(focus)
       .cursor_pointer()
-      .when(is_reached, |link| link.border_1().border_color(cream()))
+      .when(is_reached, |link| link.border_1().border_color(frame))
       .child(label)
 }
 

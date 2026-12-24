@@ -145,7 +145,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 |---|---|:--:|:--:|:--:|:--:|
 | **AccountPanelServerProfile** | Opens your profile for the current server when you right-click your name at the bottom left | ✓ | ✓ | - | - |
 | **AlwaysExpandRoles** | Shows all of a person's roles on their profile right away | ✓ | ✓ | ✓ | ✓ |
-| **Decor** | Shows a small Decor label on profiles of people who use the Decor service. *Avatar decorations are not shown. Every profile gets a sign-in button, and a line about the guidelines until you turn on Agreed To Guidelines.* | part | part | - | part |
+| **Decor** | Shows a small Decor label on profiles of people who use the Decor service. *Avatar decorations are not shown. Your own profile gets a sign-in button, and a line about the guidelines until you turn on Agreed To Guidelines.* | part | part | - | part |
 | **EditUsers** | Gives people a nickname, tag and name color that only you see. *Set them with the /edituser command and the person's ID.* | ✓ | ✓ | - | part |
 | **FakeProfileThemes** | Turns two colors into invisible text for your bio with the /fakeprofiletheme command. *Profiles in Phencord stay uncolored. Only other client mods can show the colors.* | part | part | part | - |
 | **FriendInvites** | Makes, lists and cancels friend invite links through commands typed in the message box. *Type the whole command yourself, for example /friendinvite create.* | ✓ | ✓ | - | - |
@@ -154,7 +154,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoProfileThemes** | Shows profiles in the normal Discord colors instead of their Nitro ones. *Your own profile loses its colors on your screen too.* | ✓ | ✓ | - | - |
 | **PlatformIndicators** | Adds a computer, phone or browser icon after names in chat messages. *Shows in chat only, not in the member list or on profiles.* | ✓ | ✓ | ✓ | - |
 | **ReviewDB** | Shows a person's ReviewDB reviews on their profile. *You can only read reviews, not write them.* | part | part | - | part |
-| **ShowConnections** | Shows linked accounts as icons on profiles. Click an icon to open the account's page. *The icons are plain symbols, not brand logos. If an account has no page, a click copies its name.* | ✓ | ✓ | - | part |
+| **ShowConnections** | Shows linked accounts as icons on small profiles and next to direct messages. Click an icon to open the account's page. *The icons are plain symbols, not brand logos. If an account has no page, a click copies its name.* | ✓ | ✓ | - | part |
 | **ShowMeYourName** | Shows usernames beside nicknames in chat, or only one of the two. *Works in chat only, not in the member list.* | ✓ | ✓ | ✓ | - |
 | **SortFriendRequests** | Puts the newest friend requests on top and can show when each one arrived | ✓ | ✓ | - | - |
 | **UnlockedAvatarZoom** | Lets you zoom in further, up to 16x, while cropping a new avatar | ✓ | ✓ | - | - |

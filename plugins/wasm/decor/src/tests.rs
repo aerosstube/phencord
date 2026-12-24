@@ -125,6 +125,7 @@ fn validates_hashes_urls_and_parses_presets_and_users() {
 #[test]
 fn fetches_presets_users_badges_oauth_and_cleans_up() {
    let mut h = TestHarnessV2::<Decor>::new();
+   h.host_mut().v1.current_user_id = Some("110000000000000001".to_owned());
    h.enable().unwrap();
    assert_eq!(h.host().ui_targets.len(), 1);
    assert_eq!(h.host().http_requests.len(), 1);
@@ -147,8 +148,15 @@ fn fetches_presets_users_badges_oauth_and_cleans_up() {
 
    // Viewing profile without guidelines shows notice + Authorize button,
    // fetches user decor.
+   // Both stand below each other, side by side they are too wide.
    let ops = h.dispatch_ui(&profile_node("110000000000000001"));
-   assert_eq!(ops.len(), 1);
+   assert!(matches!(
+      ops.as_slice(),
+      [UiOp::PushElement(UiElement::Column(column))] if matches!(
+         column.children.as_slice(),
+         [UiLeafElement::Text(_), UiLeafElement::Button(_)]
+      )
+   ));
    assert_eq!(h.host().http_requests.len(), 2);
    let (user_id_req, u_req) = h.host().http_requests[1].clone();
    assert_eq!(
@@ -173,8 +181,8 @@ fn fetches_presets_users_badges_oauth_and_cleans_up() {
    );
 
    let ops2 = h.dispatch_ui(&profile_node("110000000000000001"));
-   let UiOp::PushElement(UiElement::Row(row)) = &ops2[0] else {
-      panic!("expected Row");
+   let UiOp::PushElement(UiElement::Column(row)) = &ops2[0] else {
+      panic!("expected Column");
    };
    assert!(
       row.children
@@ -335,23 +343,17 @@ fn local_change_decoration_fallback_only_applies_to_own_account() {
    );
 
    // Seed both accounts with no remote Decor entry.
-   let other_ops = h.dispatch_ui(&profile_node(other_id));
-   let UiOp::PushElement(UiElement::Row(other_row)) = &other_ops[0] else {
-      panic!("expected Row for other user");
-   };
-   assert!(
-      other_row
-         .children
-         .iter()
-         .all(|c| !matches!(c, UiLeafElement::Text(t) if t.text == "Decor Active"))
-   );
+   assert!(h.dispatch_ui(&profile_node(other_id)).is_empty());
+   h.set_setting("agreedToGuidelines", SettingValue::Bool(false));
+   assert!(h.dispatch_ui(&profile_node(other_id)).is_empty());
+   h.set_setting("agreedToGuidelines", SettingValue::Bool(true));
    assert!(!h.host().v1.badges.contains_key("decor-active"));
 
    // Local account without a remote Decor entry still receives changeDecoration
    // fallback.
    let self_ops = h.dispatch_ui(&profile_node(self_id));
-   let UiOp::PushElement(UiElement::Row(self_row)) = &self_ops[0] else {
-      panic!("expected Row for self user");
+   let UiOp::PushElement(UiElement::Column(self_row)) = &self_ops[0] else {
+      panic!("expected Column for self user");
    };
    assert!(
       self_row

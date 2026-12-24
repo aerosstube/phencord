@@ -106,6 +106,10 @@ fn resolve_profile_user_id(node: &UiNodeSnapshot) -> Option<String> {
             }
          }
       }
+      // Elements without a name of their own have a number that means nobody.
+      if anc.id_name.as_deref() == Some("el") {
+         continue;
+      }
       if let Some(n) = anc.id_number.filter(|&n| n != 0) {
          let s = n.to_string();
          if is_snowflake(&s) {
@@ -300,8 +304,8 @@ impl PluginV2 for Decor {
          self.maybe_fetch_user(cx, &uid);
       }
       let settings = cx.settings().clone();
+      let is_own = cx.gateway().is_own_account(&uid).unwrap_or(false);
       let active_url = self.user_decoration_url(&uid).or_else(|| {
-         let is_own = cx.gateway().is_own_account(&uid).unwrap_or(false);
          (settings.agreed_to_guidelines && is_own)
             .then(|| validate_decoration_target(&settings.change_decoration))
             .flatten()
@@ -324,7 +328,7 @@ impl PluginV2 for Decor {
             bold:         false,
             tooltip:      Some(tip),
          }));
-      } else if !settings.agreed_to_guidelines {
+      } else if is_own && !settings.agreed_to_guidelines {
          children.push(UiLeafElement::Text(UiTextSpec {
             text:         "Agree to Decor guidelines to customize.".to_owned(),
             color:        Some(UiColor::SemanticToken("muted".to_owned())),
@@ -335,14 +339,20 @@ impl PluginV2 for Decor {
             )),
          }));
       }
-      children.push(UiLeafElement::Button(UiButtonSpec {
-         action_id:    ACTION_AUTH.to_owned(),
-         label:        "Authorize Decor".to_owned(),
-         tooltip:      Some(clamp_tooltip("Open Decor OAuth authorization in browser")),
-         target_id:    None,
-         payload_json: None,
-      }));
-      vec![UiOp::PushElement(UiElement::Row(UiBoxSpec {
+      if is_own {
+         children.push(UiLeafElement::Button(UiButtonSpec {
+            action_id:    ACTION_AUTH.to_owned(),
+            label:        "Authorize Decor".to_owned(),
+            tooltip:      Some(clamp_tooltip("Open Decor OAuth authorization in browser")),
+            target_id:    None,
+            payload_json: None,
+         }));
+      }
+      if children.is_empty() {
+         return Vec::new();
+      }
+      // Beside each other the text and the button are wider than a profile.
+      vec![UiOp::PushElement(UiElement::Column(UiBoxSpec {
          gap_px: Some(6.0),
          padding_px: Some(4.0),
          children,

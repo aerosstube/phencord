@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 import build_site as site
 import site_cord as cord
+import site_pictures as pictures
 
 URL = "https://example.com/some/path/"
 EMPTY = {"area", "base", "br", "circle", "col", "hr", "img", "input", "link", "meta", "path", "source", "stop", "use", "wbr"}
@@ -126,10 +127,10 @@ class SiteTests(unittest.TestCase):
                 file = FILES[target(path, image["src"])[0]]
                 self.assertIn("alt", image, path)
                 if file.suffix == ".webp":
-                    self.assertEqual((int(image["width"]), int(image["height"])), site.picture_size(file), image["src"])
+                    self.assertEqual((int(image["width"]), int(image["height"])), pictures.picture_size(file), image["src"])
                     self.assertGreater(len(image["alt"]), 20, image["src"])
                 for small in re.findall(r"(\S+) (\d+)w", image.get("srcset", "")):
-                    self.assertEqual(site.picture_size(FILES[target(path, small[0])[0]])[0], int(small[1]), small[0])
+                    self.assertEqual(pictures.picture_size(FILES[target(path, small[0])[0]])[0], int(small[1]), small[0])
 
     def test_search_engines_can_tell_the_pages_apart(self):
         titles = {path: tag(path, r"<title>(.*?)</title>") for path in HTML}
@@ -289,7 +290,7 @@ class SiteTests(unittest.TestCase):
         figure = page.partition('<figure class="part channels">')[2].partition("</figure>")[0]
         self.assertRegex(figure, r"<figcaption>The rows named No&nbsp;Access are channels")
         width, height = map(int, re.search(r'<svg class="pointer" viewBox="0 0 (\d+) (\d+)"', figure).groups())
-        whole = site.picture_size(site.ROOT / site.SITE / "media/channels.webp")
+        whole = pictures.picture_size(site.ROOT / site.SITE / "media/channels.webp")
         self.assertAlmostEqual(whole[1] / whole[0], height / width, places=2)
         # Three pins in the picture and one next to it.
         pins = [float(x) for x in re.findall(r'<use href="#pin" x="([\d.]+)"', figure)]
@@ -298,14 +299,14 @@ class SiteTests(unittest.TestCase):
     def test_every_cutout_belongs_to_a_plugin_and_is_light(self):
         slugs = {plugin.slug for plugin in site.site_plugins.read_plugins(site.ROOT)}
         files = {path.stem.removeprefix("plugin-"): path for path in (site.ROOT / site.SITE / "media").glob("plugin-*.webp")}
-        self.assertEqual(set(site.LIVE), set(files))
-        self.assertLessEqual(set(site.LIVE), slugs - set(site.PICTURES))
+        self.assertEqual(set(pictures.LIVE), set(files))
+        self.assertLessEqual(set(pictures.LIVE), slugs - set(site.PICTURES))
         for slug, path in files.items():
             self.assertLessEqual(path.stat().st_size, 40_000, slug)
             self.assertIn(path, FILES.values(), slug)
 
     def test_a_cutout_says_what_it_shows(self):
-        for slug, shown in site.LIVE.items():
+        for slug, shown in pictures.LIVE.items():
             # One short sentence without a period, in the letters of an English keyboard.
             self.assertRegex(shown["words"], r"^[A-Z0-9][ -~]{9,89}(?<![.!;])$", slug)
             self.assertNotRegex(shown["words"], r" - |--", slug)
@@ -314,27 +315,27 @@ class SiteTests(unittest.TestCase):
             self.assertIn(f'alt="{escape(shown["words"])}"', figure)
             self.assertIn(f'<figcaption>{escape(shown["words"], quote=False)}</figcaption>', figure)
         for slug in ("vc-narrator", "show-hidden-channels"):
-            self.assertNotIn(slug, site.LIVE)
+            self.assertNotIn(slug, pictures.LIVE)
             self.assertNotIn('class="part live"', HTML[f"plugins/{slug}/index.html"])
 
     def test_the_loop_stays_inside_the_cutout(self):
-        for slug, shown in site.LIVE.items():
+        for slug, shown in pictures.LIVE.items():
             figure = HTML[f"plugins/{slug}/index.html"].partition('<figure class="part live">')[2].partition("</figure>")[0]
             self.assertEqual('<svg class="pointer"' in figure, "spot" in shown, slug)
             if "spot" in shown:
                 width, height = map(int, re.search(r'<svg class="pointer" viewBox="0 0 (\d+) (\d+)"', figure).groups())
-                self.assertEqual((width, height), site.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp"), slug)
+                self.assertEqual((width, height), pictures.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp"), slug)
                 points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
                 self.assertTrue(all(1 <= x <= width - 1 and 1 <= y <= height - 1 for x, y in points), slug)
 
     def test_the_tail_and_its_pin_stay_inside_the_cutout(self):
         radius = float(re.search(r'<circle id="pin" r="([\d.]+)"', (site.ROOT / site.SITE / "materials.svg").read_text(encoding="utf-8"))[1])
-        for slug, shown in site.LIVE.items():
+        for slug, shown in pictures.LIVE.items():
             if "spot" not in shown:
                 self.assertNotIn("tail", shown, slug)
                 continue
             figure = HTML[f"plugins/{slug}/index.html"].partition('<figure class="part live">')[2].partition("</figure>")[0]
-            width, height = site.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp")
+            width, height = pictures.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp")
             points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
             pins = [tuple(map(float, pin)) for pin in re.findall(r'<use href="#pin" x="([-\d.]+)" y="([-\d.]+)"', figure)]
             # The pin holds the end of the cord, so the page has the tail that plugins.json asks for.

@@ -100,8 +100,8 @@ fn reg_id(r: iced_x86::Register) -> u8 {
    }
 }
 
-/// What an instruction that has no [`StepOp`](super::StepOp) does to `reg`.
-/// One that is not listed here counts as a change.
+/// What an instruction does to `reg` when its [`StepOp`](super::StepOp) does
+/// not tell. One that is not listed here counts as a change.
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
 pub(super) fn change_by_other(va: u64, bytes: &[u8], reg: u8) -> Change {
    use iced_x86::{
@@ -109,10 +109,12 @@ pub(super) fn change_by_other(va: u64, bytes: &[u8], reg: u8) -> Change {
       DecoderOptions,
       Mnemonic,
       OpKind,
+      Register,
    };
    let insn = Decoder::with_ip(64, bytes, va, DecoderOptions::NONE).decode();
    let written = reg_id(insn.op0_register());
    match insn.mnemonic() {
+      Mnemonic::Push | Mnemonic::Pop if reg == reg_id(Register::RSP) => Change::Yes,
       Mnemonic::Push | Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Bt | Mnemonic::Nop => Change::No,
       Mnemonic::Movaps | Mnemonic::Movups | Mnemonic::Xorps => Change::No,
       Mnemonic::Movzx if written == reg && reg_id(insn.op1_register()) == reg => Change::AboveByte,
@@ -508,8 +510,19 @@ where
 #[cfg(all(test, any(target_arch = "x86_64", feature = "all-targets")))]
 mod tests {
    use super::{
-      super::StepOp,
+      super::{
+         StepOp,
+         change_of,
+         decode_func,
+      },
       *,
+   };
+   use crate::image::{
+      Arch,
+      BinaryFormat,
+      BinaryImage,
+      PointerMode,
+      Section,
    };
 
    #[test]
@@ -569,5 +582,52 @@ mod tests {
             imm:    Some(0xFFFF_FFFF),
          },
       ]);
+   }
+
+   #[test]
+   fn push_and_pop_change_the_stack_register() {
+      let code: &[u8] = &[
+         0x53, // push rbx
+         0xFF, 0x30, // push qword ptr [rax]
+         0x6A, 0x07, // push 7
+         0x5B, // pop rbx, one step with the constant
+         0x5B, // pop rbx
+         0x8F, 0x00, // pop qword ptr [rax]
+         0x31, 0xDB, // xor ebx, ebx
+         0xBB, 0x07, 0x00, 0x00, 0x00, // mov ebx, 7
+      ];
+      let img = BinaryImage {
+         format:          BinaryFormat::Elf,
+         arch:            Arch::X64,
+         base_va:         0,
+         slide:           0,
+         text:            Section {
+            name:       ".text".to_owned(),
+            va:         0x1000,
+            bytes:      code,
+            executable: true,
+         },
+         rodata:          Vec::new(),
+         data:            Vec::new(),
+         function_starts: Vec::new(),
+         pointer_mode:    PointerMode::Direct,
+         relocs:          Vec::new(),
+         build_id:        None,
+      };
+      let steps = decode_func(&img, 0x1000, 0x1000 + code.len() as u64);
+      let changed_by = |reg| -> Vec<Change> {
+         steps
+            .iter()
+            .map(|step| change_of(&img, step, reg))
+            .collect()
+      };
+      use Change::{
+         No,
+         Yes,
+      };
+      let (rcx, rbx, rsp) = (1, 3, 4);
+      assert_eq!(changed_by(rsp), [Yes, Yes, Yes, Yes, Yes, Yes, No, No]);
+      assert_eq!(changed_by(rbx), [No, No, No, Yes, Yes, No, Yes, Yes]);
+      assert_eq!(changed_by(rcx), [No; 8]);
    }
 }

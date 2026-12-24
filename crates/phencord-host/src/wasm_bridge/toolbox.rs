@@ -249,14 +249,20 @@ fn spawn_reload_and_notify(tab: Option<Tab>, opened_now: bool, fallback_cfg: Arc
    }
 }
 
+/// Opens a page of the Phencord settings. The buttons of the toolbox stand
+/// behind the settings, so nobody can press them while these are open.
+fn open_tab(tab: Tab) -> bool {
+   settings::note_closed();
+   settings::request_open_settings_tab(tab) || crate::ui_tap::ask_for_settings()
+}
+
 pub(super) fn handle_ui_action(ev: &UiActionEvent, cfg: &Arc<PhencordConfig>) {
    let Some(plan) = plan_action(ev.action_id.as_str(), cfg) else {
       return;
    };
    match plan {
       ToolboxPlan::OpenTab { tab, reload_assets } => {
-         let opened_now =
-            settings::request_open_settings_tab(tab) || crate::ui_tap::ask_for_settings();
+         let opened_now = open_tab(tab);
          if reload_assets {
             spawn_reload_and_notify(Some(tab), opened_now, Arc::clone(cfg));
          } else if !opened_now {
@@ -466,6 +472,25 @@ mod tests {
       assert!(!settings::take_pending_for_tests());
 
       settings::set_open_for_tests(false);
+      gpui::select_tab(prev_tab);
+   }
+
+   #[test]
+   fn a_button_opens_the_settings_every_time() {
+      let _guard = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let prev_tab = gpui::selected_tab();
+      for _ in 0..2 {
+         // Nobody has told that the settings of the last time are closed.
+         settings::set_open_for_tests(true);
+         open_tab(Tab::Plugins);
+         assert!(!settings::is_open());
+         assert!(
+            settings::take_pending_for_tests(),
+            "shows its page when Discord opens them"
+         );
+      }
       gpui::select_tab(prev_tab);
    }
 

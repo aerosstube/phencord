@@ -277,6 +277,23 @@ fn persistent_signer_preserves_dr_and_stores_no_plaintext_secrets_in_signing_dir
       other => panic!("expected PersistentIdentity on both signs, got {other:?}"),
    };
 
+   // A person who removes Phencord finds the key by this name.
+   let keychain = run_cmd_checked(
+      Command::new("/usr/bin/security")
+         .arg("dump-keychain")
+         .arg(&test_kc.path),
+      "security dump-keychain",
+   )
+   .unwrap();
+   let key = keychain
+      .split("class: ")
+      .find(|record| record.starts_with("0x00000010"))
+      .expect("no private key in the test keychain");
+   assert!(
+      key.contains("0x00000001 <blob>=\"Phencord Local Signer\""),
+      "{key}"
+   );
+
    let dr1 = read_designated_requirement(&app_v1);
    let dr2 = read_designated_requirement(&app_v2);
    assert_eq!(dr1, dr2, "DR must be identical across binary updates");

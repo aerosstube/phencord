@@ -60,7 +60,7 @@ def release_notes(tag, channel, previous, commits, files, phoenix, commit, built
     out += ["## Download", "", *download_table(installers, base), ""]
     out += [
         "The installers are not signed, so Windows and macOS warn about them. "
-        f"[What you will see and what to click](https://github.com/{REPO}#install).",
+        f"[What you will see and what to click](https://github.com/{REPO}#the-warnings).",
         "",
         "In the Terminal of a Mac this command installs the same files without the warning.",
         "",

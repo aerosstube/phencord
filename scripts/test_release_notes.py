@@ -1,5 +1,6 @@
 import re
 import unittest
+from pathlib import Path
 
 import release_notes as rn
 
@@ -54,6 +55,14 @@ class ReleaseNotesTests(unittest.TestCase):
         for _, name in rn.INSTALLERS:
             link = f"[{name}](https://github.com/aerosstube/phencord/releases/download/v0.3.6/{name})"
             self.assertLess(text.index(link), text.index("## New"))
+
+    def test_the_warnings_are_a_part_of_the_readme(self):
+        readme = (Path(rn.__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+        headings = re.findall(r"^#+ (.+)$", readme, re.MULTILINE)
+        parts = {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+        links = re.findall(rf"https://github\.com/{rn.REPO}#([\w-]+)", notes())
+        self.assertEqual(links, ["the-warnings"])
+        self.assertLessEqual(set(links), parts)
 
     def test_windows_for_usual_computers_comes_first(self):
         rows = [line for line in notes().splitlines() if line.startswith("| ") and "](" in line]

@@ -1,0 +1,303 @@
+//! Line-free cross-OS (`aarch64` & `x86_64`, Mach-O / PE / ELF) locators of
+//! the pickers the message box opens since `2.0.102043`. They live in a crate
+//! of their own, `discord-desktop-expression-picker-view`:
+//! - `gif_view_new_rva` builds the GIF picker, one byte of it is the page it
+//!   starts on (`BetterGifPicker`)
+//! - `emoji_view_new_rva` builds the emoji picker, one byte of it is the "Super
+//!   Reactions" switch (`SuperReactionTweaks`)
+//! - `emoji_view_sends_burst_rva` tells whether a pick in it goes out as a
+//!   Super Reaction, which takes the switch and Nitro
+//!
+//! Older builds have neither, there the pickers of `wave3` and
+//! `composer_hooks` are the ones on screen.
+
+#![forbid(unsafe_code)]
+
+use std::{
+   collections::{
+      BTreeSet,
+      HashSet,
+   },
+   ops::RangeInclusive,
+};
+
+use super::{
+   channel_list::unique,
+   composer_decode::{
+      Func,
+      size,
+   },
+   composer_offsets::is_arm64_ldrb_reg,
+   wave3::Wave3HookSigs,
+   wave3b_part2::{
+      location_slots_either,
+      owner_funcs_all,
+   },
+};
+use crate::{
+   func_decode::{
+      Step,
+      StepOp,
+      arg0_reg,
+      arg1_reg,
+      arg2_reg,
+      decode_func,
+      func_calls,
+   },
+   image::{
+      Arch,
+      BinaryImage,
+      CodeRef,
+   },
+};
+
+const GIF_RS: &[u8] = b"expression-picker-view/src/gif.rs";
+const GIF_RS_WIN: &[u8] = b"expression-picker-view/src\\gif.rs";
+const EMOJI_RS: &[u8] = b"expression-picker-view/src/legacy_emoji.rs";
+const EMOJI_RS_WIN: &[u8] = b"expression-picker-view/src\\legacy_emoji.rs";
+/// The hint in the search box, chosen by what the picker is for and by its
+/// "Super Reactions" switch.
+const SUPER_REACTION_HINT: &[u8] = b"SEARCH_FOR_SUPER_REACTION";
+
+const NEW_SIZE_RANGE: RangeInclusive<u64> = 0x200..=0x4000;
+/// `0xD8..=0xFB` on `2.0.102043`, the older pickers have it inside functions of
+/// `0x32C` and more.
+const HINT_SIZE_RANGE: RangeInclusive<u64> = 0x80..=0x200;
+/// `0x3D..=0x50` on `2.0.102043`.
+const SENDS_BURST_MAX_SIZE: u64 = 0x80;
+const VIEW_LEN_RANGE: RangeInclusive<u64> = 0x200..=0x4000;
+/// The bytes wanted here are the last fields of both pickers.
+const VIEW_TAIL_MAX: u64 = 0x10;
+/// The GIF picker starts on its home page with this value.
+const GIF_HOME_PAGE: u64 = 0xFF;
+/// The byte in front of the page, written together with it.
+const GIF_BEFORE_PAGE_MAX: u64 = 0x0F;
+/// What the emoji picker is for comes early in it, the switch comes late.
+const EMOJI_INTENTION_MAX: usize = 0x400;
+
+pub(crate) struct ExpressionViewAnchors {
+   gif_rs:   HashSet<u64>,
+   emoji_rs: HashSet<u64>,
+   hint:     HashSet<u64>,
+}
+
+impl ExpressionViewAnchors {
+   pub(crate) fn collect(img: &BinaryImage<'_>) -> Self {
+      Self {
+         gif_rs:   location_slots_either(img, GIF_RS, GIF_RS_WIN),
+         emoji_rs: location_slots_either(img, EMOJI_RS, EMOJI_RS_WIN),
+         hint:     img
+            .find_bytes_in_rodata(SUPER_REACTION_HINT)
+            .into_iter()
+            .collect(),
+      }
+   }
+
+   pub(crate) fn extend_targets(&self, out: &mut HashSet<u64>) {
+      out.extend(&self.gif_rs);
+      out.extend(&self.emoji_rs);
+      out.extend(&self.hint);
+   }
+}
+
+pub(crate) fn populate_expression_view(
+   img: &BinaryImage<'_>,
+   anchors: &ExpressionViewAnchors,
+   all_refs: &[CodeRef],
+   out: &mut Wave3HookSigs,
+) {
+   if let Some((new, len, page)) = locate_gif_view(img, anchors, all_refs) {
+      out.gif_view_new_rva = Some(img.va_to_rva(new.0));
+      out.gif_view_struct_len = Some(len);
+      out.gif_view_page_off = Some(page);
+   }
+   if let Some((new, len, tail)) = locate_emoji_view(img, anchors, all_refs) {
+      out.emoji_view_new_rva = Some(img.va_to_rva(new.0));
+      out.emoji_view_sends_burst_rva =
+         locate_sends_burst(img, anchors, all_refs, tail.burst).map(|sends| img.va_to_rva(sends.0));
+      out.emoji_view_struct_len = Some(len);
+      out.emoji_view_intention_off = Some(tail.intention);
+      out.emoji_view_burst_off = Some(tail.burst);
+   }
+}
+
+/// The only function of `gif.rs` that writes the home page into a picker and
+/// copies a picker which ends right behind this byte.
+fn locate_gif_view(
+   img: &BinaryImage<'_>,
+   anchors: &ExpressionViewAnchors,
+   all_refs: &[CodeRef],
+) -> Option<(Func, usize, usize)> {
+   let mut found = BTreeSet::new();
+   for f in owner_funcs_all(img, all_refs, &[&anchors.gif_rs]) {
+      if !NEW_SIZE_RANGE.contains(&size(f)) {
+         continue;
+      }
+      let steps = decode_func(img, f.0, f.1);
+      let lens = copied_lens(img, &steps);
+      for page in home_page_writes(&steps) {
+         for &len in lens.iter().filter(|&&len| ends_with(len, page)) {
+            found.insert((f, len as usize, page as usize));
+         }
+      }
+   }
+   only(found)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct EmojiTail {
+   intention: usize,
+   burst:     usize,
+}
+
+/// The hint in the search box tells where the switch is, the constructor is the
+/// only function of `legacy_emoji.rs` that copies a picker ending there.
+fn locate_emoji_view(
+   img: &BinaryImage<'_>,
+   anchors: &ExpressionViewAnchors,
+   all_refs: &[CodeRef],
+) -> Option<(Func, usize, EmojiTail)> {
+   let hint = unique(
+      owner_funcs_all(img, all_refs, &[&anchors.hint])
+         .into_iter()
+         .filter(|&f| HINT_SIZE_RANGE.contains(&size(f)))
+         .collect(),
+   )?;
+   let tail = decode_hint(img, hint)?;
+   let mut found = BTreeSet::new();
+   for f in owner_funcs_all(img, all_refs, &[&anchors.emoji_rs]) {
+      if !NEW_SIZE_RANGE.contains(&size(f)) {
+         continue;
+      }
+      for len in copied_lens(img, &decode_func(img, f.0, f.1)) {
+         if ends_with(len, tail.burst as u64) {
+            found.insert((f, len as usize, tail));
+         }
+      }
+   }
+   only(found)
+}
+
+/// `sends_burst(&picker) -> bool` asks the switch first, then the account. The
+/// picker calls it for every pick, and it is the only such small function.
+fn locate_sends_burst(
+   img: &BinaryImage<'_>,
+   anchors: &ExpressionViewAnchors,
+   all_refs: &[CodeRef],
+   burst: usize,
+) -> Option<Func> {
+   let mut called = BTreeSet::new();
+   for f in owner_funcs_all(img, all_refs, &[&anchors.emoji_rs]) {
+      called.extend(func_calls(img, f.0, f.1).into_iter().map(|(_, to)| to));
+   }
+   unique(
+      called
+         .into_iter()
+         .filter_map(|va| img.find_function(va).filter(|fr| fr.start == va))
+         .map(|fr| (fr.start, fr.end))
+         .filter(|&f| {
+            size(f) <= SENDS_BURST_MAX_SIZE
+               && byte_reads(img, &decode_func(img, f.0, f.1), arg0_reg(img)) == [burst]
+         })
+         .collect(),
+   )
+}
+
+fn only<T: Ord>(found: BTreeSet<T>) -> Option<T> {
+   (found.len() == 1)
+      .then(|| found.into_iter().next())
+      .flatten()
+}
+
+fn ends_with(len: u64, field: u64) -> bool {
+   len > field && len - field <= VIEW_TAIL_MAX
+}
+
+/// Lengths given to `memcpy` as its third argument. The call itself is not
+/// asked for, on Linux it goes through a table.
+fn copied_lens(img: &BinaryImage<'_>, steps: &[Step]) -> BTreeSet<u64> {
+   let len_reg = arg2_reg(img);
+   steps
+      .iter()
+      .filter_map(|step| {
+         match step.op {
+            StepOp::MovImm { reg, value } if reg == len_reg => Some(value),
+            _ => None,
+         }
+      })
+      .filter(|len| VIEW_LEN_RANGE.contains(len) && len.is_multiple_of(8))
+      .collect()
+}
+
+/// Offsets of the page byte in `mov word [picker + off - 1], 0xFF01`. On arm64
+/// the address and the value come in two steps right before the store.
+fn home_page_writes(steps: &[Step]) -> BTreeSet<u64> {
+   let is_home = |value: u64| value >> 8 == GIF_HOME_PAGE && (value & 0xFF) <= GIF_BEFORE_PAGE_MAX;
+   let mut out = BTreeSet::new();
+   for (idx, step) in steps.iter().enumerate() {
+      let before = match step.op {
+         StepOp::Store {
+            offset,
+            size: 2,
+            imm: Some(value),
+            ..
+         } if is_home(value) => Some(offset),
+         StepOp::MovImm { value, .. } if is_home(value) => {
+            steps[..idx].iter().rev().take(3).find_map(|prev| {
+               match prev.op {
+                  StepOp::AddImm { rd, rn, imm } if rd != rn => Some(imm),
+                  _ => None,
+               }
+            })
+         },
+         _ => None,
+      };
+      if let Some(offset) = before.and_then(|offset| u64::try_from(offset).ok()) {
+         out.insert(offset + 1);
+      }
+   }
+   out
+}
+
+/// `hint(sret; &picker)` first asks what the picker is for, then how its switch
+/// stands. Both are single bytes of its only argument.
+fn decode_hint(img: &BinaryImage<'_>, f: Func) -> Option<EmojiTail> {
+   let picker = match img.arch {
+      Arch::Arm64 => arg0_reg(img),
+      Arch::X64 => arg1_reg(img),
+   };
+   let &[intention, burst] = &byte_reads(img, &decode_func(img, f.0, f.1), picker)[..] else {
+      return None;
+   };
+   (0 < intention && intention < EMOJI_INTENTION_MAX && burst > EMOJI_INTENTION_MAX)
+      .then_some(EmojiTail { intention, burst })
+}
+
+/// Offsets of the single bytes read off `base`, in the order of the code.
+fn byte_reads(img: &BinaryImage<'_>, steps: &[Step], base: u8) -> Vec<usize> {
+   let mut reads = Vec::new();
+   let mut index: Option<(u8, u64)> = None;
+   for step in steps {
+      let read = match step.op {
+         StepOp::Load {
+            base: from,
+            offset,
+            size: 1,
+            ..
+         } if from == base => usize::try_from(offset).ok(),
+         StepOp::MovImm { reg, value } => {
+            index = Some((reg, value));
+            None
+         },
+         // `mov w9, #0x15a2; ldrb w9, [x0, x9]`, too far for an immediate.
+         StepOp::Other => {
+            index
+               .filter(|&(reg, _)| is_arm64_ldrb_reg(img, step.va, reg))
+               .and_then(|(_, value)| usize::try_from(value).ok())
+         },
+         _ => None,
+      };
+      reads.extend(read);
+   }
+   reads
+}

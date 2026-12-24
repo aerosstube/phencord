@@ -221,11 +221,32 @@ pub struct Wave3HookSigs {
    /// Whether the view of a server has to leave the channel it has open:
    /// `(&view, guild_id, &cx) -> bool` (`showHiddenChannels`).
    pub leaves_channel_rva:                 Option<u64>,
+   /// Builds the GIF picker that the message box opens since `2.0.102043`:
+   /// `(sret; config, init, cx)` (`BetterGifPicker`).
+   pub gif_view_new_rva:                   Option<u64>,
+   /// Size of that picker (`0x488` on `2.0.102043`).
+   pub gif_view_struct_len:                Option<usize>,
+   /// The page it starts on, one byte: `0xFF` home, `1` Favorites (`0x480` on
+   /// `2.0.102043`).
+   pub gif_view_page_off:                  Option<usize>,
+   /// Builds the emoji picker that opens since `2.0.102043`:
+   /// `(sret; ctx, config, on_pick, cx)` (`SuperReactionTweaks`).
+   pub emoji_view_new_rva:                 Option<u64>,
+   /// Size of that picker (`0x15a8` on `2.0.102043`).
+   pub emoji_view_struct_len:              Option<usize>,
+   /// What it was opened for, one byte: `0` a reaction, else an emoji for the
+   /// message box (`0xd8` on `2.0.102043`).
+   pub emoji_view_intention_off:           Option<usize>,
+   /// Its "Super Reactions" switch, one byte (`0x15a2` on `2.0.102043`).
+   pub emoji_view_burst_off:               Option<usize>,
+   /// Whether a pick in that picker goes out as a Super Reaction: `(&picker) ->
+   /// bool`, `false` with the switch off or without Nitro.
+   pub emoji_view_sends_burst_rva:         Option<u64>,
 }
 
 impl Wave3HookSigs {
-   pub const TOTAL_FIELDS: usize = 69;
-   pub const TOTAL_OFFSET_FIELDS: usize = 9;
+   pub const TOTAL_FIELDS: usize = 72;
+   pub const TOTAL_OFFSET_FIELDS: usize = 14;
 
    /// Returns every scalar Wave 3/4 RVA field paired with its optional RVA.
    pub fn all_fields(&self) -> [(&'static str, Option<u64>); Self::TOTAL_FIELDS] {
@@ -347,6 +368,12 @@ impl Wave3HookSigs {
          ("channel_list_update_rva", self.channel_list_update_rva),
          ("announce_games_rva", self.announce_games_rva),
          ("leaves_channel_rva", self.leaves_channel_rva),
+         ("gif_view_new_rva", self.gif_view_new_rva),
+         ("emoji_view_new_rva", self.emoji_view_new_rva),
+         (
+            "emoji_view_sends_burst_rva",
+            self.emoji_view_sends_burst_rva,
+         ),
       ]
    }
 
@@ -368,6 +395,11 @@ impl Wave3HookSigs {
          ("gif_picker_ctx_off", self.gif_picker_ctx_off),
          ("gif_picker_view_off", self.gif_picker_view_off),
          ("gif_picker_flag_off", self.gif_picker_flag_off),
+         ("gif_view_struct_len", self.gif_view_struct_len),
+         ("gif_view_page_off", self.gif_view_page_off),
+         ("emoji_view_struct_len", self.emoji_view_struct_len),
+         ("emoji_view_intention_off", self.emoji_view_intention_off),
+         ("emoji_view_burst_off", self.emoji_view_burst_off),
       ]
    }
 
@@ -395,9 +427,25 @@ impl Wave3HookSigs {
       self.link_open_checked_rva.is_some() && self.suspicious_download_rva.is_some()
    }
 
-   /// Whether the `BetterGifPicker` constructor hook target
-   /// (`gif_picker_new_rva`) resolved.
+   /// Whether one of the `BetterGifPicker` constructors resolved: the picker of
+   /// `2.0.102043` or the one before it.
    pub const fn has_better_gif_picker(&self) -> bool {
-      self.gif_picker_new_rva.is_some()
+      self.has_gif_view() || self.gif_picker_new_rva.is_some()
+   }
+
+   /// Whether everything about the GIF picker of `2.0.102043` resolved.
+   pub const fn has_gif_view(&self) -> bool {
+      self.gif_view_new_rva.is_some()
+         && self.gif_view_struct_len.is_some()
+         && self.gif_view_page_off.is_some()
+   }
+
+   /// Whether everything about the emoji picker of `2.0.102043` resolved.
+   pub const fn has_emoji_view(&self) -> bool {
+      self.emoji_view_new_rva.is_some()
+         && self.emoji_view_struct_len.is_some()
+         && self.emoji_view_intention_off.is_some()
+         && self.emoji_view_burst_off.is_some()
+         && self.emoji_view_sends_burst_rva.is_some()
    }
 }

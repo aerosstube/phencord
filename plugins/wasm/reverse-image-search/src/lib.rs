@@ -5,12 +5,12 @@
 
 mod cache;
 mod url;
+mod viewer;
 
 use cache::{
    ImageCache,
    MessageDeletePayload,
    MessagePayload,
-   parse_channel_messages_json,
 };
 use phencord_sdk::{
    Cx,
@@ -25,9 +25,11 @@ use phencord_sdk::{
    PluginManifest,
    PluginManifestV2,
    PluginV2,
-   RestInterceptClass,
-   RestInterceptEvent,
    ToastKind,
+   UiMouseEvent,
+   UiMouseVerdict,
+   UiNodeSnapshot,
+   UiOp,
    Verdict,
 };
 pub use url::{
@@ -40,6 +42,7 @@ pub use url::{
    validate_https_url,
    validate_snowflake,
 };
+use viewer::Viewer;
 
 #[phencord_sdk::plugin_v2(
     id = "reverseImageSearch",
@@ -49,15 +52,16 @@ pub use url::{
     tags = ["Media", "Utility"],
     default_enabled = false,
     requires_restart = false,
-    needs = [Gateway, Notifications],
-    needs_v2 = [ContextMenus, OpenUrl, ClipboardWrite, DiscordRestIntercept],
-    gateway_events = ["MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE"],
-    hooks = [GatewayEvent, MenuContributor, AsyncCallbacks],
+    needs = [Gateway, IncomingMessage, Notifications, Time],
+    needs_v2 = [ContextMenus, OpenUrl, ClipboardWrite, UiTapLayout, UiTapMouse],
+    gateway_events = ["MESSAGE_DELETE"],
+    hooks = [GatewayEvent, IncomingMessage, MenuContributor, UiLayout, UiMouse],
 )]
 #[derive(Debug, Default)]
 pub struct ReverseImageSearch {
    enabled: bool,
    cache:   ImageCache,
+   viewer:  Viewer,
 }
 
 impl ReverseImageSearch {
@@ -72,22 +76,28 @@ impl ReverseImageSearch {
 
    pub fn apply_enable(&mut self, cx: &mut CxV2<'_, NoSettings>) -> Result<(), PluginError> {
       self.enabled = true;
-      cx.ui_tap()
-         .register_menu_contributor(&[MenuKind::Message, MenuKind::ChatImage])?;
-      cx.rest()
-         .subscribe_rest_responses(&[RestInterceptClass::ChannelMessages])?;
+      cx.ui_tap().register_menu_contributor(&[
+         MenuKind::Message,
+         MenuKind::ChatImage,
+         MenuKind::MediaViewer,
+      ])?;
+      cx.ui_tap().set_ui_targets(&viewer::targets())?;
       Ok(())
    }
 
    pub fn apply_disable(&mut self, cx: &mut CxV2<'_, NoSettings>) {
       self.enabled = false;
       self.cache.clear();
+      self.viewer = Viewer::default();
+      let _ = cx.ui_tap().set_ui_targets(&[]);
       let _ = cx.ui_tap().unregister_menu_contributors();
-      let _ = cx.rest().subscribe_rest_responses(&[]);
    }
 
    fn is_supported_menu_kind(kind: MenuKind) -> bool {
-      matches!(kind, MenuKind::Message | MenuKind::ChatImage)
+      matches!(
+         kind,
+         MenuKind::Message | MenuKind::ChatImage | MenuKind::MediaViewer
+      )
    }
 
    fn resolve_target_urls(&self, target: &MenuTarget) -> Option<Vec<String>> {
@@ -95,7 +105,18 @@ impl ReverseImageSearch {
          return validate_https_url(raw_url, MAX_IMAGE_URL_BYTES)
             .map(|clean| vec![clean.to_owned()]);
       }
+      if target.kind == MenuKind::MediaViewer {
+         let url = self.cache.url_shown(&self.viewer.shown()?)?;
+         return Some(vec![url.to_owned()]);
+      }
       let mid = target.message_id.as_deref().and_then(validate_snowflake)?;
+      let clicked = self
+         .viewer
+         .right_clicked(mid)
+         .and_then(|p| self.cache.url_of(p));
+      if let Some(url) = clicked {
+         return Some(vec![url.to_owned()]);
+      }
       self.cache.get(mid).map(<[String]>::to_vec)
    }
 
@@ -159,46 +180,52 @@ impl PluginV2 for ReverseImageSearch {
    }
 
    fn on_gateway_event_v2(&mut self, _cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
-      if !self.enabled {
+      if !self.enabled || event.name != "MESSAGE_DELETE" {
          return;
       }
-      match event.name.as_str() {
-         "MESSAGE_CREATE" => {
-            if let Ok(msg) = serde_json::from_str::<MessagePayload>(&event.payload_json) {
-               self.cache.record_message(&msg, false);
-            }
-         },
-         "MESSAGE_UPDATE" => {
-            if let Ok(msg) = serde_json::from_str::<MessagePayload>(&event.payload_json) {
-               self.cache.record_message(&msg, true);
-            }
-         },
-         "MESSAGE_DELETE" => {
-            if let Ok(del) = serde_json::from_str::<MessageDeletePayload>(&event.payload_json) {
-               if let Some(id) = del.id.as_deref().and_then(validate_snowflake) {
-                  self.cache.remove(id);
-               }
-            }
-         },
-         _ => {},
+      if let Ok(del) = serde_json::from_str::<MessageDeletePayload>(&event.payload_json) {
+         if let Some(id) = del.id.as_deref().and_then(validate_snowflake) {
+            self.cache.remove(id);
+         }
       }
    }
 
-   fn on_rest_intercept(
+   fn on_incoming_message_v2(
       &mut self,
       _cx: &mut CxV2<'_, Self::Settings>,
-      ev: &RestInterceptEvent,
+      payload_json: &str,
    ) -> Verdict {
-      if !self.enabled
-         || ev.class != RestInterceptClass::ChannelMessages
-         || !(200..=299).contains(&ev.status_code)
-      {
-         return Verdict::Pass;
-      }
-      for msg in parse_channel_messages_json(&ev.body_json) {
-         self.cache.record_message(&msg, false);
+      if self.enabled {
+         if let Ok(msg) = serde_json::from_str::<MessagePayload>(payload_json) {
+            self.cache.record_message(&msg);
+         }
       }
       Verdict::Pass
+   }
+
+   fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
+      if !self.enabled {
+         return Vec::new();
+      }
+      let cache = &mut self.cache;
+      self.viewer.on_ui(
+         node,
+         || cx.time().now_ms().unwrap_or(0),
+         |picture| cache.record_frame(picture),
+      )
+   }
+
+   fn on_ui_mouse_action(
+      &mut self,
+      cx: &mut CxV2<'_, Self::Settings>,
+      ev: &UiMouseEvent,
+   ) -> UiMouseVerdict {
+      if !self.enabled {
+         return UiMouseVerdict::default();
+      }
+      let now = cx.time().now_ms().unwrap_or(0);
+      self.viewer.on_mouse_down(ev, now);
+      UiMouseVerdict::default()
    }
 
    fn build_menu_items(

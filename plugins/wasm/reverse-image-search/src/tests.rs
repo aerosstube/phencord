@@ -3,15 +3,19 @@
 #![forbid(unsafe_code)]
 
 use phencord_sdk::{
+   DispatchPhase,
    GatewayEvent,
    Grant,
    GrantV2,
    ImplementedHooks,
    MenuKind,
    MenuTarget,
-   RestInterceptClass,
-   RestInterceptEvent,
+   MouseButton,
    ToastKind,
+   UiAncestorInfo,
+   UiMouseEvent,
+   UiNodeSnapshot,
+   UiOp,
    Verdict,
    testing::TestHarnessV2,
 };
@@ -64,6 +68,11 @@ fn gw_event(name: &str, payload: &str) -> GatewayEvent {
    }
 }
 
+/// What Discord hands over for every message it reads, new, loaded or edited.
+fn hear(h: &mut TestHarnessV2<ReverseImageSearch>, message: &str) {
+   assert_eq!(h.dispatch_incoming(message), Verdict::Pass);
+}
+
 #[test]
 fn manifest_matches_catalog() {
    let m = ReverseImageSearch::manifest_v2();
@@ -78,21 +87,23 @@ fn manifest_matches_catalog() {
    assert!(!m.base.default_enabled);
    assert!(!m.base.requires_restart);
    assert!(m.base.settings.is_empty());
-   assert_eq!(m.base.needs, vec![Grant::Gateway, Grant::Notifications]);
+   assert_eq!(m.base.needs, vec![
+      Grant::Gateway,
+      Grant::IncomingMessage,
+      Grant::Notifications,
+      Grant::Time
+   ]);
    assert_eq!(m.needs_v2, vec![
       GrantV2::ContextMenus,
       GrantV2::OpenUrl,
       GrantV2::ClipboardWrite,
-      GrantV2::DiscordRestIntercept,
+      GrantV2::UiTapLayout,
+      GrantV2::UiTapMouse,
    ]);
-   assert_eq!(m.gateway_events, vec![
-      "MESSAGE_CREATE",
-      "MESSAGE_UPDATE",
-      "MESSAGE_DELETE"
-   ]);
+   assert_eq!(m.gateway_events, vec!["MESSAGE_DELETE"]);
    assert!(m.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
    assert!(m.hooks.contains(ImplementedHooks::MENU_CONTRIBUTOR));
-   assert!(m.hooks.contains(ImplementedHooks::ASYNC_CALLBACKS));
+   assert!(m.hooks.contains(ImplementedHooks::INCOMING_MESSAGE));
 }
 
 #[test]
@@ -199,21 +210,19 @@ fn image_attachment_detection() {
 }
 
 #[test]
-fn gateway_rest_menu_and_click_flow() {
+fn messages_menu_and_click_flow() {
    let mut h = TestHarnessV2::<ReverseImageSearch>::new();
    h.enable().unwrap();
    assert_eq!(h.host().menu_contributors, vec![
       MenuKind::Message,
-      MenuKind::ChatImage
+      MenuKind::ChatImage,
+      MenuKind::MediaViewer
    ]);
    assert!(!h.host().url_intercept);
-   assert_eq!(h.host().rest_intercept_subs, vec![
-      RestInterceptClass::ChannelMessages
-   ]);
 
    let mid = "300000000000000003";
-   h.dispatch_gateway(&gw_event(
-      "MESSAGE_CREATE",
+   hear(
+      &mut h,
       r#"{
             "id": "300000000000000003",
             "attachments": [
@@ -225,7 +234,7 @@ fn gateway_rest_menu_and_click_flow() {
                 {"type": "rich", "image": {"url": "https://media.discordapp.net/2/embed.webp"}}
             ]
         }"#,
-   ));
+   );
 
    let cached = h.plugin().cached_image_urls(mid).unwrap();
    assert_eq!(cached, &[
@@ -254,8 +263,7 @@ fn gateway_rest_menu_and_click_flow() {
       Some(&("Opened SauceNAO search".to_owned(), ToastKind::Success))
    );
 
-   // ChatImage uses target.url directly and rejects unsafe URLs; MediaViewer is
-   // unregistered and ignored.
+   // ChatImage uses target.url directly and rejects unsafe URLs.
    let direct_url = "https://media.discordapp.net/attachments/1/2/direct.png";
    let chat_img = image_target(MenuKind::ChatImage, Some(direct_url));
    let chat_items = h.dispatch_build_menu_items(&chat_img);
@@ -266,11 +274,6 @@ fn gateway_rest_menu_and_click_flow() {
       h.host().open_urls.last().map(String::as_str),
       build_search_url(SearchEngine::TinEye, direct_url).as_deref()
    );
-   let viewer_target = image_target(MenuKind::MediaViewer, Some(direct_url));
-   assert!(h.dispatch_build_menu_items(&viewer_target).is_empty());
-   let open_count = h.host().open_urls.len();
-   h.dispatch_menu_click(SearchEngine::TinEye.item_id(), &viewer_target);
-   assert_eq!(h.host().open_urls.len(), open_count);
    let bad_img = image_target(MenuKind::ChatImage, Some("http://insecure.example/x.png"));
    assert!(h.dispatch_build_menu_items(&bad_img).is_empty());
    // Unsafe target.url must not fall back to cached message image.
@@ -279,43 +282,23 @@ fn gateway_rest_menu_and_click_flow() {
    assert!(h.dispatch_build_menu_items(&bad_msg).is_empty());
 
    // Non-image update clears cached entry.
-   h.dispatch_gateway(&gw_event(
-      "MESSAGE_UPDATE",
+   hear(
+      &mut h,
       r#"{"id": "300000000000000003", "attachments": [], "embeds": []}"#,
-   ));
+   );
    assert!(h.plugin().cached_image_urls(mid).is_none());
    assert!(h.dispatch_build_menu_items(&msg_target(mid)).is_empty());
 
-   // REST intercept array caches messages cleanly and ignores non-2xx
-   // responses.
-   let rest_mid = "400000000000000004";
+   let art = "400000000000000004";
+   hear(
+      &mut h,
+      r#"{"id":"400000000000000004","embeds":[{"type":"image","url":"https://example.com/art.png"}]}"#,
+   );
    assert_eq!(
-        h.dispatch_rest_intercept(&RestInterceptEvent {
-            class: RestInterceptClass::ChannelMessages,
-            status_code: 403,
-            channel_id: None,
-            guild_id: None,
-            body_json: r#"[{"id":"400000000000000004","embeds":[{"type":"image","url":"https://example.com/blocked.png"}]}]"#.to_owned(),
-        }),
-        Verdict::Pass
-    );
-   assert!(h.plugin().cached_image_urls(rest_mid).is_none());
-
-   assert_eq!(
-        h.dispatch_rest_intercept(&RestInterceptEvent {
-            class: RestInterceptClass::ChannelMessages,
-            status_code: 200,
-            channel_id: Some("200000000000000002".to_owned()),
-            guild_id: None,
-            body_json: r#"[{"id":"400000000000000004","embeds":[{"type":"image","url":"https://example.com/art.png"}]}]"#.to_owned(),
-        }),
-        Verdict::Pass
-    );
-   assert_eq!(
-      h.plugin().cached_image_urls(rest_mid),
+      h.plugin().cached_image_urls(art),
       Some(&["https://example.com/art.png".to_owned()][..])
    );
-   let single_items = h.dispatch_build_menu_items(&msg_target(rest_mid));
+   let single_items = h.dispatch_build_menu_items(&msg_target(art));
    assert_eq!(single_items[0].label, "Search on Google Lens");
    assert!(single_items[0].sublabel.is_none());
 
@@ -323,23 +306,14 @@ fn gateway_rest_menu_and_click_flow() {
       "MESSAGE_DELETE",
       r#"{"id":"400000000000000004"}"#,
    ));
-   assert!(h.plugin().cached_image_urls(rest_mid).is_none());
+   assert!(h.plugin().cached_image_urls(art).is_none());
 
    // Malformed payloads are ignored without panicking.
-   h.dispatch_gateway(&gw_event("MESSAGE_CREATE", "{not-json"));
-   h.dispatch_gateway(&gw_event("MESSAGE_UPDATE", "null"));
+   hear(&mut h, "{not-json");
+   hear(&mut h, "null");
    h.dispatch_gateway(&gw_event("MESSAGE_DELETE", "[]"));
-   h.dispatch_rest_intercept(&RestInterceptEvent {
-      class:       RestInterceptClass::ChannelMessages,
-      status_code: 200,
-      channel_id:  None,
-      guild_id:    None,
-      body_json:   "garbage".to_owned(),
-   });
-
    h.disable();
    assert!(h.host().menu_contributors.is_empty());
-   assert!(h.host().rest_intercept_subs.is_empty());
    assert_eq!(h.plugin().cache_len(), 0);
 }
 
@@ -353,7 +327,7 @@ fn cache_bounds_evict_oldest_and_cap_images_per_message() {
       let payload = format!(
          r#"{{"id":"{id}","attachments":[{{"url":"https://cdn.discordapp.com/img/{i}.png","content_type":"image/png"}}]}}"#
       );
-      h.dispatch_gateway(&gw_event("MESSAGE_CREATE", &payload));
+      hear(&mut h, &payload);
    }
    assert_eq!(h.plugin().cache_len(), MAX_CACHED_MESSAGES);
    assert!(h.plugin().cached_image_urls("050000000000000000").is_none());
@@ -366,7 +340,7 @@ fn cache_bounds_evict_oldest_and_cap_images_per_message() {
       ));
    }
    let payload = format!(r#"{{"id":"{many_id}","attachments":[{}]}}"#, atts.join(","));
-   h.dispatch_gateway(&gw_event("MESSAGE_CREATE", &payload));
+   hear(&mut h, &payload);
    assert_eq!(
       h.plugin().cached_image_urls(many_id).unwrap().len(),
       MAX_IMAGES_PER_MESSAGE
@@ -374,14 +348,14 @@ fn cache_bounds_evict_oldest_and_cap_images_per_message() {
 }
 
 #[test]
-fn proxy_url_https_fallback_and_partial_update_preserve_attachments() {
+fn proxy_url_https_fallback_and_edits() {
    let mut h = TestHarnessV2::<ReverseImageSearch>::new();
    h.enable().unwrap();
 
    // `http://` primary URL falls back to `https://` proxy_url for attachments, embeds, and thumbnails.
    let mid = "700000000000000007";
-   h.dispatch_gateway(&gw_event(
-      "MESSAGE_CREATE",
+   hear(
+      &mut h,
       r#"{
             "id": "700000000000000007",
             "attachments": [
@@ -415,7 +389,7 @@ fn proxy_url_https_fallback_and_partial_update_preserve_attachments() {
                 }
             ]
         }"#,
-   ));
+   );
    assert_eq!(h.plugin().cached_image_urls(mid).unwrap(), &[
       "https://media.discordapp.net/attachments/1/2/a.png".to_owned(),
       "https://cdn.discordapp.com/dup.png".to_owned(),
@@ -423,25 +397,19 @@ fn proxy_url_https_fallback_and_partial_update_preserve_attachments() {
       "https://media.discordapp.net/thumb.png".to_owned(),
    ]);
 
-   // Partial MESSAGE_UPDATE with non-image embeds and omitted attachments keeps
-   // attachment URLs while clearing the old embed URLs.
-   h.dispatch_gateway(&gw_event(
-      "MESSAGE_UPDATE",
+   // An edit replaces everything.
+   hear(
+      &mut h,
       r#"{
             "id": "700000000000000007",
+            "attachments": [{"url": "https://cdn.discordapp.com/dup.png", "content_type": "image/png"}],
             "embeds": [{"type": "link", "url": "https://example.com/article"}]
         }"#,
-   ));
+   );
    assert_eq!(h.plugin().cached_image_urls(mid).unwrap(), &[
-      "https://media.discordapp.net/attachments/1/2/a.png".to_owned(),
       "https://cdn.discordapp.com/dup.png".to_owned(),
    ]);
-
-   // Partial MESSAGE_UPDATE with empty attachments clears attachments cleanly.
-   h.dispatch_gateway(&gw_event(
-      "MESSAGE_UPDATE",
-      r#"{"id": "700000000000000007", "attachments": []}"#,
-   ));
+   hear(&mut h, r#"{"id": "700000000000000007", "attachments": []}"#);
    assert!(h.plugin().cached_image_urls(mid).is_none());
 }
 
@@ -466,4 +434,204 @@ fn open_url_error_falls_back_to_clipboard_and_toast() {
          ToastKind::Success
       ))
    );
+}
+
+type Harness = TestHarnessV2<ReverseImageSearch>;
+
+const CH: &str = "200000000000000002";
+const MSG: &str = "300000000000000003";
+const FRAMES: [u64; 3] = [71, 72, 73];
+
+fn trip() -> String {
+   let file = |name: &str, kind: &str| {
+      format!(
+         r#"{{"url":"https://cdn.discordapp.com/attachments/1/2/{name}","content_type":"{kind}"}}"#
+      )
+   };
+   format!(
+      r#"{{"id":"{MSG}","attachments":[{},{},{}]}}"#,
+      file("a.png", "image/png"),
+      file("b.png", "image/png"),
+      file("c.png", "image/png"),
+   )
+}
+
+fn ancestor(name: &str, number: u64, automation: Option<&str>) -> UiAncestorInfo {
+   UiAncestorInfo {
+      id_name:       Some(name.to_owned()),
+      id_number:     Some(number),
+      automation_id: automation.map(str::to_owned),
+      label:         None,
+   }
+}
+
+fn node(target: u16, number: u64, label: &str, around: UiAncestorInfo) -> UiNodeSnapshot {
+   UiNodeSnapshot {
+      node_handle:        1,
+      matched_target_idx: target,
+      id_name:            None,
+      id_number:          Some(number),
+      automation_id:      None,
+      label:              Some(label.to_owned()),
+      child_count:        3,
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          vec![around],
+   }
+}
+
+/// Draws a picture of the message and returns what it listens to.
+fn draw(h: &mut Harness, frame: u64) -> Vec<UiOp> {
+   let row = ancestor("msg", 0, Some(&format!("chat-messages-{CH}-{MSG}")));
+   h.dispatch_ui(&node(1, frame, "Image", row))
+}
+
+/// The button goes down, first the message hears it and then the picture.
+fn press(h: &mut Harness, button: MouseButton, frame: Option<u64>) {
+   let row = h.dispatch_ui(&node(0, 0, "", ancestor("chat", 0, None)));
+   let picture = frame.map(|frame| draw(h, frame)).unwrap_or_default();
+   for op in row.into_iter().chain(picture) {
+      let UiOp::AttachMouseDown(b) = op else {
+         panic!("expected AttachMouseDown, got {op:?}");
+      };
+      assert_eq!(b.phase, DispatchPhase::Capture);
+      if b.button == button {
+         h.dispatch_ui_mouse_action(&UiMouseEvent {
+            action_id:    b.action_id,
+            target_id:    b.target_id,
+            button:       b.button,
+            phase:        b.phase,
+            shift:        false,
+            ctrl:         false,
+            alt:          false,
+            meta:         false,
+            payload_json: b.payload_json,
+            clicks:       1,
+         });
+      }
+   }
+}
+
+/// Draws an opened viewer with the small pictures at its bottom.
+fn draw_viewer(h: &mut Harness, window: u64, thumbs: &[&str]) {
+   h.dispatch_ui(&node(2, 0, "", ancestor("modal-host", window, None)));
+   for (i, label) in thumbs.iter().enumerate() {
+      let around = ancestor("modal-host", window, None);
+      h.dispatch_ui(&node(3, i as u64, label, around));
+   }
+}
+
+/// The name of the picture that the entries of the menu look for.
+fn searched(h: &mut Harness, target: &MenuTarget) -> Option<String> {
+   let items = h.dispatch_build_menu_items(target);
+   let first = items.first()?;
+   assert_eq!(items.len(), 6);
+   assert_eq!(first.label, "Search on Google Lens");
+   h.host_mut().open_urls.clear();
+   h.dispatch_menu_click(SearchEngine::TinEye.item_id(), target);
+   let url = h.host().open_urls.last()?.clone();
+   let name = url.rsplit("%2F").next()?;
+   Some(name.to_owned())
+}
+
+#[test]
+fn the_viewer_menu_looks_for_the_picture_it_shows() {
+   let viewer = image_target(MenuKind::MediaViewer, None);
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   hear(&mut h, &trip());
+   for frame in FRAMES {
+      draw(&mut h, frame);
+   }
+   assert_eq!(searched(&mut h, &viewer), None);
+
+   // The clicked picture, until the small ones at the bottom are drawn.
+   press(&mut h, MouseButton::Left, Some(72));
+   draw_viewer(&mut h, 5, &[]);
+   assert_eq!(searched(&mut h, &viewer).as_deref(), Some("b.png"));
+   draw_viewer(&mut h, 5, &[
+      "Item 1 of 3",
+      "Item 2 of 3 (current)",
+      "Item 3 of 3",
+   ]);
+   assert_eq!(searched(&mut h, &viewer).as_deref(), Some("b.png"));
+   // Another picture in another language.
+   draw_viewer(&mut h, 5, &[
+      "Bild 1 von 3",
+      "Bild 2 von 3",
+      "Bild 3 von 3 (aktuell)",
+   ]);
+   assert_eq!(searched(&mut h, &viewer).as_deref(), Some("c.png"));
+
+   // The next viewer has one picture and knows nothing of the one before.
+   press(&mut h, MouseButton::Left, Some(71));
+   draw_viewer(&mut h, 4, &[]);
+   assert_eq!(searched(&mut h, &viewer).as_deref(), Some("a.png"));
+
+   // A viewer that nobody opened from a message, and a click long ago.
+   draw_viewer(&mut h, 6, &[]);
+   assert_eq!(searched(&mut h, &viewer), None);
+   press(&mut h, MouseButton::Left, Some(71));
+   h.host_mut().v1.now_ms += 60_000;
+   draw_viewer(&mut h, 7, &[]);
+   assert_eq!(searched(&mut h, &viewer), None);
+   press(&mut h, MouseButton::Left, Some(71));
+   press(&mut h, MouseButton::Left, None);
+   draw_viewer(&mut h, 8, &[]);
+   assert_eq!(searched(&mut h, &viewer), None);
+
+   h.disable();
+   assert!(h.host().ui_targets.is_empty());
+}
+
+#[test]
+fn a_video_among_the_pictures_keeps_its_place_in_the_viewer() {
+   let viewer = image_target(MenuKind::MediaViewer, None);
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   let mixed = trip().replacen(
+      "a.png\",\"content_type\":\"image/png",
+      "a.mp4\",\"content_type\":\"video/mp4",
+      1,
+   );
+   assert!(mixed.contains("video/mp4"));
+   hear(&mut h, &mixed);
+   press(&mut h, MouseButton::Left, Some(72));
+   draw_viewer(&mut h, 5, &[
+      "Item 1 of 3 (current)",
+      "Item 2 of 3",
+      "Item 3 of 3",
+   ]);
+   assert_eq!(searched(&mut h, &viewer), None);
+   draw_viewer(&mut h, 5, &[
+      "Item 1 of 3",
+      "Item 2 of 3",
+      "Item 3 of 3 (current)",
+   ]);
+   assert_eq!(searched(&mut h, &viewer).as_deref(), Some("c.png"));
+   // Something is shown that the message does not have.
+   draw_viewer(&mut h, 5, &[
+      "Item 1 of 4",
+      "Item 2 of 4",
+      "Item 3 of 4 (current)",
+      "Item 4 of 4",
+   ]);
+   assert_eq!(searched(&mut h, &viewer), None);
+}
+
+#[test]
+fn the_menu_in_chat_looks_for_the_clicked_picture() {
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   hear(&mut h, &trip());
+   for frame in FRAMES {
+      draw(&mut h, frame);
+   }
+   press(&mut h, MouseButton::Right, Some(73));
+   assert_eq!(searched(&mut h, &msg_target(MSG)).as_deref(), Some("c.png"));
+   // On the text the first picture stays what is offered.
+   press(&mut h, MouseButton::Right, None);
+   let items = h.dispatch_build_menu_items(&msg_target(MSG));
+   assert_eq!(items[0].label, "Search on Google Lens (1 of 3)");
 }

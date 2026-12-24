@@ -127,7 +127,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
 | **BetterFolders** | Closes the other server folders when you open one. *You have to turn on Close Others first. There is no separate folder sidebar.* | ✓ | ✓ | ✓ | ✓ |
-| **ForceOwnerCrown** | Puts a gold crown by the server owner in the member list. *Not next to names in chat.* | ✓ | ✓ | - | - |
+| **ForceOwnerCrown** | Shows the owner's gold crown in the member list of servers where Discord leaves it out. *Discord does so where administrators have a group of their own in the list.* | ✓ | ✓ | - | - |
 | **KeepCurrentChannel** | Reopens your last channel when Discord starts or you switch accounts | ✓ | ✓ | - | - |
 | **MutedServersActivityBadge** | Shows the small activity icon, such as for voice chats, on muted servers too | ✓ | ✓ | ✓ | ✓ |
 | **OverrideForumDefaults** | Opens forums as a list or gallery, sorted the way you choose | ✓ | ✓ | ✓ | ✓ |

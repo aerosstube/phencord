@@ -190,13 +190,13 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
-| **AlwaysAnimate** | Keeps GIFs, emoji and stickers moving even when Discord's settings would stop them. *Covers GIFs, emoji and stickers only, not avatars or server icons.* | ✓ | ✓ | ✓ | ✓ |
+| **AlwaysAnimate** | Keeps GIFs, emoji and stickers moving even when Discord's settings would stop them. *Covers GIFs, emoji and stickers only, not avatars or server icons. They still pause while the Discord window is in the background.* | ✓ | ✓ | ✓ | ✓ |
 | **BetterRoleDot** | Copies a role's color code when you click its dot, and can also color names. *Needs role colors shown as dots in Discord's accessibility settings.* | ✓ | ✓ | - | part |
 | **BetterSettings** | Opens menus and pop-ups instantly, without the fade. *The Settings screen and dialogs still fade in.* | ✓ | ✓ | - | - |
 | **ClientTheme** | Recolors Discord from a single color that you choose | ✓ | ✓ | - | ✓ |
 | **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | ✓ | ✓ |
 | **IrcColors** | Gives every person's name its own steady color in chat and the member list. | ✓ | ✓ | - | ✓ |
-| **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text | ✓ | ✓ | ✓ | ✓ |
+| **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text. *Discord shows that screen only when it has nothing saved yet, for example after you log in.* | ✓ | ✓ | ✓ | ✓ |
 | **NoF1** | Stops the F1 key from opening Discord's help | ✓ | ✓ | ✓ | - |
 | **NoTypingAnimation** | Freezes the moving dots shown while someone types | ✓ | ✓ | ✓ | - |
 | **oneko** | Adds a small cat that runs after your mouse pointer in the Discord window | ✓ | ✓ | ✓ | - |

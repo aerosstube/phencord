@@ -334,6 +334,30 @@ fn asks_discord_who_wrote_a_message_from_before() {
 }
 
 #[test]
+fn an_own_message_from_before_is_edited_and_with_shift_answered() {
+   let found = RestResponse {
+      status_code: 200,
+      body_json:   message(MSG, SELF_ID, "Me"),
+   };
+   let double_click_and_answer = |h: &mut Harness, shift: bool| {
+      assert!(!double_click(h, MSG, shift, false));
+      let req = h.host().rest_requests[0].0;
+      h.dispatch_rest_response(req, Ok(&found));
+   };
+   for (shift, op) in [(false, "edit"), (true, "reply")] {
+      let mut h = enabled();
+      double_click_and_answer(&mut h, shift);
+      assert_eq!(asked(&mut h).unwrap()["op"], op);
+   }
+
+   // Discord edits only from a click itself, and this one is over.
+   let mut h = enabled();
+   without_discord(&mut h);
+   double_click_and_answer(&mut h, false);
+   assert_eq!(last_toast(&h), "Double-click once more to edit");
+}
+
+#[test]
 fn nothing_is_left_when_every_action_is_off_and_old_messages_are_forgotten() {
    let mut h = enabled();
    for i in 0..=MAX_MSG_CACHE as u64 {

@@ -132,7 +132,7 @@ fn table_driven_cap_scan_checks_and_dedicated_scan_rules() {
       (
          "customIdle",
          |s| s.idle_task_poll = false,
-         "idle task poll hook",
+         "idle timer hook",
       ),
       (
          "gameActivityToggle",

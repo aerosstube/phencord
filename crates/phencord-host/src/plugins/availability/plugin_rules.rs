@@ -54,7 +54,7 @@ pub(super) fn apply_plugin_scan_rules(
 ) {
    match id {
         "clientTheme" if !s.mana_theme => push_unique(scan_missing, "the ManaTheme hook"),
-        "customIdle" if !s.idle_task_poll => push_unique(scan_missing, "the idle task poll hook"),
+        "customIdle" if !s.idle_task_poll => push_unique(scan_missing, "the idle timer hook"),
         "messageLogger" | "messageLatency" if !s.gateway_dispatch => {
             push_unique(scan_missing, "the Gateway dispatch hook");
         }

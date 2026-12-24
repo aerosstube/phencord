@@ -38,12 +38,14 @@ const MAX_IDLE_MS: u64 = 86_400_000;
 #[serde(default)]
 pub struct PresenceLoopSigs {
    /// Idle detection task `Future::poll(state, cx) -> Poll<()>`. Its state
-   /// starts with the idle threshold in milliseconds, which the task reads
-   /// again on every round.
+   /// holds the idle threshold in milliseconds, which the task reads again on
+   /// every round.
    pub idle_task_poll_rva:   Option<u64>,
-   /// Stock idle threshold (ms) that `note_activity` writes into a new idle
-   /// task.
+   /// Stock idle threshold (ms) that a new idle task gets.
    pub idle_threshold_ms:    Option<u64>,
+   /// Byte offset of the threshold in that state: `0` up to `2.0.101991`,
+   /// `0x20` on `2.0.102043`.
+   pub idle_threshold_off:   usize,
    /// User activity report `note_activity(sret, client: &Arc<Client>) -> sret`,
    /// called for every signed-in account at most once per second while the user
    /// gives input.
@@ -90,7 +92,7 @@ pub(super) fn locate_presence_loop(
          .map(|&(_, poll)| poll)
          .filter(|poll| select_funcs.iter().any(|(start, _)| start == poll)),
    );
-   let note_activity = idle_poll.and_then(|idle| {
+   let idle_spawner = idle_poll.and_then(|idle| {
       only(
          spawns
             .iter()
@@ -123,11 +125,30 @@ pub(super) fn locate_presence_loop(
          .unwrap_or_default()
    };
    let rva = |func: (u64, u64)| img.va_to_rva(func.0);
-   let note_activity = note_activity.filter(|&func| keeps_sret_and_client(img, steps_of(func)));
+   let note_activity = idle_spawner.filter(|&func| keeps_sret_and_client(img, steps_of(func)));
+   let threshold = match note_activity {
+      Some(func) => {
+         only(idle_threshold_constants(img, func, steps_of(func)).into_iter()).map(|ms| (ms, 0))
+      },
+      // `spawn(client, threshold, flag)` since `2.0.102043`: its callers know
+      // the number, it knows the place.
+      None => {
+         idle_spawner.and_then(|spawner| {
+            let given = decoded.iter().filter(|(_, steps)| {
+               steps
+                  .iter()
+                  .any(|st| matches!(st.op, StepOp::Call { target } if target == spawner.0))
+            });
+            let ms =
+               only(given.flat_map(|(func, steps)| idle_threshold_constants(img, *func, steps)))?;
+            Some((ms, second_arg_offset_in_state(img, steps_of(spawner))?))
+         })
+      },
+   };
    PresenceLoopSigs {
       idle_task_poll_rva:   idle_poll.map(|va| img.va_to_rva(va)),
-      idle_threshold_ms:    note_activity
-         .and_then(|func| only(idle_threshold_constants(img, func, steps_of(func)).into_iter())),
+      idle_threshold_ms:    threshold.map(|(ms, _)| ms),
+      idle_threshold_off:   threshold.map_or(0, |(_, off)| off),
       note_activity_rva:    note_activity.map(rva),
       presence_publish_rva: publisher
          .filter(|&func| keeps_publish_args(img, steps_of(func)))
@@ -194,6 +215,66 @@ fn idle_threshold_constants(
       },
    }
    found
+}
+
+/// Where the second argument ends up in the task state, which the function
+/// builds on its stack and copies to the heap: `[frame + a] = arg1` and
+/// `memcpy(heap, frame + b, len)` give `a - b`.
+fn second_arg_offset_in_state(img: &BinaryImage<'_>, steps: &[Step]) -> Option<usize> {
+   let (arg1, arg2) = (func_decode::arg1_reg(img), func_decode::arg2_reg(img));
+   let (at, frame, stored) = steps.iter().enumerate().find_map(|(idx, step)| {
+      let (base, offset) = stores_reg(img, step, arg1)?;
+      Some((idx, base, offset))
+   })?;
+   let overwritten = steps[..at].iter().any(|step| {
+      matches!(step.op, StepOp::Call { .. })
+         || matches!(step.op, StepOp::MovReg { rd, .. } if rd == arg1)
+   });
+   let after = &steps[at + 1..];
+   let copied = after.iter().enumerate().find_map(|(idx, step)| {
+      let StepOp::AddImm { rd, rn, imm } = step.op else {
+         return None;
+      };
+      let len = after[idx + 1..].iter().take(3).find_map(|next| {
+         match next.op {
+            StepOp::MovImm { reg, value } if reg == arg2 => i64::try_from(value).ok(),
+            _ => None,
+         }
+      })?;
+      (rd == arg1 && rn == frame).then_some((imm, len))
+   });
+   let (start, len) = copied.filter(|_| !overwritten)?;
+   let offset = stored - start;
+   ((0..len).contains(&offset) && offset % 8 == 0)
+      .then(|| usize::try_from(offset).ok())
+      .flatten()
+}
+
+/// Frame register and offset of a store of the whole `reg` to the stack. On
+/// arm64 it may be the second one of a pair.
+fn stores_reg(img: &BinaryImage<'_>, step: &Step, reg: u8) -> Option<(u8, i64)> {
+   let StepOp::Store {
+      reg: stored,
+      base,
+      offset,
+      size: 8,
+      ..
+   } = step.op
+   else {
+      return None;
+   };
+   if !func_decode::is_stack_reg(img.arch, base) {
+      return None;
+   }
+   if stored == Some(reg) {
+      return Some((base, offset));
+   }
+   let word = match img.arch {
+      Arch::Arm64 => u32::from_le_bytes(img.read_va(step.va, 4)?.try_into().ok()?),
+      Arch::X64 => return None,
+   };
+   let is_pair = word & 0xFFC0_0000 == 0xA900_0000 && (word >> 10) & 0x1F == u32::from(reg);
+   is_pair.then_some((base, offset + 8))
 }
 
 fn only<T: PartialEq>(mut items: impl Iterator<Item = T>) -> Option<T> {

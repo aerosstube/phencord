@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 131 of them do something on at least one system today, and the other 10 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. 132 of them do something on at least one system today, and the other 9 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 129 | 130 | 66 | 47 |
+| Plugins that do something useful today | 130 | 131 | 67 | 48 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -170,6 +170,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | Plugin | What it does | Windows | Apple Silicon | Intel Mac | Linux |
 |---|---|:--:|:--:|:--:|:--:|
 | **AutoDNDWhilePlaying** | Switches you to Do Not Disturb during games and restores your old status afterwards. *On an Intel Mac, others see the new status, but your own Discord keeps showing the old one.* | ✓ | ✓ | part | - |
+| **CustomIdle** | Sets after how many minutes without input you go idle, or keeps you online all the time | ✓ | ✓ | ✓ | ✓ |
 | **CustomRPC** | Shows an activity you write yourself, with your own text, pictures and two buttons. *Needs the ID of your own application from the Discord Developer Portal.* | ✓ | ✓ | ✓ | ✓ |
 | **IgnoreActivities** | Keeps chosen games, music or streams out of the status others see. *Nothing is hidden at first. Once you add an app to Ids List, all apps that are not on it are hidden, unless you set List Mode to Blacklist.* | ✓ | ✓ | ✓ | - |
 | **MusicRichPresence** | Shows the song you are listening to as your activity. *Needs an API key from a Last.fm Pro account and your username, or just a ListenBrainz username. Shows nothing while Spotify is your activity, unless you turn off Hide With Spotify.* | ✓ | ✓ | ✓ | ✓ |
@@ -224,12 +225,11 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 ## Waiting for a fix
 
-These 10 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
+These 9 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
 | **BiggerStreamPreview** | Open the preview picture of a stream in a larger size |
-| **CustomIdle** | Set how long until you go idle |
 | **DontRoundMyTimestamps** | Round relative times down, so 7.6 years ago reads 7 years ago, not 8 |
 | **GameActivityToggle** | Hide the game you are playing and your Spotify activity with two switches |
 | **MessageClickActions** | Delete, edit or reply to a message when you click it |

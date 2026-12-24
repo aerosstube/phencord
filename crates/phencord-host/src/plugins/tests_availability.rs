@@ -242,6 +242,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
          presence_loop: PresenceLoopSigs {
             idle_task_poll_rva:   Some(0x5C0),
             idle_threshold_ms:    Some(600_000),
+            idle_threshold_off:   0x20,
             note_activity_rva:    Some(0x5C4),
             presence_publish_rva: Some(0x5C8),
          },

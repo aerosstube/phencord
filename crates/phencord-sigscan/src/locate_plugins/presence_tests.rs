@@ -40,6 +40,10 @@ enum Break {
    NoThreshold,
    SecondThreshold,
    ThresholdOutOfRange,
+   /// The task is started by a helper `spawn(client, threshold, flag)`.
+   Helper,
+   HelperDropsThreshold,
+   HelperWithTwoThresholds,
 }
 
 const STOCK_MS: u64 = 600_000;
@@ -56,6 +60,10 @@ enum Do {
    SpawnWith(u64),
    Call(u64),
    SetThreshold(u64),
+   /// Puts the second argument into the state on the stack.
+   StoreSecondArg,
+   /// Copies this state, the argument sits `0x20` bytes behind its start.
+   CopyState,
 }
 
 fn x64(ops: &[Do], mut va: u64) -> Vec<u8> {
@@ -73,6 +81,9 @@ fn x64(ops: &[Do], mut va: u64) -> Vec<u8> {
          Do::SetThreshold(ms) => {
             [&[0x48, 0xC7, 0x45, 0xD0][..], &(ms as u32).to_le_bytes()].concat()
          },
+         Do::StoreSecondArg => vec![0x48, 0x89, 0x55, 0xD8], // mov [rbp-28h], rdx
+         // lea rdx, [rbp-48h]; mov r8d, 118h
+         Do::CopyState => vec![0x48, 0x8D, 0x55, 0xB8, 0x41, 0xB8, 0x18, 0x01, 0x00, 0x00],
       };
       va += insn.len() as u64;
       out.extend(insn);
@@ -108,6 +119,9 @@ fn arm64(ops: &[Do], mut va: u64) -> Vec<u8> {
                0xF900_1FE9,                               // str x9, [sp, #0x38]
             ]
          },
+         Do::StoreSecondArg => vec![0xA902_07E9], // stp x9, x1, [sp, #0x20]
+         // add x1, sp, #8; mov w2, #0x118
+         Do::CopyState => vec![0x9100_23E1, 0x5280_2302],
       };
       va += words.len() as u64 * 4;
       out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
@@ -133,6 +147,22 @@ fn locate(arch: Arch, broken: Break) -> PresenceLoopSigs {
    .into_iter()
    .flatten()
    .collect();
+   let is_helper = matches!(
+      broken,
+      Break::Helper | Break::HelperDropsThreshold | Break::HelperWithTwoThresholds
+   );
+   let note = if is_helper {
+      [
+         keep(Do::StoreSecondArg, Break::HelperDropsThreshold),
+         Some(Do::CopyState),
+         Some(Do::SpawnWith(IDLE_VTABLE)),
+      ]
+      .into_iter()
+      .flatten()
+      .collect()
+   } else {
+      note
+   };
    let publish: Vec<Do> = [
       Some(Do::SavePublishClient),
       Some(Do::SavePublishOut),
@@ -152,6 +182,16 @@ fn locate(arch: Arch, broken: Break) -> PresenceLoopSigs {
    let extra = match broken {
       Break::SecondIdleSpawn => vec![Do::SpawnWith(IDLE_VTABLE)],
       Break::SecondPublisher => vec![Do::SpawnWith(DEFERRED_VTABLE)],
+      Break::Helper | Break::HelperDropsThreshold => {
+         vec![Do::SetThreshold(STOCK_MS), Do::Call(NOTE)]
+      },
+      Break::HelperWithTwoThresholds => {
+         vec![
+            Do::SetThreshold(STOCK_MS),
+            Do::SetThreshold(STOCK_MS * 2),
+            Do::Call(NOTE),
+         ]
+      },
       _ => Vec::new(),
    };
 
@@ -218,6 +258,7 @@ fn check(arch: Arch) {
       PresenceLoopSigs {
          idle_task_poll_rva,
          idle_threshold_ms: note_activity_rva.map(|_| STOCK_MS),
+         idle_threshold_off: 0,
          note_activity_rva,
          presence_publish_rva,
       }
@@ -225,6 +266,11 @@ fn check(arch: Arch) {
    let without_threshold = PresenceLoopSigs {
       idle_threshold_ms: None,
       ..found(idle, note, publish)
+   };
+   let from_helper = PresenceLoopSigs {
+      idle_threshold_ms: Some(STOCK_MS),
+      idle_threshold_off: 0x20,
+      ..found(idle, None, publish)
    };
    for (broken, expected) in [
       (Break::Nothing, found(idle, note, publish)),
@@ -239,6 +285,9 @@ fn check(arch: Arch) {
       (Break::NoThreshold, without_threshold.clone()),
       (Break::SecondThreshold, without_threshold.clone()),
       (Break::ThresholdOutOfRange, without_threshold.clone()),
+      (Break::Helper, from_helper),
+      (Break::HelperDropsThreshold, found(idle, None, publish)),
+      (Break::HelperWithTwoThresholds, found(idle, None, publish)),
    ] {
       assert_eq!(locate(arch, broken), expected, "variant {}", broken as u8);
    }

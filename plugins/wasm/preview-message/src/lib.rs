@@ -16,6 +16,7 @@ use phencord_sdk::{
    Cx,
    CxV2,
    NoSettings,
+   ParentTarget,
    Plugin,
    PluginError,
    PluginManifest,
@@ -25,6 +26,7 @@ use phencord_sdk::{
    UiActionEvent,
    UiElement,
    UiIconButtonSpec,
+   UiInsert,
    UiLeafElement,
    UiLeafTarget,
    UiNodeSnapshot,
@@ -37,12 +39,12 @@ pub const PANEL_ID: &str = "previewMessage";
 const PENDING_TIMEOUT_MS: u64 = 5_000;
 const MAX_TOAST_BYTES: usize = 220;
 
-/// Targets the verified `composer-area` anchor via `element_id` or
-/// `automation_id`.
+/// The row with the gift, GIF and emoji buttons in the message box.
 pub fn preview_message_targets() -> Vec<UiTarget> {
-   vec![UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
-      "composer-area".to_owned(),
-   ))]
+   vec![UiTarget::ParentOf(ParentTarget {
+      child: UiLeafTarget::Id("emoji-tooltip".to_owned()),
+      depth: 1,
+   })]
 }
 
 /// Builds the composer Preview button using the host-allowlisted `Eye` icon.
@@ -160,7 +162,10 @@ impl PluginV2 for PreviewMessage {
       if !self.enabled || node.matched_target_idx != 0 {
          return Vec::new();
       }
-      vec![UiOp::PushElement(preview_button_element())]
+      vec![UiOp::InsertElement(UiInsert {
+         index:   0,
+         element: preview_button_element(),
+      })]
    }
 
    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {

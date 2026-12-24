@@ -129,6 +129,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterFolders** | Closes the other server folders when you open one. *You have to turn on Close Others first. There is no separate folder sidebar.* | ✓ | ✓ | ✓ | ✓ |
 | **ForceOwnerCrown** | Shows the owner's gold crown in the member list of servers where Discord leaves it out. *Discord does so where administrators have a group of their own in the list.* | ✓ | ✓ | - | - |
 | **KeepCurrentChannel** | Reopens your last channel when Discord starts or you switch accounts | ✓ | ✓ | - | - |
+| **MemberCount** | Shows how many members a server has, are online and in voice above the member list, and counts in the tooltip of its icon. *Knows who is online once you have opened the server.* | ✓ | ✓ | - | - |
 | **MutedServersActivityBadge** | Shows the small activity icon, such as for voice chats, on muted servers too | ✓ | ✓ | ✓ | ✓ |
 | **OverrideForumDefaults** | Opens forums as a list or gallery, sorted the way you choose | ✓ | ✓ | ✓ | ✓ |
 | **PauseInvitesForever** | Adds server menu entries that pause invites for a day or resume them. *Lasts 24 hours, not forever, and needs the Manage Server permission.* | ✓ | ✓ | - | - |
@@ -228,7 +229,6 @@ These 14 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 | **CustomIdle** | Set how long until you go idle |
 | **DontRoundMyTimestamps** | Round relative times down, so 7.6 years ago reads 7 years ago, not 8 |
 | **GameActivityToggle** | Hide the game you are playing and your Spotify activity with two switches |
-| **MemberCount** | Show how many members are online and in voice |
 | **MessageClickActions** | Delete, edit or reply to a message when you click it |
 | **OnePingPerDM** | Play one sound per direct or group chat until you read it |
 | **PictureInPicture** | Open videos from the chat in a floating player |

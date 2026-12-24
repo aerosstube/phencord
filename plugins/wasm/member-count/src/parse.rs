@@ -14,6 +14,7 @@ use serde::{
       Visitor,
    },
 };
+use serde_json::Value;
 
 fn deserialize_vec_or_null<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
@@ -48,7 +49,7 @@ pub(crate) struct GuildPayload {
    #[serde(default)]
    pub approximate_presence_count: Option<u64>,
    #[serde(default, deserialize_with = "deserialize_online_presence_count")]
-   pub presences:                  u64,
+   pub presences:                  Option<u64>,
    #[serde(default, deserialize_with = "deserialize_vec_or_null")]
    pub voice_states:               Vec<VoiceStatePayload>,
 }
@@ -66,7 +67,20 @@ pub(crate) struct VoiceStatePayload {
 #[derive(Deserialize)]
 pub(crate) struct GuildDeletePayload {
    #[serde(default, deserialize_with = "deserialize_opt_id")]
-   pub id: Option<String>,
+   pub id:          Option<String>,
+   #[serde(default)]
+   pub unavailable: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PassiveUpdatePayload {
+   #[serde(default, deserialize_with = "deserialize_opt_id")]
+   pub guild_id:             Option<String>,
+   #[serde(default, deserialize_with = "deserialize_vec_or_null")]
+   pub updated_voice_states: Vec<VoiceStatePayload>,
+   /// The ids of the people who left.
+   #[serde(default)]
+   pub removed_voice_states: Option<Vec<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -108,7 +122,8 @@ struct MinimalPresence {
 }
 
 /// Counts non-offline presences in O(1) memory while streaming the array.
-fn deserialize_online_presence_count<'de, D>(deserializer: D) -> Result<u64, D::Error>
+/// `None` without anybody online, at least the account itself is.
+fn deserialize_online_presence_count<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
 where
    D: Deserializer<'de>,
 {
@@ -152,5 +167,6 @@ where
       }
    }
 
-   deserializer.deserialize_any(PresenceCountVisitor)
+   let online = deserializer.deserialize_any(PresenceCountVisitor)?;
+   Ok((online > 0).then_some(online))
 }

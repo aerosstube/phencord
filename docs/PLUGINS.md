@@ -2,7 +2,7 @@
 
 [Install Phencord](../README.md#install) · [Manual](ADVANCED.md)
 
-Phencord comes with 141 built-in plugins. 129 of them do something on at least one system today, and the other 12 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
+Phencord comes with 141 built-in plugins. 130 of them do something on at least one system today, and the other 11 [wait for a fix](#waiting-for-a-fix). [FakeNitro](#emoji-stickers-and-gifs) and [NoTrack](#privacy) are on by default. All the others stay off until you turn them on in **User Settings > Phencord Settings > Plugins**. Most start right away, and Phencord tells you when one needs a restart.
 
 Names and ideas come from [Vencord](https://github.com/Vendicated/Vencord), so a plugin you know from there has the same name here. These versions are written in Rust for Phoenix, and some do less than the original. The list says what each one does **here**.
 
@@ -25,7 +25,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 127 | 128 | 62 | 44 |
+| Plugins that do something useful today | 128 | 129 | 62 | 44 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -140,6 +140,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **ShowHiddenChannels** | Lists channels you have no access to and shows who is in the voice channels. *The channels' names, topics and messages stay hidden, because Discord does not send them.* | ✓ | ✓ | part | part |
 | **ShowHiddenThings** | Marks timed-out people in the member list and adds a Mod View menu item. *Does not mark servers with paused invites yet.* | part | part | part | part |
 | **TypingIndicator** | Shows who is typing in your channels, as pictures and dots in the channel list and as dots beside servers and direct messages. *The dots do not move.* | ✓ | ✓ | - | - |
+| **TypingTweaks** | Shows pictures of the people who are typing and colors their names by role. *When more than three people type it names two of them and counts the rest.* | ✓ | ✓ | - | - |
 
 ## People and profiles
 
@@ -222,7 +223,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 
 ## Waiting for a fix
 
-These 12 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
+These 11 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 
 | Plugin | What it is meant for |
 |---|---|
@@ -235,7 +236,6 @@ These 12 can be turned on, but do nothing you can see on Discord 2.0.102043 yet.
 | **PictureInPicture** | Open videos from the chat in a floating player |
 | **ReadAllNotificationsButton** | Mark every server as read with one button |
 | **Translate** | Translate messages and your drafts |
-| **TypingTweaks** | Color the names of people who are typing by their role |
 | **ValidReply** | Fetch the original of a reply that Discord has not loaded |
 | **VencordToolbox** | Add a button above the chat with Phencord shortcuts |
 

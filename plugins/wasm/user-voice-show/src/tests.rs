@@ -172,6 +172,14 @@ fn settings_choose_the_places_and_nothing_stays_when_it_is_off() {
    let mut h = TestHarnessV2::<UserVoiceShow>::new();
    h.enable().unwrap();
    assert_eq!(h.host().ui_targets.len(), 2);
+   // The line around the name on a profile, and not the name alone.
+   assert_eq!(
+      h.host().ui_targets[1],
+      UiTarget::ParentOf(ParentTarget {
+         child: UiLeafTarget::Id("profile-open-name".to_owned()),
+         depth: 2,
+      })
+   );
    assert_eq!(h.host().ui_text_scopes.len(), 1);
    h.set_setting("showInUserProfileModal", SettingValue::Bool(false));
    assert_eq!(h.host().ui_targets, [UiTarget::Leaf(UiLeafTarget::Id(

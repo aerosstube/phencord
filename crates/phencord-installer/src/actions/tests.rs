@@ -34,6 +34,7 @@ use super::{
       fits,
       launch_phencord,
       prewarm_signatures,
+      uninstall_with,
    },
    payload::materialize_payload_file,
    target::{
@@ -540,6 +541,45 @@ fn cleanup_managed_dirs_removes_builtin_preserves_user_data_and_blocks_symlink()
       assert!(cleanup_managed_dirs(&paths).is_err());
       assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"SAFE");
    }
+
+   let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_uninstall_takes_the_files_only_after_discord_is_clean() {
+   let root = temp_dir("uninstall-order");
+   let paths = PhencordPaths::from_root(root.join("home"));
+   paths.ensure_dirs().unwrap();
+   let plugin = paths.builtin_plugins_dir().join("builtin.wasm");
+   let put_plugin = || {
+      fs::create_dir_all(paths.builtin_plugins_dir()).unwrap();
+      fs::write(&plugin, b"B").unwrap();
+   };
+   let clean = || Ok("Discord is clean.".to_owned());
+
+   // Discord cannot be changed, and Phencord in it goes on with its plugins.
+   put_plugin();
+   let failed = uninstall_with(|| Err(anyhow::anyhow!("locked")), Some(&paths));
+   assert_eq!(failed.unwrap_err().to_string(), "locked");
+   assert!(plugin.exists() && paths.cache_dir.exists());
+
+   assert_eq!(
+      uninstall_with(clean, Some(&paths)).unwrap(),
+      "Discord is clean."
+   );
+   assert!(!plugin.exists() && !paths.cache_dir.exists());
+   assert_eq!(uninstall_with(clean, None).unwrap(), "Discord is clean.");
+
+   // Something is in the way of the plugins. The rest goes all the same.
+   fs::create_dir_all(&paths.cache_dir).unwrap();
+   fs::write(paths.builtin_plugins_dir(), b"a file").unwrap();
+   let said = uninstall_with(clean, Some(&paths)).unwrap();
+   assert!(said.starts_with("Discord is clean. (some files"), "{said}");
+   assert!(!paths.cache_dir.exists());
+   fs::remove_file(paths.builtin_plugins_dir()).unwrap();
+   fs::write(&paths.cache_dir, b"a file").unwrap();
+   let said = uninstall_with(clean, Some(&paths)).unwrap();
+   assert!(said.contains("failed to remove"), "{said}");
 
    let _ = fs::remove_dir_all(&root);
 }

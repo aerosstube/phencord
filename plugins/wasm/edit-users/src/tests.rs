@@ -521,7 +521,12 @@ fn slash_commands_menus_persistence_and_ui_hooks() {
    // Edit User starts the command, the name is typed by hand.
    h2.dispatch_menu_click("phencord-edit-users-edit", &target_bob);
    let command = format!("/edituser set {BOB_ID} ");
-   assert_eq!(h2.host().composer_inserts, [(command, true)]);
+   assert_eq!(h2.host().composer_inserts, [(command.clone(), true)]);
+   // Where that does not work the person is told what to type.
+   h2.host_mut().grants_v2.remove(&GrantV2::ComposerWrite);
+   h2.dispatch_menu_click("phencord-edit-users-edit", &target_bob);
+   let (hint, _) = h2.host().typed_toasts.last().expect("a hint");
+   assert!(hint.starts_with(&format!("Run {command}")), "{hint}");
 
    // Clicking Reset User clears override from memory and LocalStore.
    h2.dispatch_menu_click("phencord-edit-users-reset", &target_alice);

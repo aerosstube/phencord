@@ -229,6 +229,7 @@ fn parses_ids_encodes_emojis_caches_and_respects_rate_limits() {
          | ImplementedHooks::INCOMING_MESSAGE
          | ImplementedHooks::UI_LAYOUT
          | ImplementedHooks::ASYNC_CALLBACKS
+         | ImplementedHooks::TIMER_CALLBACK
    );
 
    assert_eq!(

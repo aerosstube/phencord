@@ -152,7 +152,7 @@ pub fn encode_reaction_emoji_segment(emoji: &str) -> String {
         "MESSAGE_REACTION_REMOVE_ALL",
         "MESSAGE_REACTION_REMOVE_EMOJI",
     ],
-    hooks = [GatewayEvent, IncomingMessage, UiLayout, AsyncCallbacks],
+    hooks = [GatewayEvent, IncomingMessage, UiLayout, AsyncCallbacks, TimerCallback],
 )]
 #[derive(Debug, Default)]
 pub struct WhoReacted {

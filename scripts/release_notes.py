@@ -57,6 +57,14 @@ def release_notes(tag, channel, previous, commits, files, phoenix, commit, built
     out = []
     if channel == "nightly":
         out += [f"A test build of `main`. Most people want [the latest release](https://github.com/{REPO}/releases/latest).", ""]
+    else:
+        # Search engines show the page of releases, so it has to say what this is.
+        out += [
+            "Phencord is an open-source client mod for Discord Phoenix on Windows, macOS and Linux. "
+            "It brings Vencord-style plugins, themes and custom wallpapers, "
+            f"but [not everything works on every system](https://github.com/{REPO}#what-works-where).",
+            "",
+        ]
     out += ["## Download", "", *download_table(installers, base), ""]
     out += [
         "The installers are not signed, so Windows and macOS warn about them. "

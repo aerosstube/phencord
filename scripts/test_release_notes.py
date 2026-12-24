@@ -56,13 +56,29 @@ class ReleaseNotesTests(unittest.TestCase):
             link = f"[{name}](https://github.com/aerosstube/phencord/releases/download/v0.3.6/{name})"
             self.assertLess(text.index(link), text.index("## New"))
 
-    def test_the_warnings_are_a_part_of_the_readme(self):
+    def test_links_into_the_readme_lead_to_a_part_of_it(self):
         readme = (Path(rn.__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
         headings = re.findall(r"^#+ (.+)$", readme, re.MULTILINE)
         parts = {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-") for heading in headings}
         links = re.findall(rf"https://github\.com/{rn.REPO}#([\w-]+)", notes())
-        self.assertEqual(links, ["the-warnings"])
+        self.assertEqual(links, ["what-works-where", "the-warnings"])
         self.assertLessEqual(set(links), parts)
+
+    def test_a_release_says_first_what_phencord_is(self):
+        text = notes()
+        opening = text[: text.index("## Download")]
+        self.assertTrue(opening.startswith("Phencord is an open-source client mod for Discord Phoenix"))
+        self.assertEqual(len(opening.strip().splitlines()), 1)
+        # Themes do not work on every Mac and wallpapers not on Linux, so the promise comes with its limits.
+        self.assertIn("not everything works on every system", opening)
+        self.assertNotRegex(opening, r"\d")
+        self.assertNotIn("Phencord is", notes(channel="nightly"))
+
+    def test_installed_versions_take_nothing_from_the_opening(self):
+        opening = notes().partition("## Download")[0]
+        self.assertIsNone(phoenix_version_read_by_the_updater(opening))
+        self.assertIsNone(commit_read_by_the_updater(opening))
+        self.assertEqual(commit_read_by_the_updater(notes()), "41d720a")
 
     def test_windows_for_usual_computers_comes_first(self):
         rows = [line for line in notes().splitlines() if line.startswith("| ") and "](" in line]

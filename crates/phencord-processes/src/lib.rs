@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
+   env,
    fs,
    path::{
       Path,
@@ -58,15 +59,60 @@ fn belongs_to(exe: &Path, home: &Path) -> bool {
    named_discord && fs::canonicalize(exe).is_ok_and(|exe| exe.starts_with(home))
 }
 
-fn running<'a>(system: &'a mut System, homes: &[PathBuf]) -> Vec<&'a Process> {
+fn owner(process: &Process) -> Option<String> {
+   process.user_id().map(|id| id.to_string())
+}
+
+/// Who runs this. Behind `sudo` that is the person who called it too.
+fn us(own: Option<String>, sudo_uid: Option<String>) -> Vec<String> {
+   let caller = sudo_uid.filter(|_| own.as_deref() == Some("0"));
+   own.into_iter().chain(caller).collect()
+}
+
+fn who_runs_this() -> Vec<String> {
+   let own = sysinfo::get_current_pid().ok().and_then(|pid| {
+      let mut system = System::new().ok()?;
+      system.refresh_processes_specifics(
+         ProcessesToUpdate::Some(&[pid]),
+         true,
+         ProcessRefreshKind::nothing().with_user(UpdateKind::Always),
+      );
+      owner(system.process(pid)?)
+   });
+   us(own, env::var("SUDO_UID").ok())
+}
+
+/// Services of Windows are nobody's. The system helper of Discord is one.
+const WINDOWS_SERVICES: [&str; 3] = ["S-1-5-18", "S-1-5-19", "S-1-5-20"];
+
+/// Whether another person has opened this program.
+fn is_foreign(owner: Option<&str>, us: &[String]) -> bool {
+   match owner {
+      Some(owner) => {
+         !us.is_empty() && !us.iter().any(|one| one == owner) && !WINDOWS_SERVICES.contains(&owner)
+      },
+      // macOS tells everybody which programs are open, but the owner only of
+      // your own. Elsewhere it can be your own Discord with more rights.
+      None => cfg!(target_os = "macos"),
+   }
+}
+
+/// The open programs of this Discord, or an error when another person has it
+/// open. Their Discord is never closed.
+fn running<'a>(
+   system: &'a mut System,
+   homes: &[PathBuf],
+   us: &[String],
+) -> Result<Vec<&'a Process>> {
    system.refresh_processes_specifics(
       ProcessesToUpdate::All,
       true,
       ProcessRefreshKind::nothing()
          .with_exe(UpdateKind::Always)
+         .with_user(UpdateKind::Always)
          .without_tasks(),
    );
-   system
+   let open: Vec<&Process> = system
       .processes()
       .values()
       // Has ended, only the program that started it has not asked how.
@@ -76,7 +122,14 @@ fn running<'a>(system: &'a mut System, homes: &[PathBuf]) -> Vec<&'a Process> {
             .exe()
             .is_some_and(|exe| homes.iter().any(|home| belongs_to(exe, home)))
       })
-      .collect()
+      .collect();
+   if open
+      .iter()
+      .any(|process| is_foreign(owner(process).as_deref(), us))
+   {
+      bail!("Discord is open in another user account on this computer (close it there first)");
+   }
+   Ok(open)
 }
 
 /// Windows has no signal that asks. `sysinfo` would start the first
@@ -120,17 +173,21 @@ fn homes_of(exe: &Path, shadow: Option<&Path>) -> Result<Vec<PathBuf>> {
 /// `on_open` is called before the closing.
 pub fn close_discord(exe: &Path, on_open: impl FnOnce()) -> Result<bool> {
    let shadow = PhencordPaths::resolve().ok().map(|paths| paths.shadow_dir);
-   close_all_in(&homes_of(exe, shadow.as_deref())?, on_open)
+   close_all_in(
+      &homes_of(exe, shadow.as_deref())?,
+      &who_runs_this(),
+      on_open,
+   )
 }
 
-fn close_all_in(homes: &[PathBuf], on_open: impl FnOnce()) -> Result<bool> {
+fn close_all_in(homes: &[PathBuf], us: &[String], on_open: impl FnOnce()) -> Result<bool> {
    let mut system = System::new().context("the running programs cannot be listed")?;
-   if running(&mut system, homes).is_empty() {
+   if running(&mut system, homes, us)?.is_empty() {
       return Ok(false);
    }
    on_open();
    for (signal, patience) in ATTEMPTS {
-      for process in running(&mut system, homes) {
+      for process in running(&mut system, homes, us)? {
          #[cfg(windows)]
          {
             let _ = signal;
@@ -142,7 +199,7 @@ fn close_all_in(homes: &[PathBuf], on_open: impl FnOnce()) -> Result<bool> {
       let until = Instant::now() + patience;
       while Instant::now() < until {
          thread::sleep(Duration::from_millis(100));
-         if running(&mut system, homes).is_empty() {
+         if running(&mut system, homes, us)?.is_empty() {
             return Ok(true);
          }
       }
@@ -211,7 +268,7 @@ mod tests {
       let told = std::cell::Cell::new(0);
       let close = || {
          let homes = homes_of(&this, Some(&shadow)).unwrap();
-         close_all_in(&homes, || told.set(told.get() + 1)).unwrap()
+         close_all_in(&homes, &who_runs_this(), || told.set(told.get() + 1)).unwrap()
       };
 
       let mut other_discord = open(&root.join("other").join(exe));
@@ -243,6 +300,44 @@ mod tests {
          child.wait().unwrap();
          assert!(still_open);
       }
+   }
+
+   #[test]
+   fn a_discord_of_another_person_stays_open() {
+      let dir = TestDir::new("foreign");
+      let exe = dir.path().join("DiscordDevelopment.exe");
+      let mut discord = open(&exe);
+      let homes = homes_of(&exe, None).unwrap();
+      let somebody_else = ["12345".to_owned()];
+      let said = close_all_in(&homes, &somebody_else, || panic!("nothing is closed"));
+      let still_open = discord.try_wait().unwrap().is_none();
+      discord.kill().unwrap();
+      discord.wait().unwrap();
+      assert!(still_open);
+      let said = said.unwrap_err().to_string();
+      assert!(said.contains("another user account"), "{said}");
+   }
+
+   #[test]
+   fn behind_sudo_it_is_the_discord_of_the_caller() {
+      let some = |id: &str| Some(id.to_owned());
+      assert_eq!(us(some("501"), None), ["501"]);
+      assert_eq!(us(some("0"), some("501")), ["0", "501"]);
+      // `sudo -u` to somebody who may not close the Discord of the caller.
+      assert_eq!(us(some("502"), some("501")), ["502"]);
+      assert!(us(None, some("501")).is_empty());
+
+      let us = us(some("0"), some("501"));
+      assert!(!is_foreign(Some("0"), &us));
+      assert!(!is_foreign(Some("501"), &us));
+      assert!(is_foreign(Some("502"), &us));
+      assert!(!is_foreign(Some("S-1-5-18"), &us));
+      assert!(is_foreign(Some("S-1-5-21-1-2-3-1001"), &us));
+      // Nobody can tell.
+      assert!(!is_foreign(Some("501"), &[]));
+      assert_eq!(is_foreign(None, &us), cfg!(target_os = "macos"));
+
+      assert_eq!(who_runs_this().len(), 1, "this test runs without `sudo`");
    }
 
    /// `cargo tree` cannot tell this. The scripts build all of Phencord with one

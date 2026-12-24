@@ -40,6 +40,7 @@ use phencord_sdk::{
    StoreSnapshotEntry,
    UiColor,
    UiElement,
+   UiInsert,
    UiLeafElement,
    UiLeafTarget,
    UiNodeSnapshot,
@@ -55,17 +56,31 @@ pub const FRIEND_SORT_ASC: u8 = 1;
 pub const FRIEND_SORT_DESC: u8 = 2;
 pub const REQUEST_ROW_PREFIX: &str = "fsb-request-row-";
 
+/// A row on the Friends page, its number is the person. Friends have the same
+/// one, but no date in the cache.
+pub const FRIEND_ROW: &str = "friend";
+
+/// Where the buttons to accept and ignore stand in it, after the names. How
+/// many elements follow is not the same for every row.
+const BUTTONS_INDEX: u32 = 4;
+
 const MAX_CACHED_RELATIONSHIPS: usize = MAX_RELATIONSHIPS;
 const MAX_QUERIED_MISSING: usize = 512;
 const MAX_IN_FLIGHT_STORE_REQS: usize = 4;
 
 fn request_row_targets() -> Vec<UiTarget> {
-   vec![UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
-      REQUEST_ROW_PREFIX.to_owned(),
-   ))]
+   vec![
+      UiTarget::Leaf(UiLeafTarget::Id(FRIEND_ROW.to_owned())),
+      UiTarget::Leaf(UiLeafTarget::IdOrAutomationPrefix(
+         REQUEST_ROW_PREFIX.to_owned(),
+      )),
+   ]
 }
 
 fn node_user_id(node: &UiNodeSnapshot) -> Option<String> {
+   if node.id_name.as_deref() == Some(FRIEND_ROW) {
+      return node.id_number.map(|id| id.to_string());
+   }
    node
       .id_name
       .as_deref()
@@ -92,7 +107,7 @@ pub struct SortFriendRequestsSettings {
 }
 
 /// Sorts incoming friend requests by receipt timestamp and optionally pushes
-/// formatted date chips onto `fsb-request-row-*` rows.
+/// formatted date chips onto their rows.
 #[phencord_sdk::plugin_v2(
     id = "sortFriendRequests",
     name = "SortFriendRequests",
@@ -332,15 +347,16 @@ impl PluginV2 for SortFriendRequestsPlugin {
          return Vec::new();
       };
       if let Some(chip) = self.since_cache.get(&uid) {
-         return vec![UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(
-            UiTextSpec {
+         return vec![UiOp::InsertElement(UiInsert {
+            index:   node.child_count.min(BUTTONS_INDEX),
+            element: UiElement::Leaf(UiLeafElement::Text(UiTextSpec {
                text:         chip.clone(),
                color:        Some(UiColor::SemanticToken("text-muted".to_owned())),
                font_size_px: Some(12.0),
                bold:         false,
                tooltip:      Some(format!("Received {chip}")),
-            },
-         )))];
+            })),
+         })];
       }
       if !self.queried_missing.contains(&uid)
          && self.pending_store_reqs.len() < MAX_IN_FLIGHT_STORE_REQS

@@ -12,6 +12,7 @@ use phencord_sdk::{
    StoreQuery,
    StoreSnapshotEntry,
    UiElement,
+   UiInsert,
    UiLeafElement,
    UiNodeSnapshot,
    UiOp,
@@ -38,6 +39,15 @@ fn gw_ev(name: &str, payload: &str) -> GatewayEvent {
       name:            name.to_owned(),
       payload_json:    payload.to_owned(),
       current_user_id: None,
+   }
+}
+
+/// The row of a person on the Friends page of Discord 2.0.102043.
+fn friend_row(user_id: &str) -> UiNodeSnapshot {
+   UiNodeSnapshot {
+      id_number: user_id.parse().ok(),
+      child_count: 7,
+      ..row_node("friend")
    }
 }
 
@@ -135,20 +145,29 @@ fn policy_ready_cache_store_fallback_and_disable() {
    assert_eq!(h.plugin().cached_date(ALICE), Some("May 14, 2026"));
    assert_eq!(h.plugin().cached_date(BOB), None);
 
-   // Turning showDates on live registers fsb-request-row- target.
+   // Turning showDates on live registers the rows.
    h.set_setting("showDates", SettingValue::Bool(true));
-   assert_eq!(h.host().ui_targets.len(), 1);
+   assert_eq!(h.host().ui_targets.len(), 2);
 
    // Cached row emits formatted date chip immediately.
-   let ops = h.dispatch_ui(&row_node(&format!("fsb-request-row-{ALICE}")));
+   let ops = h.dispatch_ui(&friend_row(ALICE));
    assert_eq!(ops.len(), 1);
-   let UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(spec))) = &ops[0] else {
-      panic!("expected text chip");
+   let UiOp::InsertElement(UiInsert {
+      index: 4,
+      element: UiElement::Leaf(UiLeafElement::Text(spec)),
+   }) = &ops[0]
+   else {
+      panic!("expected the date before the buttons, {ops:?}");
    };
    assert_eq!(spec.text, "May 14, 2026");
+   assert_eq!(
+      h.dispatch_ui(&row_node(&format!("fsb-request-row-{ALICE}")))
+         .len(),
+      1
+   );
 
    // Uncached row triggers StoreQuery::Relationship once.
-   let ops_missing = h.dispatch_ui(&row_node(&format!("fsb-request-row-{CAROL}")));
+   let ops_missing = h.dispatch_ui(&friend_row(CAROL));
    assert!(ops_missing.is_empty());
    assert_eq!(h.host().store_reads.len(), 1);
    let (req_id, queries) = &h.host().store_reads[0];
@@ -156,7 +175,7 @@ fn policy_ready_cache_store_fallback_and_disable() {
    let req_id = *req_id;
 
    // Duplicate render while in flight does not spam store_read.
-   let _ = h.dispatch_ui(&row_node(&format!("fsb-request-row-{CAROL}")));
+   let _ = h.dispatch_ui(&friend_row(CAROL));
    assert_eq!(h.host().store_reads.len(), 1);
 
    let snap = format!(r#"{{"user_id":"{CAROL}","kind":3,"since":"2026-01-09T05:00:00Z"}}"#);
@@ -170,7 +189,7 @@ fn policy_ready_cache_store_fallback_and_disable() {
    );
    assert_eq!(h.plugin().cached_date(CAROL), Some("Jan 9, 2026"));
 
-   let ops_carol = h.dispatch_ui(&row_node(&format!("fsb-request-row-{CAROL}")));
+   let ops_carol = h.dispatch_ui(&friend_row(CAROL));
    assert_eq!(ops_carol.len(), 1);
 
    // RELATIONSHIP_REMOVE drops cached entry.

@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest **Stable**, **Beta**, and **Nightly** releases on `main` receive security fixes.
+Only the latest **Beta** and **Nightly** releases receive security fixes.
 
 ## Reporting a Vulnerability
 

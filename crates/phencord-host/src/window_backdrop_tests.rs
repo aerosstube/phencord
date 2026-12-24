@@ -201,6 +201,18 @@ fn the_window_stays_opaque_when_nothing_would_paint_it_right() {
 }
 
 #[test]
+fn the_paint_hook_is_left_alone_when_the_window_cannot_be_switched() {
+   let _alone = alone();
+   let w = window(0xA0, TABLE, INVALIDATOR_OFF + 8);
+   for windows in [&[][..], &[addr(&w)], &[addr(&w), addr(&w)]] {
+      // SAFETY: as in `run`.
+      let outcome = unsafe { apply(None, true, windows, || panic!("attached")) };
+      assert_eq!(outcome, Outcome::Unsupported);
+      assert_eq!(backdrop::shown_in(), 0);
+   }
+}
+
+#[test]
 fn the_solid_layer_goes_after_the_window_is_see_through_and_may_return() {
    let _alone = alone();
    let mut state = [0usize; 0x40 / 8];

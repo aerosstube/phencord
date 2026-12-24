@@ -233,6 +233,8 @@ unsafe fn apply(
    };
    let (outcome, target) = match windows {
       _ if !wanted => (Outcome::Off, 0),
+      // Before the hook: it cannot be taken away again.
+      _ if syms.is_none() => (Outcome::Unsupported, 0),
       [] => (Outcome::NoWindow, 0),
       &[window] => {
          match attach_paint_hook() {

@@ -53,6 +53,8 @@ PICTURES = {
     "show-hidden-channels": ("channels", "list", "The channel list of Discord Phoenix with ShowHiddenChannels. Two text channels and a voice channel have a lock and the name No Access"),
     "who-reacted": ("discord-phoenix-with-phencord", "full", "WhoReacted in Discord Phoenix. The names Mia, Leo and Nora appear next to each reaction"),
 }
+# What the pictures of all other plugins show, media/plugin-<slug>.webp, and the spot to look at.
+LIVE = json.loads((ROOT / SITE / "plugins.json").read_text(encoding="utf-8"))
 # The size of the channel list and where the hidden channels are in it.
 CHANNELS, HIDDEN = (302, 645), (156, 366, 546)
 PAGES = ("home", "install", "plugins", "themes", "wallpapers", "vencord", "phoenix", "manual", "404")
@@ -154,10 +156,22 @@ def figure(name, alt, caption):
     return f'<figure>{shot(name, alt)}<figcaption>{caption}</figcaption></figure>'
 
 
+def live(slug):
+    """A cutout of a real window with a loop of cord around what the plugin has changed."""
+    if slug not in LIVE:
+        return ""
+    words = LIVE[slug]["words"]
+    width, height = picture_size(ROOT / SITE / "media" / f"plugin-{slug}.webp")
+    picture = f'<img src="/media/plugin-{slug}.webp" width="{width}" height="{height}" alt="{escape(words)}" decoding="async">'
+    laid = {name: LIVE[slug][name] for name in ("spot", "tail") if name in LIVE[slug]}
+    around = cord.loop(size=(width, height), **laid) if laid else ""
+    return f'<figure class="part live">{cord.held(picture + around)}<figcaption>{escape(words, quote=False)}</figcaption></figure>'
+
+
 def picture_of(plugin):
     """The plugin at work. The names in the channel list are small, so its picture is a cutout, and a cord leads from the hidden channels to the caption."""
     if plugin.slug not in PICTURES:
-        return ""
+        return live(plugin.slug)
     name, width, alt = PICTURES[plugin.slug]
     if name != "channels":
         return f'<section class="part">{shot(name, alt, width)}</section>'

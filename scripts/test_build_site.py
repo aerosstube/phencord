@@ -295,6 +295,54 @@ class SiteTests(unittest.TestCase):
         pins = [float(x) for x in re.findall(r'<use href="#pin" x="([\d.]+)"', figure)]
         self.assertEqual([x < width for x in pins], [True, True, True, False])
 
+    def test_every_cutout_belongs_to_a_plugin_and_is_light(self):
+        slugs = {plugin.slug for plugin in site.site_plugins.read_plugins(site.ROOT)}
+        files = {path.stem.removeprefix("plugin-"): path for path in (site.ROOT / site.SITE / "media").glob("plugin-*.webp")}
+        self.assertEqual(set(site.LIVE), set(files))
+        self.assertLessEqual(set(site.LIVE), slugs - set(site.PICTURES))
+        for slug, path in files.items():
+            self.assertLessEqual(path.stat().st_size, 40_000, slug)
+            self.assertIn(path, FILES.values(), slug)
+
+    def test_a_cutout_says_what_it_shows(self):
+        for slug, shown in site.LIVE.items():
+            # One short sentence without a period, in the letters of an English keyboard.
+            self.assertRegex(shown["words"], r"^[A-Z0-9][ -~]{9,89}(?<![.!;])$", slug)
+            self.assertNotRegex(shown["words"], r" - |--", slug)
+            page = HTML[f"plugins/{slug}/index.html"]
+            figure = page.partition('<figure class="part live">')[2].partition("</figure>")[0]
+            self.assertIn(f'alt="{escape(shown["words"])}"', figure)
+            self.assertIn(f'<figcaption>{escape(shown["words"], quote=False)}</figcaption>', figure)
+        for slug in ("vc-narrator", "show-hidden-channels"):
+            self.assertNotIn(slug, site.LIVE)
+            self.assertNotIn('class="part live"', HTML[f"plugins/{slug}/index.html"])
+
+    def test_the_loop_stays_inside_the_cutout(self):
+        for slug, shown in site.LIVE.items():
+            figure = HTML[f"plugins/{slug}/index.html"].partition('<figure class="part live">')[2].partition("</figure>")[0]
+            self.assertEqual('<svg class="pointer"' in figure, "spot" in shown, slug)
+            if "spot" in shown:
+                width, height = map(int, re.search(r'<svg class="pointer" viewBox="0 0 (\d+) (\d+)"', figure).groups())
+                self.assertEqual((width, height), site.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp"), slug)
+                points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
+                self.assertTrue(all(1 <= x <= width - 1 and 1 <= y <= height - 1 for x, y in points), slug)
+
+    def test_the_tail_and_its_pin_stay_inside_the_cutout(self):
+        radius = float(re.search(r'<circle id="pin" r="([\d.]+)"', (site.ROOT / site.SITE / "materials.svg").read_text(encoding="utf-8"))[1])
+        for slug, shown in site.LIVE.items():
+            if "spot" not in shown:
+                self.assertNotIn("tail", shown, slug)
+                continue
+            figure = HTML[f"plugins/{slug}/index.html"].partition('<figure class="part live">')[2].partition("</figure>")[0]
+            width, height = site.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp")
+            points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
+            pins = [tuple(map(float, pin)) for pin in re.findall(r'<use href="#pin" x="([-\d.]+)" y="([-\d.]+)"', figure)]
+            # The pin holds the end of the cord, so the page has the tail that plugins.json asks for.
+            self.assertEqual(pins, points[-1:], slug)
+            self.assertAlmostEqual(math.dist(*points[-2:]), shown.get("tail", ("", 22))[1], delta=0.2, msg=slug)
+            (x, y), = pins
+            self.assertTrue(radius <= x <= width - radius and radius <= y <= height - radius, slug)
+
     def test_the_first_picture_is_loaded_at_once(self):
         for path in ("themes/index.html", "wallpapers/index.html"):
             first, second, *_ = [image for image in PAGES[path].images if "srcset" in image]
@@ -451,6 +499,15 @@ class PartTests(unittest.TestCase):
         starts = {float(x) for x in re.findall(r'<path class="run[^"]*" d="M([\d.]+) ', cord.leaving_card())}
         self.assertEqual(len(starts), 1)
         self.assertLess(abs(starts.pop() - max(turns)), 1.5)
+
+    def test_the_tail_of_a_loop_goes_where_its_name_says(self):
+        for name in cord.TAILS:
+            for wide, high in ((30, 30), (150, 16), (15, 100)):
+                way = re.search(r'<path class="cord" d="M([^"]+)"', cord.loop((200, 200, wide, high), (400, 400), (name, 22)))[1]
+                *_, (ax, ay), (bx, by) = [tuple(map(float, point.split())) for point in way.split("L")]
+                sides = {"right": bx - 200, "left": 200 - bx, "down": by - ay, "up": ay - by}
+                self.assertTrue(all(sides[word] > 0 for word in name.split()), (name, wide, high))
+        self.assertEqual(cord.loop((200, 200, 30, 30), (400, 400)), cord.loop((200, 200, 30, 30), (400, 400), ("down right", 22)))
 
     def test_half_of_the_loop_is_behind_the_tag(self):
         self.assertRegex(site.tag("Words", "address"), r'^<a class="tag" href="address"><svg class="behind" .*?<use href="#tag-behind"/></svg><svg .*?<use href="#tag"/></svg>')

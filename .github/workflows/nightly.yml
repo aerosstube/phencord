@@ -152,6 +152,7 @@ jobs:
     timeout-minutes: 45
     env:
       PHENCORD_BUILD_CHANNEL: nightly
+      PHENCORD_BUILD_VERSION: ${{ needs.meta.outputs.version }}
       PHENCORD_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
@@ -286,6 +287,7 @@ jobs:
     timeout-minutes: 60
     env:
       PHENCORD_BUILD_CHANNEL: nightly
+      PHENCORD_BUILD_VERSION: ${{ needs.meta.outputs.version }}
       PHENCORD_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
@@ -333,6 +335,7 @@ jobs:
     timeout-minutes: 60
     env:
       PHENCORD_BUILD_CHANNEL: nightly
+      PHENCORD_BUILD_VERSION: ${{ needs.meta.outputs.version }}
       PHENCORD_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
     steps:
       - uses: actions/checkout@v7

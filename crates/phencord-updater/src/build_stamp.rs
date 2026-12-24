@@ -12,7 +12,7 @@ const MAX_LEN: usize = 96;
 /// Version, channel and commit of this build.
 pub const BUILD_STAMP: &str = concat!(
    "phencord-build[",
-   env!("CARGO_PKG_VERSION"),
+   env!("PHENCORD_BUILD_VERSION"),
    " ",
    env!("PHENCORD_BUILD_CHANNEL"),
    " ",
@@ -59,8 +59,19 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 #[cfg(test)]
+#[path = "../build_version.rs"]
+mod build_version;
+
+#[cfg(test)]
 mod tests {
-   use super::*;
+   use super::{
+      build_version::{
+         MAX_LEN as MAX_VERSION_LEN,
+         build_version,
+      },
+      *,
+   };
+   use crate::is_newer_semver;
 
    fn library(parts: &[&[u8]]) -> Vec<u8> {
       let mut bytes = vec![0u8; 300];
@@ -104,5 +115,45 @@ mod tests {
    fn a_build_without_a_commit_still_has_a_version() {
       assert_eq!(stamp_version("phencord-build[0.4.0 beta ]"), Some("0.4.0"));
       assert_eq!(stamp_version("0.4.0"), None);
+   }
+
+   #[test]
+   fn a_nightly_build_takes_the_version_it_is_told() {
+      let version = |told: &str| build_version(Some(told.to_owned()), "0.3.6");
+      for told in ["0.3.7-nightly.20261224.57", "0.3.7", "1.20.300-a-b.c"] {
+         assert_eq!(version(told), told);
+         assert!(is_newer_semver("0.3.6", told), "{told} can be compared");
+      }
+      assert_eq!(version(" 0.3.7\n"), "0.3.7");
+
+      assert_eq!(build_version(None, "0.3.6"), "0.3.6");
+      for wrong in [
+         "",
+         "v0.3.7",
+         "0.3",
+         "0.3.7.1",
+         "0.3.x",
+         "0..7",
+         "0.3.+7",
+         "0.3.99999999999999999999",
+         "0.3.7-",
+         "0.3.7-nightly..57",
+         "0.3.7-nightly.99999999999999999999",
+         "0.3.7-nightly 57",
+         "0.3.7-nightly]",
+         "0.3.7+5",
+         "0.3.7-nightly.20261224.57.and.much.more.text",
+      ] {
+         assert_eq!(version(wrong), "0.3.6", "{wrong:?} is no version");
+      }
+   }
+
+   #[test]
+   fn the_longest_stamp_is_found() {
+      let version = format!("0.3.7-{}", "n".repeat(MAX_VERSION_LEN - 6));
+      assert_eq!(build_version(Some(version.clone()), ""), version);
+      let stamp = format!("phencord-build[{version} nightly {}]", "a".repeat(40));
+      let bytes = library(&[stamp.as_bytes()]);
+      assert_eq!(find_build_stamp(&bytes), Some(stamp.as_str()));
    }
 }

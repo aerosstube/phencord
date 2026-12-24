@@ -257,17 +257,18 @@ fn installed_build(app: &Path, exe: &Path) -> (InstalledBuild, Option<String>) {
       return (InstalledBuild::None, None);
    }
    let library = fs::read(exe.with_file_name(loader_name())).unwrap_or_default();
-   compare_build(find_build_stamp(&library))
+   compare_build(BUILD_STAMP, find_build_stamp(&library))
 }
 
-/// Compares the stamp of an installed library with this installer. Libraries
-/// before v0.3.6 have none. Another commit of the same version counts as
-/// older, so that an installer always brings its own build.
-pub(super) fn compare_build(stamp: Option<&str>) -> (InstalledBuild, Option<String>) {
+/// Compares the stamp of an installed library with `own`, the one of this
+/// installer. Libraries before v0.3.6 have none. Another commit of the same
+/// version counts as older, so that an installer always brings its own build.
+pub(super) fn compare_build(own: &str, stamp: Option<&str>) -> (InstalledBuild, Option<String>) {
    let version = stamp.and_then(stamp_version);
-   let build = if stamp == Some(BUILD_STAMP) {
+   let is_newer = |there| stamp_version(own).is_some_and(|here| is_newer_semver(here, there));
+   let build = if stamp == Some(own) {
       InstalledBuild::Current
-   } else if version.is_some_and(|there| is_newer_semver(CURRENT_VERSION, there)) {
+   } else if version.is_some_and(is_newer) {
       InstalledBuild::Newer
    } else {
       InstalledBuild::Older

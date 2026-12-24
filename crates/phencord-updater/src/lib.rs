@@ -104,7 +104,7 @@ pub use wasm_bundle::{
    validate_wasm_component_magic,
 };
 
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_VERSION: &str = env!("PHENCORD_BUILD_VERSION");
 pub const BUILD_CHANNEL: &str = env!("PHENCORD_BUILD_CHANNEL");
 pub const BUILD_COMMIT: &str = env!("PHENCORD_BUILD_COMMIT");
 pub const SUPPORTED_PHOENIX_VERSION: &str = env!("PHENCORD_PHOENIX_VERSION");

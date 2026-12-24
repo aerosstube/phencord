@@ -620,13 +620,16 @@ fn install_scans_once_and_leaves_the_report_for_the_first_start() {
 
 #[test]
 fn an_installer_offers_its_own_build_but_never_goes_back() {
-   let state = |stamp: Option<&str>| compare_build(stamp).0;
+   let state = |stamp: Option<&str>| compare_build(BUILD_STAMP, stamp).0;
    assert_eq!(
-      compare_build(Some(BUILD_STAMP)),
+      compare_build(BUILD_STAMP, Some(BUILD_STAMP)),
       (InstalledBuild::Current, Some(CURRENT_VERSION.to_owned()))
    );
    // Libraries before v0.3.6 do not say what they are.
-   assert_eq!(compare_build(None), (InstalledBuild::Older, None));
+   assert_eq!(
+      compare_build(BUILD_STAMP, None),
+      (InstalledBuild::Older, None)
+   );
    assert_eq!(
       state(Some("phencord-build[0.0.1 beta 0123abc]")),
       InstalledBuild::Older
@@ -635,9 +638,32 @@ fn an_installer_offers_its_own_build_but_never_goes_back() {
       state(Some("phencord-build[999.0.0 beta 0123abc]")),
       InstalledBuild::Newer
    );
-   // A nightly of another day has the same version.
-   let other_day = format!("phencord-build[{CURRENT_VERSION} nightly 0000000]");
-   assert_eq!(state(Some(&other_day)), InstalledBuild::Older);
+   let other_commit = format!("phencord-build[{CURRENT_VERSION} nightly 0000000]");
+   assert_eq!(state(Some(&other_commit)), InstalledBuild::Older);
+}
+
+#[test]
+fn a_nightly_build_is_between_two_releases_and_after_yesterday() {
+   // From the oldest to the newest.
+   let builds = [
+      "phencord-build[0.3.6 beta 1111111]",
+      "phencord-build[0.3.7-nightly.20261223.9 nightly 2222222]",
+      "phencord-build[0.3.7-nightly.20261224.10 nightly 3333333]",
+      "phencord-build[0.3.7-nightly.20261224.11 nightly 4444444]",
+      "phencord-build[0.3.7 beta 5555555]",
+      "phencord-build[0.3.8-nightly.20261225.12 nightly 6666666]",
+   ];
+   for (own_age, own) in builds.iter().enumerate() {
+      for (there_age, there) in builds.iter().enumerate() {
+         let expected = match there_age.cmp(&own_age) {
+            std::cmp::Ordering::Less => InstalledBuild::Older,
+            std::cmp::Ordering::Equal => InstalledBuild::Current,
+            std::cmp::Ordering::Greater => InstalledBuild::Newer,
+         };
+         let (state, _) = compare_build(own, Some(there));
+         assert_eq!(state, expected, "{own} finds {there}");
+      }
+   }
 }
 
 /// A Discord Phoenix without Phencord, as this system has it.

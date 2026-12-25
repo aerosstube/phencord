@@ -66,6 +66,16 @@ class PagesWorkflowTests(unittest.TestCase):
         for script in scripts:
             self.assertNotIn("${{", script)
 
+    def test_bird_wasm_is_built_and_passed_to_build_site(self):
+        site_job = JOBS["site"]
+        self.assertIn("targets: wasm32-unknown-unknown", site_job)
+        self.assertIn("cargo build --release --target wasm32-unknown-unknown -p phencord-site-bird", site_job)
+        self.assertIn("--bird-wasm target/wasm32-unknown-unknown/release/phencord_site_bird.wasm", site_job)
+        # Third-party actions in pages.yml must be pinned to full 40-char commit SHAs.
+        for action, ref in re.findall(r"uses:\s*([^\s@]+)@([^\s#]+)", site_job):
+            if not action.startswith("actions/"):
+                self.assertRegex(ref, r"^[0-9a-f]{40}$", f"{action}@{ref}")
+
 
 if __name__ == "__main__":
     unittest.main()

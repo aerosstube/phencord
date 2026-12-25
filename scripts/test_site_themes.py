@@ -9,6 +9,15 @@ from test_build_site import HTML
 
 
 class ThemePagesTests(unittest.TestCase):
+    def test_spools_hang_above_their_pictures(self):
+        for path in ("index.html", "themes/index.html", "wallpapers/index.html"):
+            parts = HTML[path].partition('<fieldset class="choice">')[2].partition("</fieldset>")[0]
+            spools, _, pictures = parts.partition('<div class="pinned">')
+            labels = re.findall(r'<label><input type="radio" [^>]*><span>[^<]+</span><svg ', spools)
+            self.assertEqual(len(labels), pictures.count("<img "), path)
+            self.assertGreater(len(labels), 2, path)
+        self.assertRegex(HTML["wallpapers/index.html"], r'<p class="said-by">Surface Opacity</p><div class="spools" ')
+
     def test_a_theme_with_a_picture_has_a_page(self):
         table = HTML["themes/index.html"].partition('<div class="table addresses">')[2].partition("</table>")[0]
         rows = re.findall(r'<th scope="row" role="rowheader">(.*?)</th>.*?<code>(.*?)</code>', table)

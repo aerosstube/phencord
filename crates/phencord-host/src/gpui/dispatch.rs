@@ -316,6 +316,7 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
          dispatch_async::spawn_update_check(&paths);
       },
       Action::SetCheckEvery(hours) => {
+         let hours = phencord_common::config::UpdateConfig::clamp_check_every_hours(hours);
          mutate_config_and_reload(|cfg| cfg.updates.check_every_hours = hours);
          *OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
       },

@@ -3,6 +3,7 @@
 
 use phencord_common::{
    PhencordConfig,
+   config::UpdateConfig,
    health::{
       self,
       HookState,
@@ -157,8 +158,20 @@ fn render_phoenix_compat_section(b: &Builder, banner: &UpdateBannerState) -> Raw
 }
 
 /// Hours between two checks a person can choose. A config file can hold any
-/// other number.
+/// other number within `1..=168`.
 const CHECK_EVERY: [(u32, &str); 3] = [(1, "Every hour"), (6, "Every 6 hours"), (24, "Once a day")];
+
+pub(super) fn check_every_choices(raw_hours: u32) -> (u32, Vec<(u32, String)>) {
+   let hours = UpdateConfig::clamp_check_every_hours(raw_hours);
+   let mut choices: Vec<(u32, String)> = CHECK_EVERY
+      .iter()
+      .map(|&(hours, label)| (hours, label.to_owned()))
+      .collect();
+   if let Err(at) = choices.binary_search_by_key(&hours, |choice| choice.0) {
+      choices.insert(at, (hours, format!("Every {hours} hours")));
+   }
+   (hours, choices)
+}
 
 pub(super) fn render_updater_page(b: &Builder, mut root: RawDiv, cfg: &PhencordConfig) -> RawDiv {
    let banner = current_banner();
@@ -205,14 +218,7 @@ fn checks(b: &Builder, cfg: &PhencordConfig) -> RawDiv {
       ),
    );
    if cfg.updates.auto_check {
-      let hours = cfg.updates.check_every_hours;
-      let mut choices: Vec<(u32, String)> = CHECK_EVERY
-         .iter()
-         .map(|&(hours, label)| (hours, label.to_owned()))
-         .collect();
-      if let Err(at) = choices.binary_search_by_key(&hours, |choice| choice.0) {
-         choices.insert(at, (hours, format!("Every {hours} hours")));
-      }
+      let (hours, choices) = check_every_choices(cfg.updates.check_every_hours);
       let select = b.select_of(
          "pc-upd-every",
          "How often",
@@ -367,4 +373,38 @@ fn updates(b: &Builder, banner: &UpdateBannerState, channel: UpdateChannel) -> R
       ),
    );
    b.page_section("Updates", &status_line, btn_row)
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   #[test]
+   fn check_every_choices_clamps_out_of_range_and_inserts_custom_hours_sorted() {
+      let (h0, c0) = check_every_choices(0);
+      assert_eq!(h0, 1);
+      assert_eq!(c0.len(), 3);
+      assert_eq!(c0[0], (1, "Every hour".to_owned()));
+
+      for (preset, idx) in [(1, 0), (6, 1), (24, 2)] {
+         let (h, c) = check_every_choices(preset);
+         assert_eq!(h, preset);
+         assert_eq!(c.len(), 3);
+         assert_eq!(c[idx].0, preset);
+      }
+
+      let (h12, c12) = check_every_choices(12);
+      assert_eq!(h12, 12);
+      assert_eq!(c12.iter().map(|(h, _)| *h).collect::<Vec<_>>(), vec![
+         1, 6, 12, 24
+      ]);
+      assert_eq!(c12[2].1, "Every 12 hours");
+
+      let (h_big, c_big) = check_every_choices(9999);
+      assert_eq!(h_big, UpdateConfig::MAX_CHECK_EVERY_HOURS);
+      assert_eq!(c_big.iter().map(|(h, _)| *h).collect::<Vec<_>>(), vec![
+         1, 6, 24, 168
+      ]);
+      assert_eq!(c_big[3].1, "Every 168 hours");
+   }
 }

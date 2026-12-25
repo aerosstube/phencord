@@ -364,6 +364,11 @@ pub(super) fn coerce_plugin_setting_value(
    }
 }
 
+/// Saves a change of the settings and makes everything follow it.
+pub(crate) fn change_config(mutate: impl FnOnce(&mut PhencordConfig)) {
+   mutate_config_and_reload(mutate);
+}
+
 pub(super) fn mutate_config_and_reload(mutate: impl FnOnce(&mut PhencordConfig)) {
    let Ok(paths) = PhencordPaths::resolve() else {
       return;

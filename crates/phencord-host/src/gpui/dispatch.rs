@@ -435,7 +435,9 @@ fn wear(paths: &PhencordPaths, theme: Option<anyhow::Result<String>>) {
    let has_wallpaper = theme
       .as_deref()
       .is_some_and(|file| crate::gallery::has_wallpaper(paths, file));
+   crate::holiday::withdraw();
    mutate_config_and_reload(|cfg| {
+      cfg.keep_look();
       cfg.active_theme = theme;
       if has_wallpaper {
          // A picture chosen for all themes would lie over the theme's own one.

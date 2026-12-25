@@ -38,7 +38,10 @@ mod ui_kit;
 use builder::Builder;
 use cache::cached_config;
 #[allow(unused_imports)]
-pub(crate) use cache::commit_theme_param;
+pub(crate) use cache::{
+   change_config,
+   commit_theme_param,
+};
 #[allow(unused_imports)]
 pub use cache::{
    flush_pending_config_save,

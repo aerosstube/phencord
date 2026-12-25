@@ -502,6 +502,7 @@ pub(crate) fn bootstrap_entry() {
             Err(e) => health::set_subsystem("gateway", HookState::Failed, e.clone()),
          }
 
+         crate::holiday::at_start(&paths, &mut cfg);
          apply_initial_user_config(&paths, &cfg);
          watcher::spawn_file_watcher(paths.clone());
          let _ = crate::startup_timings::record_startup_timing("bootstrap:ready");

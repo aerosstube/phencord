@@ -606,7 +606,7 @@ export function mountBird(el, options = {}) {
   const onPointerDown = (event) => {
     if (!canvas) return;
     const [x, y] = relPos(event);
-    downAt = { x, y, type: event.pointerType };
+    downAt = { x, y };
     if (event.pointerType !== 'mouse') send({ type: 'pointerMove', x, y });
   };
 
@@ -617,32 +617,18 @@ export function mountBird(el, options = {}) {
   };
 
   const onPointerUp = (event) => {
-    if (!canvas) return;
-    if (event.pointerType !== 'mouse') {
-      const [x, y] = relPos(event);
-      if (downAt && Math.hypot(x - downAt.x, y - downAt.y) < TAP_DISTANCE) {
-        send({ type: 'click', x, y });
-      }
-      send({ type: 'pointerLeave' });
-      downAt = null;
-    }
+    if (canvas && event.pointerType !== 'mouse') send({ type: 'pointerLeave' });
   };
 
-  const onPointerLeave = () => {
-    downAt = null;
-    send({ type: 'pointerLeave' });
-  };
+  const onPointerLeave = () => send({ type: 'pointerLeave' });
 
   const onClick = (event) => {
     if (!canvas) return;
-    if (downAt && downAt.type !== 'mouse') return;
     const [x, y] = relPos(event);
-    if (downAt && Math.hypot(x - downAt.x, y - downAt.y) >= TAP_DISTANCE) {
-      downAt = null;
-      return;
-    }
+    const hasMoved = downAt && Math.hypot(x - downAt.x, y - downAt.y) >= TAP_DISTANCE;
     downAt = null;
-    send({ type: 'click', x, y });
+  // The browser sends a click for the mouse, a finger and a pen alike, after the pointer has been lifted. The color changes here only.
+    if (!hasMoved) send({ type: 'click', x, y });
   };
 
   const onVisibility = () => {

@@ -195,7 +195,7 @@ if (scenario === 'no-wasm' || scenario === 'calm' || scenario === '404') {
   canvas._ev.click.forEach((f) => f({ clientX: 162, clientY: 121, pointerType: 'mouse' }));
   canvas._ev.pointerdown.forEach((f) => f({ clientX: 160, clientY: 120, pointerType: 'mouse' }));
   canvas._ev.click.forEach((f) => f({ clientX: 200, clientY: 120, pointerType: 'mouse' }));
-  // Touch drag plucks and does NOT click; short touch tap clicks and leaves pointer.
+  // Touch drag plucks and does NOT click; short touch tap clicks and leaves pointer. The browser sends its click after both.
   canvas._ev.pointerdown.forEach((f) => f({ clientX: 140, clientY: 120, pointerType: 'touch' }));
   canvas._ev.pointermove.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
   canvas._ev.pointerup.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
@@ -224,8 +224,12 @@ class BirdTests(unittest.TestCase):
     def run_bird(self, scenario):
         done = subprocess.run(["node", "--input-type=module", "-e", BIRD, str(BIRD_JS), scenario], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
+  canvas._ev.pointerleave.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
+  canvas._ev.click.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
         return json.loads(done.stdout)
 
+  canvas._ev.pointerleave.forEach((f) => f({ clientX: 152, clientY: 121, pointerType: 'touch' }));
+  canvas._ev.click.forEach((f) => f({ clientX: 152, clientY: 121, pointerType: 'touch' }));
     def test_the_stage_may_be_smaller_than_the_canvas_and_the_page_hears_of_the_flight(self):
         seen = self.run_bird("stage")
         # Width, height, density, then where the stage begins, its scale and how thick a cord is there.

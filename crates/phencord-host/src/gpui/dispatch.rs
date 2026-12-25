@@ -465,7 +465,7 @@ pub(super) fn apply_wear_to_config(
 /// Applies the result of `ChooseWallpaperImage` onto `cfg` and ends any open
 /// holiday question so the next start keeps the user's chosen picture.
 pub(super) fn apply_chosen_wallpaper(cfg: &mut phencord_common::PhencordConfig, stored: String) {
-   cfg.keep_look();
+   cfg.keep_holiday_on();
    cfg.backdrop.image = Some(stored);
    cfg.backdrop.enabled = true;
 }

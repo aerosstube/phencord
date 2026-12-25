@@ -46,7 +46,7 @@ class SiteDocsTests(unittest.TestCase):
             "Lying snow",
             "lying_snow",
             "Theme files",
-            "December 15 and January 14",
+            "December 15 and January 25",
             "hangs first",
             "Take It Off",
             "check_every_hours",

@@ -18,6 +18,7 @@
   --narrow: Bahnschrift, "DIN Alternate", "Barlow Semi Condensed", "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
   --plain: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Cantarell, Ubuntu, "Noto Sans", sans-serif;
   --side: clamp(1.25rem, 4vw, 4rem);
+  --up: 0;
   --wide: min(85rem, 100vw - 2 * var(--side));
 }
 
@@ -109,12 +110,28 @@ stop { transition: stop-color 0.6s; }
 .card .hole { display: none; }
 .both .hole { display: inline; }
 .card b { position: relative; font: 700 1.42em/1.1 var(--narrow); white-space: nowrap; }
-/* The parts of the tag move on their own. As a whole it would be a layer, and the cord behind the card would come to the front. */
-.card:hover, .tag:hover > * { translate: -1px -1px; }
-.card:active, .tag:active > * { translate: 2px 2px; }
+/* Under the mouse the card and the tag rise from the board, under a finger they go down. Their shadows and the ends of
+   the cords that are tied to them move along, the other ends stay where they are. The numbers are points of the drawings.
+   The parts of the tag move on their own. As a whole it would be a layer, and the cord behind the card would come to the front. */
+@property --card { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --tag { syntax: "<number>"; inherits: true; initial-value: 0; }
+.card { --up: var(--card, 0); }
+.tag { --up: var(--tag, 0); }
+.card, .tag > * { translate: calc(var(--up) * -0.125em) calc(var(--up) * -0.1875em); }
+.cast { transform: translate(calc(5px + var(--up) * 4px), calc(7px + var(--up) * 5px)); }
+.wide .run { transform-origin: 318.6px 36.7px; transform: matrix(calc(1 + var(--up) * 2 / 455.1), calc(var(--up) * 3 / 455.1), 0, 1, 0, 0); }
+.wide .shadow { transform: translate(calc(6px + var(--up) * 4px), calc(9px + var(--up) * 5px)) matrix(calc(1 - var(--up) * 2 / 455.1), calc(var(--up) * -2 / 455.1), 0, 1, 0, 0); }
+.strand { --pull: calc(var(--card, 0) - var(--tag, 0)); transform-origin: 14px 28px; transform: matrix(calc(1 + var(--pull) * 2 / 46.2), calc(var(--pull) * 3 / 46.2), 0, 1, 0, 0); }
+@media (hover: hover) {
+  .card:hover, .both:has(.card:hover) { --card: 1; }
+  .both:has(.tag:hover) { --tag: 1; }
+}
+.card:active, .both:has(.card:active) { --card: -0.6; }
+.both:has(.tag:active) { --tag: -0.6; }
 .tag { position: relative; display: grid; place-items: center; width: 10.5em; aspect-ratio: 168 / 56; margin-left: 1.7em; padding-left: 1em; color: var(--ink); text-decoration: none; font: 700 1.05em/1 var(--narrow); }
 .tag span { position: relative; }
 .both { isolation: isolate; }
+.both .card { --card: inherit; }
 .tag .behind { z-index: -1; }
 
 /* ---- Pictures are held by corners of cord ---- */
@@ -494,6 +511,9 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   html { scroll-behavior: smooth; }
   .laid { stroke-dasharray: 1 1; animation: lay 0.09s calc(0.3s + var(--i) * 0.085s) linear backwards; }
   @keyframes lay { from { stroke-dashoffset: 1; } }
+  .card, .both { transition: --card 0.2s cubic-bezier(0.2, 0.7, 0.3, 1), --tag 0.2s cubic-bezier(0.2, 0.7, 0.3, 1); }
+  .card:active, .both:has(:active) { transition-duration: 0.08s; }
+  .both .card { transition: none; }
 }
 @media (forced-colors: active) {
   .card, .tag, .filter label:has(:checked) { outline: 2px solid; }

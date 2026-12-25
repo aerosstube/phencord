@@ -1,0 +1,60 @@
+/**
+ * @name New Year
+ * @author aerosstube
+ * @description A cabin in the winter woods, a fir with a garland and falling snow
+ * @version 1.0.0
+ */
+:root {
+  --phencord-bg-image: "backgrounds/new-year.webp";
+  --phencord-bg-fit: "cover";
+  --phencord-bg-blur: 0;
+  --phencord-bg-snow: 1;
+}
+
+.theme-dark {
+  --background-tertiary: #070d1a;
+  --background-secondary: #0b1424;
+  --background-primary: #121f35;
+  --background-floating: #15243c;
+  --background-modifier-hover: rgba(172, 200, 240, 0.09);
+  --background-modifier-selected: rgba(172, 200, 240, 0.17);
+  --ui-border-color: rgba(172, 200, 240, 0.14);
+
+  --text-1: #f6f8fd;
+  --text-2: #d5ddeb;
+  --text-3: #99a8c0;
+  --text-4: #5b6c88;
+  --interactive-normal: #bcc8db;
+  --interactive-hover: #f6f8fd;
+
+  --accent: #ffcb6b;
+  --text-link: #9bd0ff;
+  --text-brand: #ffcb6b;
+
+  --phencord-bg-opacity: 0.66;
+  --phencord-bg-dim: 0.12;
+}
+
+.theme-light {
+  --background-tertiary: #d8e1ed;
+  --background-secondary: #ecf1f7;
+  --background-primary: #f9fbfd;
+  --background-floating: #ffffff;
+  --background-modifier-hover: rgba(20, 44, 88, 0.1);
+  --background-modifier-selected: rgba(20, 44, 88, 0.16);
+  --ui-border-color: rgba(20, 44, 88, 0.14);
+
+  --text-1: #0d1a2e;
+  --text-2: #283a54;
+  --text-3: #4f6079;
+  --text-4: #98a6ba;
+  --interactive-normal: #43546d;
+  --interactive-hover: #0d1a2e;
+
+  --accent: #c23a2e;
+  --text-link: #1b5fa3;
+  --text-brand: #c23a2e;
+
+  --phencord-bg-opacity: 0.80;
+  --phencord-bg-dim: 0;
+}

@@ -37,19 +37,23 @@ macro_rules! theme {
 }
 
 /// In the order of the Themes page, the ones with a wallpaper come first.
-pub static BUILT_IN: [BuiltInTheme; 11] = [
+pub static BUILT_IN: [BuiltInTheme; 12] = [
    theme!("cord-garden", "cord-garden.webp"),
    theme!("blue-hour", "blue-hour.webp"),
    theme!("northern-lights", "northern-lights.webp"),
    theme!("last-light", "last-light.webp"),
    theme!("rainy-evening", "rainy-evening.webp"),
    theme!("above-the-clouds", "above-the-clouds.webp"),
+   theme!("new-year", "new-year.webp"),
    theme!("midnight"),
    theme!("catppuccin-mocha"),
    theme!("tokyo-night"),
    theme!("gruvbox-dark"),
    theme!("catppuccin-latte"),
 ];
+
+/// The theme Phencord puts on for the holidays.
+pub const NEW_YEAR: &str = "new-year.theme.css";
 
 /// The built-in theme with this file name.
 pub fn built_in(file: &str) -> Option<&'static BuiltInTheme> {
@@ -139,5 +143,6 @@ mod tests {
          Some("blue-hour.theme.css")
       );
       assert!(built_in("blue-hour").is_none());
+      assert!(built_in(NEW_YEAR).is_some_and(|theme| theme.wallpaper.is_some()));
    }
 }

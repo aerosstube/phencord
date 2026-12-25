@@ -433,6 +433,9 @@ class SiteTests(unittest.TestCase):
         for control in ('class="pull" aria-hidden="true"><i>', '<input type="range"'):
             self.assertIn(control, HTML["index.html"].partition('class="compare"')[2])
 
+    def test_the_cord_between_two_pictures_moves_without_steps(self):
+        self.assertIn('<input type="range" min="0" max="100" step="any"', HTML["index.html"])
+
     def test_words_are_calm(self):
         for path, page in PAGES.items():
             text = "".join(page.text)

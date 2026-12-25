@@ -153,9 +153,15 @@ stop { transition: stop-color 0.6s; }
 /* ---- Pull the cord: the same window with and without Phencord ---- */
 .compare { width: min(70rem, 100vw - 2 * var(--side)); margin: 2.25rem auto 0; }
 .part + .compare { margin-top: 4.5rem; }
-.compare .frame { --at: 46%; --grip: min(1.5rem, var(--side)); container-type: inline-size; position: relative; }
-.compare .with { position: absolute; inset: 0; height: 100%; clip-path: inset(0 calc(100% - var(--at)) 0 0); }
-.pull { position: absolute; z-index: 3; top: -1.2rem; bottom: -1.2rem; left: var(--at); width: 4px; translate: -50% 0; pointer-events: none; background: var(--twist); box-shadow: 0 0 0 1px rgb(5 24 30 / 0.55), 5px 6px 0 rgb(3 22 28 / 0.28); }
+/* The cord hangs at --to hundredths of the width, on a whole pixel, or on the way there, --rest before it. The upper picture is cut
+   at the cord by a box that moves with it, and moves back in this box by as much. So nothing has to be painted again. */
+@property --rest { syntax: "<number>"; inherits: true; initial-value: 0; }
+.compare .frame { --to: 46; --rest: 0; --at: calc(var(--to) * 1cqw + var(--rest) * 1cqw); --grip: min(1.5rem, var(--side)); container-type: inline-size; position: relative; }
+@supports (width: round(1px, 1px)) { .compare .frame { --at: calc(round(var(--to) * 1cqw, 1px) + var(--rest) * 1cqw); } }
+.compare .with { position: absolute; inset: 0; overflow: clip; translate: calc(var(--at) - 100%); }
+.compare .with img { height: 100%; translate: calc(100% - var(--at)); }
+.compare .with, .compare .with img, .pull { will-change: translate; }
+.pull { position: absolute; z-index: 3; top: -1.2rem; bottom: -1.2rem; left: 0; width: 4px; translate: calc(var(--at) - 50%); pointer-events: none; background: var(--twist); box-shadow: 0 0 0 1px rgb(5 24 30 / 0.55), 5px 6px 0 rgb(3 22 28 / 0.28); }
 .pull::before, .pull::after { content: ""; position: absolute; top: -0.35rem; left: 50%; width: 0.8rem; height: 0.8rem; translate: -50% 0; border-radius: 50%; background: var(--brass); box-shadow: 3px 4px 0 var(--shade); }
 .pull::after { top: auto; bottom: -0.35rem; }
 /* Here the grip lies between two messages. */
@@ -492,7 +498,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .channels figcaption { margin-top: 1.6rem; font-size: 1.25rem; }
   /* The text in the pictures would be too small, so they show the left part. */
   .compare .stack img, .choice .stack img { aspect-ratio: 1; object-fit: cover; object-position: left; }
-  .compare .frame { --at: 66%; }
+  .compare .frame { --to: 66; }
   .pull i { width: 2.75rem; }
   .known li:nth-child(n + 7) { display: none; }
   .both .tag, .both .hole { display: none; }

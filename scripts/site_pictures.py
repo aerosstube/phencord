@@ -50,9 +50,9 @@ def shot(name, alt, width="full", color=""):
 
 def compare(with_it, without, alt, alt_without):
     """Two pictures of one window with a cord between them. style.css says where the cord hangs at first."""
-    pictures = image(without, alt_without, "stack", lazy=False) + image(with_it, alt, "stack", ' class="with"', lazy=False)
-    handle = '<span class="pull" aria-hidden="true"><i></i></span><input type="range" min="0" max="100" value="46" aria-label="How much of the window shows Phencord">'
-    return cord.held(f'<div class="stack">{pictures}</div>') + handle
+    below, above = image(without, alt_without, "stack", lazy=False), image(with_it, alt, "stack", lazy=False)
+    handle = '<span class="pull" aria-hidden="true"><i></i></span><input type="range" min="0" max="100" step="any" value="46" aria-label="How much of the window shows Phencord">'
+    return cord.held(f'<div class="stack">{below}<div class="with">{above}</div></div>') + handle
 
 
 def figure(name, alt, caption):

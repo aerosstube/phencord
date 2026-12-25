@@ -123,5 +123,66 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(self.see("choose1 ready1 done1", "calm")["long"], [0])
 
 
+# The comparison with its cord at 66 hundredths. The steps say what happens: the mouse or a finger goes down, it pulls the cord
+# somewhere, it is let go, and how far the cord still is from its place on the way there. It prints every place that the cord
+# got, every way that it glides, in hundredths of the width and in milliseconds, and where the browser thinks that it is.
+COMPARE = """
+const [script, steps, isCalm] = [require('fs').readFileSync(process.argv[1], 'utf8'), process.argv[2].split(' '), process.argv[3] === 'calm'];
+const style = { '--to': 66, '--rest': 0 }, places = [], glides = [];
+const frame = {
+  style: { setProperty: (name, value) => places.push([name, (style[name] = +value)]) },
+  animate: ({ '--rest': way }, { duration }) => glides.push([...way, duration]),
+};
+const input = { value: '46', parentElement: frame, addEventListener(name, run) { this[name] = run; } };
+const document = { querySelector: () => null, querySelectorAll: (selector) => (selector === '.compare input' ? [input] : []) };
+const look = (element) => ({ getPropertyValue: (name) => (element === frame ? ` ${style[name]}` : '') });
+new Function('document', 'navigator', 'matchMedia', 'getComputedStyle', script)(document, { userAgent: '' }, () => ({ matches: isCalm }), look);
+const first = +input.value;
+for (const step of steps) {
+  const [what, where] = step.split(':');
+  if (what === 'way') style['--rest'] = +where;
+  else if (what === 'pull') (input.value = where), input.input();
+  else if (what === 'mouse' || what === 'touch') input.pointerdown({ pointerType: what });
+  else input[what]();
+}
+console.log(JSON.stringify({ first, places: places.map(([name, place]) => (name === '--to' ? place : name)), glides, last: +input.value }));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "site.js needs Node.js to run")
+class CompareTests(unittest.TestCase):
+    def see(self, steps, motion="any"):
+        done = subprocess.run(["node", "-e", COMPARE, str(SITE_JS), steps, motion], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_a_click_makes_the_cord_glide_and_then_it_goes_along_with_the_hand(self):
+        self.assertEqual(self.see("mouse pull:20 pull:20.4 pull:21.75 change"), {"first": 66, "places": [20, 20.4, 21.75], "glides": [[46, 0, 250]], "last": 21.75})
+
+    def test_every_key_makes_it_glide(self):
+        self.assertEqual(self.see("pull:67 change pull:68 change pull:78 change")["glides"], [[-1, 0, 250], [-1, 0, 250], [-10, 0, 250]])
+
+    def test_the_next_click_makes_it_glide_even_when_the_last_one_changed_nothing(self):
+        self.assertEqual(self.see("mouse pull:70 pull:66 mouse pull:60")["glides"], [[-4, 0, 250], [6, 0, 250]])
+
+    def test_a_cord_on_its_way_goes_on_from_where_it_is(self):
+        self.assertEqual(self.see("mouse pull:20 change way:30 mouse pull:80")["glides"], [[46, 0, 250], [-30, 0, 250]])
+
+    def test_a_finger_that_scrolls_the_page_leaves_the_cord_alone(self):
+        for end in ("pointercancel", "pointercancel change"):
+            self.assertEqual(self.see(f"touch pull:24.6 {end}"), {"first": 66, "places": [], "glides": [], "last": 66})
+
+    def test_a_finger_pulls_the_cord_or_taps_somewhere(self):
+        pulled, tapped = self.see("touch pull:64 pull:60 pull:59 change"), self.see("touch pull:83 change")
+        self.assertEqual((pulled["places"], pulled["glides"]), ([60, 59], [[6, 0, 250]]))
+        self.assertEqual((tapped["places"], tapped["glides"]), ([83], [[-17, 0, 250]]))
+
+    def test_the_mouse_and_the_keys_work_after_a_finger(self):
+        self.assertEqual(self.see("touch pull:24.6 pointercancel mouse pull:30 pull:31 change pull:32 change")["places"], [30, 31, 32])
+
+    def test_people_who_asked_for_less_motion_see_the_cord_there_at_once(self):
+        self.assertEqual(self.see("mouse pull:20", "calm")["glides"], [[46, 0, 0]])
+
+
 if __name__ == "__main__":
     unittest.main()

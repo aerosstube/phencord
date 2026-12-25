@@ -58,11 +58,35 @@ if (hint) {
 // How long something moves, in milliseconds. People who asked for less motion get it at once.
 const long = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250);
 
+// The cord goes along with the hand that pulls it. After a click somewhere else and with the keys it glides there. A finger
+// may only want to scroll the page, so the cord waits until it moves sideways or goes up again.
 // style.css says where the cord hangs at first, that depends on the width of the window.
 for (const input of document.querySelectorAll('.compare input')) {
   const frame = input.parentElement;
-  input.value = parseFloat(getComputedStyle(frame).getPropertyValue('--at'));
-  input.addEventListener('input', () => frame.style.setProperty('--at', `${input.value}%`));
+  const read = (name) => parseFloat(getComputedStyle(frame).getPropertyValue(name));
+  let isHeld = false;
+  let mayScroll = false;
+  const move = () => {
+    const rest = read('--to') + read('--rest') - input.value;
+    frame.style.setProperty('--to', input.value);
+    if (!isHeld) frame.animate({ '--rest': [rest, 0] }, { duration: long(), easing: 'ease-out' });
+    isHeld = true;
+  };
+  input.value = read('--to');
+  input.addEventListener('pointerdown', (event) => {
+    isHeld = false;
+    mayScroll = event.pointerType !== 'mouse';
+  });
+  input.addEventListener('input', () => {
+    if (!mayScroll) move();
+    mayScroll = false;
+  });
+  // The page scrolls now.
+  input.addEventListener('pointercancel', () => (input.value = read('--to')));
+  input.addEventListener('change', () => {
+    if (+input.value !== read('--to')) move();
+    isHeld = false;
+  });
 }
 
 // The warnings of the other systems are folded away.

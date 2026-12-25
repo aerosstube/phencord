@@ -1,3 +1,4 @@
+import math
 import re
 import unittest
 
@@ -29,10 +30,13 @@ def look(*selectors):
     return dict(re.findall(r"([\w-]+): ([^;]+);", " ".join(rules)))
 
 
-def number(text, **given):
-    """A length or a number of style.css in points of the drawings. One em is 16 of them."""
+def number(text, own=0, frame=0, **given):
+    """A length or a number of style.css in points of the drawings. One em is 16 of them, a percent is one of its `own` width
+    and a cqw one of the width of the `frame`."""
     text = re.sub(r"var\(--([a-z]+)(?:, 0)?\)", lambda name: f"({given[name[1]]})", text)
-    return eval(re.sub(r"(?<=\d)em", " * 16", re.sub(r"(?<=\d)px", "", text)).replace("calc", ""), {"__builtins__": {}})
+    for unit, points in {"em": 16, "px": 1, "%": own / 100, "cqw": frame / 100}.items():
+        text = re.sub(rf"(?<=\d){unit}", f" * {points}", text)
+    return eval(text.replace("calc", ""), {"__builtins__": {}, "round": lambda length, step: math.floor(length / step + 0.5) * step})
 
 
 def moved(selectors, point, **given):
@@ -98,7 +102,25 @@ class MotionTests(unittest.TestCase):
         self.assertNotIn("transition: --", calm)
 
 
-class PictureTests(unittest.TestCase):
+class CompareTests(unittest.TestCase):
+    def test_the_picture_stays_and_is_cut_at_the_cord(self):
+        rounded = re.search(r"@supports \(width: round\(1px, 1px\)\) \{ \.compare \.frame \{ --at: ([^;]+); \} \}", STYLE)[1]
+        cord_width = number(look(".pull")["width"])
+        for at in (look(".compare .frame")["--at"], rounded):
+            for frame, to, rest in ((1120, 46, 0), (931.95, 20, 0), (931.95, 73.37, -12.5), (350, 100, 3), (350, 0, 0)):
+                place = number(at, frame=frame, to=to, rest=rest)
+                self.assertAlmostEqual(place, (to + rest) * frame / 100, delta=0.5)
+                box = number(look(".compare .with")["translate"], own=frame, at=place)
+                self.assertAlmostEqual(frame + box, place, places=6)
+                self.assertAlmostEqual(box + number(look(".compare .with img")["translate"], own=frame, at=place), 0, places=6)
+                self.assertAlmostEqual(number(look(".pull")["translate"], own=cord_width, at=place) + cord_width / 2, place, places=6)
+                # On a whole pixel it is sharp. On the way it takes every place, else it would jerk.
+                if at == rounded and not rest:
+                    self.assertEqual(place, round(place))
+
+    def test_a_pull_paints_nothing_again(self):
+        self.assertEqual(look(".compare .with, .compare .with img, .pull"), {"will-change": "translate"})
+
     def test_pictures_stay_sharp_in_layers_of_their_own(self):
         self.assertRegex(look(".stack img")["background"], r"^rgb\(0 0 0 / 0\.\d*[1-9]\)$")
 

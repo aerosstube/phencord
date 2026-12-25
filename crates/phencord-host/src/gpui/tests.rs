@@ -1445,8 +1445,11 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
    cfg.backdrop.enabled = true;
    cfg.backdrop.image = Some("backgrounds/global.png".to_owned());
 
+   cfg.backdrop.blur = 12.0;
+   cfg.backdrop.snow = true;
    // 1. `WearTheme` on a wallpaper theme unpacks it, turns it on, and clears
-   //    global `backdrop` so it does not cover the theme's wallpaper.
+   //    global `backdrop` so it does not cover the theme's wallpaper, blur it
+   //    or let it snow.
    let is_on = cfg.active_theme.as_deref() == Some("blue-hour.theme.css");
    let next = prepare_wear_theme(&paths, "blue-hour.theme.css", is_on)
       .transpose()
@@ -1454,8 +1457,7 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
    apply_wear_to_config(&paths, &mut cfg, next);
    assert_eq!(cfg.active_theme.as_deref(), Some("blue-hour.theme.css"));
    assert!(paths.themes_dir.join("blue-hour.theme.css").is_file());
-   assert!(!cfg.backdrop.enabled);
-   assert_eq!(cfg.backdrop.image, None);
+   assert_eq!(cfg.backdrop, Default::default());
 
    // User tweaks the theme's wallpaper settings.
    cfg.change_backdrop(BackdropChange::Dim(0.45));

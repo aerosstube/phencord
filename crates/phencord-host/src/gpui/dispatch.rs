@@ -456,9 +456,9 @@ pub(super) fn apply_wear_to_config(
    cfg.keep_look();
    cfg.active_theme = theme;
    if has_wallpaper {
-      // A picture chosen for all themes would lie over the theme's own one.
-      cfg.backdrop.enabled = false;
-      cfg.backdrop.image = None;
+      // A picture chosen for all themes would lie over the theme's own one, and
+      // what was set for that picture is not meant for this one.
+      cfg.backdrop = Default::default();
    }
 }
 

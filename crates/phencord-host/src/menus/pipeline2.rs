@@ -174,8 +174,10 @@ pub(super) fn classify_hosted_menu(
    menu_id: &str,
    existing_ids: &HashSet<String>,
 ) -> Option<MenuTarget> {
+   // `vu-menu-` belongs to the people in a voice channel.
    if let Some((is_member, uid_str)) = menu_id
       .strip_prefix("member-menu-")
+      .or_else(|| menu_id.strip_prefix("vu-menu-"))
       .map(|s| (true, s))
       .or_else(|| menu_id.strip_prefix("user-menu-").map(|s| (false, s)))
    {

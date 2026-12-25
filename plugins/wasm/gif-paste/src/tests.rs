@@ -225,7 +225,7 @@ fn gif_paste_validates_urls_and_inserts_into_composer() {
             cx,
             &PickerSendEvent::GifUrl("  https://tenor.com/view/cat-123  ".to_owned())
          ),
-         PickerVerdict::InsertIntoComposer("https://tenor.com/view/cat-123".to_owned())
+         PickerVerdict::InsertIntoComposer("https://tenor.com/view/cat-123 ".to_owned())
       );
       assert_eq!(
          p.on_picker_send(

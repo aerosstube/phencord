@@ -236,13 +236,13 @@ fn append_fakenitro_settings_body(b: &Builder, mut body: RawDiv, cfg: &PhencordC
       ),
    );
 
-   // 12. Enable Client Themes & App Icons
+   // 12. Enable Client Themes
    body = b.push_div(
       body,
       b.switch_row(
          "pc-fn-themes",
-         "Enable Client Themes & App Icons",
-         "Unlock Nitro Client Themes, Custom Themes, and Custom App Icons locally",
+         "Enable Client Themes",
+         "Unlock Nitro Client Themes and Custom Themes locally",
          fn_cfg.enable_client_themes,
          Action::ToggleFakeNitroThemes,
       ),

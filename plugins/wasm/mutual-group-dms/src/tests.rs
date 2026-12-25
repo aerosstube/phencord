@@ -156,24 +156,35 @@ fn tracks_group_dms_renders_profile_list_and_navigates_via_menu() {
          .is_empty()
    );
 
-   // Profile body renders header + rows with allowlisted UserCircle icon and
+   // Profile body renders header + rows and
    // publishes badge once.
    let ops = h.dispatch_ui(&profile_body_node(&format!("user-profile-{alice}")));
    assert_eq!(ops.len(), 1);
    match &ops[0] {
       UiOp::PushElement(UiElement::Column(spec)) => {
-         assert_eq!(spec.children.len(), 5);
+         assert_eq!(spec.children.len(), 3);
          assert!(matches!(
              &spec.children[0],
              UiLeafElement::Text(t) if t.text == "2 Mutual Group DMs"
          ));
          assert!(matches!(
              &spec.children[1],
-             UiLeafElement::Icon(i) if i.icon_name == "UserCircle"
+             UiLeafElement::Text(t) if t.text == "Weekend Trip"
          ));
       },
       other => panic!("expected mutual column, got {other:?}"),
    }
+   // Discord 2.0.102043 tells the person by the number of an element around it.
+   let mut popout = profile_body_node("profile");
+   popout.ancestors.push(UiAncestorInfo {
+      id_name:       Some("profile-loading".to_owned()),
+      id_number:     alice.parse().ok(),
+      automation_id: None,
+      label:         None,
+   });
+   assert_eq!(h.dispatch_ui(&popout), ops);
+   popout.ancestors.pop();
+   assert!(h.dispatch_ui(&popout).is_empty());
    let alice_badge_id = format!("{BADGE_PREFIX}{alice}");
    assert!(h.host().v1.badges.contains_key(&alice_badge_id));
 
@@ -269,9 +280,8 @@ fn caps_visible_rows_and_evicts_past_channel_cap() {
    let ops = h.dispatch_ui(&profile_body_node(&format!("popout-frame-{target_uid}")));
    match &ops[0] {
       UiOp::PushElement(UiElement::Column(spec)) => {
-         // Header + 5*(icon + text) + "+N more" = 12 children (<=
-         // MAX_UI_BOX_CHILDREN = 16).
-         assert_eq!(spec.children.len(), 12);
+         // Header, five names and how many more there are.
+         assert_eq!(spec.children.len(), 7);
          assert!(matches!(
              spec.children.last(),
              Some(UiLeafElement::Text(t)) if t.text.starts_with('+')

@@ -7,6 +7,7 @@ pub mod no_f1;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_ui_tap;
 pub mod ui_tap;
+pub mod upload_shortcut;
 
 use std::{
    cell::Cell,
@@ -256,6 +257,7 @@ unsafe extern "system" fn subclass_proc(
       let cur = hwnd as usize;
       let _ = ATTACHED_HWND.compare_exchange(cur, 0, Ordering::AcqRel, Ordering::Acquire);
       PENDING_HIGH_SURROGATE.with(|c| c.set(0));
+      upload_shortcut::let_go();
       keybinds::clear_all_held_keys();
       blur();
       crate::ui_tap::input_window_destroyed();
@@ -273,6 +275,10 @@ unsafe extern "system" fn subclass_proc(
    }
    if msg == WM_PHENCORD_SYNC_NO_F1 {
       let _ = std::panic::catch_unwind(no_f1::sync);
+      return 0;
+   }
+   if msg == upload_shortcut::WM_PHENCORD_KEYS_UP {
+      upload_shortcut::let_go();
       return 0;
    }
    if hwnd as usize != actions::actions_hwnd() {
@@ -463,6 +469,7 @@ pub fn ensure_attached_on_ui_thread() {
             }
             let _ = RemoveWindowSubclass(prev as *mut c_void, subclass_proc, SUBCLASS_ID);
          }
+         upload_shortcut::let_go();
          keybinds::clear_all_held_keys();
       }
       if SetWindowSubclass(hwnd, subclass_proc, SUBCLASS_ID, 0) != 0 {

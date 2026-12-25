@@ -3,8 +3,9 @@
 
 Every plugin in plugins/wasm and the native FakeNitro have one row in docs/PLUGINS.md,
 under the name the Plugins page shows, and every "N built-in plugins" is the right number.
-The numbers for each system are the count of the rows that work there, fully or in part. How many
-plugins work somewhere and how many wait for a fix is counted from the same rows.
+The numbers for each system are the count of the rows that work there, fully or in part. A plugin
+that works on no system does not belong into the program. One that asks for something Phencord does
+not get from Discord on a system cannot work there fully.
 A way through the settings starts with the heading that Discord's sidebar shows.
 """
 
@@ -25,10 +26,18 @@ ROW = re.compile(r"^\| \*\*(.+?)\*\* \|", re.MULTILINE)
 COUNT = re.compile(r"\b(\d+) built-in plugins\b")
 MARKS = re.compile(r"^\| \*\*.+?\*\* \| .* \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \|$", re.MULTILINE)
 TOTALS = re.compile(r"^\| Plugins that do something\b[^|]*\| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$", re.MULTILINE)
+NOWHERE = ("-",) * 4
+NEEDS = re.compile(r"\bneeds(?:_v2)?\s*=\s*\[([^\]]*)\]")
+# The column in the list, and what the plugins there do without.
+MISSING = {
+    "an Intel Mac": (2, {"UiTapLayout", "UiTapMouse", "UiTapText"}),
+    "Linux": (3, {"Gateway", "IncomingMessage"}),
+}
+# Without its events it takes the color of a folder from the window.
+WHOLE_ANYWAY = {("PlainFolderIcon", "Linux")}
 SECTION_TEXT = re.compile(r'\bSECTION_TEXT: &CStr = c"([^"]+)"')
 WAY = re.compile(r"\bPhencord(?: \w+)*(?= > )")
-WORKING = re.compile(r"\b(\d+) (?:plugins with the names|work today|of them do something)\b")
-WAITING = re.compile(r"\b(?:These|other) (\d+)\b")
+HEADLINE = re.compile(r"\b(\d+) plugins with the names\b")
 
 
 def built_plugins(root):
@@ -40,6 +49,23 @@ def built_plugins(root):
             sys.exit(f"{plugin.relative_to(root)}: expected one plugin name, found {found}")
         names += found
     return names
+
+
+def needs(root):
+    """What every plugin asks for, by its name."""
+    sources = [path.read_text(encoding="utf-8") for path in (root / "plugins" / "wasm").glob("*/src/**/*.rs")]
+    return {name[1]: set(re.findall(r"\w+", " ".join(NEEDS.findall(text)))) for text in sources if (name := ATTRIBUTE_NAME.search(text))}
+
+
+def too_good(plugins, asked):
+    """Marks of `plugins`, the text of the list, that promise more than `asked` allows."""
+    marks = {ROW.match(line)[1]: MARKS.match(line).groups() for line in plugins.splitlines() if MARKS.match(line)}
+    return [
+        f"{LIST}: {name} cannot work fully on {system}, it needs {', '.join(sorted(asked[name] & missing))}"
+        for name in marks
+        for system, (column, missing) in MISSING.items()
+        if marks[name][column] == "✓" and asked.get(name, set()) & missing and (name, system) not in WHOLE_ANYWAY
+    ]
 
 
 def problems(names, texts):
@@ -57,20 +83,18 @@ def problems(names, texts):
 
 
 def wrong_totals(texts):
-    """The number of plugins for each system, of all that work somewhere, and of those that wait for a fix."""
+    """The number of plugins for each system and of all, and plugins that work nowhere."""
     marks = MARKS.findall(texts[LIST])
-    working = sum(set(row) != {"-"} for row in marks)
-    waiting = len(ROW.findall(texts[LIST])) - len(marks)
     expected = [tuple(str(sum(mark != "-" for mark in column)) for column in zip(*marks))]
     found = [
         f"{path}: says {totals} plugins for the four systems, the rows of {LIST} give {expected}"
         for path in ("README.md", LIST)
         if (totals := TOTALS.findall(texts[path])) != expected
     ]
-    for path in ("README.md", LIST):
-        for numbers, right, what in ((WORKING, working, "work"), (WAITING, waiting, "wait for a fix")):
-            if set(said := numbers.findall(texts[path])) != {str(right)}:
-                found.append(f"{path}: says {said} plugins {what}, there are {right}")
+    rows = [line for line in texts[LIST].splitlines() if ROW.match(line)]
+    found += [f"{LIST}: {ROW.match(line)[1]} works on no system" for line in rows if set(MARKS.findall(line) or [NOWHERE]) == {NOWHERE}]
+    if (said := HEADLINE.findall(texts["README.md"])) != [str(len(rows))]:
+        found.append(f"README.md: says {said} plugins with the names, there are {len(rows)}")
     return found
 
 
@@ -86,7 +110,7 @@ def main():
     texts = {path: (ROOT / path).read_text(encoding="utf-8") for path in COUNTED}
     names = built_plugins(ROOT)
     guides = {path: (ROOT / path).read_text(encoding="utf-8") for path in GUIDES}
-    found = problems(names, texts) + wrong_totals(texts) + wrong_ways(settings_heading(ROOT), guides)
+    found = problems(names, texts) + wrong_totals(texts) + too_good(texts[LIST], needs(ROOT)) + wrong_ways(settings_heading(ROOT), guides)
     print("\n".join(found) or f"All {len(names)} built-in plugins are listed.")
     return bool(found)
 

@@ -2,14 +2,15 @@
 //!
 //! Discord describes an account once per connection, in `READY` and
 //! `READY_SUPPLEMENTAL`, and from then on says only what changes. A plugin that
-//! starts later gets these two events the way Discord would send them now. The
-//! changes themselves are not sent again: plugins answer some of them with a
-//! notice or a request.
+//! starts later gets these two events the way Discord would send them now, and
+//! the member list that is open. The changes themselves are not sent again:
+//! plugins answer some of them with a notice or a request.
 
 #![forbid(unsafe_code)]
 
 mod fold;
 mod json;
+mod list;
 mod parts;
 mod proto;
 #[cfg(test)] mod tests;
@@ -27,16 +28,22 @@ use std::sync::{
 
 use phencord_sdk::types::GatewayEvent;
 
-use self::fold::{
-   Change,
-   State,
-   fold,
-};
 pub use self::parts::MAX_GATEWAY_LARGE_PAYLOAD_BYTES;
-pub(crate) use self::parts::{
-   LongEvent,
-   MAX_PART_BYTES,
-   parts,
+use self::{
+   fold::{
+      Change,
+      State,
+      fold,
+   },
+   list::MemberList,
+};
+pub(crate) use self::{
+   list::MEMBER_LIST_UPDATE,
+   parts::{
+      LongEvent,
+      MAX_PART_BYTES,
+      parts,
+   },
 };
 
 /// Changes are worked into the state when they are longer than this and than
@@ -82,6 +89,7 @@ const CHANGES: &[&str] = &[
 #[derive(Default)]
 pub(crate) struct Session {
    connections:  Mutex<Vec<Connection>>,
+   member_list:  Mutex<MemberList>,
    /// Held while changes are worked in, which takes longer than Discord may
    /// wait for `connections`. Its holder takes nothing else but that, and
    /// nobody takes it under a lock of a plugin.
@@ -125,6 +133,12 @@ impl Session {
          self.begin(connection, user, payload);
          return false;
       }
+      if event == MEMBER_LIST_UPDATE {
+         if let Ok(payload) = str::from_utf8(payload) {
+            lock(&self.member_list).remember(connection, payload);
+         }
+         return false;
+      }
       let Some(&event) = CHANGES.iter().find(|&&change| change == event) else {
          return false;
       };
@@ -145,6 +159,7 @@ impl Session {
       let (Some(user), Ok(ready)) = (user, str::from_utf8(ready)) else {
          return;
       };
+      lock(&self.member_list).forget(connection);
       let mut connections = lock(&self.connections);
       connections.retain(|c| c.id != connection && c.user != user);
       if connections.len() == MAX_CONNECTIONS {
@@ -174,7 +189,10 @@ impl Session {
       let _one = lock(&self.folding);
       let ids: Vec<usize> = lock(&self.connections).iter().map(|c| c.id).collect();
       let mut events = Vec::new();
-      for (user, state) in ids.into_iter().filter_map(|id| self.fold(id)) {
+      for id in ids {
+         let Some((user, state)) = self.fold(id) else {
+            continue;
+         };
          let event = |name: &str, payload_json: &str| {
             GatewayEvent {
                name:            name.to_owned(),
@@ -186,6 +204,12 @@ impl Session {
          if let Some(supplemental) = &state.supplemental {
             events.push(event("READY_SUPPLEMENTAL", supplemental));
          }
+         let list = lock(&self.member_list);
+         events.extend(
+            list
+               .updates(id)
+               .map(|update| event(MEMBER_LIST_UPDATE, update)),
+         );
       }
       events
    }

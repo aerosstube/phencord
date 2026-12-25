@@ -54,7 +54,9 @@ pub struct ScanAvailability {
    pub telemetry_beaker:             bool,
    pub telemetry_metrics:            bool,
    pub gif_picker_send:              bool,
+   pub gif_picker_new:               bool,
    pub sticker_picker_send:          bool,
+   pub sticker_picked:               bool,
    pub masked_url_paste:             bool,
    pub burst_playing_count:          bool,
    pub super_react_default:          bool,
@@ -83,6 +85,11 @@ pub struct ScanAvailability {
    pub channel_list:                 bool,
    pub channel_list_refresh:         bool,
    pub channel_page:                 bool,
+   pub avatar_dot:                   bool,
+   pub media_pip:                    bool,
+   pub relative_time:                bool,
+   pub mosaic_targets:               bool,
+   pub lossy_preview:                bool,
 }
 
 impl ScanAvailability {
@@ -177,11 +184,18 @@ impl ScanAvailability {
          out.telemetry_beaker = ph.telemetry.beaker.is_some();
          out.telemetry_metrics = ph.telemetry.metrics.is_some();
          out.gif_picker_send = ph.composer.gif_picker_send.is_some();
+         out.gif_picker_new =
+            ph.wave3.has_gif_view() || crate::plugin_bus::has_gif_picker_hook(&ph.wave3);
          out.sticker_picker_send = ph.composer.sticker_picker_send.is_some();
+         out.sticker_picked = ph.composer.sticker_picked_rva.is_some();
          out.masked_url_paste = ph.composer.masked_url_paste_rva.is_some();
          out.burst_playing_count = ph.composer.burst_playing_count_rva.is_some();
-         out.super_react_default =
-            ph.composer.open_emoji_picker_rva.is_some() && ph.composer.toggle_burst_rva.is_some();
+         out.super_react_default = ph.wave3.has_emoji_view()
+            || (ph.composer.open_emoji_picker_rva.is_some()
+               && ph.composer.toggle_burst_rva.is_some()
+               && ph.composer.chat_pane_picker_off.is_some()
+               && ph.composer.chat_pane_intention_off.is_some()
+               && ph.composer.chat_pane_burst_off.is_some());
          out.quick_reactions_take = ph.composer.quick_reactions_take_rva.is_some();
          out.hover_bar_shift = ph.composer.hover_bar_shift_rva.is_some();
          out.jump_gate = ph.message_gates.has_jump_gate();
@@ -205,6 +219,11 @@ impl ScanAvailability {
          out.channel_list_refresh =
             ph.wave3.channel_list_update_rva.is_some() && ph.wave3.announce_games_rva.is_some();
          out.channel_page = ph.wave3.leaves_channel_rva.is_some();
+         out.avatar_dot = ph.wave3.has_avatar_render();
+         out.media_pip = ph.wave3.has_media_pip();
+         out.relative_time = ph.wave3.has_relative_time();
+         out.mosaic_targets = ph.wave3.mosaic_targets_rva.is_some();
+         out.lossy_preview = ph.wave3.lossy_preview_rva.is_some();
       }
       if let Ok(act) = &report.actions {
          out.actions_view_raw = crate::actions::has_view_raw_sigs(act);
@@ -294,7 +313,9 @@ impl ScanAvailability {
          telemetry_beaker:             true,
          telemetry_metrics:            true,
          gif_picker_send:              true,
+         gif_picker_new:               true,
          sticker_picker_send:          true,
+         sticker_picked:               true,
          masked_url_paste:             true,
          burst_playing_count:          true,
          super_react_default:          true,
@@ -323,6 +344,11 @@ impl ScanAvailability {
          channel_list:                 true,
          channel_list_refresh:         true,
          channel_page:                 true,
+         avatar_dot:                   true,
+         media_pip:                    true,
+         relative_time:                true,
+         mosaic_targets:               true,
+         lossy_preview:                true,
       }
    }
 

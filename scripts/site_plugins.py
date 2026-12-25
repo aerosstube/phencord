@@ -86,24 +86,17 @@ OWN_POWERS = {
     "music-rich-presence": "Send the username and API key you enter to ws.audioscrobbler.com, or the username to api.listenbrainz.org or a ListenBrainz server you choose, to learn which song is playing",
     "review-db": "Send your own ID, the IDs of people whose profiles you open and your ReviewDB key, if you enter one, to manti.vendicated.dev",
     "shiki-codeblocks": "Load your own theme from raw.githubusercontent.com, unpkg.com or cdn.jsdelivr.net",
-    "usrbg": "Load its list of banners from usrbg.is-hardly.online",
+    "translate": "Send the messages and drafts you want translated to translate.googleapis.com, or with your key to api-free.deepl.com, api.deepl.com or translate.kagi.com",
+    "user-messages-pronouns": "Send the IDs of people whose messages you load to pronoundb.org",
+    "usrbg": "Send the IDs of people whose profiles you open to usrbg.is-hardly.online",
 }
 
 # Settings the program shows that change nothing people can see. Their values only reach style sheets and labels
 # that nobody draws, or wait for something that Discord, a website or the program never tells the plugin.
 WITHOUT_EFFECT = {
     "call-timer": ("showInHoverCard",),
-    "dearrow": ("hideButton",),
     "fake-profile-themes": ("nitroFirst",),
-    "no-pending-count": ("hideFriendRequestsCount", "hideMessageRequestsCount"),
-    "platform-indicators": ("list", "badges", "colorMobileIndicator"),
-    "review-db": ("hideBlockedUsers",),
-    "role-color-everywhere": ("memberList", "voiceUsers"),
-    "show-hidden-things": ("showInvitesPaused",),
-    "show-me-your-name": ("friendNicknames",),
-    "user-voice-show": ("showInUserProfileModal", "showInMemberList"),
     "usrbg": ("voiceBackground",),
-    "view-raw": ("clickMethod",),
 }
 # Discord asks once, while it starts, whether to send crash reports (wasm_bridge/restart.rs in the host).
 ASKED_AT_START = "no-telemetry"
@@ -122,7 +115,7 @@ ABOUT = {
     "better-search.showResultActions": "Show a button on each result that copies the message ID",
     "better-sessions.backgroundCheck": "Look for new logins while Discord is open, and tell you about them",
     "better-sessions.checkInterval": "How often to look for new logins",
-    "better-settings.disableFade": "Skip the fade when pop-ups and dialogs open and close",
+    "better-settings.disableFade": "Skip the fade when menus and pop-ups open and close",
     "blur-nsfw.ignoredChannels": "IDs of channels that stay uncovered, separated by spaces or commas",
     "call-timer.format": "How the length of a call is written",
     "character-counter.colorEffects": "Turn the number yellow and then red as you get close to the limit",
@@ -139,7 +132,7 @@ ABOUT = {
     "custom-rpc.endTime": "Unix time in seconds, used when Timestamp Mode is Custom",
     "custom-rpc.imageBig": "The name of a picture in your application, or a link that starts with https",
     "custom-rpc.imageSmall": "The name of a picture in your application, or a link that starts with https",
-    "dearrow.replaceElements": "What to replace. Applies to messages loaded from now on",
+    "dearrow.replaceElements": "What to replace. Pictures change only in messages loaded from now on",
     "dearrow.dearrowByDefault": "Replace titles and thumbnails right away",
     "decor.changeDecoration": "The code or address of a decoration. It only puts Decor Active on your own profile, where only you see it",
     "decor.agreedToGuidelines": "Agree to Decor's guidelines, which hides the line about them on profiles",
@@ -160,7 +153,7 @@ ABOUT = {
     "fakenitro.use_hyperlinks": "Hide the long address of the picture behind a short text",
     "fakenitro.hyperlink_text": "That short text. {{NAME}} becomes the name of the emoji, or the word sticker",
     "fakenitro.disable_embed_permission_check": "Turn off the warning you get in channels that show links without a picture",
-    "fakenitro.enable_client_themes": "Unlock Nitro themes and app icons, only on your computer",
+    "fakenitro.enable_client_themes": "Unlock Nitro themes, only on your computer",
     "fix-images-quality.originalImagesInChat": "Load the originals of large images and GIFs too, which uses more data and memory",
     "greet-sticker-picker.greetMode": "Send a real greeting, or a normal message with the picture of the sticker",
     "ignore-activities.importCustomRPC": "Treat the activity from CustomRPC as if it were in Ids List",
@@ -174,11 +167,13 @@ ABOUT = {
     "implicit-relationships.sortByAffinity": "Put the people you interact with most on top. Off sorts by name",
     "irc-colors.lightness": "Change it if the colors are too light or too dark",
     "irc-colors.saturation": "Change it if the colors are too strong or too dull",
-    "irc-colors.applyColorOnlyInDms": "Meant to color names only in direct messages, but leaves all names uncolored for now",
+    "irc-colors.applyColorOnlyInDms": "Color names only in direct messages",
     "loading-quotes.enablePluginPresetQuotes": "Use the jokes that come with the plugin",
     "loading-quotes.additionalQuotes": "Your own lines, separated by the character below",
     "loading-quotes.additionalQuotesDelimiter": "The character between your lines",
     "mention-avatars.showAtSymbol": "Keep the @ in front of the name",
+    "message-click-actions.enableDoubleClickToEdit": "Double-click your own message to edit it, on Apple Silicon only for now",
+    "message-click-actions.enableDoubleClickToReply": "Double-click a message to reply to it",
     "message-latency.latency": "Mark messages that took at least this long to arrive",
     "message-latency.detectDiscordKotlin": "Also mark every message from an old Discord app on Android",
     "message-link-embeds.messageBackgroundColor": "Make the stripe at the side of the preview gray instead of blue",
@@ -208,6 +203,8 @@ ABOUT = {
     "new-guild-settings.highlights": "Turn off highlights, which tell you about busy chats",
     "no-blocked-messages.ignoreMessages": "Also empty new messages from these people as they arrive",
     "no-blocked-messages.applyToIgnoredUsers": "Include people you ignored, not only those you blocked",
+    "no-pending-count.hideFriendRequestsCount": "Hide the number of people who want to be your friend",
+    "no-pending-count.hideMessageRequestsCount": "Hide the number on Message Requests",
     "no-pending-count.hidePremiumOffersCount": "Hide the badge for Nitro offers",
     "no-reply-mention.userList": "IDs of people for Should Ping Listed, separated by commas or spaces",
     "no-reply-mention.roleList": "IDs of roles for Should Ping Listed, separated by commas or spaces",
@@ -233,13 +230,13 @@ ABOUT = {
     "shiki-codeblocks.theme": "Colors for the code",
     "shiki-codeblocks.customTheme": "Link to a VS Code theme, a JSON file on raw.githubusercontent.com, unpkg.com or cdn.jsdelivr.net",
     "show-all-message-buttons.noReactions": "Leave the quick reactions out of the row",
-    "show-connections.iconSize": "Changes only the space around the icons for now, not the icons",
     "show-connections.iconSpacing": "Space between the icons",
     "show-hidden-channels.channelFilter": "Which hidden channels to list",
-    "show-hidden-things.showTimeouts": "Mark timed-out people in the member list",
-    "show-hidden-things.showModView": "Add Mod View to the right-click menu of people on every server",
+    "show-hidden-things.showTimeouts": "Mark timed-out people in the member list and in chat",
+    "show-hidden-things.showModView": "Add Open in Mod View to the right-click menu of people on every server",
+    "show-me-your-name.friendNicknames": "Where to use the nicknames you gave your friends",
     "show-me-your-name.inReplies": "Also change the names in reply previews",
-    "show-timeout-duration.displayStyle": "Where the time shows. In the Tooltip shows only an icon, without the time",
+    "show-timeout-duration.displayStyle": "Where the time shows. In the Tooltip leaves only a clock in the member list, point at it to see the time",
     "silent-message-toggle.persistState": "Keep the bell on when you open another channel",
     "silent-message-toggle.autoDisable": "Turn the bell off again after one silent message",
     "silent-typing.isEnabled": "Hide that you are typing",
@@ -247,9 +244,8 @@ ABOUT = {
     "super-reaction-tweaks.superReactByDefault": "Open the reaction picker on Super Reactions",
     "text-replace.stringRules": 'One rule such as find=>replace, or several as [{"find":"a","replace":"b"}]',
     "text-replace.regexRules": "The same with regular expressions, such as /pattern/gi=>replace",
-    "typing-indicator.indicatorMode": "The first two both show dots. Avatars shows how many people are typing",
     "unlocked-avatar-zoom.zoomMultiplier": "How much further you can zoom in",
-    "user-voice-show.showInMessages": "Show the channel next to names in chat. Applies to messages loaded from now on",
+    "user-voice-show.showInMessages": "Show the channel next to names in chat",
     "usrbg.nitroFirst": "USRBG banner also marks people who have a Nitro banner",
     "vc-narrator.voice": "Name of a voice on your computer. Empty uses the standard voice",
     "vc-narrator.volume": "How loud the voice is. 1 is the loudest",
@@ -535,15 +531,16 @@ def native_code(root):
 
 
 def read_rows(root):
-    """The rows of docs/PLUGINS.md as (heading, name, text of the plugin, marks), without marks for those that wait."""
+    """The rows of docs/PLUGINS.md as (heading, name, text of the plugin, marks)."""
     group, rows = "", []
     for line in (root / docs.LIST).read_text(encoding="utf-8").splitlines():
         if heading := HEADING.match(line):
             group = heading[1]
         if row := docs.ROW.match(line):
             marks = docs.MARKS.match(line)
-            text = line[row.end() : marks.start(1) if marks else len(line)].strip(" |")
-            rows.append((group, row[1], text, marks.groups() if marks else ()))
+            if not marks:
+                raise ValueError(f"{docs.LIST} does not say where {row[1]} works")
+            rows.append((group, row[1], line[row.end() : marks.start(1)].strip(" |"), marks.groups()))
     return rows
 
 
@@ -558,24 +555,18 @@ def slug_of(name):
 
 
 def read_plugins(root):
-    """The plugins that do something on at least one system, in the order of docs/PLUGINS.md."""
+    """All plugins, in the order of docs/PLUGINS.md."""
     code = {docs.NATIVE: native_plugin(root), **wasm_plugins(root)}
     plugins = []
     for group, name, text, marks in read_rows(root):
-        if marks:
-            does, limits = CELL.fullmatch(text).groups()
-            systems = {system: MARKS[mark] for system, mark in zip(SYSTEMS, marks)}
-            texts = {"group": group, "does": does.rstrip(".") + ".", "limits": limits or ""}
-            plugins.append(Plugin(name, in_words(name), slug_of(name), marks=systems, **texts, **code[name]))
+        does, limits = CELL.fullmatch(text).groups()
+        systems = {system: MARKS[mark] for system, mark in zip(SYSTEMS, marks)}
+        texts = {"group": group, "does": does.rstrip(".") + ".", "limits": limits or ""}
+        plugins.append(Plugin(name, in_words(name), slug_of(name), marks=systems, **texts, **code[name]))
     return plugins
-
-
-def read_waiting(root):
-    return [(name, text) for _, name, text, marks in read_rows(root) if not marks]
 
 
 def read_totals(root):
     marks = [marks for *_, marks in read_rows(root)]
-    working = [row for row in marks if row]
-    totals = {system: sum(mark != "-" for mark in column) for system, column in zip(SYSTEMS, zip(*working))}
-    return totals | {"all": len(marks), "waiting": len(marks) - len(working)}
+    totals = {system: sum(mark != "-" for mark in column) for system, column in zip(SYSTEMS, zip(*marks))}
+    return totals | {"all": len(marks)}

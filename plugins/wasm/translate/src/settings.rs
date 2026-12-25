@@ -1,4 +1,4 @@
-//! Settings matching `plugins/catalog/entries_c.rs` for `Translate` (10 keys).
+//! The settings of `Translate`.
 
 #![forbid(unsafe_code)]
 
@@ -6,7 +6,7 @@ use std::fmt;
 
 use phencord_sdk::Settings;
 
-/// Exact 10 catalog settings for `Translate`.
+/// Settings for `Translate`.
 ///
 /// Secrets (`deepl_api_key`, `kagi_session`) are intentionally redacted in
 /// `Debug` and must never be logged or persisted to KV store.
@@ -15,7 +15,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "receivedInput",
       label = "Received Input",
-      description = "Language incoming messages are translated from",
+      description = "Language of the messages you read, like de or ja. Auto detects it.",
       default = "auto",
       placeholder = "auto",
       requires_restart = false
@@ -24,7 +24,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "receivedOutput",
       label = "Received Output",
-      description = "Language incoming messages are translated to",
+      description = "Language you want to read them in, like en",
       default = "en",
       placeholder = "en",
       requires_restart = false
@@ -33,7 +33,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "sentInput",
       label = "Sent Input",
-      description = "Language your messages are translated from",
+      description = "Language you write in, like en. Auto detects it.",
       default = "auto",
       placeholder = "auto",
       requires_restart = false
@@ -42,7 +42,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "sentOutput",
       label = "Sent Output",
-      description = "Language your messages are translated to",
+      description = "Language the button at the message box translates to, like es",
       default = "en",
       placeholder = "en",
       requires_restart = false
@@ -55,9 +55,9 @@ pub struct TranslateSettings {
         default = "google",
         options = [
             ("Google Translate", "google"),
-            ("DeepL Free — API key required", "deepl"),
-            ("DeepL Pro — API key required", "deepl-pro"),
-            ("Kagi Translate — API key required", "kagi"),
+            ("DeepL Free (API key required)", "deepl"),
+            ("DeepL Pro (API key required)", "deepl-pro"),
+            ("Kagi Translate (API key required)", "kagi"),
         ],
         requires_restart = false
     )]
@@ -65,7 +65,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "deeplApiKey",
       label = "DeepL API Key",
-      description = "Your DeepL API key (from deepl.com/your-account)",
+      description = "Your DeepL API key from deepl.com/your-account",
       default = "",
       placeholder = "DeepL API key",
       requires_restart = false
@@ -74,7 +74,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "kagiSession",
       label = "Kagi Session",
-      description = "Your Kagi session token (from kagi.com/settings?p=user_details)",
+      description = "Your Kagi session token from kagi.com/settings?p=user_details",
       default = "",
       placeholder = "Kagi session token",
       requires_restart = false
@@ -82,29 +82,20 @@ pub struct TranslateSettings {
    pub kagi_session:                String,
    #[setting(
       key = "autoTranslate",
-      label = "Auto Translate",
-      description = "Substitute cached draft translations automatically before sending (uncached text is sent as-is without uploading it)",
+      label = "Reuse Translations",
+      description = "When you send the same words again, send the translation you made of them before. Other messages go out as you typed them.",
       default = false,
       requires_restart = false
    )]
    pub auto_translate:              bool,
    #[setting(
       key = "showAutoTranslateTooltip",
-      label = "Show Auto Translate Tooltip",
-      description = "Show a tooltip on the chat bar button when a message is auto-translated",
+      label = "Show Notice",
+      description = "Show a notice when the text in the message box has been translated",
       default = true,
       requires_restart = false
    )]
    pub show_auto_translate_tooltip: bool,
-   #[setting(
-      key = "manageTranslateSettings",
-      label = "Manage Translate Settings",
-      description = "",
-      default = "",
-      placeholder = "Translate settings",
-      requires_restart = false
-   )]
-   pub manage_translate_settings:   String,
 }
 
 impl fmt::Debug for TranslateSettings {
@@ -136,7 +127,6 @@ impl fmt::Debug for TranslateSettings {
             "show_auto_translate_tooltip",
             &self.show_auto_translate_tooltip,
          )
-         .field("manage_translate_settings", &self.manage_translate_settings)
          .finish()
    }
 }

@@ -320,10 +320,7 @@ impl Builder {
       let label = support.card_badge()?;
       let (bg, border, fg) = match support {
          PluginSupport::Native => return None,
-         PluginSupport::NotYetWorking | PluginSupport::BuiltIntoDiscord => {
-            (self.pal.warn_bg, self.pal.warn_border, AMBER_BTN_BG)
-         },
-         PluginSupport::UnsupportedOnPhoenix | PluginSupport::UnavailableOnPlatform { .. } => {
+         PluginSupport::UnavailableOnPlatform { .. } => {
             (
                [0.992, 0.55, 0.48, 0.14],
                [0.992, 0.55, 0.52, 0.45],

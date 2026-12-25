@@ -15,7 +15,6 @@ pub const MAX_REVIEWS_STORED: usize = 20;
 pub const MAX_COMMENT_BYTES: usize = 200;
 pub const MAX_TOOLTIP_BYTES: usize = 256;
 
-/// Active catalog settings from `plugins/catalog/entries_c.rs`.
 /// `authorize` is redacted in `Debug` and never logged or persisted to KV
 /// store.
 #[derive(Clone, PartialEq, Eq, Settings)]
@@ -120,6 +119,23 @@ pub fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
 /// Sanitizes and clamps a tooltip strictly to `<= 256` UTF-8 bytes.
 pub fn clamp_tooltip(raw: &str) -> String {
    truncate_utf8_bytes(sanitize_text(raw).trim(), MAX_TOOLTIP_BYTES)
+}
+
+/// The day of a Unix time, `Dec 9, 2026`.
+pub fn format_day(unix_secs: u64) -> String {
+   const MONTHS: [&str; 12] = [
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+   ];
+   // Counted from March 1 of the year 0, so that a leap day is the last one.
+   let days = unix_secs / 86_400 + 719_468;
+   let (era, day) = (days / 146_097, days % 146_097);
+   let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+   let day = day - (365 * year + year / 4 - year / 100);
+   let month = (5 * day + 2) / 153;
+   let day = day - (153 * month + 2) / 5 + 1;
+   let year = era * 400 + year + u64::from(month >= 10);
+   let name = MONTHS[(month as usize + 2) % 12];
+   format!("{name} {day}, {year}")
 }
 
 /// Validates a ReviewDB authorization header token against control/BiDi

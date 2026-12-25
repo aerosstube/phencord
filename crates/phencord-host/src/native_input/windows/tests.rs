@@ -10,6 +10,10 @@ use std::sync::{
 };
 
 use super::*;
+use crate::native_input::{
+   keybinds::HeldActionKey,
+   win_keys::VK_SHIFT,
+};
 
 const PM_REMOVE: u32 = 0x0001;
 const WM_SYSKEYDOWN: u32 = 0x0104;
@@ -181,6 +185,52 @@ fn no_f1_toggled_by_the_config_watcher_reaches_the_ui_thread() {
 
    std::thread::spawn(|| set_no_f1(false)).join().unwrap();
    assert_eq!(app.press(WM_KEYDOWN, VK_F1), [(WM_KEYDOWN, VK_F1)]);
+}
+
+/// Whether this thread takes Ctrl and Shift for held.
+fn held() -> [bool; 2] {
+   [VK_CONTROL, VK_SHIFT].map(|key| {
+      // SAFETY: Only asks for the state of a key.
+      unsafe { GetKeyState(key as i32) < 0 }
+   })
+}
+
+#[test]
+fn the_upload_shortcut_holds_its_modifiers_for_one_key() {
+   let _env = TestEnv::acquire();
+   let _app = AppWindow::open();
+   assert!(upload_shortcut::press());
+   let mut msg = Msg::zeroed();
+   let mut keys = Vec::new();
+   // SAFETY: Pumps this thread's own queue into `msg`, which outlives every
+   // call.
+   unsafe {
+      while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+         if (WM_KEYDOWN..=WM_KEYLAST).contains(&msg.message) {
+            keys.push((msg.message, msg.wparam, held()));
+         }
+         let _ = DispatchMessageW(&msg);
+      }
+   }
+   assert_eq!(keys, [(WM_KEYDOWN, upload_shortcut::VK_U, [true, true])]);
+   assert_eq!(held(), [false, false]);
+   for key in [HeldActionKey::Ctrl, HeldActionKey::Shift] {
+      assert!(!keybinds::is_action_key_held(key), "{key:?}");
+   }
+}
+
+#[test]
+fn the_upload_shortcut_is_let_go_with_its_window() {
+   let _env = TestEnv::acquire();
+   let app = AppWindow::open();
+   assert!(upload_shortcut::press());
+   drop(app);
+   assert_eq!(held(), [false, false], "closed");
+
+   let _app = AppWindow::open();
+   assert!(upload_shortcut::press());
+   let _next = AppWindow::open();
+   assert_eq!(held(), [false, false], "another one took its place");
 }
 
 #[test]

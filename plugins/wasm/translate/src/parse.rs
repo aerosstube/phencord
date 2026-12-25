@@ -15,18 +15,9 @@ use serde::de::{
 
 pub const MAX_MSG_CACHE: usize = 512;
 pub const MAX_TRANSLATION_CACHE: usize = 256;
-pub const MAX_MSG_TEXT_BYTES: usize = 2_000;
-pub const MAX_DISPLAY_BYTES: usize = 512;
-pub const MAX_TOOLTIP_BYTES: usize = 256;
+/// More than 2000 letters of any alphabet.
+pub const MAX_MSG_TEXT_BYTES: usize = 6_000;
 pub const MAX_URL_BYTES: usize = 2_048;
-
-const MESSAGE_PREFIXES: &[&str] = &[
-   "message-row-",
-   "message-header-",
-   "message-author-",
-   "message-content-",
-   "chat-row-",
-];
 
 /// Returns `true` for a valid Discord snowflake (`17..=22` ASCII digits,
 /// non-zero `u64`).
@@ -70,10 +61,45 @@ pub fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
    s[..end].to_owned()
 }
 
-/// Sanitizes and clamps a tooltip strictly to `<= 256` UTF-8 bytes without
-/// ctrl/BiDi chars.
-pub fn clamp_tooltip(raw: &str) -> String {
-   truncate_utf8_bytes(sanitize_text(raw, false).trim(), MAX_TOOLTIP_BYTES)
+/// How many bytes `ch` takes inside an address.
+pub const fn url_bytes(ch: char) -> usize {
+   if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+      1
+   } else {
+      3 * ch.len_utf8()
+   }
+}
+
+/// Cuts `text` into parts of at most `max`, measured with `size`. A part ends
+/// with a line, else with a sentence, else with a word. No letter is lost.
+pub fn split_text(text: &str, max: usize, size: fn(char) -> usize) -> Vec<&str> {
+   let mut parts = Vec::new();
+   let mut rest = text;
+   while !rest.is_empty() {
+      let mut used = 0;
+      let fits = rest
+         .char_indices()
+         .find(|&(_, ch)| {
+            used += size(ch);
+            used > max
+         })
+         .map_or(rest.len(), |(at, _)| at);
+      let end = if fits == rest.len() {
+         fits
+      } else {
+         let head = &rest[..fits];
+         let after = |mark: &str| head.rfind(mark).map(|at| at + mark.len());
+         after("\n")
+            .or_else(|| [". ", "! ", "? "].into_iter().filter_map(after).max())
+            .or_else(|| after(" "))
+            // One letter always goes, even when it does not fit.
+            .unwrap_or_else(|| fits.max(rest.chars().next().map_or(1, char::len_utf8)))
+      };
+      let (part, tail) = rest.split_at(end);
+      parts.push(part);
+      rest = tail;
+   }
+   parts
 }
 
 /// Percent-encodes a query parameter value according to RFC 3986 unreserved
@@ -95,27 +121,10 @@ pub fn encode_query_component(raw: &str) -> String {
 
 /// Extracts the nearest Discord message snowflake from `node.ancestors`.
 pub fn ancestor_message_id(ancestors: &[UiAncestorInfo]) -> Option<String> {
-   for anc in ancestors {
-      for field in [anc.id_name.as_deref(), anc.automation_id.as_deref()]
-         .into_iter()
-         .flatten()
-      {
-         for prefix in MESSAGE_PREFIXES {
-            if let Some(rest) = field.strip_prefix(prefix) {
-               let head = rest.split(['-', '.']).next().unwrap_or("");
-               if is_snowflake(head) {
-                  return Some(head.to_owned());
-               }
-            }
-         }
-      }
-      if anc.id_name.as_deref() == Some("msg") {
-         if let Some(n) = anc.id_number.filter(|&n| n != 0) {
-            return Some(n.to_string());
-         }
-      }
-   }
-   None
+   let row = ancestors
+      .iter()
+      .find(|a| a.id_name.as_deref() == Some("msg"))?;
+   row.id_number.filter(|&n| n != 0).map(|n| n.to_string())
 }
 
 /// Minimal message fields extracted via streaming serde without a DOM tree.

@@ -13,7 +13,10 @@ use std::{
 
 use super::{
    actions::Action,
-   builder::Builder,
+   builder::{
+      Builder,
+      UI_IMG_ELEMENT_ID,
+   },
    raw_div::{
       RawAnyElement,
       RawButton,
@@ -91,8 +94,8 @@ pub(crate) fn dispatch_ui_click(plugin: u32, action: UiAction) {
 unsafe extern "C" fn ui_click_callback(
    value: *const UiClick,
    event: *const c_void,
-   _window: *mut c_void,
-   _app: *mut c_void,
+   window: *mut c_void,
+   app: *mut c_void,
 ) {
    if value.is_null() {
       return;
@@ -105,19 +108,24 @@ unsafe extern "C" fn ui_click_callback(
       let (clicks, modifiers, button) = crate::ui_tap::decode_click_event(event);
       (click, clicks, modifiers, button)
    };
-   let _ = std::panic::catch_unwind(|| {
-      dispatch_ui_click(click.plugin, UiAction {
-         key: click.key,
-         arg: click.arg,
-         clicks,
-         modifiers,
-         trusted_pointer: button.is_some(),
+   let plugin_click = || {
+      let _ = std::panic::catch_unwind(|| {
+         dispatch_ui_click(click.plugin, UiAction {
+            key: click.key,
+            arg: click.arg,
+            clicks,
+            modifiers,
+            trusted_pointer: button.is_some(),
+         });
       });
-   });
+   };
+   // SAFETY: these are the arguments of the click that is handled right now.
+   unsafe { crate::ui_tap::after_plugin_click(plugin_click, event, window, app) };
 }
 
 /// Builds `ui` for the plugin with registry index `plugin`. `None` when the
-/// GPUI builders are not available or a part could not be built.
+/// GPUI builders are not available or it could not be built. A part of a row or
+/// a column that could not be built is missing from it.
 pub(crate) fn build_ui(ui: &Ui, plugin: usize) -> Option<RawAnyElement> {
    let sym = SYMBOLS.get()?;
    let b = Builder::new(sym);
@@ -227,7 +235,7 @@ pub(crate) fn icon_id(name: &str) -> Option<u16> {
 }
 
 impl Builder {
-   fn ui_div(&self, ui: &Ui, plugin: usize) -> Option<RawDiv> {
+   pub(super) fn ui_div(&self, ui: &Ui, plugin: usize) -> Option<RawDiv> {
       Some(match ui {
          Ui::Text {
             text,
@@ -286,15 +294,31 @@ impl Builder {
             });
             self.push_button(wrap, btn)
          },
+         Ui::Picture { url, size, round } => {
+            let px = if size.is_finite() {
+               size.clamp(4.0, 256.0)
+            } else {
+               20.0
+            };
+            let radius = if *round { px / 2.0 } else { 0.0 };
+            self.new_img_div(UI_IMG_ELEMENT_ID, url, px, radius)?
+         },
          Ui::IconButton {
             icon,
             fallback,
             tooltip,
             size,
+            color,
             action,
          } => {
             let id = ui_button_element_id(plugin, *action);
             let icon = icon_id(icon);
+            let rgba = |c| hsla_to_rgba_u32(self.ui_color(c));
+            // As quiet as Discord's own icons around it, whatever the theme.
+            let (rest, hover) = match color {
+               Some(color) => (rgba(*color), rgba(*color)),
+               None => (rgba(UiColor::Muted), rgba(UiColor::Strong)),
+            };
             let mut btn = self.icon_button_styled(
                &id,
                icon,
@@ -302,7 +326,7 @@ impl Builder {
                "",
                *size,
                None,
-               Some(FG_ICON_MUTED),
+               Some(rest.zip(hover).unwrap_or(FG_ICON_MUTED)),
                Action::Noop,
             );
             // The label of an icon-only button is its tooltip; without an icon
@@ -320,18 +344,35 @@ impl Builder {
             self.set_click(&mut btn, plugin, *action)?;
             self.push_button(self.raw_div(), btn)
          },
-         Ui::Row { gap, children } | Ui::Column { gap, children } => {
+         Ui::Row {
+            gap,
+            padding,
+            children,
+         }
+         | Ui::Column {
+            gap,
+            padding,
+            children,
+         } => {
             let column = matches!(ui, Ui::Column { .. });
             let base = self.flex(self.raw_div());
             let base = if column { self.flex_col(base) } else { base };
             let mut d = self.style_div(base, |s| {
                s.gap(*gap, *gap);
+               if *padding > 0.0 {
+                  s.padding(*padding, *padding, *padding, *padding);
+               }
                if !column {
                   s.align_items(ALIGN_CENTER);
                }
             });
             for child in children {
-               d = self.push_div(d, self.ui_div(child, plugin)?);
+               // A part that cannot be built is left out, a picture for
+               // example. Giving up here would leak the parts before it, in
+               // every frame.
+               if let Some(child) = self.ui_div(child, plugin) {
+                  d = self.push_div(d, child);
+               }
             }
             d
          },

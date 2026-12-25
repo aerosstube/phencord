@@ -9,6 +9,7 @@ use phencord_sdk::{
    testing::{
       MockHost,
       TestHarness,
+      TestHarnessV2,
    },
 };
 use serde_json::{
@@ -48,7 +49,8 @@ fn manifest_matches_native_spec_and_settings() {
    assert_eq!(manifest.needs, vec![
       Grant::LocalStore,
       Grant::Notifications,
-      Grant::Gateway
+      Grant::Gateway,
+      Grant::Time
    ]);
    let keys: Vec<&str> = manifest.settings.iter().map(|s| s.key.as_str()).collect();
    assert_eq!(keys, vec![
@@ -148,38 +150,98 @@ fn relationship_notifier_diffs_snapshots_and_honors_all_settings() {
       assert_eq!(synced.len(), 2);
       plugin.disable(&mut cx);
    }
-   assert_eq!(host.toasts.len(), 2);
+   assert_eq!(host.toasts.len(), 1);
 }
 
 #[test]
-fn relationship_removals_are_notified_one_by_one_up_to_a_limit() {
-   let event = |i: usize| {
-      RelationshipRemovalEvent {
-         kind:    RelationshipRemovalKind::FriendRemoved,
-         id:      i.to_string(),
-         name:    format!("friend{i}"),
-         offline: true,
-         title:   "Friend Removed".to_owned(),
-         body:    format!("friend{i} removed you as a friend."),
-      }
+fn a_card_names_everybody_who_is_gone() {
+   use RelationshipRemovalKind::{
+      FriendRemoved,
+      FriendRequestCancelled,
+      GroupRemoved,
+      ServerRemoved,
    };
+   let card = |gone: &[(RelationshipRemovalKind, &str)]| {
+      let event = |&(kind, name): &(RelationshipRemovalKind, &str)| {
+         RelationshipRemovalEvent {
+            kind,
+            id: name.to_owned(),
+            name: name.to_owned(),
+            offline: false,
+            title: format!("{kind:?}"),
+            body: format!("{name} is gone."),
+         }
+      };
+      let events: Vec<_> = gone.iter().map(event).collect();
+      removal_card(&events.iter().collect::<Vec<_>>())
+   };
+   let says = |title: &str, body: &str| (title.to_owned(), body.to_owned());
 
-   let three: Vec<_> = (1..=3).map(event).collect();
-   let shown = removal_notifications(&three);
-   assert_eq!(shown.len(), 3);
-   assert_eq!(shown[2].1, "friend3 removed you as a friend.");
+   let one = card(&[(ServerRemoved, "Rust")]);
+   assert_eq!(one, says("ServerRemoved", "Rust is gone."));
+   let friends = card(&[(FriendRemoved, "Kai"), (FriendRemoved, "Leo")]);
+   let words = "Kai and Leo removed you as a friend.";
+   assert_eq!(friends, says("2 Friends Removed", words));
+   let requests = card(&[
+      (FriendRequestCancelled, "Kai"),
+      (FriendRequestCancelled, "Leo"),
+   ]);
+   let words = "Friend requests with Kai and Leo were cancelled.";
+   assert_eq!(requests, says("2 Friend Requests Cancelled", words));
+   let servers = card(&["A", "B", "C"].map(|name| (ServerRemoved, name)));
+   let words = "You were removed from the servers A, B and C.";
+   assert_eq!(servers, says("Removed From 3 Servers", words));
+   let groups = card(&[(GroupRemoved, "A"), (GroupRemoved, "B")]);
+   let words = "You were removed from the groups A and B.";
+   assert_eq!(groups, says("Removed From 2 Groups", words));
+   let mixed = card(&[
+      (GroupRemoved, "Trip"),
+      (FriendRemoved, "Nora"),
+      (ServerRemoved, "Night Ferry"),
+      (FriendRemoved, "Kai"),
+   ]);
+   let words = "Friends: Nora and Kai. Servers: Night Ferry. Groups: Trip.";
+   assert_eq!(mixed, says("4 Removals", words));
 
-   let seven: Vec<_> = (1..=7).map(event).collect();
-   let shown = removal_notifications(&seven);
-   assert_eq!(shown.len(), 5);
-   assert_eq!(shown[3].1, "friend4 removed you as a friend.");
-   assert_eq!(
-      shown[4],
-      (
-         "RelationshipNotifier".to_owned(),
-         "3 more removals: friend5, friend6, friend7".to_owned()
-      )
-   );
+   let many: Vec<String> = (1..=400).map(|i| format!("friend{i}")).collect();
+   let many: Vec<_> = many
+      .iter()
+      .map(|name| (FriendRemoved, name.as_str()))
+      .collect();
+   let (title, body) = card(&many);
+   assert_eq!(title, "400 Friends Removed");
+   let words =
+      "friend1, friend2, friend3, friend4, friend5, friend6 and 394 more removed you as a friend.";
+   assert_eq!(body, words);
+   let long = "ю".repeat(120);
+   for kinds in [[FriendRemoved, FriendRemoved], [
+      ServerRemoved,
+      GroupRemoved,
+   ]] {
+      let (_, body) = card(&kinds.map(|kind| (kind, long.as_str())));
+      assert!(body.contains("ююю…"), "{body}");
+      assert!(body.chars().count() <= 90, "{body}");
+   }
+}
+
+#[test]
+fn a_card_says_again_what_the_one_it_replaces_said() {
+   let mut harness = TestHarness::<RelationshipNotifier>::new();
+   harness.enable().expect("enable");
+   let friends = ["Kai", "Leo", "Nora"]
+      .map(|name| json!({ "id": name, "type": 1, "user": { "username": name } }));
+   harness.dispatch_gateway(&gw_event("READY", json!({ "relationships": friends })));
+   let mut loses = |name: &str, later: u64| {
+      harness.host_mut().advance_ms(later);
+      harness.dispatch_gateway(&gw_event("RELATIONSHIP_REMOVE", json!({ "id": name })));
+      harness.host().toasts.last().map(|(_, body)| body.clone())
+   };
+   let alone = loses("Kai", 60_000).unwrap();
+   assert_eq!(alone, "Kai removed you as a friend.");
+   let both = loses("Leo", 6_999).unwrap();
+   assert_eq!(both, "Kai and Leo removed you as a friend.");
+   let next = loses("Nora", 7_000).unwrap();
+   assert_eq!(next, "Nora removed you as a friend.");
 }
 
 #[test]
@@ -235,6 +297,7 @@ fn relationship_notifier_gateway_incremental_requires_baseline_and_filters_befor
       json!({ "id": "g1", "unavailable": true }),
    ));
    assert_eq!(harness.host().toasts.len(), 1);
+   harness.host_mut().advance_ms(CARD_MS);
    harness.dispatch_gateway(&gw_event("GUILD_DELETE", json!({ "id": "g1" })));
    assert_eq!(harness.host().toasts.len(), 2);
    assert_eq!(harness.host().toasts[1].0, "Removed From Server");
@@ -352,4 +415,150 @@ fn live_setting_changes_toggle_notifications_immediately() {
    harness.dispatch_gateway(&gw_event("READY", json!({ "relationships": [] })));
    assert_eq!(harness.host().toasts.len(), 1);
    harness.disable();
+}
+
+#[test]
+fn a_card_says_nothing_from_before_the_plugin_was_switched_off() {
+   let mut harness = TestHarness::<RelationshipNotifier>::new();
+   for name in ["Kai", "Leo"] {
+      harness.enable().expect("enable");
+      let friend = json!({ "id": name, "type": 1, "user": { "username": name } });
+      harness.dispatch_gateway(&gw_event("READY", json!({ "relationships": [friend] })));
+      harness.dispatch_gateway(&gw_event("RELATIONSHIP_REMOVE", json!({ "id": name })));
+      let (_, body) = harness.host().toasts.last().expect("a card");
+      assert_eq!(body, &format!("{name} removed you as a friend."));
+      harness.disable();
+      assert!(harness.plugin().told.is_empty());
+   }
+}
+
+#[test]
+fn large_removal_burst_and_tight_last_name_build_a_card_promptly() {
+   let mk = |name: &str| {
+      RelationshipRemovalEvent {
+         kind:    RelationshipRemovalKind::FriendRemoved,
+         id:      name.to_owned(),
+         name:    name.to_owned(),
+         offline: true,
+         title:   "Friend Removed".to_owned(),
+         body:    format!("{name} removed you as a friend."),
+      }
+   };
+
+   // Showing all four names (61 chars) fits in the 64-char room even though
+   // showing three plus " and 1 more" (66 chars) does not.
+   let tight = [
+      mk("AAAAAAAAAAAAAAAAA"),
+      mk("BBBBBBBBBBBBBBBBB"),
+      mk("CCCCCCCCCCCCCCCCC"),
+      mk("D"),
+   ];
+   let tight_refs: Vec<_> = tight.iter().collect();
+   assert_eq!(
+      removal_card(&tight_refs),
+      (
+         "4 Friends Removed".to_owned(),
+         "AAAAAAAAAAAAAAAAA, BBBBBBBBBBBBBBBBB, CCCCCCCCCCCCCCCCC and D removed you as a friend."
+            .to_owned(),
+      )
+   );
+
+   // A large removal burst (3,000 events) builds in O(room), not O(N^2).
+   let burst: Vec<_> = (1..=3_000).map(|i| mk(&format!("friend{i}"))).collect();
+   let refs: Vec<_> = burst.iter().collect();
+   let start = std::time::Instant::now();
+   let (title, body) = removal_card(&refs);
+   let elapsed = start.elapsed();
+   assert_eq!(title, "3000 Friends Removed");
+   assert_eq!(
+      body,
+      "friend1, friend2, friend3, friend4, friend5 and 2995 more removed you as a friend."
+   );
+   assert!(
+      elapsed < std::time::Duration::from_millis(100),
+      "removal_card took {elapsed:?} for 3000 removals"
+   );
+}
+
+#[test]
+fn many_removals_at_once_end_in_one_card_and_in_the_store() {
+   let mut h = TestHarnessV2::<RelationshipNotifier>::new();
+   h.enable().unwrap();
+   let people = 1..=30;
+   let friends: Vec<Value> = people
+      .clone()
+      .map(
+         |id| json!({"id": id.to_string(), "type": 1, "user": {"username": format!("Friend{id}")}}),
+      )
+      .collect();
+   h.dispatch_gateway(&gw_event("READY", json!({"relationships": friends})));
+   assert!(h.host().active_timers.is_empty());
+
+   // As in Discord, five cards and some changes in the store pass at once.
+   h.host_mut().v1.toasts_left = Some(5);
+   h.host_mut().v1.store_changes_left = Some(20);
+   for id in people {
+      h.host_mut().v1.now_ms += 1;
+      h.dispatch_gateway(&gw_event(
+         "RELATIONSHIP_REMOVE",
+         json!({"id": id.to_string()}),
+      ));
+   }
+   let title = |h: &TestHarnessV2<RelationshipNotifier>| {
+      let (title, _) = h.host().v1.toasts.last().unwrap();
+      title.clone()
+   };
+   assert_eq!(title(&h), "5 Friends Removed");
+   let timer = |h: &TestHarnessV2<RelationshipNotifier>| {
+      let timers: Vec<_> = h.host().active_timers.clone().into_iter().collect();
+      let [(id, (2_500, false))] = timers[..] else {
+         panic!("one timer, not {timers:?}");
+      };
+      id
+   };
+   let ring = |h: &mut TestHarnessV2<RelationshipNotifier>| {
+      let id = timer(h);
+      h.host_mut().active_timers.remove(&id);
+      h.host_mut().v1.now_ms += 10_000;
+      h.dispatch_timer(id, 0);
+   };
+
+   // Nothing passes yet, the next try comes. What no card has said stays.
+   ring(&mut h);
+   assert_eq!(h.host().v1.toasts.len(), 5);
+   h.host_mut().v1.toasts_left = Some(1);
+   h.host_mut().v1.store_changes_left = None;
+   ring(&mut h);
+   assert_eq!(title(&h), "25 Friends Removed");
+   assert!(h.host().active_timers.is_empty());
+
+   // Nobody is reported again after a restart.
+   let host = h.host().clone();
+   let mut h = TestHarnessV2::<RelationshipNotifier>::with_host(host);
+   h.enable().unwrap();
+   h.dispatch_gateway(&gw_event("READY", json!({"relationships": []})));
+   assert_eq!(title(&h), "25 Friends Removed");
+}
+
+#[test]
+fn what_is_refused_for_ever_is_not_tried_for_ever() {
+   let mut h = TestHarnessV2::<RelationshipNotifier>::new();
+   h.enable().unwrap();
+   h.host_mut().v1.store_changes_left = Some(0);
+   let friends = json!({"relationships": [{"id": "7", "type": 1, "user": {"username": "Mia"}}]});
+   h.dispatch_gateway(&gw_event("READY", friends));
+   let mut tries = 0;
+   while let Some((&id, _)) = h.host().active_timers.iter().next() {
+      h.host_mut().active_timers.remove(&id);
+      h.dispatch_timer(id, 0);
+      tries += 1;
+      assert!(tries < 100);
+   }
+   assert_eq!(tries, 8);
+   // Something new is a reason to try again, and nothing goes on after it is
+   // off.
+   h.dispatch_gateway(&gw_event("RELATIONSHIP_REMOVE", json!({"id": "7"})));
+   assert_eq!(h.host().active_timers.len(), 1);
+   h.disable();
+   assert_eq!(h.host().cancelled_timers.len(), 1);
 }

@@ -7,17 +7,16 @@ use phencord_sdk::{
    Grant,
    GrantV2,
    ImplementedHooks,
-   MenuKind,
-   MenuTarget,
-   RestInterceptClass,
-   RestInterceptEvent,
    SettingKind,
    SettingValue,
-   UiAncestorInfo,
+   TextContext,
    UiElement,
    UiLeafElement,
    UiNodeSnapshot,
    UiOp,
+   UiTextOp,
+   UiTextSnapshot,
+   Verdict,
    testing::TestHarnessV2,
 };
 use serde_json::{
@@ -26,37 +25,45 @@ use serde_json::{
 };
 
 use crate::{
-   MAX_CACHED_CHANNELS,
-   MAX_CACHED_GUILDS,
-   MAX_CACHED_MEMBERS,
-   PANEL_ID,
+   MAX_MSG_AUTHORS,
+   POLICY_SHOW_HIDDEN_MOD_VIEW,
    ShowHiddenThings,
-   extract_prefixed_id,
-   hidden_things_ui_targets,
-   parse_iso8601_unix_ms,
+   parse::parse_iso8601_unix_ms,
+   store::{
+      MAX_GUILDS,
+      MAX_TIMEOUTS,
+   },
 };
 
-const USER_1: &str = "100000000000000030";
-const USER_2: &str = "100000000000000031";
-const GUILD_1: &str = "200000000000000030";
-const GUILD_2: &str = "200000000000000031";
-const ROLE_1: &str = "400000000000000030";
-const CH_1: &str = "300000000000000030";
+const ALICE: u64 = 100_000_000_000_000_030;
+const BOB: u64 = 100_000_000_000_000_031;
+const OWLS: u64 = 200_000_000_000_000_030;
+const FOXES: u64 = 200_000_000_000_000_031;
+const MESSAGE: u64 = 300_000_000_000_000_030;
+const UNTIL: &str = "2026-12-20T00:00:00Z";
 
-fn gw(name: &str, payload: Value) -> GatewayEvent {
-   GatewayEvent {
+fn gateway(h: &mut TestHarnessV2<ShowHiddenThings>, name: &str, payload: Value) {
+   h.dispatch_gateway(&GatewayEvent {
       name:            name.to_owned(),
       payload_json:    payload.to_string(),
       current_user_id: None,
-   }
+   });
 }
 
-fn node(id_name: &str) -> UiNodeSnapshot {
-   UiNodeSnapshot {
+/// A minute before `UNTIL`, with the plugin on.
+fn harness() -> TestHarnessV2<ShowHiddenThings> {
+   let mut h = TestHarnessV2::<ShowHiddenThings>::new();
+   h.host_mut().v1.unix_ms = parse_iso8601_unix_ms(UNTIL).unwrap() - 60_000;
+   h.enable().unwrap();
+   h
+}
+
+fn node(h: &mut TestHarnessV2<ShowHiddenThings>, name: &str, number: Option<u64>) -> Vec<UiOp> {
+   h.dispatch_ui(&UiNodeSnapshot {
       node_handle:        1,
       matched_target_idx: 0,
-      id_name:            Some(id_name.to_owned()),
-      id_number:          None,
+      id_name:            Some(name.to_owned()),
+      id_number:          number,
       automation_id:      None,
       label:              None,
       child_count:        0,
@@ -64,7 +71,38 @@ fn node(id_name: &str) -> UiNodeSnapshot {
       view_id:            None,
       nearest_id:         None,
       ancestors:          Vec::new(),
-   }
+   })
+}
+
+fn text(
+   h: &mut TestHarnessV2<ShowHiddenThings>,
+   context: TextContext,
+   text: &str,
+   id: &str,
+) -> Vec<UiTextOp> {
+   h.dispatch_ui_text(&UiTextSnapshot {
+      matched_scope_idx: 0,
+      text: text.to_owned(),
+      context,
+      has_plain_color: true,
+      id_path: vec![id.to_owned()],
+      ancestor_divs: 2,
+      runs: Vec::new(),
+   })
+}
+
+fn has_clock(ops: &[UiOp]) -> bool {
+   // An icon that is not in a row takes the place of the name.
+   matches!(ops, [UiOp::PushElement(UiElement::Row(row))]
+      if matches!(&row.children[..], [UiLeafElement::Icon(icon)] if icon.icon_name == "Clock"))
+}
+
+fn tooltip(h: &mut TestHarnessV2<ShowHiddenThings>, name: &str) -> Vec<UiTextOp> {
+   text(h, TextContext::Unknown, name, "mana-tooltip-of:4294967310")
+}
+
+fn says(what: &str) -> Vec<UiTextOp> {
+   vec![UiTextOp::SetText(what.to_owned())]
 }
 
 #[test]
@@ -81,627 +119,296 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.base.tags, vec!["Servers", "Utility"]);
    assert!(!m.base.default_enabled);
    assert!(!m.base.requires_restart);
-   assert_eq!(m.base.settings.len(), 3);
-   assert_eq!(m.base.settings[0].key, "showTimeouts");
-   assert_eq!(m.base.settings[0].kind, SettingKind::Bool(true));
-   assert!(!m.base.settings[0].requires_restart);
-   assert_eq!(m.base.settings[1].key, "showInvitesPaused");
-   assert_eq!(m.base.settings[1].kind, SettingKind::Bool(true));
-   assert!(!m.base.settings[1].requires_restart);
-   assert_eq!(m.base.settings[2].key, "showModView");
-   assert_eq!(m.base.settings[2].kind, SettingKind::Bool(true));
-   assert!(!m.base.settings[2].requires_restart);
-   assert!(m.base.needs.contains(&Grant::Gateway));
-   assert!(m.base.needs.contains(&Grant::UiSurface));
-   assert!(m.base.needs.contains(&Grant::Time));
-   assert!(m.needs_v2.contains(&GrantV2::DiscordRestIntercept));
-   assert!(m.needs_v2.contains(&GrantV2::UiTapLayout));
-   assert!(m.needs_v2.contains(&GrantV2::ContextMenus));
-   assert!(m.needs_v2.contains(&GrantV2::ClientPolicy));
-   assert!(m.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
-   assert!(m.hooks.contains(ImplementedHooks::MENU_CONTRIBUTOR));
-   assert!(m.hooks.contains(ImplementedHooks::ASYNC_CALLBACKS));
-   assert!(m.gateway_events.iter().any(|e| e == "GUILD_UPDATE"));
-}
-
-#[test]
-fn parses_iso8601_and_tracks_hidden_metadata() {
-   let ts = parse_iso8601_unix_ms("2026-12-20T00:00:00Z").expect("valid iso");
-   assert_eq!(
-      ts,
-      parse_iso8601_unix_ms("2026-12-20T00:00:00.000+00:00").unwrap()
+   let keys: Vec<&str> = m.base.settings.iter().map(|s| s.key.as_str()).collect();
+   assert_eq!(keys, ["showTimeouts", "showInvitesPaused", "showModView"]);
+   assert!(
+      m.base
+         .settings
+         .iter()
+         .all(|s| s.kind == SettingKind::Bool(true) && !s.requires_restart)
    );
-   assert_eq!(parse_iso8601_unix_ms("invalid"), None);
-   assert_eq!(parse_iso8601_unix_ms("2026-13-01T00:00:00Z"), None);
-   assert_eq!(parse_iso8601_unix_ms("2026-12-20T00:00:00+05:00"), None);
-
-   let mut h = TestHarnessV2::<ShowHiddenThings>::new();
-   // Set unix_ms before the timeout expiry so the timeout is active.
-   h.host_mut().v1.unix_ms = ts - 60_000;
-   h.enable().expect("enable");
-   assert_eq!(h.host().ui_targets, hidden_things_ui_targets());
-   assert_eq!(h.host().rest_intercept_subs, vec![
-      RestInterceptClass::UserProfile
+   assert_eq!(m.base.needs, vec![
+      Grant::Gateway,
+      Grant::IncomingMessage,
+      Grant::Time,
+      Grant::UiSurface
    ]);
-   assert_eq!(h.host().menu_contributors, vec![MenuKind::User]);
+   assert!(m.needs_v2.contains(&GrantV2::ClientPolicy));
+   // Discord has the menu item, one more of our own would stand next to it.
+   assert!(!m.needs_v2.contains(&GrantV2::ContextMenus));
+   assert!(!m.hooks.contains(ImplementedHooks::MENU_CONTRIBUTOR));
+}
 
-   h.dispatch_gateway(&gw(
+#[test]
+fn reads_the_time_of_discord() {
+   assert_eq!(
+      parse_iso8601_unix_ms(UNTIL),
+      parse_iso8601_unix_ms("2026-12-20T00:00:00.000+00:00")
+   );
+   for wrong in [
+      "",
+      "invalid",
+      "2026-13-01T00:00:00Z",
+      "2026-12-20T00:00:00+05:00",
+   ] {
+      assert_eq!(parse_iso8601_unix_ms(wrong), None, "{wrong}");
+   }
+}
+
+#[test]
+fn timed_out_people_are_marked_in_the_list_and_in_chat() {
+   let mut h = harness();
+   let author = json!({ "id": MESSAGE.to_string(), "author": { "id": ALICE.to_string() } });
+   assert_eq!(h.dispatch_incoming(&author.to_string()), Verdict::Pass);
+   node(&mut h, "channel-list-box", Some(OWLS));
+   let name = format!("message-author-{MESSAGE}");
+   let marked = |h: &mut TestHarnessV2<ShowHiddenThings>| {
+      let in_list = has_clock(&node(h, "member", Some(ALICE)));
+      let in_chat = text(h, TextContext::MessageAuthor, "Alice", &name);
+      assert_eq!(
+         in_chat,
+         if in_list {
+            says("Alice (timed out)")
+         } else {
+            Vec::new()
+         }
+      );
+      in_list
+   };
+   assert!(!marked(&mut h));
+
+   // The list of members is where Discord tells about most people.
+   let member = |until: Value| json!({ "user": { "id": ALICE.to_string() }, "communication_disabled_until": until });
+   gateway(
+      &mut h,
+      "GUILD_MEMBER_LIST_UPDATE",
+      json!({
+         "guild_id": OWLS.to_string(),
+         "ops": [{ "op": "SYNC", "items": [{ "group": { "id": "online" } }, { "member": member(json!(UNTIL)) }] }]
+      }),
+   );
+   assert!(marked(&mut h));
+   assert!(node(&mut h, "member", Some(BOB)).is_empty());
+   // Without the list Discord asks for the authors of the open channel.
+   let chunk = |until: Value| json!({ "guild_id": OWLS.to_string(), "members": [member(until)] });
+   gateway(&mut h, "GUILD_MEMBERS_CHUNK", chunk(Value::Null));
+   assert!(!marked(&mut h));
+   gateway(&mut h, "GUILD_MEMBERS_CHUNK", chunk(json!(UNTIL)));
+   assert!(marked(&mut h));
+
+   // Another server and direct messages do not know about it.
+   node(&mut h, "channel-list-box", Some(FOXES));
+   assert!(!marked(&mut h));
+   node(&mut h, "dm-list-box", None);
+   assert!(!marked(&mut h));
+   node(&mut h, "channel-list-box", Some(OWLS));
+
+   // Nothing about the timeout leaves it, `null` ends it.
+   let mut update = json!({ "guild_id": OWLS.to_string(), "user": { "id": ALICE.to_string() } });
+   gateway(&mut h, "GUILD_MEMBER_UPDATE", update.clone());
+   assert!(marked(&mut h));
+   update["communication_disabled_until"] = Value::Null;
+   gateway(&mut h, "GUILD_MEMBER_UPDATE", update.clone());
+   assert!(!marked(&mut h));
+   assert!(h.host().active_timers.is_empty());
+
+   // The time ends it as well, and the timer takes the mark away.
+   update["communication_disabled_until"] = json!(UNTIL);
+   gateway(&mut h, "GUILD_MEMBER_UPDATE", update);
+   assert!(marked(&mut h));
+   let timer = h.plugin().timer.unwrap();
+   h.host_mut().v1.unix_ms += 61_000;
+   assert!(!marked(&mut h));
+   h.dispatch_timer(timer, 0);
+   assert_eq!(h.plugin().timer, None);
+}
+
+#[test]
+fn servers_with_paused_invites_say_so_in_their_tooltip() {
+   let mut h = harness();
+   let owls = |more: Value| {
+      let mut guild = json!({ "id": OWLS.to_string() });
+      guild
+         .as_object_mut()
+         .unwrap()
+         .extend(more.as_object().unwrap().clone());
+      guild
+   };
+   gateway(
+      &mut h,
       "READY",
-      json!({
-          "guilds": [{
-              "id": GUILD_1,
-              "name": "Mod Test",
-              "features": ["INVITES_DISABLED"],
-              "incidents_data": { "invites_disabled_until": "2026-12-20T00:00:00Z" },
-              "roles": [{
-                  "id": ROLE_1,
-                  "name": "Special",
-                  "flags": 1,
-                  "hoist": true,
-                  "managed": false,
-                  "mentionable": true
-              }],
-              "channels": [{
-                  "id": CH_1,
-                  "guild_id": GUILD_1,
-                  "name": "slow-nsfw",
-                  "rate_limit_per_user": 30,
-                  "nsfw": true,
-                  "flags": 2
-              }],
-              "members": [{
-                  "user": { "id": USER_1, "global_name": "Alice", "public_flags": 64 },
-                  "joined_at": "2025-01-01T00:00:00Z",
-                  "communication_disabled_until": "2026-12-20T00:00:00Z",
-                  "flags": 4
-              }]
-          }]
-      }),
-   ));
-
-   // Enrich USER_2 via UserProfile REST intercept.
-   h.dispatch_rest_intercept(&RestInterceptEvent {
-      class:       RestInterceptClass::UserProfile,
-      status_code: 200,
-      channel_id:  None,
-      guild_id:    Some(GUILD_1.to_owned()),
-      body_json:   json!({
-          "user": { "id": USER_2, "username": "bob", "public_flags": 128 },
-          "premium_since": "2024-06-01T00:00:00Z",
-          "guild_member": { "joined_at": "2024-07-01T00:00:00Z", "flags": 2 }
-      })
-      .to_string(),
-   });
-
-   assert_eq!(
-      h.plugin()
-         .store()
-         .member(GUILD_1, USER_2)
-         .unwrap()
-         .public_flags,
-      Some(128)
-   );
-   assert!(
-      h.plugin()
-         .store()
-         .guild(GUILD_1)
-         .unwrap()
-         .is_invites_paused(ts - 60_000)
+      json!({ "guilds": [
+         { "id": OWLS.to_string(), "properties": { "name": "Night Owls", "features": ["INVITES_DISABLED"] } },
+         { "id": FOXES.to_string(), "properties": { "name": "Foxes", "features": [] } }
+      ] }),
    );
    assert_eq!(
-      h.plugin()
-         .store()
-         .guild(GUILD_1)
-         .unwrap()
-         .flagged_roles
-         .len(),
-      1
+      tooltip(&mut h, "Night Owls"),
+      says("Night Owls (invites paused)")
    );
    assert_eq!(
-      h.plugin()
-         .store()
-         .channel(CH_1)
-         .unwrap()
-         .flag_summary()
-         .as_deref(),
-      Some("30s slowmode, NSFW, flags 0x2")
+      tooltip(&mut h, "Night Owls (3 members)"),
+      says("(invites paused) Night Owls (3 members)")
    );
+   assert!(tooltip(&mut h, "Foxes").is_empty());
+   assert!(text(&mut h, TextContext::Unknown, "Night Owls", "guild-header").is_empty());
 
-   // UI overlays honor settings.
-   let guild_ops = h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")));
-   assert!(matches!(
-       &guild_ops[0],
-       UiOp::PushElement(UiElement::Row(s)) if matches!(&s.children[1], UiLeafElement::Text(t) if t.text == "Invites paused")
-   ));
-   let timeout_ops = h.dispatch_ui(&node(&format!("member-row-{USER_1}-0")));
-   assert!(matches!(
-       &timeout_ops[0],
-       UiOp::PushElement(UiElement::Row(s)) if matches!(&s.children[1], UiLeafElement::Text(t) if t.text == "Timed out")
-   ));
-   let ch_ops = h.dispatch_ui(&node(&format!("channel-row-{CH_1}")));
-   assert!(matches!(
-       &ch_ops[0],
-       UiOp::PushElement(UiElement::Row(s)) if matches!(&s.children[1], UiLeafElement::Text(t) if t.text.contains("30s slowmode"))
-   ));
-
-   // User Mod View context menu works and emits metadata toast.
-   assert_eq!(h.host().wave3_client_policy, Some((1 << 12, None, None)));
-   let user_target = MenuTarget {
-      kind:       MenuKind::User,
-      guild_id:   Some(GUILD_1.to_owned()),
-      channel_id: None,
-      message_id: None,
-      user_id:    Some(USER_1.to_owned()),
-      role_id:    None,
-      query_text: None,
-      url:        None,
-   };
-   let items = h.dispatch_build_menu_items(&user_target);
-   assert_eq!(items.len(), 1);
-   assert_eq!(items[0].label, "Mod View");
-   h.dispatch_menu_click(&items[0].item_id, &user_target);
-   assert!(
-      h.host()
-         .typed_toasts
-         .last()
-         .unwrap()
-         .0
-         .contains("Timeout until: 2026-12-20T00:00:00Z")
+   gateway(&mut h, "GUILD_UPDATE", owls(json!({ "features": [] })));
+   assert!(tooltip(&mut h, "Night Owls").is_empty());
+   // A pause that ends by itself.
+   let pause = json!({ "incidents_data": { "invites_disabled_until": UNTIL } });
+   gateway(&mut h, "GUILD_UPDATE", owls(pause.clone()));
+   assert_eq!(
+      tooltip(&mut h, "Night Owls"),
+      says("Night Owls (invites paused)")
    );
-
-   // With only one tracked guild, Mod View resolves cached member data even
-   // when target.guild_id is None.
-   let no_guild_target = MenuTarget {
-      guild_id: None,
-      ..user_target.clone()
-   };
-   assert_eq!(h.dispatch_build_menu_items(&no_guild_target).len(), 1);
-   h.dispatch_menu_click(&items[0].item_id, &no_guild_target);
-   assert!(
-      h.host()
-         .typed_toasts
-         .last()
-         .unwrap()
-         .0
-         .contains("Timeout until: 2026-12-20T00:00:00Z")
+   gateway(
+      &mut h,
+      "GUILD_UPDATE",
+      owls(json!({ "incidents_data": null })),
    );
+   assert!(tooltip(&mut h, "Night Owls").is_empty());
+   gateway(&mut h, "GUILD_UPDATE", owls(pause));
+   h.host_mut().v1.unix_ms += 61_000;
+   assert!(tooltip(&mut h, "Night Owls").is_empty());
 
-   // Turning off settings hides each surface immediately.
-   h.set_setting("showTimeouts", SettingValue::Bool(false));
-   h.set_setting("showInvitesPaused", SettingValue::Bool(false));
+   // Nobody can tell two servers with one name apart.
+   gateway(
+      &mut h,
+      "GUILD_UPDATE",
+      owls(json!({ "features": ["INVITES_DISABLED"] })),
+   );
+   assert!(!tooltip(&mut h, "Night Owls").is_empty());
+   gateway(
+      &mut h,
+      "GUILD_CREATE",
+      json!({ "id": FOXES.to_string(), "name": "Night Owls" }),
+   );
+   assert!(tooltip(&mut h, "Night Owls").is_empty());
+   gateway(&mut h, "GUILD_DELETE", json!({ "id": FOXES.to_string() }));
+   assert!(!tooltip(&mut h, "Night Owls").is_empty());
+}
+
+#[test]
+fn settings_choose_the_marks_and_nothing_stays_when_it_is_off() {
+   let mut h = harness();
+   assert_eq!(h.host().ui_targets.len(), 3);
+   assert_eq!(h.host().ui_text_scopes.len(), 2);
+   let policy = |h: &TestHarnessV2<ShowHiddenThings>| h.host().wave3_client_policy.unwrap().0;
+   assert_eq!(policy(&h), POLICY_SHOW_HIDDEN_MOD_VIEW);
    h.set_setting("showModView", SettingValue::Bool(false));
-   assert!(
-      h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")))
-         .is_empty()
-   );
-   assert!(
-      h.dispatch_ui(&node(&format!("member-row-{USER_1}-0")))
-         .is_empty()
-   );
-   assert!(h.dispatch_build_menu_items(&user_target).is_empty());
-   assert!(h.host().menu_contributors.is_empty());
-   assert_eq!(h.host().wave3_client_policy, Some((0, None, None)));
-
-   // Advancing clock expires timeout.
-   h.set_setting("showTimeouts", SettingValue::Bool(true));
-   h.host_mut().v1.unix_ms = ts + 1_000;
-   assert!(
-      h.dispatch_ui(&node(&format!("member-row-{USER_1}-0")))
-         .is_empty()
-   );
-
-   // Disable cleans everything up.
-   h.set_setting("showModView", SettingValue::Bool(true));
-   assert_eq!(h.host().wave3_client_policy, Some((1 << 12, None, None)));
-   h.disable();
-   assert_eq!(h.host().wave3_client_policy, Some((0, None, None)));
+   assert_eq!(policy(&h), 0);
+   h.set_setting("showTimeouts", SettingValue::Bool(false));
    assert!(h.host().ui_targets.is_empty());
-   assert!(h.host().rest_intercept_subs.is_empty());
-   assert!(!h.host().panel_snapshots.contains_key(PANEL_ID));
-   assert!(h.host().v1.badges.is_empty());
-   assert_eq!(h.plugin().store().member_count(), 0);
+   assert_eq!(h.host().ui_text_scopes.len(), 1);
+   h.set_setting("showInvitesPaused", SettingValue::Bool(false));
+   assert!(h.host().ui_text_scopes.is_empty());
+
+   for key in ["showModView", "showTimeouts", "showInvitesPaused"] {
+      h.set_setting(key, SettingValue::Bool(true));
+   }
+   gateway(
+      &mut h,
+      "GUILD_CREATE",
+      json!({ "id": OWLS.to_string(), "members": [
+         { "user": { "id": ALICE.to_string() }, "communication_disabled_until": UNTIL }
+      ] }),
+   );
+   assert_eq!(h.host().active_timers.len(), 1);
+   h.disable();
+   assert_eq!(policy(&h), 0);
+   assert!(h.host().ui_targets.is_empty());
+   assert!(h.host().ui_text_scopes.is_empty());
+   assert!(h.host().active_timers.is_empty());
+   assert_eq!(h.plugin().store.sizes(), (0, 0));
 }
 
 #[test]
-fn enforces_cache_bounds_across_members_guilds_and_channels() {
-   let mut h = TestHarnessV2::<ShowHiddenThings>::new();
-   h.enable().expect("enable");
-
-   for i in 0..(MAX_CACHED_MEMBERS + 25) {
-      let uid = format!("{:018}", 800_000_000_000_000_000u64 + i as u64);
-      h.dispatch_gateway(&gw(
+fn remembers_a_limited_number_of_things() {
+   let mut h = harness();
+   for i in 0..(MAX_GUILDS + 5) as u64 {
+      gateway(
+         &mut h,
+         "GUILD_CREATE",
+         json!({ "id": (OWLS + i).to_string() }),
+      );
+   }
+   for i in 0..(MAX_TIMEOUTS + 5) as u64 {
+      gateway(
+         &mut h,
          "GUILD_MEMBER_UPDATE",
-         json!({ "guild_id": GUILD_1, "user": { "id": uid, "username": "u" } }),
-      ));
+         json!({ "guild_id": OWLS.to_string(), "user": { "id": (ALICE + i).to_string() }, "communication_disabled_until": UNTIL }),
+      );
    }
-   assert_eq!(h.plugin().store().member_count(), MAX_CACHED_MEMBERS);
-
-   for i in 0..(MAX_CACHED_GUILDS + 25) {
-      let gid = format!("{:018}", 900_000_000_000_000_000u64 + i as u64);
-      h.dispatch_gateway(&gw("GUILD_CREATE", json!({ "id": gid, "name": "g" })));
+   for i in 0..(MAX_MSG_AUTHORS + 5) as u64 {
+      let message =
+         json!({ "id": (MESSAGE + i).to_string(), "author": { "id": ALICE.to_string() } });
+      h.dispatch_incoming(&message.to_string());
    }
-   assert_eq!(h.plugin().store().guild_count(), MAX_CACHED_GUILDS);
-
-   for i in 0..(MAX_CACHED_CHANNELS + 25) {
-      let cid = format!("{:018}", 950_000_000_000_000_000u64 + i as u64);
-      h.dispatch_gateway(&gw("CHANNEL_UPDATE", json!({ "id": cid, "name": "c" })));
-   }
-   assert_eq!(h.plugin().store().channel_count(), MAX_CACHED_CHANNELS);
+   assert_eq!(h.plugin().store.sizes(), (MAX_GUILDS, MAX_TIMEOUTS));
+   assert_eq!(h.plugin().msg_authors.len(), MAX_MSG_AUTHORS);
 }
 
 #[test]
-fn clears_timeout_on_explicit_null_and_preserves_on_omitted_field() {
-   let ts = parse_iso8601_unix_ms("2026-12-20T00:00:00Z").expect("valid iso");
-   let mut h = TestHarnessV2::<ShowHiddenThings>::new();
-   h.host_mut().v1.unix_ms = ts - 60_000;
-   h.enable().expect("enable");
+fn a_mark_comes_at_once_and_lasts_as_long_as_the_newest_timeout() {
+   let mut h = harness();
+   node(&mut h, "channel-list-box", Some(OWLS));
+   let until = |until: &str| json!({ "guild_id": OWLS.to_string(), "user": { "id": ALICE.to_string() }, "communication_disabled_until": until });
+   let refreshed = h.host().v1.refresh_requests;
+   gateway(&mut h, "GUILD_MEMBER_UPDATE", until(UNTIL));
+   assert_eq!(h.host().v1.refresh_requests, refreshed + 1);
+   gateway(&mut h, "GUILD_MEMBER_UPDATE", until("2026-12-20T01:00:00Z"));
+   h.host_mut().v1.unix_ms += 61_000;
+   assert!(has_clock(&node(&mut h, "member", Some(ALICE))));
 
-   h.dispatch_gateway(&gw(
-      "GUILD_MEMBER_UPDATE",
-      json!({
-          "guild_id": GUILD_1,
-          "user": { "id": USER_1, "global_name": "Alice" },
-          "communication_disabled_until": "2026-12-20T00:00:00Z"
-      }),
-   ));
-   assert!(
-      h.plugin()
-         .store()
-         .member(GUILD_1, USER_1)
-         .unwrap()
-         .is_timed_out(ts - 60_000)
+   // Discord tells everything anew when it signs in.
+   gateway(
+      &mut h,
+      "READY",
+      json!({ "guilds": [{ "id": OWLS.to_string() }] }),
    );
-
-   // Omitting the field keeps the existing timeout intact.
-   h.dispatch_gateway(&gw(
-      "GUILD_MEMBER_UPDATE",
-      json!({
-          "guild_id": GUILD_1,
-          "user": { "id": USER_1, "global_name": "Alice Renamed" }
-      }),
-   ));
-   assert!(
-      h.plugin()
-         .store()
-         .member(GUILD_1, USER_1)
-         .unwrap()
-         .is_timed_out(ts - 60_000)
-   );
-
-   // Explicit JSON null lifts the timeout immediately.
-   h.dispatch_gateway(&gw(
-      "GUILD_MEMBER_UPDATE",
-      json!({
-          "guild_id": GUILD_1,
-          "user": { "id": USER_1 },
-          "communication_disabled_until": null
-      }),
-   ));
-   let m = h.plugin().store().member(GUILD_1, USER_1).unwrap();
-   assert!(!m.is_timed_out(ts - 60_000));
-   assert_eq!(m.timeout_until, None);
-   assert!(
-      h.dispatch_ui(&node(&format!("member-row-{USER_1}-0")))
-         .is_empty()
-   );
-
-   // Empty string also clears an active timeout.
-   h.dispatch_gateway(&gw(
-      "GUILD_MEMBER_UPDATE",
-      json!({
-          "guild_id": GUILD_1,
-          "user": { "id": USER_1 },
-          "communication_disabled_until": "2026-12-20T00:00:00Z"
-      }),
-   ));
-   assert!(
-      h.plugin()
-         .store()
-         .member(GUILD_1, USER_1)
-         .unwrap()
-         .is_timed_out(ts - 60_000)
-   );
-   h.dispatch_gateway(&gw(
-      "GUILD_MEMBER_UPDATE",
-      json!({
-          "guild_id": GUILD_1,
-          "user": { "id": USER_1 },
-          "communication_disabled_until": ""
-      }),
-   ));
-   assert!(
-      !h.plugin()
-         .store()
-         .member(GUILD_1, USER_1)
-         .unwrap()
-         .is_timed_out(ts - 60_000)
-   );
+   assert!(node(&mut h, "member", Some(ALICE)).is_empty());
 }
 
 #[test]
-fn handles_guild_update_and_expires_invites_disabled_until() {
-   let ts = parse_iso8601_unix_ms("2026-12-20T00:00:00Z").expect("valid iso");
-   let mut h = TestHarnessV2::<ShowHiddenThings>::new();
-   h.host_mut().v1.unix_ms = ts - 60_000;
-   h.enable().expect("enable");
+fn long_or_unnamed_paused_servers_do_not_mark_unrelated_tooltips() {
+   let mut h = harness();
+   // 70 Cyrillic letters and 100 emoji both fit Discord's 100-char guild name
+   // cap.
+   let cyrillic = "Я".repeat(70);
+   let emoji = "🔥".repeat(100);
+   assert!(cyrillic.len() > 128 && emoji.len() == 400);
 
-   h.dispatch_gateway(&gw(
-      "GUILD_CREATE",
-      json!({
-          "id": GUILD_1,
-          "name": "Pause Test",
-          "features": [],
-          "incidents_data": null
-      }),
-   ));
-   assert!(
-      h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")))
-         .is_empty()
-   );
-
-   // Live GUILD_UPDATE enables timed invite pause.
-   h.dispatch_gateway(&gw(
-      "GUILD_UPDATE",
-      json!({
-          "id": GUILD_1,
-          "incidents_data": { "invites_disabled_until": "2026-12-20T00:00:00Z" }
-      }),
-   ));
-   let paused_ops = h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")));
-   assert!(!paused_ops.is_empty());
-   assert!(matches!(
-       &paused_ops[0],
-       UiOp::PushElement(UiElement::Row(s)) if matches!(&s.children[1], UiLeafElement::Text(t) if t.text == "Invites paused")
-   ));
-
-   // Past timestamp is NOT flagged as paused.
-   h.host_mut().v1.unix_ms = ts + 1_000;
-   assert!(
-      h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")))
-         .is_empty()
-   );
-   assert!(h.plugin().store().paused_guilds(ts + 1_000).is_empty());
-
-   // Future pause followed by explicit null in GUILD_UPDATE clears it live.
-   h.host_mut().v1.unix_ms = ts - 60_000;
-   assert!(
-      !h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")))
-         .is_empty()
-   );
-   h.dispatch_gateway(&gw(
-      "GUILD_UPDATE",
-      json!({
-          "id": GUILD_1,
-          "incidents_data": { "invites_disabled_until": null }
-      }),
-   ));
-   assert!(
-      h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")))
-         .is_empty()
-   );
-
-   // Explicit incidents_data: null also clears a future pause.
-   h.dispatch_gateway(&gw(
-      "GUILD_UPDATE",
-      json!({
-          "id": GUILD_1,
-          "incidents_data": { "invites_disabled_until": "2026-12-20T00:00:00Z" }
-      }),
-   ));
-   assert!(
-      !h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")))
-         .is_empty()
-   );
-   h.dispatch_gateway(&gw(
-      "GUILD_UPDATE",
-      json!({
-          "id": GUILD_1,
-          "incidents_data": null
-      }),
-   ));
-   assert!(
-      h.dispatch_ui(&node(&format!("rail-guild-{GUILD_1}")))
-         .is_empty()
-   );
-}
-
-#[test]
-fn extracts_last_snowflake_for_channel_row_and_isolates_members_per_guild() {
-   assert_eq!(
-      extract_prefixed_id(
-         &node("channel-row-111111111111111111-222222222222222222"),
-         "channel-row-",
-         true
-      )
-      .as_deref(),
-      Some("222222222222222222")
+   gateway(
+      &mut h,
+      "READY",
+      json!({ "guilds": [
+         { "id": OWLS.to_string(), "properties": { "name": cyrillic, "features": ["INVITES_DISABLED"] } },
+         { "id": FOXES.to_string(), "properties": { "name": emoji, "features": ["INVITES_DISABLED"] } }
+      ] }),
    );
    assert_eq!(
-      extract_prefixed_id(
-         &node("channel-row-222222222222222222"),
-         "channel-row-",
-         true
-      )
-      .as_deref(),
-      Some("222222222222222222")
+      tooltip(&mut h, &cyrillic),
+      says(&format!("(invites paused) {cyrillic}"))
    );
    assert_eq!(
-      extract_prefixed_id(
-         &node("channel-row-host-111111111111111111-222222222222222222"),
-         "channel-row-",
-         true
-      ),
-      None
+      tooltip(&mut h, &format!("(3 members) {cyrillic}")),
+      says(&format!("(invites paused) (3 members) {cyrillic}"))
    );
-
-   let ts = parse_iso8601_unix_ms("2026-12-20T00:00:00Z").expect("valid iso");
-   let mut h = TestHarnessV2::<ShowHiddenThings>::new();
-   h.host_mut().v1.unix_ms = ts - 60_000;
-   h.enable().expect("enable");
-
-   h.dispatch_gateway(&gw(
-      "GUILD_CREATE",
-      json!({
-          "id": "111111111111111111",
-          "name": "G1",
-          "channels": [{
-              "id": "222222222222222222",
-              "name": "slow",
-              "rate_limit_per_user": 10
-          }],
-          "members": [{
-              "user": { "id": USER_1, "global_name": "Alice" },
-              "communication_disabled_until": "2026-12-20T00:00:00Z"
-          }]
-      }),
-   ));
-   h.dispatch_gateway(&gw(
-      "GUILD_CREATE",
-      json!({
-          "id": GUILD_2,
-          "name": "G2",
-          "members": [{
-              "user": { "id": USER_1, "global_name": "Alice" }
-          }]
-      }),
-   ));
-
-   // channel-row-<guild_id>-<channel_id> resolves channel_id, not guild_id.
-   let ch_ops = h.dispatch_ui(&node("channel-row-111111111111111111-222222222222222222"));
-   assert_eq!(ch_ops.len(), 1);
-   assert!(matches!(
-       &ch_ops[0],
-       UiOp::PushElement(UiElement::Row(s)) if matches!(&s.children[1], UiLeafElement::Text(t) if t.text.contains("10s slowmode"))
-   ));
-
-   // Member timeout in guild 1 does not leak into guild 2 or ambiguous UI
-   // lookups.
-   let mut g1_member = node(&format!("member-row-{USER_1}-0"));
-   g1_member.ancestors = vec![UiAncestorInfo {
-      id_name:       Some("rail-guild-111111111111111111".to_owned()),
-      id_number:     None,
-      automation_id: None,
-      label:         None,
-   }];
-   let mut g2_member = node(&format!("member-row-{USER_1}-0"));
-   g2_member.ancestors = vec![UiAncestorInfo {
-      id_name:       Some(format!("rail-guild-{GUILD_2}")),
-      id_number:     None,
-      automation_id: None,
-      label:         None,
-   }];
-   assert!(!h.dispatch_ui(&g1_member).is_empty());
-   assert!(h.dispatch_ui(&g2_member).is_empty());
-   assert!(
-      h.dispatch_ui(&node(&format!("member-row-{USER_1}-0")))
-         .is_empty()
+   assert_eq!(
+      tooltip(&mut h, &emoji),
+      says(&format!("(invites paused) {emoji}"))
    );
+   assert!(tooltip(&mut h, "Mute").is_empty());
 
-   // Mod View honors guild_id scoping too.
-   let g1_target = MenuTarget {
-      kind:       MenuKind::User,
-      guild_id:   Some("111111111111111111".to_owned()),
-      channel_id: None,
-      message_id: None,
-      user_id:    Some(USER_1.to_owned()),
-      role_id:    None,
-      query_text: None,
-      url:        None,
-   };
-   let g2_target = MenuTarget {
-      guild_id: Some(GUILD_2.to_owned()),
-      ..g1_target.clone()
-   };
-   h.dispatch_menu_click("phencord-show-mod-view", &g1_target);
-   assert!(
-      h.host()
-         .typed_toasts
-         .last()
-         .unwrap()
-         .0
-         .contains("Timeout until:")
+   // A paused guild whose name never arrived must never match unrelated
+   // tooltips.
+   gateway(
+      &mut h,
+      "GUILD_UPDATE",
+      json!({ "id": (FOXES + 1).to_string(), "features": ["INVITES_DISABLED"] }),
    );
-   h.dispatch_menu_click("phencord-show-mod-view", &g2_target);
-   assert!(
-      !h.host()
-         .typed_toasts
-         .last()
-         .unwrap()
-         .0
-         .contains("Timeout until:")
-   );
-   // Missing guild_id must not leak guild 1's timeout once multiple guilds are
-   // tracked.
-   let amb_target = MenuTarget {
-      guild_id: None,
-      ..g1_target.clone()
-   };
-   h.dispatch_menu_click("phencord-show-mod-view", &amb_target);
-   assert!(
-      !h.host()
-         .typed_toasts
-         .last()
-         .unwrap()
-         .0
-         .contains("Timeout until:")
-   );
-
-   // Clearing timeout in guild 1 leaves a separate timeout in guild 2 intact.
-   h.dispatch_gateway(&gw(
-      "GUILD_MEMBER_UPDATE",
-      json!({
-          "guild_id": GUILD_2,
-          "user": { "id": USER_1 },
-          "communication_disabled_until": "2026-12-20T00:00:00Z"
-      }),
-   ));
-   h.dispatch_gateway(&gw(
-      "GUILD_MEMBER_UPDATE",
-      json!({
-          "guild_id": "111111111111111111",
-          "user": { "id": USER_1 },
-          "communication_disabled_until": null
-      }),
-   ));
-   assert!(h.dispatch_ui(&g1_member).is_empty());
-   assert!(!h.dispatch_ui(&g2_member).is_empty());
-}
-
-#[test]
-fn clamps_badge_and_row_tooltips_on_utf8_boundary() {
-   let raw = "⏱".repeat(150);
-   assert!(raw.len() > 256);
-   assert_eq!(raw.len(), 450);
-   let ops =
-      ShowHiddenThings::build_badge_row("CircleInformation", "Timed out".to_owned(), raw, "error");
-   assert_eq!(ops.len(), 1);
-   match &ops[0] {
-      UiOp::PushElement(UiElement::Row(spec)) => {
-         match &spec.children[0] {
-            UiLeafElement::Icon(icon) => {
-               let tip = icon.tooltip.as_deref().expect("icon tooltip");
-               assert!(tip.len() <= 256);
-               assert_eq!(tip.len(), 255);
-               assert!(tip.chars().all(|c| c == '⏱'));
-            },
-            other => panic!("unexpected icon leaf: {other:?}"),
-         }
-         match &spec.children[1] {
-            UiLeafElement::Text(text) => {
-               let tip = text.tooltip.as_deref().expect("text tooltip");
-               assert!(tip.len() <= 256);
-               assert_eq!(tip.len(), 255);
-               assert!(tip.chars().all(|c| c == '⏱'));
-            },
-            other => panic!("unexpected text leaf: {other:?}"),
-         }
-      },
-      other => panic!("unexpected op: {other:?}"),
-   }
-
-   let long_4byte = "🚨".repeat(140);
-   assert!(long_4byte.len() > 512);
-   let clamped = crate::clamp_tooltip(&long_4byte);
-   assert_eq!(clamped.len(), 256);
-   assert!(clamped.chars().all(|c| c == '🚨'));
+   assert!(tooltip(&mut h, "Mute").is_empty());
+   assert!(tooltip(&mut h, "").is_empty());
+   assert!(tooltip(&mut h, " (3 members)").is_empty());
 }

@@ -2,11 +2,20 @@
 
 #![forbid(unsafe_code)]
 
-use crate::MemberCountSettings;
+/// Digits up to 99,999, larger numbers rounded down to fit above the member
+/// list: `123K`, `1.2M`.
+pub(crate) fn short(n: u64) -> String {
+   match n {
+      0..=999 => n.to_string(),
+      1_000..=99_999 => format!("{},{:03}", n / 1_000, n % 1_000),
+      100_000..=999_999 => format!("{}K", n / 1_000),
+      _ => format!("{}.{}M", n / 1_000_000, n % 1_000_000 / 100_000),
+   }
+}
 
-/// Formats online/total/voice guild counts for member list and tooltip widgets.
+/// Formats online/total/voice guild counts for the settings panel.
 pub fn format_member_count_summary(
-   online: u64,
+   online: Option<u64>,
    total: u64,
    in_voice: Option<u64>,
    show_voice: bool,
@@ -24,48 +33,15 @@ pub fn format_member_count_summary(
       out
    }
 
-   let mut parts = vec![
-      format!("{} Online", format_thousands(online)),
-      format!("{} Members", format_thousands(total)),
-   ];
+   let mut parts: Vec<String> = online
+      .map(|online| format!("{} Online", format_thousands(online)))
+      .into_iter()
+      .collect();
+   parts.push(format!("{} Members", format_thousands(total)));
    if show_voice {
       if let Some(v) = in_voice {
          parts.push(format!("{} In Voice", format_thousands(v)));
       }
    }
    parts.join(" \u{2022} ")
-}
-
-pub fn build_css(settings: &MemberCountSettings) -> String {
-   let tooltip_display = if settings.tool_tip { "flex" } else { "none" };
-   let list_display = if settings.member_list { "flex" } else { "none" };
-   let voice_display = if settings.voice_activity {
-      "inline-flex"
-   } else {
-      "none"
-   };
-
-   format!(
-      "/* Phencord: MemberCount */\n\
-         :root {{\n\
-           --phencord-mc-tooltip: {};\n\
-           --phencord-mc-member-list: {};\n\
-           --phencord-mc-voice-activity: {};\n\
-         }}\n\
-         .vc-membercount-widget {{\n\
-           gap: 8px;\n\
-           align-items: center;\n\
-           justify-content: center;\n\
-           padding: 8px 12px 0;\n\
-           font-size: 12px;\n\
-           font-weight: 600;\n\
-           color: var(--channels-default, #949ba4);\n\
-         }}\n\
-         .vc-membercount-tooltip {{ display: {tooltip_display}; }}\n\
-         .vc-membercount-memberlist {{ display: {list_display}; }}\n\
-         .vc-membercount-voice {{ display: {voice_display}; }}\n",
-      u8::from(settings.tool_tip),
-      u8::from(settings.member_list),
-      u8::from(settings.voice_activity),
-   )
 }

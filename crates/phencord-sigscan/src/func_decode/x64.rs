@@ -100,6 +100,33 @@ fn reg_id(r: iced_x86::Register) -> u8 {
    }
 }
 
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+pub(super) fn reg_movzx_x64(va: u64, bytes: &[u8]) -> Option<(u8, u8)> {
+   use iced_x86::{
+      Decoder,
+      DecoderOptions,
+      Mnemonic,
+      OpKind,
+   };
+   let insn = Decoder::with_ip(64, bytes, va, DecoderOptions::NONE).decode();
+   if insn.mnemonic() == Mnemonic::Movzx
+      && insn.op0_kind() == OpKind::Register
+      && insn.op1_kind() == OpKind::Register
+   {
+      let rd = reg_id(insn.op0_register());
+      let rm = reg_id(insn.op1_register());
+      if rd < 16 && rm < 16 {
+         return Some((rd, rm));
+      }
+   }
+   None
+}
+
+#[cfg(not(any(target_arch = "x86_64", feature = "all-targets")))]
+pub(super) fn reg_movzx_x64(_va: u64, _bytes: &[u8]) -> Option<(u8, u8)> {
+   None
+}
+
 /// What an instruction does to `reg` when its [`StepOp`](super::StepOp) does
 /// not tell. One that is not listed here counts as a change.
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]

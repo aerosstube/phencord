@@ -6,10 +6,20 @@
 
 mod arm64;
 mod callers;
+mod saved_args;
+#[cfg(test)] mod saved_args_tests;
 mod x64;
 
 pub use callers::find_callers;
 pub(crate) use callers::find_callers_near;
+pub(crate) use saved_args::{
+   arm64_stp,
+   arm64_writes_reg,
+   is_callee_saved,
+   is_stack_probe_call,
+   keeps_args,
+   keeps_saved_args,
+};
 pub(crate) use x64::scan_x64_cmp_imm64;
 
 use crate::image::{

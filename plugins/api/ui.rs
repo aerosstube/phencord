@@ -177,6 +177,13 @@ pub enum Ui {
       size:  f32,
       color: Option<UiColor>,
    },
+   /// The picture of a person, which is round, or of a role, from an address
+   /// of Discord's own.
+   Picture {
+      url:   String,
+      size:  f32,
+      round: bool,
+   },
    /// Discord's icon button with a hover tooltip. `icon` is a Mana icon name
    /// such as `Language`, `Copy` or `Bell`; an unknown name shows `fallback`
    /// text instead.
@@ -185,14 +192,24 @@ pub enum Ui {
       fallback: &'static str,
       tooltip:  String,
       size:     f32,
+      /// The muted color of Discord's own icon buttons without one.
+      color:    Option<UiColor>,
       action:   UiAction,
    },
    /// Discord's text button.
    Button { label: String, action: UiAction },
    /// Children side by side, centred vertically.
-   Row { gap: f32, children: Vec<Ui> },
+   Row {
+      gap:      f32,
+      padding:  f32,
+      children: Vec<Ui>,
+   },
    /// Children below each other.
-   Column { gap: f32, children: Vec<Ui> },
+   Column {
+      gap:      f32,
+      padding:  f32,
+      children: Vec<Ui>,
+   },
 }
 
 #[allow(dead_code)]
@@ -215,12 +232,23 @@ impl Ui {
       }
    }
 
-   /// Sets the colour of a [`Ui::Text`] or [`Ui::Icon`], other kinds stay
-   /// unchanged.
+   /// Sets the colour of a [`Ui::Text`], [`Ui::Icon`] or [`Ui::IconButton`],
+   /// other kinds stay unchanged.
    pub fn color(mut self, value: UiColor) -> Self {
       match &mut self {
-         Self::Text { color, .. } | Self::Icon { color, .. } => *color = Some(value),
+         Self::Text { color, .. } | Self::Icon { color, .. } | Self::IconButton { color, .. } => {
+            *color = Some(value);
+         },
          _ => {},
+      }
+      self
+   }
+
+   /// Sets the space around the children of a [`Ui::Row`] or [`Ui::Column`],
+   /// other kinds stay unchanged.
+   pub fn padding(mut self, px: f32) -> Self {
+      if let Self::Row { padding, .. } | Self::Column { padding, .. } = &mut self {
+         *padding = px;
       }
       self
    }
@@ -249,6 +277,7 @@ impl Ui {
          fallback: "?",
          tooltip: tooltip.into(),
          size: 28.0,
+         color: None,
          action,
       }
    }
@@ -261,10 +290,18 @@ impl Ui {
    }
 
    pub fn row(gap: f32, children: Vec<Ui>) -> Self {
-      Self::Row { gap, children }
+      Self::Row {
+         gap,
+         padding: 0.0,
+         children,
+      }
    }
 
    pub fn column(gap: f32, children: Vec<Ui>) -> Self {
-      Self::Column { gap, children }
+      Self::Column {
+         gap,
+         padding: 0.0,
+         children,
+      }
    }
 }

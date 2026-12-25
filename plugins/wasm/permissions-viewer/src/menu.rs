@@ -13,12 +13,12 @@ use phencord_sdk::{
 
 use crate::{
    MAX_PENDING_CHANNELS,
-   MAX_TOAST_BYTES,
    PendingQuery,
    PermissionsViewer,
    PermissionsViewerSettings,
    RoleSortOrder,
    format_toast_summary,
+   perms::fit_names,
 };
 
 pub(crate) const ITEM_VIEW_USER_PERMS: &str = "phencord-pv-view-user-perms";
@@ -215,18 +215,9 @@ impl PermissionsViewer {
          return;
       }
       let gname = self.store.guild_name(gid).unwrap_or(gid);
-      let names: Vec<&str> = roles.iter().take(10).map(|r| r.name.as_str()).collect();
-      let extra = roles.len().saturating_sub(names.len());
-      let summary = if extra > 0 {
-         format!(
-            "{gname} roles ({}): {}, +{extra} more",
-            roles.len(),
-            names.join(", ")
-         )
-      } else {
-         format!("{gname} roles ({}): {}", roles.len(), names.join(", "))
-      };
-      self.notify_and_panel(cx, &format!("{gname} Roles"), &summary, None);
+      let names: Vec<&str> = roles.iter().map(|r| r.name.as_str()).collect();
+      let toast = fit_names(&format!("{gname} roles ({})", names.len()), &names);
+      Self::show_or_copy(cx, &toast, None);
    }
 
    pub(crate) fn handle_view_role_perms(
@@ -255,7 +246,7 @@ impl PermissionsViewer {
          return;
       };
       let header = format!("Role @{}", role.name);
-      let toast = format_toast_summary(&header, role.permissions, MAX_TOAST_BYTES);
-      self.notify_and_panel(cx, &header, &toast, None);
+      let toast = format_toast_summary(&header, role.permissions);
+      Self::show_or_copy(cx, &toast, None);
    }
 }

@@ -18,6 +18,11 @@ mod alloc;
 #[allow(dead_code)] pub(crate) mod anchors;
 mod hook;
 mod listen;
+#[cfg(test)] pub(crate) use listen::presses_of_the_gear;
+pub(crate) use listen::{
+   after_plugin_click,
+   ask_for_settings,
+};
 #[cfg(target_os = "macos")] mod mac_window;
 mod node;
 #[cfg(test)] mod node_fixture;
@@ -29,13 +34,8 @@ mod text;
 #[cfg(test)] mod text_fixture;
 mod theme_rules;
 
-#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
-pub(crate) use alloc::drop_shared_string;
 #[cfg(test)]
-pub(crate) use alloc::test_hooks::{
-   Guard as AllocGuardForTests,
-   Guard as AllocTestGuard,
-};
+pub(crate) use alloc::test_hooks::Guard as AllocTestGuard;
 pub(crate) use alloc::{
    alloc_bytes as alloc_raw,
    dealloc_bytes as dealloc_raw,

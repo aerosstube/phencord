@@ -40,7 +40,6 @@ use phencord_sdk::{
    UiBoxSpec,
    UiColor,
    UiElement,
-   UiIconSpec,
    UiLeafElement,
    UiLeafTarget,
    UiNodeSnapshot,
@@ -76,6 +75,8 @@ fn clamp_utf8(s: &str, max_bytes: usize) -> String {
 }
 
 const PROFILE_ANCHOR_ID: &str = "profile-body";
+/// Around every small profile, its number is the person.
+const PROFILE_OWNER_ID: &str = "profile-loading";
 
 fn profile_targets() -> Vec<UiTarget> {
    vec![UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
@@ -119,6 +120,12 @@ fn extract_profile_user_id(node: &UiNodeSnapshot) -> Option<String> {
             return Some(valid);
          }
       }
+      if anc.id_name.as_deref() == Some(PROFILE_OWNER_ID) {
+         return anc
+            .id_number
+            .filter(|&v| is_snowflake_u64(v))
+            .map(|n| n.to_string());
+      }
    }
    node
       .id_number
@@ -133,7 +140,7 @@ fn build_mutual_element(matches: &[&GroupDmEntry]) -> UiElement {
    } else {
       format!("{count} Mutual Group DMs")
    };
-   let mut children = Vec::with_capacity(1 + MAX_VISIBLE_ROWS * 2);
+   let mut children = Vec::with_capacity(2 + MAX_VISIBLE_ROWS);
    children.push(UiLeafElement::Text(UiTextSpec {
       text:         header,
       color:        Some(UiColor::SemanticToken("text-strong".to_owned())),
@@ -142,12 +149,6 @@ fn build_mutual_element(matches: &[&GroupDmEntry]) -> UiElement {
       tooltip:      None,
    }));
    for entry in matches.iter().take(MAX_VISIBLE_ROWS) {
-      children.push(UiLeafElement::Icon(UiIconSpec {
-         icon_name: "UserCircle".to_owned(),
-         size_px:   Some(13.0),
-         color:     Some(UiColor::SemanticToken("text-muted".to_owned())),
-         tooltip:   Some(entry.name.clone()),
-      }));
       children.push(UiLeafElement::Text(UiTextSpec {
          text:         clamp_utf8(&entry.name, 64),
          color:        Some(UiColor::SemanticToken("text-muted".to_owned())),

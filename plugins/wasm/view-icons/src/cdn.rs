@@ -9,7 +9,6 @@ const CDN_BASE: &str = "https://cdn.discordapp.com";
 const MAX_HASH_BYTES: usize = 128;
 const MAX_CDN_URL_BYTES: usize = 512;
 
-/// Settings matching `plugins/catalog/entries_c.rs` 1-to-1.
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct ViewIconsSettings {
    #[setting(

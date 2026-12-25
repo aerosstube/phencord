@@ -13,13 +13,18 @@ use super::app;
 #[cfg(any(
    all(target_os = "macos", target_arch = "aarch64"),
    all(target_os = "windows", target_arch = "x86_64"),
+   test,
+))]
+use super::workspace::decode_weak_workspace;
+#[cfg(any(
+   all(target_os = "macos", target_arch = "aarch64"),
+   all(target_os = "windows", target_arch = "x86_64"),
 ))]
 use super::{
    abi::OutBuf,
    app::ResolvedActions,
    jobs,
    workspace::{
-      decode_weak_workspace,
       release_weak_entity_ref,
       resolve_active_entry,
    },
@@ -29,8 +34,8 @@ static OPEN_USER_PROFILE: AtomicUsize = AtomicUsize::new(0);
 static OPEN_USER_PROFILE_DROP: AtomicUsize = AtomicUsize::new(0);
 
 /// `WeakEntity<Workspace>` prefix passed by reference to `open_user_profile`
-/// (`+0x00 id_lo`, `+0x04 id_hi`, `+0x08 weak_ptr`, `+0x10..+0x20` zeroed
-/// `TypeId` padding so the full 32-byte layout is initialized).
+/// (`+0x00 id_lo`, `+0x04 id_hi`, `+0x08 weak_ptr`, `+0x10 TypeId`). The
+/// profile does not open for an entity with another `TypeId`.
 #[cfg(any(
    all(target_os = "macos", target_arch = "aarch64"),
    all(target_os = "windows", target_arch = "x86_64"),
@@ -41,8 +46,29 @@ struct RawWeakEntity {
    id_lo:    u32,
    id_hi:    u32,
    weak_ptr: usize,
-   pad0:     u64,
-   pad1:     u64,
+   type_id:  [u8; 16],
+}
+
+#[cfg(any(
+   all(target_os = "macos", target_arch = "aarch64"),
+   all(target_os = "windows", target_arch = "x86_64"),
+   test,
+))]
+impl RawWeakEntity {
+   /// Takes over what `window_workspace` has written, none without a workspace.
+   fn from_window_workspace(data: &[u8], tagged_option: bool) -> Option<Self> {
+      let (id_lo, id_hi, weak_ptr) = decode_weak_workspace(data, tagged_option)?;
+      if id_lo == 0 || weak_ptr < 0x10000 || weak_ptr == usize::MAX {
+         return None;
+      }
+      let type_id = if tagged_option { 0x18 } else { 0x10 };
+      Some(Self {
+         id_lo,
+         id_hi,
+         weak_ptr,
+         type_id: data.get(type_id..type_id + 16)?.try_into().ok()?,
+      })
+   }
 }
 
 #[cfg(any(
@@ -271,20 +297,11 @@ pub(crate) fn open_profile(user_id: u64, guild_id: Option<u64>) -> bool {
                if !weak_ws.check_canary("window_workspace") {
                   return;
                }
-               let Some((id_lo, id_hi, weak_ptr)) =
-                  decode_weak_workspace(&weak_ws.data, a.window_workspace_takes_window_id)
-               else {
+               let Some(weak) = RawWeakEntity::from_window_workspace(
+                  &weak_ws.data,
+                  a.window_workspace_takes_window_id,
+               ) else {
                   return;
-               };
-               if id_lo == 0 || weak_ptr < 0x10000 || weak_ptr == usize::MAX {
-                  return;
-               }
-               let weak = RawWeakEntity {
-                  id_lo,
-                  id_hi,
-                  weak_ptr,
-                  pad0: 0,
-                  pad1: 0,
                };
                let (guild_tag, guild_val) = encode_profile_guild_args(guild_id);
                let mut sret = OutBuf::<0x40>::new();
@@ -308,7 +325,7 @@ pub(crate) fn open_profile(user_id: u64, guild_id: Option<u64>) -> bool {
                      drop_fn(sret.as_mut_ptr());
                   }
                }
-               release_weak_entity_ref(weak_ptr);
+               release_weak_entity_ref(weak.weak_ptr);
             }
          });
       }))
@@ -344,7 +361,23 @@ mod tests {
       assert_eq!(std::mem::offset_of!(RawWeakEntity, id_lo), 0);
       assert_eq!(std::mem::offset_of!(RawWeakEntity, id_hi), 4);
       assert_eq!(std::mem::offset_of!(RawWeakEntity, weak_ptr), 8);
+      assert_eq!(std::mem::offset_of!(RawWeakEntity, type_id), 16);
       assert_eq!(std::mem::size_of::<RawWeakEntity>(), 32);
+   }
+
+   #[test]
+   fn the_workspace_keeps_its_type() {
+      let ids = [0x0000_0007_0000_0003u64, 0x20_0000].map(u64::to_le_bytes);
+      let type_id: [u8; 16] = std::array::from_fn(|i| i as u8 + 1);
+      let plain = [&ids[0][..], &ids[1], &type_id, &[0; 32]].concat();
+      let tagged = [&1u64.to_le_bytes()[..], &plain].concat();
+      for (data, tagged_option) in [(&plain, false), (&tagged, true)] {
+         let weak = RawWeakEntity::from_window_workspace(data, tagged_option).unwrap();
+         assert_eq!((weak.id_lo, weak.id_hi, weak.weak_ptr), (3, 7, 0x20_0000));
+         assert_eq!(weak.type_id, type_id);
+      }
+      assert!(RawWeakEntity::from_window_workspace(&[0; 64], true).is_none());
+      assert!(RawWeakEntity::from_window_workspace(&[0; 64], false).is_none());
    }
 
    #[test]
@@ -462,8 +495,7 @@ mod tests {
          id_lo:    7,
          id_hi:    9,
          weak_ptr: 0x1122,
-         pad0:     0,
-         pad1:     0,
+         type_id:  [0; 16],
       };
       let app_ptr = 0xCAFE_BABE_1234_5678usize;
       let user_id = 123_456_789_012_345_678u64;

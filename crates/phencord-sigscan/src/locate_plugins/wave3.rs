@@ -74,8 +74,10 @@ pub(crate) struct Wave3Anchors {
    wave4_profile_mentions: super::wave4_profile_mentions::Wave4ProfileMentionsAnchors,
    wave4_actions:          super::wave4_actions::Wave4ActionsAnchors,
    wave4_chat_ops:         super::wave4_chat_ops::Wave4ChatOpsAnchors,
-   wave4_mention_subfuncs: super::wave4_mention_subfuncs::Wave4MentionSubfuncAnchors,
    channel_list:           super::channel_list::ChannelListAnchors,
+   expression_view:        super::expression_view::ExpressionViewAnchors,
+   relative_time:          super::relative_time::RelativeTimeAnchors,
+   media_address:          super::media_address::MediaAddressAnchors,
 }
 
 pub(super) fn direct_and_slots(img: &BinaryImage<'_>, needle: &[u8]) -> HashSet<u64> {
@@ -107,10 +109,10 @@ impl Wave3Anchors {
             super::wave4_profile_mentions::Wave4ProfileMentionsAnchors::collect(img),
          wave4_actions:          super::wave4_actions::Wave4ActionsAnchors::collect(img),
          wave4_chat_ops:         super::wave4_chat_ops::Wave4ChatOpsAnchors::collect(img),
-         wave4_mention_subfuncs: super::wave4_mention_subfuncs::Wave4MentionSubfuncAnchors::collect(
-            img,
-         ),
          channel_list:           super::channel_list::ChannelListAnchors::collect(img),
+         expression_view:        super::expression_view::ExpressionViewAnchors::collect(img),
+         relative_time:          super::relative_time::RelativeTimeAnchors::collect(img),
+         media_address:          super::media_address::MediaAddressAnchors::collect(img),
       }
    }
 
@@ -135,8 +137,10 @@ impl Wave3Anchors {
       self.wave4_profile_mentions.extend_targets(out);
       self.wave4_actions.extend_targets(out);
       self.wave4_chat_ops.extend_targets(out);
-      self.wave4_mention_subfuncs.extend_targets(out);
       self.channel_list.extend_targets(out);
+      self.expression_view.extend_targets(out);
+      self.relative_time.extend_targets(out);
+      self.media_address.extend_targets(out);
    }
 }
 
@@ -260,6 +264,7 @@ pub(crate) fn locate_wave3_with_gpui(
       gpui_div_rs_slots,
       &mut sigs,
    );
+   super::avatar_render::populate_avatar_render(img, &mut sigs);
    super::wave3c::populate_wave3c(img, &anchors.wave3c, all_refs, &mut sigs);
    super::wave4::populate_wave4(img, &anchors.wave4, all_refs, &mut sigs);
    super::wave3_zoom::populate_image_zoom(img, &mut sigs);
@@ -283,13 +288,15 @@ pub(crate) fn locate_wave3_with_gpui(
       all_refs,
       &mut sigs,
    );
-   super::wave4_mention_subfuncs::populate_wave4_mention_subfuncs(
+   super::channel_list::populate_channel_list(img, &anchors.channel_list, all_refs, &mut sigs);
+   super::media_address::populate_media_address(img, &anchors.media_address, all_refs, &mut sigs);
+   super::relative_time::populate_relative_time(img, &anchors.relative_time, all_refs, &mut sigs);
+   super::expression_view::populate_expression_view(
       img,
-      &anchors.wave4_mention_subfuncs,
+      &anchors.expression_view,
       all_refs,
       &mut sigs,
    );
-   super::channel_list::populate_channel_list(img, &anchors.channel_list, all_refs, &mut sigs);
    sigs
 }
 

@@ -228,6 +228,32 @@ def held(picture, color=""):
     return f'<div class="pinned">{picture}{hold}</div>'
 
 
+# Where the free end of a loop goes: whether the loop is turned over from left to right and from top to bottom, and whether its end leaves to the side.
+TAILS = {
+    "down right": (1, 1, False),
+    "down left": (-1, 1, False),
+    "up right": (1, -1, False),
+    "up left": (-1, -1, False),
+    "right": (1, -1, True),
+    "left": (-1, -1, True),
+}
+
+
+def loop(spot, size, tail=("down right", 22)):
+    """A cord laid once around the middle `spot` of a picture, its ends cross and one of them is pinned. `spot` is x, y, half the width and half the height, `tail` where that end goes and how long it is."""
+    x, y, wide, high = spot
+    width, height = size
+    across, along, aside = TAILS[tail[0]]
+    end, steps = -math.atan2(4 * high, wide) if aside else 0.147, 60
+    # The way around is a bit longer than a circle and gets wider, like a cord that somebody has put down by hand.
+    turns = [(end - 7.05 * (1 - i / steps), 1 + 0.16 * i / steps) for i in range(steps + 1)]
+    way = [(x + across * wide * far * math.cos(turn), y + along * high * far * math.sin(turn)) for turn, far in turns]
+    (ax, ay), (bx, by) = way[-2:]
+    long = tail[1] / math.hypot(bx - ax, by - ay)
+    way.append((bx + (bx - ax) * long, by + (by - ay) * long))
+    return f'<svg class="pointer" viewBox="0 0 {width} {height}" aria-hidden="true">{_strung(_way(way), _pins([way[-1]]))}</svg>'
+
+
 def pointer(rows, size):
     """One cord from the pins at `rows` of a picture to the pin of its caption, that hangs to the right of the picture."""
     width, height = size

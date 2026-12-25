@@ -152,38 +152,17 @@ pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<u64> {
    utc_secs_u.checked_mul(MS_PER_SEC)?.checked_add(millis)
 }
 
-/// Formats a positive remaining timeout duration concisely (e.g. `2d 4h 12m`).
+/// The time left in short words, rounded up to a minute (e.g. `2d 4h`, `45m`).
 pub fn format_remaining_duration(remaining_ms: u64) -> String {
-   let total_secs = remaining_ms.div_ceil(MS_PER_SEC);
-   if total_secs == 0 {
-      return "0s".to_owned();
-   }
-   let days = total_secs / SECS_PER_DAY;
-   let hours = (total_secs % SECS_PER_DAY) / SECS_PER_HOUR;
-   let minutes = (total_secs % SECS_PER_HOUR) / SECS_PER_MIN;
-   let seconds = total_secs % SECS_PER_MIN;
-
-   if days > 0 {
-      if minutes > 0 {
-         format!("{days}d {hours}h {minutes}m")
-      } else if hours > 0 {
-         format!("{days}d {hours}h")
-      } else {
-         format!("{days}d")
-      }
-   } else if hours > 0 {
-      if minutes > 0 {
-         format!("{hours}h {minutes}m")
-      } else {
-         format!("{hours}h")
-      }
-   } else if minutes > 0 {
-      if seconds > 0 {
-         format!("{minutes}m {seconds}s")
-      } else {
-         format!("{minutes}m")
-      }
+   let total_mins = remaining_ms.div_ceil(MS_PER_SEC * SECS_PER_MIN);
+   let hours = total_mins / 60;
+   let (large, small) = if hours >= 24 {
+      ((hours / 24, 'd'), (hours % 24, 'h'))
    } else {
-      format!("{seconds}s")
+      ((hours, 'h'), (total_mins % 60, 'm'))
+   };
+   match (large, small) {
+      ((0, _), (n, unit)) | ((n, unit), (0, _)) => format!("{n}{unit}"),
+      ((n, unit), (m, part)) => format!("{n}{unit} {m}{part}"),
    }
 }

@@ -1,71 +1,164 @@
-//! WASM port of `BiggerStreamPreview` (`biggerStreamPreview`).
+//! WASM `@0.3.0` port of `BiggerStreamPreview` (`biggerStreamPreview`).
+//!
+//! Adds an entry to the menu of a person who shares the screen. The host asks
+//! Discord for the preview picture and opens it (`v2_stream_preview.rs`).
 
 #![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]
 #![deny(unsafe_code)]
 
+mod gateway;
+
+use std::collections::BTreeMap;
+
+use gateway::{
+   GuildPayload,
+   ReadyPayload,
+   VoiceStatePayload,
+   VoiceStatesPayload,
+};
 use phencord_sdk::{
    Cx,
+   CxV2,
+   DynamicMenuItem,
+   GatewayEvent,
+   MenuKind,
+   MenuTarget,
    NoSettings,
    Plugin,
    PluginError,
    PluginManifest,
-   UiActionEvent,
-   UiMenuItem,
-   filter_url_query_params,
+   PluginManifestV2,
+   PluginV2,
+   ToastKind,
+   json_id_str,
 };
+use serde::Serialize;
 
-pub const MENU_ITEM_ID: &str = "bigger-stream-preview:enlarge";
-pub const MENU_KIND: &str = "stream-preview";
-pub const MENU_LABEL: &str = "Enlarge Stream Preview";
-pub const MENU_ACTION_ID: &str = "biggerStreamPreview.enlarge";
+pub const ITEM_ENLARGE: &str = "phencord-enlarge-stream-preview";
+/// A panel the host does not show: it opens the stream named in it.
+pub const OPEN_PANEL_ID: &str = "biggerStreamPreview:open";
+const MAX_STREAMS: usize = 512;
 
-const DYNAMIC_CSS: &str = ":root {\n\
-  --phencord-stream-preview-enlarge: 1;\n\
-  --phencord-stream-preview-max-width: 90vw;\n\
-  --phencord-stream-preview-max-height: 85vh;\n\
-}\n\
-.vc-bigger-stream-preview-modal img {\n\
-  max-width: var(--phencord-stream-preview-max-width);\n\
-  max-height: var(--phencord-stream-preview-max-height);\n\
-  object-fit: contain;\n\
-}\n";
-
-/// Resolves an enlarged full-resolution stream preview URL by removing
-/// thumbnail dimension caps (`width`, `height`, `size`) from a valid HTTP(S)
-/// Discord stream preview URL.
-pub fn enlarged_stream_preview_url(raw_url: &str) -> Option<String> {
-   let trimmed = raw_url.trim();
-   if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-      return None;
-   }
-   let stripped = filter_url_query_params(trimmed, |key| {
-      matches!(
-         key.to_ascii_lowercase().as_str(),
-         "width" | "height" | "size"
-      )
-   });
-   Some(stripped.unwrap_or_else(|| trimmed.to_owned()))
+/// Where a person streams. No server means a call in a direct message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Stream {
+   user_id:    String,
+   channel_id: String,
+   guild_id:   Option<String>,
+   #[serde(skip)]
+   account:    Option<String>,
+   #[serde(skip)]
+   since:      u64,
 }
 
-#[phencord_sdk::plugin(
+#[phencord_sdk::plugin_v2(
     id = "biggerStreamPreview",
     name = "BiggerStreamPreview",
-    description = "This plugin allows you to enlarge stream previews",
+    description = "Opens the preview picture of a stream in full size from the menu of the person who streams",
     authors = ["aerosstube"],
     tags = ["Media", "Appearance"],
     default_enabled = false,
     requires_restart = false,
-    needs = [DynamicTheme, UiSurface],
+    needs = [Gateway, Notifications],
+    needs_v2 = [ContextMenus, SettingsPanelSnapshot, DiscordRestRead],
+    gateway_events = [
+        "READY",
+        "READY_SUPPLEMENTAL",
+        "GUILD_CREATE",
+        "GUILD_DELETE",
+        "VOICE_STATE_UPDATE",
+        "VOICE_STATE_UPDATE_BATCH",
+        "PASSIVE_UPDATE_V2",
+    ],
+    hooks = [GatewayEvent, MenuContributor],
 )]
 #[derive(Debug, Default)]
 pub struct BiggerStreamPreview {
-   enabled:           bool,
-   last_enlarged_url: Option<String>,
+   enabled: bool,
+   /// Everybody who streams right now, by user.
+   streams: BTreeMap<String, Stream>,
+   /// The same people by [`Stream::since`].
+   order:   BTreeMap<u64, String>,
 }
 
 impl BiggerStreamPreview {
-   pub fn last_enlarged_url(&self) -> Option<&str> {
-      self.last_enlarged_url.as_deref()
+   fn make_room_for(&mut self, user_id: &str) -> u64 {
+      while self.streams.len() >= MAX_STREAMS {
+         let Some((_, oldest)) = self.order.pop_first() else {
+            break;
+         };
+         self.streams.remove(&oldest);
+      }
+      let since = self.order.last_key_value().map_or(0, |(last, _)| last + 1);
+      self.order.insert(since, user_id.to_owned());
+      since
+   }
+
+   /// Whoever left this server may already be streaming elsewhere.
+   fn leave(&mut self, user_id: &str, guild_id: Option<&str>) {
+      let Some(known) = self
+         .streams
+         .get(user_id)
+         .filter(|known| known.guild_id.as_deref() == guild_id)
+      else {
+         return;
+      };
+      self.order.remove(&known.since);
+      self.streams.remove(user_id);
+   }
+
+   fn forget(&mut self, gone: impl Fn(&Stream) -> bool) {
+      let order = &mut self.order;
+      self.streams.retain(|_, stream| {
+         let gone = gone(stream);
+         if gone {
+            order.remove(&stream.since);
+         }
+         !gone
+      });
+   }
+
+   fn see(&mut self, state: VoiceStatePayload, guild_id: Option<&str>, account: Option<&str>) {
+      let Some(user_id) = state.user_id else {
+         return;
+      };
+      let guild_id = state.guild_id.or_else(|| guild_id.map(str::to_owned));
+      match state.channel_id {
+         Some(channel_id) if state.self_stream => {
+            let since = match self.streams.get(&user_id) {
+               Some(known) => known.since,
+               None => self.make_room_for(&user_id),
+            };
+            self.streams.insert(user_id.clone(), Stream {
+               user_id,
+               channel_id,
+               guild_id,
+               account: account.map(str::to_owned),
+               since,
+            });
+         },
+         _ => self.leave(&user_id, guild_id.as_deref()),
+      }
+   }
+
+   fn see_guild(&mut self, guild: GuildPayload, account: Option<&str>) {
+      let Some(states) = guild.voice_states else {
+         return;
+      };
+      if let Some(id) = guild.id.as_deref() {
+         self.forget(|s| s.guild_id.as_deref() == Some(id) && s.account.as_deref() == account);
+      }
+      for state in states {
+         self.see(state, guild.id.as_deref(), account);
+      }
+   }
+
+   fn stream_of(&self, target: &MenuTarget) -> Option<&Stream> {
+      if !self.enabled || target.kind != MenuKind::User {
+         return None;
+      }
+      self.streams.get(target.user_id.as_deref()?)
    }
 }
 
@@ -76,120 +169,124 @@ impl Plugin for BiggerStreamPreview {
       BiggerStreamPreview::manifest()
    }
 
-   fn enable(&mut self, cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+   fn enable(&mut self, _cx: &mut Cx<'_, Self::Settings>) -> Result<(), PluginError> {
+      Ok(())
+   }
+}
+
+impl PluginV2 for BiggerStreamPreview {
+   fn manifest_v2() -> PluginManifestV2 {
+      BiggerStreamPreview::manifest_v2()
+   }
+
+   fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
+      cx.ui_tap().register_menu_contributor(&[MenuKind::User])?;
       self.enabled = true;
-      self.last_enlarged_url = None;
-      cx.ui().set_css(DYNAMIC_CSS)?;
-      cx.ui().register_menu_item(&UiMenuItem {
-         id:        MENU_ITEM_ID.to_owned(),
-         menu_kind: MENU_KIND.to_owned(),
-         label:     MENU_LABEL.to_owned(),
-         action_id: MENU_ACTION_ID.to_owned(),
-      })?;
       Ok(())
    }
 
-   fn disable(&mut self, cx: &mut Cx<'_, Self::Settings>) {
+   fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
       self.enabled = false;
-      self.last_enlarged_url = None;
-      let _ = cx.ui().unregister_menu_item(MENU_ITEM_ID);
-      let _ = cx.ui().clear_css();
-      let _ = cx.ui().clear_semantic_tokens();
+      self.streams.clear();
+      self.order.clear();
+      let _ = cx.ui_tap().unregister_menu_contributors();
    }
 
-   fn on_ui_action(&mut self, _cx: &mut Cx<'_, Self::Settings>, action: &UiActionEvent) {
-      if !self.enabled || action.action_id != MENU_ACTION_ID {
+   fn on_gateway_event_v2(&mut self, _cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+      if !self.enabled {
          return;
       }
-      if let Some(enlarged) = action
-         .target_id
-         .as_deref()
-         .and_then(enlarged_stream_preview_url)
-      {
-         self.last_enlarged_url = Some(enlarged);
+      let account = event.current_user_id.as_deref();
+      let json = &event.payload_json;
+      match event.name.as_str() {
+         // The second one tells who was in a voice channel when Discord
+         // connected.
+         "READY" | "READY_SUPPLEMENTAL" => {
+            if let Ok(ready) = serde_json::from_str::<ReadyPayload>(json) {
+               if event.name == "READY" {
+                  self.forget(|s| s.account.as_deref() == account);
+               }
+               for guild in ready.guilds.into_iter().flatten() {
+                  self.see_guild(guild, account);
+               }
+            }
+         },
+         "GUILD_CREATE" => {
+            if let Ok(guild) = serde_json::from_str(json) {
+               self.see_guild(guild, account);
+            }
+         },
+         "GUILD_DELETE" => {
+            if let Ok(GuildPayload { id: Some(id), .. }) = serde_json::from_str(json) {
+               self.forget(|s| {
+                  s.guild_id.as_deref() == Some(&id) && s.account.as_deref() == account
+               });
+            }
+         },
+         "VOICE_STATE_UPDATE" => {
+            if let Ok(state) = serde_json::from_str(json) {
+               self.see(state, None, account);
+            }
+         },
+         "VOICE_STATE_UPDATE_BATCH" | "PASSIVE_UPDATE_V2" => {
+            if let Ok(batch) = serde_json::from_str::<VoiceStatesPayload>(json) {
+               for user in batch.removed_voice_states.iter().flatten() {
+                  if let Some(user) = json_id_str(Some(user)) {
+                     self.leave(&user, batch.guild_id.as_deref());
+                  }
+               }
+               for state in batch.voice_states.into_iter().flatten() {
+                  self.see(state, batch.guild_id.as_deref(), account);
+               }
+            }
+         },
+         _ => {},
+      }
+   }
+
+   fn build_menu_items(
+      &mut self,
+      _cx: &mut CxV2<'_, Self::Settings>,
+      target: &MenuTarget,
+   ) -> Vec<DynamicMenuItem> {
+      self
+         .stream_of(target)
+         .map(|_| {
+            DynamicMenuItem {
+               item_id:  ITEM_ENLARGE.to_owned(),
+               label:    "Enlarge Stream Preview".to_owned(),
+               sublabel: None,
+               danger:   false,
+               disabled: false,
+            }
+         })
+         .into_iter()
+         .collect()
+   }
+
+   fn on_menu_click(
+      &mut self,
+      cx: &mut CxV2<'_, Self::Settings>,
+      item_id: &str,
+      target: &MenuTarget,
+   ) {
+      if item_id != ITEM_ENLARGE {
+         return;
+      }
+      let asked = self
+         .stream_of(target)
+         .and_then(|stream| serde_json::to_string(stream).ok())
+         .is_some_and(|json| {
+            cx.ui_tap()
+               .publish_panel_snapshot(OPEN_PANEL_ID, &json)
+               .is_ok()
+         });
+      if !asked {
+         let _ = cx
+            .system()
+            .show_typed_toast("Could not open the stream preview", ToastKind::Failure);
       }
    }
 }
 
-#[cfg(test)]
-mod tests {
-   use phencord_sdk::{
-      Grant,
-      testing::TestHarness,
-   };
-
-   use super::*;
-
-   #[test]
-   fn manifest_matches_native_spec() {
-      let manifest = BiggerStreamPreview::manifest();
-      assert_eq!(manifest.id, "biggerStreamPreview");
-      assert_eq!(manifest.name, "BiggerStreamPreview");
-      assert!(!manifest.default_enabled);
-      assert_eq!(manifest.tags, vec!["Media", "Appearance"]);
-      assert_eq!(manifest.needs, vec![Grant::DynamicTheme, Grant::UiSurface]);
-      assert!(manifest.settings.is_empty());
-   }
-
-   #[test]
-   fn enlarges_http_and_https_stream_preview_urls_and_rejects_other_schemes() {
-      assert_eq!(
-         enlarged_stream_preview_url(
-            "https://media.discordapp.net/stream/preview.jpg?width=320&height=180&format=webp"
-         )
-         .as_deref(),
-         Some("https://media.discordapp.net/stream/preview.jpg?format=webp")
-      );
-      assert_eq!(
-         enlarged_stream_preview_url(
-            "http://example.com/p.png?SIZE=512&Width=100&Height=100#frame"
-         )
-         .as_deref(),
-         Some("http://example.com/p.png#frame")
-      );
-      assert_eq!(
-         enlarged_stream_preview_url("  https://cdn.example.com/raw.png  ").as_deref(),
-         Some("https://cdn.example.com/raw.png")
-      );
-      assert_eq!(enlarged_stream_preview_url("javascript:void(0)"), None);
-      assert_eq!(
-         enlarged_stream_preview_url("data:image/png;base64,AA=="),
-         None
-      );
-   }
-
-   #[test]
-   fn enable_registers_menu_and_css_and_disable_clears_all() {
-      let mut harness = TestHarness::<BiggerStreamPreview>::new();
-      harness.enable().expect("enable");
-
-      let css = harness.host().css.as_deref().expect("css set");
-      assert!(css.contains("--phencord-stream-preview-enlarge: 1"));
-      assert!(css.contains(".vc-bigger-stream-preview-modal img"));
-
-      let item = harness
-         .host()
-         .menu_items
-         .get(MENU_ITEM_ID)
-         .expect("menu registered");
-      assert_eq!(item.label, "Enlarge Stream Preview");
-      assert_eq!(item.action_id, MENU_ACTION_ID);
-
-      harness.dispatch_ui_action(&UiActionEvent {
-         action_id:    MENU_ACTION_ID.to_owned(),
-         target_id:    Some(
-            "https://media.discordapp.net/stream/preview.jpg?width=320&format=webp".to_owned(),
-         ),
-         payload_json: None,
-      });
-      assert_eq!(
-         harness.plugin().last_enlarged_url(),
-         Some("https://media.discordapp.net/stream/preview.jpg?format=webp")
-      );
-
-      harness.disable();
-      assert!(harness.host().menu_items.is_empty());
-      assert_eq!(harness.host().css, None);
-      assert_eq!(harness.plugin().last_enlarged_url(), None);
-   }
-}
+#[cfg(test)] mod tests;

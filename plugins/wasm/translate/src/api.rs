@@ -126,6 +126,7 @@ struct KagiRequestBody<'a> {
 /// Builds a validated `HttpRequest` for the chosen translation provider.
 pub fn build_translate_request(
    settings: &TranslateSettings,
+   service: TranslateService,
    text: &str,
    src_raw: &str,
    dst_raw: &str,
@@ -136,7 +137,6 @@ pub fn build_translate_request(
    }
    let src = normalize_lang(src_raw, "auto");
    let dst = normalize_lang(dst_raw, "en");
-   let service = TranslateService::from_setting(&settings.service);
 
    match service {
       TranslateService::Google => {
@@ -147,7 +147,7 @@ pub fn build_translate_request(
             encode_query_component(&clean_text),
          );
          if url.len() > MAX_URL_BYTES {
-            return Err("Message too long for Google Translate URL");
+            return Err("This text is too long for Google Translate");
          }
          Ok(HttpRequest {
             method: HttpMethod::Get,

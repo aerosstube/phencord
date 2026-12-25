@@ -17,6 +17,8 @@ from phoenix_report_fields import (
     ACTIONS_CORE_FIELDS,
     ACTIONS_LAYOUT_FIELDS,
     ACTIONS_OPS_FIELDS,
+    ACTIONS_OPS_MARK_GUILDS_LEGACY_FIELDS,
+    ACTIONS_OPS_V54_OPTIONAL_FIELDS,
     ACTIONS_REST_FIELDS,
     ACTIONS_REST_INTERCEPT_FIELDS,
     ACTIONS_STORE_FIELDS,
@@ -30,11 +32,15 @@ from phoenix_report_fields import (
     PH_CLIENT_FIELDS,
     PH_COMPOSER_FIELDS,
     PH_COMPOSER_SITES,
+    PH_COMPOSER_V54_FIELDS,
     PH_IMAGE_ZOOM_V49_REQUIRED_FIELDS,
     PH_MESSAGE_GATE_FIELDS,
     PH_PRESENCE_LOOP_FIELDS,
+    PH_PRESENCE_LOOP_V54_FIELDS,
     PH_SCHEMA_V50_MACOS_ARM64_ONLY_FIELDS,
     PH_SCHEMA_V50_REQUIRED_FIELDS,
+    PH_SCHEMA_V54_NOT_ON_WIN_ARM64_FIELDS,
+    PH_SCHEMA_V54_WAVE3_REQUIRED_FIELDS,
     PH_TELEMETRY_SITES,
     PH_WAVE3_OPTIONAL_FIELDS,
     PH_WAVE3_REQUIRED_FIELDS,
@@ -43,6 +49,7 @@ from phoenix_report_fields import (
     PH_WAVE4D_REQUIRED_FIELDS,
     PH_WAVE4E_MACOS_ARM64_ONLY_FIELDS,
     PH_WAVE4E_REQUIRED_FIELDS,
+    PH_WAVE4E_UNTIL_V53_FIELDS,
     PH_WAVE4_REQUIRED_FIELDS,
     PLUGIN_HOOKS_ELF_OPTIONAL_INTS,
     PLUGIN_HOOKS_ELF_OPTIONAL_PATCHES,
@@ -61,6 +68,7 @@ from phoenix_report_fields import (
     SCHEMA_V50,
     SCHEMA_V52,
     SCHEMA_V53,
+    SCHEMA_V54,
     SECTIONS,
     SETTINGS_REQUIRED_INTS,
     THEME_P2_FONT_FIELDS,
@@ -279,10 +287,11 @@ def validate_wave3(
     if schema_int >= SCHEMA_V48 and not is_elf:
         req_4e = tuple(
             n for n in PH_WAVE4E_REQUIRED_FIELDS
-            if is_osx_arm64 or n not in PH_WAVE4E_MACOS_ARM64_ONLY_FIELDS
+            if (is_osx_arm64 or n not in PH_WAVE4E_MACOS_ARM64_ONLY_FIELDS)
+            and (schema_int < SCHEMA_V54 or n not in PH_WAVE4E_UNTIL_V53_FIELDS)
         )
         require_fields(w3, req_4e, "plugin_hooks.wave3", errors)
-        if not is_nonempty_pos_int_list(w3.get("mention_pill_builder_rvas")):
+        if schema_int < SCHEMA_V54 and not is_nonempty_pos_int_list(w3.get("mention_pill_builder_rvas")):
             errors.append("plugin_hooks.wave3.mention_pill_builder_rvas must be a non-empty list of positive integers")
     if schema_int >= SCHEMA_V49 and not is_elf:
         require_fields(w3, PH_IMAGE_ZOOM_V49_REQUIRED_FIELDS, "plugin_hooks.wave3", errors)
@@ -298,6 +307,12 @@ def validate_wave3(
             if not is_win_arm64 or n not in PH_CHANNEL_LIST_V52_NOT_ON_WIN_ARM64_FIELDS
         )
         require_fields(w3, req_52, "plugin_hooks.wave3", errors)
+    if schema_int >= SCHEMA_V54 and not is_linux_arm64:
+        req_54 = tuple(
+            n for n in PH_SCHEMA_V54_WAVE3_REQUIRED_FIELDS
+            if not is_win_arm64 or n not in PH_SCHEMA_V54_NOT_ON_WIN_ARM64_FIELDS
+        )
+        require_fields(w3, req_54, "plugin_hooks.wave3", errors)
     for name in (
         PH_WAVE3_REQUIRED_FIELDS
         + PH_WAVE3_OPTIONAL_FIELDS
@@ -309,6 +324,7 @@ def validate_wave3(
         + PH_IMAGE_ZOOM_V49_REQUIRED_FIELDS
         + PH_SCHEMA_V50_REQUIRED_FIELDS
         + PH_CHANNEL_LIST_V52_REQUIRED_FIELDS
+        + PH_SCHEMA_V54_WAVE3_REQUIRED_FIELDS
     ):
         val = w3.get(name)
         if val is not None and not field_ok(name, val):
@@ -352,7 +368,12 @@ def validate_plugin_hooks(
         if is_v40:
             require_fields(mg, PH_MESSAGE_GATE_FIELDS, "plugin_hooks.message_gates", errors)
     if is_v40 or "presence_loop" in ph:
-        require_subdict_fields(ph, "presence_loop", PH_PRESENCE_LOOP_FIELDS, "plugin_hooks", errors)
+        pl_fields = PH_PRESENCE_LOOP_FIELDS + (PH_PRESENCE_LOOP_V54_FIELDS if schema_int >= SCHEMA_V54 else ())
+        pl = require_subdict_fields(ph, "presence_loop", pl_fields, "plugin_hooks", errors)
+        if pl is not None and schema_int < SCHEMA_V54:
+            for name in PH_PRESENCE_LOOP_V54_FIELDS:
+                if pl.get(name) is not None and not field_ok(name, pl.get(name)):
+                    errors.append(f"plugin_hooks.presence_loop.{name} must be null or a non-negative integer")
     if expect.get("require_client_hooks", expect["format"] != "elf") and (is_v40 or "client" in ph):
         require_subdict_fields(ph, "client", PH_CLIENT_FIELDS, "plugin_hooks", errors)
     if is_v40 or "telemetry" in ph:
@@ -367,6 +388,13 @@ def validate_plugin_hooks(
         if comp is not None:
             for site in PH_COMPOSER_SITES:
                 require_poll_site(comp, site, "plugin_hooks.composer", errors)
+    comp_obj = ph.get("composer")
+    if schema_int >= SCHEMA_V54:
+        require_subdict_fields(ph, "composer", PH_COMPOSER_V54_FIELDS, "plugin_hooks", errors)
+    elif isinstance(comp_obj, dict):
+        for name in PH_COMPOSER_V54_FIELDS:
+            if comp_obj.get(name) is not None and not field_ok(name, comp_obj.get(name)):
+                errors.append(f"plugin_hooks.composer.{name} must be null or a positive integer")
     if expect["require_shell_execute"] and not is_nonempty_pos_int_list(ph.get("shell_execute_slot_rvas")):
         errors.append("plugin_hooks.shell_execute_slot_rvas must be non-empty on this target")
     if expect["require_taskbar_patches"]:
@@ -461,6 +489,13 @@ def validate_report(
         req_eff = int(expect.get("actions_eff_min", default_req_eff))
         if act_raw < req_total or act_eff < req_eff:
             errors.append(f"actions total resolved {act_raw}/75 raw ({act_eff}/75 eff, min {req_total}/{req_eff}); missing={all_missing}")
+        for name in ACTIONS_OPS_V54_OPTIONAL_FIELDS:
+            if ops.get(name) is not None and not field_ok(name, ops.get(name)):
+                errors.append(f"actions.ops.{name} must be null or a positive integer")
+        if schema_int >= SCHEMA_V54 and expect["format"] != "elf":
+            has_legacy_mg = all(field_ok(n, ops.get(n)) for n in ACTIONS_OPS_MARK_GUILDS_LEGACY_FIELDS)
+            if not has_legacy_mg and not is_pos_int(ops.get("mark_guilds_read_fn_rva")):
+                errors.append("actions.ops requires mark_guilds_read_fn_rva or legacy mark_guilds_read_{spawn,detach,fut_size}")
     menu_count = 0
     if "menus" in ok_sections:
         menus = ok_sections["menus"]

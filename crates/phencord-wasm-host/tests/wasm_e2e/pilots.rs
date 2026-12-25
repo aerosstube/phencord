@@ -1,5 +1,5 @@
 //! End-to-end tests running all 140 compiled `.wasm` plugins inside Wasmtime
-//! Pulley64 (27 `@0.1.0` + 113 `@0.3.0`).
+//! Pulley64, both `@0.1.0` and `@0.3.0`.
 
 #![forbid(unsafe_code)]
 
@@ -9,18 +9,24 @@ use std::{
    sync::Arc,
 };
 
-use phencord_sdk::types::{
-   GatewayEvent,
-   NumberRange,
-   SettingKind,
-   SettingValue,
-   SoundDecision,
-   SoundPlayEvent,
-   UiActionEvent,
-   Verdict,
-   VoiceDecision,
-   VoiceEvent,
-   VoiceJoinCheck,
+use phencord_sdk::{
+   types::{
+      GatewayEvent,
+      NumberRange,
+      SettingKind,
+      SettingValue,
+      SoundDecision,
+      SoundPlayEvent,
+      Verdict,
+      VoiceDecision,
+      VoiceEvent,
+      VoiceJoinCheck,
+   },
+   types_v2_ui::{
+      MenuKind,
+      MenuTarget,
+      UiNodeSnapshot,
+   },
 };
 use phencord_wasm_host::{
    MockHostBackend,
@@ -97,7 +103,7 @@ fn zero_wasmtime_discovery_loads_all_140_plugins_and_schemas() {
    assert!(host.active_grants().is_empty());
 
    let v1_set: BTreeSet<&str> = EXPECTED_V1_PLUGIN_IDS.iter().copied().collect();
-   assert_eq!(v1_set.len(), 27);
+   assert_eq!(v1_set.len(), EXPECTED_V1_PLUGIN_IDS.len());
    let mut v1_count = 0usize;
    let mut v2_count = 0usize;
    for id in EXPECTED_PILOT_IDS {
@@ -117,7 +123,7 @@ fn zero_wasmtime_discovery_loads_all_140_plugins_and_schemas() {
          v2_count += 1;
       }
    }
-   assert_eq!((v1_count, v2_count), (27, 113));
+   assert_eq!((v1_count, v2_count), (v1_set.len(), 140 - v1_set.len()));
 
    // These raise the restart banner, so they have to work only after one.
    let mut marked = Vec::new();
@@ -559,9 +565,6 @@ fn vc_narrator_e2e() {
 fn user_voice_show_e2e() {
    let (mut host, backend) = host_with_pilot("userVoiceShow");
    host.enable_plugin("userVoiceShow").expect("enable");
-   assert!(backend.snapshot().css.contains_key("userVoiceShow"));
-
-   host.dispatch_gateway_event(&gw("READY", json!({ "guilds": [] }), Some("me")));
    host.dispatch_gateway_event(&gw(
       "GUILD_CREATE",
       json!({ "id": "g1", "channels": [{ "id": "c1", "name": "General" }], "voice_states": [] }),
@@ -569,32 +572,44 @@ fn user_voice_show_e2e() {
    ));
    host.dispatch_gateway_event(&gw(
       "VOICE_STATE_UPDATE",
-      json!({ "guild_id": "g1", "user_id": "u42", "channel_id": "c1" }),
+      json!({ "guild_id": "g1", "user_id": "42", "channel_id": "c1" }),
       Some("me"),
    ));
-
-   let badges = backend.snapshot().badges["userVoiceShow"].clone();
-   assert_eq!(badges.len(), 3);
-   assert_eq!(badges["uvs:message:u42"].text, "🔊 General");
-
-   let verdict = host.dispatch_incoming_message(
-      &json!({
-          "id": "m1",
-          "author": { "id": "u42", "username": "alice", "global_name": "Alice" },
-          "content": "hello"
-      })
-      .to_string(),
+   assert!(
+      backend
+         .snapshot()
+         .refreshes
+         .contains(&"userVoiceShow".to_owned())
    );
-   let Verdict::Modified(modified_json) = verdict else {
-      panic!("expected Modified verdict, got {verdict:?}");
-   };
-   let parsed: Value = serde_json::from_str(&modified_json).expect("valid modified JSON");
-   assert_eq!(parsed["author"]["global_name"], "Alice [🔊 General]");
 
+   // Its name stays as it is all over Discord.
+   let message = json!({ "id": "7", "author": { "id": "42", "global_name": "Alice" } });
+   assert_eq!(
+      host.dispatch_incoming_message(&message.to_string()),
+      Verdict::Pass
+   );
+
+   let member = UiNodeSnapshot {
+      node_handle:        1,
+      matched_target_idx: 0,
+      id_name:            Some("member".to_owned()),
+      id_number:          Some(42),
+      automation_id:      None,
+      label:              None,
+      child_count:        4,
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          Vec::new(),
+   };
+   let ops = host.dispatch_ui("userVoiceShow", &member, &mut 0);
+   assert!(format!("{ops:?}").contains("General"), "{ops:?}");
    host.disable_plugin("userVoiceShow");
-   let after = backend.snapshot();
-   assert_eq!(after.css.get("userVoiceShow"), None);
-   assert_eq!(after.badges.get("userVoiceShow"), None);
+   assert!(
+      host
+         .dispatch_ui("userVoiceShow", &member, &mut 0)
+         .is_empty()
+   );
 }
 
 #[test]
@@ -643,28 +658,42 @@ fn call_timer_e2e() {
 
 #[test]
 fn bigger_stream_preview_e2e() {
-   let (mut host, backend) = host_with_pilot("biggerStreamPreview");
-   host.enable_plugin("biggerStreamPreview").expect("enable");
+   const ID: &str = "biggerStreamPreview";
+   let (mut host, backend) = host_with_pilot(ID);
+   host.enable_plugin(ID).expect("enable");
+   let user = |id: &str| {
+      MenuTarget {
+         kind:       MenuKind::User,
+         guild_id:   None,
+         channel_id: None,
+         message_id: None,
+         user_id:    Some(id.to_owned()),
+         role_id:    None,
+         query_text: None,
+         url:        None,
+      }
+   };
+   let voice = |stream: bool| {
+      let state = json!({
+         "user_id": "5", "channel_id": "9", "guild_id": "1", "self_stream": stream
+      });
+      gw("VOICE_STATE_UPDATE", state, Some("7"))
+   };
+   assert!(host.dispatch_build_menu_items(ID, &user("5")).is_empty());
+   host.dispatch_gateway_event(&voice(true));
+   assert!(host.dispatch_build_menu_items(ID, &user("6")).is_empty());
+   let entries = host.dispatch_build_menu_items(ID, &user("5"));
+   assert_eq!(entries.len(), 1);
+   assert_eq!(entries[0].label, "Enlarge Stream Preview");
 
-   let snap = backend.snapshot();
-   let css = snap.css.get("biggerStreamPreview").expect("css emitted");
-   assert!(css.contains("--phencord-stream-preview-enlarge: 1"));
+   host.dispatch_menu_click(ID, &entries[0].item_id, &user("5"));
+   let panels = &backend.snapshot().v2.panel_snapshots[ID];
+   let stream: Value = serde_json::from_str(&panels["biggerStreamPreview:open"]).unwrap();
    assert_eq!(
-      snap.menu_items["biggerStreamPreview"]["bigger-stream-preview:enlarge"].label,
-      "Enlarge Stream Preview"
+      stream,
+      json!({ "userId": "5", "channelId": "9", "guildId": "1" })
    );
 
-   host.dispatch_ui_action(&UiActionEvent {
-      action_id:    "biggerStreamPreview.enlarge".to_owned(),
-      target_id:    Some(
-         "https://media.discordapp.net/stream/preview.jpg?width=320&format=webp".to_owned(),
-      ),
-      payload_json: None,
-   });
-   assert!(host.is_active("biggerStreamPreview"));
-
-   host.disable_plugin("biggerStreamPreview");
-   let after = backend.snapshot();
-   assert!(!after.menu_items.contains_key("biggerStreamPreview"));
-   assert_eq!(after.css.get("biggerStreamPreview"), None);
+   host.dispatch_gateway_event(&voice(false));
+   assert!(host.dispatch_build_menu_items(ID, &user("5")).is_empty());
 }

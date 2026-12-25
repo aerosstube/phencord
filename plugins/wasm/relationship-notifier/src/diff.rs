@@ -13,7 +13,6 @@ use serde::{
 
 pub(crate) const MAX_PERSISTED_ENTRIES: usize = 2048;
 pub(crate) const MAX_RELATIONSHIP_NAME_CHARS: usize = 128;
-pub(crate) const MAX_SEPARATE_NOTIFICATIONS: usize = 5;
 
 /// All 5 configurable toggles for `RelationshipNotifier`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Settings)]
@@ -287,28 +286,4 @@ pub fn diff_relationship_snapshots(
    }
 
    events
-}
-
-/// Converts removal events into `(title, body)` notifications, summarizing
-/// excess beyond the cap.
-pub fn removal_notifications(events: &[RelationshipRemovalEvent]) -> Vec<(String, String)> {
-   let separate = if events.len() > MAX_SEPARATE_NOTIFICATIONS {
-      MAX_SEPARATE_NOTIFICATIONS - 1
-   } else {
-      events.len()
-   };
-   let mut out: Vec<(String, String)> = events[..separate]
-      .iter()
-      .map(|ev| (ev.title.clone(), ev.body.clone()))
-      .collect();
-   let rest = &events[separate..];
-   if !rest.is_empty() {
-      let names: Vec<&str> = rest.iter().map(|ev| ev.name.as_str()).collect();
-      let summary = truncate_chars(
-         &format!("{} more removals: {}", rest.len(), names.join(", ")),
-         300,
-      );
-      out.push(("RelationshipNotifier".to_owned(), summary));
-   }
-   out
 }

@@ -127,6 +127,7 @@ fn sample_action_sigs_full() -> ActionSigs {
          mark_guilds_read_spawn_rva:   Some(0x960),
          mark_guilds_read_detach_rva:  Some(0x964),
          mark_guilds_read_fut_size:    Some(0x48),
+         mark_guilds_read_fn_rva:      None,
          pick_status_rva:              Some(0x968),
          status_label_rva:             Some(0x96C),
       },
@@ -242,6 +243,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
          presence_loop: PresenceLoopSigs {
             idle_task_poll_rva:   Some(0x5C0),
             idle_threshold_ms:    Some(600_000),
+            idle_threshold_off:   0x20,
             note_activity_rva:    Some(0x5C4),
             presence_publish_rva: Some(0x5C8),
          },
@@ -264,6 +266,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             gif_picker_send:           Some(poll),
             gif_url_off:               Some(0x40),
             sticker_picker_send:       Some(poll),
+            sticker_picked_rva:        Some(0x62C),
             masked_url_paste_rva:      Some(0x630),
             burst_playing_count_rva:   Some(0x638),
             open_emoji_picker_rva:     Some(0x63C),
@@ -297,6 +300,22 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             channel_list_update_rva: Some(0x910),
             announce_games_rva: Some(0x920),
             leaves_channel_rva: Some(0x930),
+            gif_view_new_rva: Some(0x940),
+            gif_view_load_rva: Some(0x948),
+            gif_view_struct_len: Some(0x488),
+            gif_view_page_off: Some(0x480),
+            mosaic_targets_rva: Some(0x9B0),
+            lossy_preview_rva: Some(0x9B8),
+            relative_time_rva: Some(0x9A0),
+            relative_time_next_rva: Some(0x9A8),
+            media_pip_gate_1_rva: Some(0x980),
+            media_pip_gate_2_rva: Some(0x988),
+            media_pip_gate_3_rva: Some(0x990),
+            media_pip_settings_rva: Some(0x998),
+            avatar_render_rva: Some(0x970),
+            avatar_status_off: Some(0x17A),
+            avatar_mobile_off: Some(0x16C),
+            avatar_color_off: Some(0x68),
             ..Wave3HookSigs::default()
          },
          ..PluginHookSigs::default()
@@ -792,6 +811,41 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          |s| !s.gif_picker_send,
       ),
       (
+         "gif view",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.gif_view_new_rva = None,
+         |s| !s.gif_picker_new && s.gif_picker_send,
+      ),
+      (
+         "old gif picker",
+         |r| {
+            let wave3 = &mut r.plugin_hooks.as_mut().unwrap().wave3;
+            wave3.gif_view_new_rva = None;
+            wave3.gif_picker_new_rva = Some(0x940);
+            wave3.gif_picker_struct_len = Some(0x4F0);
+            wave3.gif_picker_ctx_off = Some(0x4D8);
+            wave3.gif_picker_view_off = Some(0x4E7);
+            wave3.gif_picker_flag_off = Some(0x4E8);
+         },
+         // The old picker has no hook on the other systems.
+         |s| {
+            s.gif_picker_new
+               == cfg!(any(
+                  all(target_os = "macos", target_arch = "aarch64"),
+                  all(target_os = "windows", target_arch = "x86_64"),
+                  all(target_os = "linux", target_arch = "x86_64"),
+               ))
+         },
+      ),
+      (
+         "old gif picker with an unknown layout",
+         |r| {
+            let wave3 = &mut r.plugin_hooks.as_mut().unwrap().wave3;
+            wave3.gif_view_new_rva = None;
+            wave3.gif_picker_new_rva = Some(0x940);
+         },
+         |s| !s.gif_picker_new,
+      ),
+      (
          "composer sticker_send",
          |r| {
             r.plugin_hooks
@@ -801,6 +855,11 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
                .sticker_picker_send = None
          },
          |s| !s.sticker_picker_send,
+      ),
+      (
+         "composer sticker_picked",
+         |r| r.plugin_hooks.as_mut().unwrap().composer.sticker_picked_rva = None,
+         |s| !s.sticker_picked && s.sticker_picker_send,
       ),
       (
          "composer masked_paste",
@@ -839,6 +898,53 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          "composer toggle_burst",
          |r| r.plugin_hooks.as_mut().unwrap().composer.toggle_burst_rva = None,
          |s| !s.super_react_default,
+      ),
+      (
+         "composer chat_pane_picker_off",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .composer
+               .chat_pane_picker_off = None
+         },
+         |s| !s.super_react_default,
+      ),
+      (
+         "composer chat_pane_intention_off",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .composer
+               .chat_pane_intention_off = None
+         },
+         |s| !s.super_react_default,
+      ),
+      (
+         "composer chat_pane_burst_off",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .composer
+               .chat_pane_burst_off = None
+         },
+         |s| !s.super_react_default,
+      ),
+      (
+         "emoji view instead of the old picker",
+         |r| {
+            let ph = r.plugin_hooks.as_mut().unwrap();
+            ph.composer.open_emoji_picker_rva = None;
+            ph.composer.toggle_burst_rva = None;
+            ph.wave3.emoji_view_new_rva = Some(0x950);
+            ph.wave3.emoji_view_struct_len = Some(0x15A8);
+            ph.wave3.emoji_view_intention_off = Some(0xD8);
+            ph.wave3.emoji_view_burst_off = Some(0x15A2);
+            ph.wave3.emoji_view_sends_burst_rva = Some(0x960);
+         },
+         |s| s.super_react_default,
       ),
       (
          "composer quick_react",
@@ -1009,6 +1115,48 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          "channel page",
          |r| r.plugin_hooks.as_mut().unwrap().wave3.leaves_channel_rva = None,
          |s| !s.channel_page && s.channel_list,
+      ),
+      (
+         "relative time next change",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .wave3
+               .relative_time_next_rva = None
+         },
+         |s| !s.relative_time && s.media_pip,
+      ),
+      (
+         "sizes of the tiles",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.mosaic_targets_rva = None,
+         |s| !s.mosaic_targets && s.mosaic_layout && s.lossy_preview,
+      ),
+      (
+         "compressed previews",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.lossy_preview_rva = None,
+         |s| !s.lossy_preview && s.mosaic_targets,
+      ),
+      (
+         "media pip drawing",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.media_pip_gate_1_rva = None,
+         |s| !s.media_pip && s.avatar_dot,
+      ),
+      (
+         "media pip values",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .wave3
+               .media_pip_settings_rva = None
+         },
+         |s| !s.media_pip,
+      ),
+      (
+         "avatar status dot",
+         |r| r.plugin_hooks.as_mut().unwrap().wave3.avatar_color_off = None,
+         |s| !s.avatar_dot && s.channel_page,
       ),
       (
          "message_gates jump_gate",

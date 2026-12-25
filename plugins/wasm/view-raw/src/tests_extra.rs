@@ -13,6 +13,7 @@ use phencord_sdk::{
    ToastKind,
    UiAncestorInfo,
    UiNodeSnapshot,
+   helpers::READ_BEFORE,
 };
 use serde_json::json;
 
@@ -44,7 +45,7 @@ fn handles_dotted_chat_row_copy_failures_oversized_snapshot_and_short_snowflakes
          id_name:       None,
          id_number:     None,
          automation_id: Some(format!("chat-row-{mid}.3.0.0.0.0.ktext-0.1")),
-         label:         None,
+         label:         Some("Message Actions".to_owned()),
       }],
    });
    assert_eq!(ops.len(), 1);
@@ -73,12 +74,12 @@ fn handles_dotted_chat_row_copy_failures_oversized_snapshot_and_short_snowflakes
 
    // copy_text error must emit Failure toast, never Success.
    host.copy_ok = Some(Err(HostError::LimitExceeded));
-   p.copy_cached_message(&mut CxV2::new(&mut host), &mid.to_string());
+   p.copy_message(&mut CxV2::new(&mut host), None, &mid.to_string());
    assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Failure)]));
 
    host.toasts.clear();
    host.copy_ok = Some(Ok(false));
-   p.copy_cached_message(&mut CxV2::new(&mut host), &mid.to_string());
+   p.copy_message(&mut CxV2::new(&mut host), None, &mid.to_string());
    assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Failure)]));
 
    // Oversized store snapshot (> 256 KiB pretty JSON) emits Failure toast
@@ -107,4 +108,105 @@ fn handles_dotted_chat_row_copy_failures_oversized_snapshot_and_short_snowflakes
    );
    assert!(host.clipboard.is_empty());
    assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Failure)]));
+}
+
+#[test]
+fn partial_message_update_keeps_original_content_and_attachments() {
+   let mut host = MockRawHost::default();
+   let mut p = ViewRaw::default();
+   p.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+
+   let mid = "140000000000000077";
+   let full = json!({
+      "id": mid,
+      "channel_id": "130000000000000077",
+      "author": { "id": "110000000000000077", "username": "alice" },
+      "content": "look https://example.com",
+      "attachments": [{ "id": "150000000000000077", "filename": "photo.png" }]
+   })
+   .to_string();
+   let preview_update = json!({
+      "id": mid,
+      "channel_id": "130000000000000077",
+      "embeds": [{ "title": "Example Domain" }],
+      "flags": 0
+   })
+   .to_string();
+   let _ = p.on_incoming_message(&mut Cx::new(&mut host), &full);
+   let _ = p.on_incoming_message(&mut Cx::new(&mut host), &preview_update);
+
+   p.copy_message(&mut CxV2::new(&mut host), None, mid);
+   let copied: serde_json::Value =
+      serde_json::from_str(host.clipboard.last().expect("copied json")).expect("valid json");
+   assert_eq!(copied["content"], "look https://example.com");
+   assert_eq!(copied["attachments"][0]["filename"], "photo.png");
+   assert_eq!(copied["author"]["username"], "alice");
+   assert_eq!(copied["embeds"][0]["title"], "Example Domain");
+
+   // A later content edit updates content while still keeping attachments.
+   host.clipboard.clear();
+   let edit_update = json!({
+      "id": mid,
+      "channel_id": "130000000000000077",
+      "content": "edited https://example.com"
+   })
+   .to_string();
+   let _ = p.on_incoming_message(&mut Cx::new(&mut host), &edit_update);
+   p.copy_message(&mut CxV2::new(&mut host), None, mid);
+   let edited: serde_json::Value =
+      serde_json::from_str(host.clipboard.last().expect("copied json")).expect("valid json");
+   assert_eq!(edited["content"], "edited https://example.com");
+   assert_eq!(edited["attachments"][0]["filename"], "photo.png");
+   assert_eq!(edited["embeds"][0]["title"], "Example Domain");
+
+   // An embed-only update that would push the merged entry over 16 KiB keeps
+   // the cached body instead of dropping content or exceeding the byte cap.
+   host.clipboard.clear();
+   let big_mid = "140000000000000078";
+   let big_body = json!({
+      "id": big_mid,
+      "content": "a".repeat(10 * 1024),
+      "author": { "id": "110000000000000077", "username": "alice" }
+   })
+   .to_string();
+   let big_embed = json!({
+      "id": big_mid,
+      "embeds": [{ "description": "b".repeat(10 * 1024) }]
+   })
+   .to_string();
+   let _ = p.on_incoming_message(&mut Cx::new(&mut host), &big_body);
+   let _ = p.on_incoming_message(&mut Cx::new(&mut host), &big_embed);
+   p.copy_message(&mut CxV2::new(&mut host), None, big_mid);
+   let kept: serde_json::Value =
+      serde_json::from_str(host.clipboard.last().expect("kept json")).expect("valid json");
+   assert_eq!(kept["content"].as_str().unwrap().len(), 10 * 1024);
+   assert!(kept.get("embeds").is_none());
+}
+
+#[test]
+fn replayed_message_leaves_out_phencord_read_before_mark() {
+   let mut host = MockRawHost::default();
+   let mut p = ViewRaw::default();
+   p.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+
+   let mid = "140000000000000088";
+   let original = json!({
+      "id": mid,
+      "channel_id": "130000000000000088",
+      "author": { "id": "110000000000000088", "username": "mia" },
+      "content": "read before enable"
+   })
+   .to_string();
+   let replayed = format!("{READ_BEFORE}{}", &original[1..]);
+
+   let _ = p.on_incoming_message(&mut Cx::new(&mut host), &replayed);
+   p.copy_message(&mut CxV2::new(&mut host), None, mid);
+
+   let copied_text = host.clipboard.last().expect("copied json");
+   assert!(!copied_text.contains("phencord_read_before"));
+   let copied: serde_json::Value = serde_json::from_str(copied_text).expect("valid json");
+   assert_eq!(copied["id"], mid);
+   assert_eq!(copied["channel_id"], "130000000000000088");
+   assert_eq!(copied["author"]["username"], "mia");
+   assert_eq!(copied["content"], "read before enable");
 }

@@ -14,7 +14,10 @@ use phencord_sdk::{
    testing::TestHarnessV2,
 };
 
-use super::*;
+use super::{
+   perms::fit_names,
+   *,
+};
 
 fn gw(name: &str, payload_json: &str) -> GatewayEvent {
    GatewayEvent {
@@ -56,11 +59,7 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.base.tags, vec!["Servers", "Roles", "Utility"]);
    assert!(!m.base.default_enabled);
    assert!(!m.base.requires_restart);
-   assert_eq!(m.base.needs, vec![
-      Grant::Gateway,
-      Grant::Notifications,
-      Grant::UiSurface
-   ]);
+   assert_eq!(m.base.needs, vec![Grant::Gateway, Grant::Notifications,]);
    assert_eq!(m.needs_v2, vec![
       GrantV2::ContextMenus,
       GrantV2::ClipboardWrite,
@@ -279,8 +278,7 @@ fn gateway_updates_role_sort_order_menus_toast_panel_and_clipboard() {
       .expect("evaluated");
    assert_ne!(mask_updated & MANAGE_MESSAGES, 0);
 
-   // Context menu building + copy action updates toast, panel item, and
-   // clipboard.
+   // Context menu building + copy action writes the clipboard and says so.
    h.set_setting("permissionsSortOrder", SettingValue::String("1".to_owned()));
    let user_t = target(MenuKind::User, Some(gid), Some(cid), Some(uid), None);
    let items = h.dispatch_build_menu_items(&user_t);
@@ -288,8 +286,7 @@ fn gateway_updates_role_sort_order_menus_toast_panel_and_clipboard() {
    assert_eq!(items[0].label, "View Permissions");
    h.dispatch_menu_click(ITEM_COPY_USER_PERMS, &user_t);
    assert_eq!(h.host().typed_toasts.len(), 1);
-   assert_eq!(h.host().typed_toasts[0].1, ToastKind::Info);
-   assert!(h.host().v1.panel_items.contains_key(PANEL_ID));
+   assert_eq!(h.host().typed_toasts[0].1, ToastKind::Success);
    assert_eq!(h.host().clipboard_writes.len(), 1);
    assert!(h.host().clipboard_writes[0].contains("via Helpers"));
 
@@ -323,7 +320,6 @@ fn gateway_updates_role_sort_order_menus_toast_panel_and_clipboard() {
    assert_eq!(h.plugin().guild_count(), 0);
    assert_eq!(h.plugin().member_count(), 0);
    assert!(h.host().menu_contributors.is_empty());
-   assert!(h.host().v1.panel_items.is_empty());
 }
 
 #[test]
@@ -555,7 +551,6 @@ fn disable_cancels_inflight_store_reads_and_ignores_stale_responses() {
    );
    assert!(h.host().typed_toasts.is_empty());
    assert!(h.host().clipboard_writes.is_empty());
-   assert!(!h.host().v1.panel_items.contains_key(PANEL_ID));
    assert_eq!(h.plugin().channel_count(), 0);
 }
 
@@ -842,4 +837,66 @@ fn ready_tolerates_null_guilds_and_seeds_merged_members_aligned_by_index() {
          .evaluate_user_permissions(gid, other_uid, None, RoleSortOrder::HighestFirst)
          .is_some()
    );
+}
+
+#[test]
+fn toasts_fit_into_two_lines() {
+   let few = VIEW_CHANNEL | SEND_MESSAGES;
+   assert_eq!(
+      format_toast_summary("Role @Helper", few),
+      "Role @Helper (2): View Channel, Send Messages"
+   );
+   assert_eq!(
+      format_toast_summary("Permissions", ALL_PERMISSIONS),
+      "Permissions: Administrator, so all permissions"
+   );
+   assert_eq!(
+      format_toast_summary("Role @x", 0),
+      "Role @x: No permissions"
+   );
+   let most = ALL_PERMISSIONS & !ADMINISTRATOR;
+   for header in [
+      "Permissions",
+      "Role @Trip crew",
+      "#a-rather-long-channel (@everyone)",
+   ] {
+      let text = format_toast_summary(header, most);
+      assert!(text.ends_with(" more"), "{text}");
+      assert!(text.chars().count() <= 68, "{text}");
+   }
+   // A third name made 64 letters, too many when the first line ends after
+   // "Timeout".
+   assert_eq!(
+      fit_names("Role @Trip crew (9)", &[
+         "Timeout Members",
+         "Manage Messages",
+         "Speak"
+      ]),
+      "Role @Trip crew (9): Timeout Members and 2 more"
+   );
+   assert_eq!(
+      fit_names("Role @Trip crew (2)", &[
+         "Timeout Members",
+         "Manage Messages"
+      ]),
+      "Role @Trip crew (2): Timeout Members, Manage Messages"
+   );
+}
+
+#[test]
+fn a_copy_that_failed_says_so() {
+   let (gid, owner) = ("100000000000000001", "200000000000000099");
+   let mut h = TestHarnessV2::<PermissionsViewer>::new();
+   h.enable().unwrap();
+   h.dispatch_gateway(&gw(
+      "GUILD_CREATE",
+      &format!(r#"{{"id":"{gid}","name":"Lab","owner_id":"{owner}","roles":[],"members":[]}}"#),
+   ));
+   h.host_mut().grants_v2.remove(&GrantV2::ClipboardWrite);
+   let person = target(MenuKind::User, Some(gid), None, Some(owner), None);
+   h.dispatch_menu_click(ITEM_COPY_USER_PERMS, &person);
+   assert_eq!(h.host().typed_toasts, [(
+      "Failed to copy to clipboard".to_owned(),
+      ToastKind::Failure
+   )]);
 }

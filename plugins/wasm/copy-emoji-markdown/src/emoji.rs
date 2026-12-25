@@ -9,7 +9,6 @@ pub const MAX_EMOJIS_PER_MESSAGE: usize = 16;
 const MAX_CUSTOM_NAME_BYTES: usize = 64;
 const MAX_UNICODE_BYTES: usize = 32;
 
-/// Settings matching `plugins/catalog/entries_a.rs` 1-to-1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Settings)]
 pub struct CopyEmojiMarkdownSettings {
    #[setting(

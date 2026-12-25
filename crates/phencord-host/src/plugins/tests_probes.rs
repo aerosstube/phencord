@@ -40,6 +40,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
             .union(HookCaps::LOCAL_STORE)
       },
       "betterGifAltText" => HookCaps::INCOMING_MESSAGE,
+      "betterGifPicker" => HookCaps::NONE,
       "betterRoleContext" => HookCaps::NONE,
       "betterRoleDot" => HookCaps(HookCaps::UI.0 | HookCaps::DYNAMIC_THEME.0),
       "betterSearch" => HookCaps::UI.union(HookCaps::DYNAMIC_THEME),
@@ -55,6 +56,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
       "characterCounter" => HookCaps::UI,
       "clearURLs" => HookCaps(HookCaps::OUTGOING_MESSAGE.0 | HookCaps::EDIT_MESSAGE.0),
       "clientTheme" => HookCaps::DYNAMIC_THEME,
+      "colorSighted" => HookCaps::DYNAMIC_THEME,
       "copyFileContents" => HookCaps(HookCaps::INCOMING_MESSAGE.0 | HookCaps::UI.0),
       "customCommands" => {
          HookCaps(
@@ -66,6 +68,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
       },
       "customIdle" => HookCaps::PRESENCE.union(HookCaps::LOCAL_STORE),
       "disableCallIdle" => HookCaps::CALL_IDLE,
+      "dontRoundMyTimestamps" => HookCaps::NONE,
       "experiments" => {
          HookCaps::EXPERIMENTS
             .union(HookCaps::DYNAMIC_THEME)
@@ -108,6 +111,7 @@ pub(super) fn availability_probe(id: &'static str) -> PluginSpec {
          )
       },
       "openInApp" => HookCaps::OPEN_URL,
+      "pictureInPicture" => HookCaps::NONE,
       "plainFolderIcon" => {
          HookCaps(HookCaps::UI.0 | HookCaps::GATEWAY.0 | HookCaps::DYNAMIC_THEME.0)
       },

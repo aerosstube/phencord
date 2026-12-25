@@ -18,9 +18,9 @@ LIST = """Text above the list.
 | **LoudDMs** | Makes `a | b` loud. *Not on Linux.* | ✓ | ✓ | part | - |
 | **FakeNitro** | Sends pictures | part | ✓ | ✓ | - |
 
-## Waiting for a fix
+## Look and feel
 
-| **oneko** | Show a [cat](https://example.com) |
+| **oneko** | Show a [cat](https://example.com) | - | - | ✓ | - |
 """
 BY_ATTRIBUTE = """
 #[derive(Settings)]
@@ -104,9 +104,9 @@ class ReadingTests(unittest.TestCase):
     def test_a_page_says_what_the_list_and_the_code_say(self):
         with tempfile.TemporaryDirectory() as folder:
             root = small_repository(folder)
-            loud, native = sp.read_plugins(root)
-            self.assertEqual(sp.read_waiting(root), [("oneko", "Show a [cat](https://example.com)")])
-            self.assertEqual(sp.read_totals(root), {"windows": 2, "apple": 2, "intel": 2, "linux": 0, "all": 3, "waiting": 1})
+            loud, native, cat = sp.read_plugins(root)
+            self.assertEqual(sp.read_totals(root), {"windows": 2, "apple": 2, "intel": 3, "linux": 0, "all": 3})
+        self.assertEqual((cat.group, cat.does), ("Look and feel", "Show a [cat](https://example.com)."))
         self.assertEqual((loud.name, loud.words, loud.slug, loud.source), ("LoudDMs", "Loud DMs", "loud-dms", "plugins/wasm/loud"))
         self.assertEqual((loud.group, loud.does, loud.limits), ("Reading chat", "Makes `a | b` loud.", "Not on Linux."))
         self.assertEqual(loud.marks, {"windows": "yes", "apple": "yes", "intel": "part", "linux": "no"})
@@ -197,7 +197,7 @@ class RepositoryTests(unittest.TestCase):
     def test_other_pages(self):
         self.assertEqual(shown(PLUGINS["VolumeBooster"].settings), [("Multiplier", "2x (from 1x to 5x)", ())])
         self.assertIn(("Volume", "1 (from 0 to 1)", ()), shown(PLUGINS["VcNarrator"].settings))
-        self.assertEqual({setting.default for setting in PLUGINS["NoReplyMention"].settings[:2]}, {"an example ID"})
+        self.assertEqual({setting.default for setting in PLUGINS["NoReplyMention"].settings[:2]}, {"empty"})
         colors = {setting.label: setting.default for setting in PLUGINS["IrcColors"].settings}
         self.assertEqual((colors["Lightness"], colors["Seed"]), ("70% (from 0% to 100%)", "empty"))
         self.assertIn(("Custom Start Time", "not set", ()), shown(PLUGINS["CustomRPC"].settings))
@@ -210,7 +210,7 @@ class RepositoryTests(unittest.TestCase):
     def test_every_website_a_plugin_can_ask_is_named_once(self):
         self.assertEqual({name: plugin.hosts for name, plugin in PLUGINS.items() if plugin.hosts}, {})
         asking = {name for name, plugin in PLUGINS.items() if sp.WEBSITE.search(plugin.powers[0])}
-        self.assertEqual(asking, {"Dearrow", "Decor", "MusicRichPresence", "ReviewDB", "ShikiCodeblocks", "USRBG"})
+        self.assertEqual(asking, {"Dearrow", "Decor", "MusicRichPresence", "ReviewDB", "ShikiCodeblocks", "Translate", "USRBG", "UserMessagesPronouns"})
         self.assertFalse([name for name, plugin in PLUGINS.items() if sp.POWERS["HttpFetch"] in plugin.powers])
         with mock.patch.dict(sp.OWN_POWERS, clear=True):
             plugins = {plugin.name: plugin for plugin in sp.read_plugins(docs.ROOT)}
@@ -229,9 +229,9 @@ class RepositoryTests(unittest.TestCase):
         self.assertNotIn("ShowHiddenChannels", names)
 
     def test_settings_without_effect_are_left_out_and_still_exist(self):
-        voice = [setting.label for setting in PLUGINS["UserVoiceShow"].settings]
-        self.assertEqual(voice, ["Show In Messages"])
-        self.assertEqual(PLUGINS["UserVoiceShow"].silent, ("Show In User Profile Modal", "Show In Member List"))
+        timer = [setting.label for setting in PLUGINS["CallTimer"].settings]
+        self.assertEqual(timer, ["Format"])
+        self.assertEqual(PLUGINS["CallTimer"].silent, ("Show In Hover Card",))
         for folder, keys in sp.WITHOUT_EFFECT.items():
             code = sp.read_code(docs.ROOT / sp.WASM / folder)
             for key in keys:
@@ -242,9 +242,6 @@ class RepositoryTests(unittest.TestCase):
         music = sp.read_code(docs.ROOT / sp.WASM / "music-rich-presence")
         self.assertIn("build_music_rpc_snapshot(&settings, validated_lb, None)", music)
         self.assertIn("not filled in yet", sp.ABOUT["music-rich-presence.statusName"])
-        names = sp.read_code(docs.ROOT / sp.WASM / "show-me-your-name")
-        self.assertEqual(names.count("set_friend_nickname("), 1)
-        self.assertEqual(PLUGINS["ShowMeYourName"].silent, ("Friend Nicknames",))
         self.assertIn('format_fake_link(url, "sticker"', (docs.ROOT / sp.NATIVE / "outgoing.rs").read_text(encoding="utf-8"))
         # A field for settings keeps one line, so "one rule per line" would lead people wrong.
         fields = (docs.ROOT / "crates/phencord-host/src/native_input/state.rs").read_text(encoding="utf-8")
@@ -296,12 +293,9 @@ class RepositoryTests(unittest.TestCase):
 
     def test_totals_are_the_counted_plugins(self):
         totals = sp.read_totals(docs.ROOT)
-        waiting = sp.read_waiting(docs.ROOT)
         for system in sp.SYSTEMS:
             self.assertEqual(totals[system], sum(plugin.marks[system] != "no" for plugin in PLUGINS.values()), system)
-        self.assertEqual((totals["all"], totals["waiting"]), (len(docs.built_plugins(docs.ROOT)), len(waiting)))
-        self.assertEqual(len(PLUGINS) + len(waiting), totals["all"])
-        self.assertFalse(set(PLUGINS) & {name for name, _ in waiting})
+        self.assertEqual((totals["all"], len(PLUGINS)), (len(docs.built_plugins(docs.ROOT)),) * 2)
 
 
 if __name__ == "__main__":

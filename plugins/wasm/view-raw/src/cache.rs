@@ -12,6 +12,7 @@ use phencord_sdk::{
    ParentTarget,
    UiAncestorInfo,
    UiLeafTarget,
+   UiNodeSnapshot,
    UiTarget,
 };
 use serde_json::Value;
@@ -46,11 +47,45 @@ pub(crate) fn validate_snowflake(raw: &str) -> Option<&str> {
       .map(|_| trimmed)
 }
 
+/// How many elements lie between the caption of a button and the bar over a
+/// message. It differs from one Discord version to the next, see
+/// [`is_message_bar`].
+const BAR_DEPTHS: std::ops::RangeInclusive<u8> = 1..=3;
+
 pub(crate) fn hover_bar_targets() -> Vec<UiTarget> {
-   vec![UiTarget::ParentOf(ParentTarget {
-      child: UiLeafTarget::Id(BAR_TEXT_ID.to_owned()),
-      depth: 1,
-   })]
+   BAR_DEPTHS
+      .map(|depth| {
+         UiTarget::ParentOf(ParentTarget {
+            child: UiLeafTarget::IdOrAutomation(BAR_TEXT_ID.to_owned()),
+            depth,
+         })
+      })
+      .collect()
+}
+
+/// Whether `node` is the message bar itself and not the box around one of its
+/// buttons. Discord names the element around the bar and puts the boxes into
+/// the bar without a name.
+pub(crate) fn is_message_bar(node: &UiNodeSnapshot) -> bool {
+   node
+      .ancestors
+      .first()
+      .and_then(|outer| outer.label.as_deref())
+      .is_some_and(|label| !label.is_empty())
+}
+
+/// The channel of `message_id`, Discord writes it into the name of the row,
+/// `chat-messages-<channel>-<message>`.
+pub(crate) fn ancestor_channel_id(ancestors: &[UiAncestorInfo], message_id: u64) -> Option<&str> {
+   let message = message_id.to_string();
+   ancestors.iter().find_map(|a| {
+      let (channel, row) = a
+         .automation_id
+         .as_deref()?
+         .strip_prefix("chat-messages-")?
+         .split_once('-')?;
+      validate_snowflake(channel).filter(|_| row == message)
+   })
 }
 
 pub(crate) fn parse_prefixed_snowflake(s: &str, prefix: &str) -> Option<u64> {
@@ -97,6 +132,24 @@ pub(crate) struct RawMessageCache {
    total_bytes: usize,
 }
 
+fn merge_message_json(previous: String, incoming: String) -> String {
+   let (Ok(Value::Object(mut base)), Ok(Value::Object(patch))) = (
+      serde_json::from_str::<Value>(&previous),
+      serde_json::from_str::<Value>(&incoming),
+   ) else {
+      return incoming;
+   };
+   let incoming_replaces_body = patch.contains_key("content") || patch.contains_key("author");
+   for (key, value) in patch {
+      base.insert(key, value);
+   }
+   match serde_json::to_string(&Value::Object(base)) {
+      Ok(merged) if merged.len() <= MAX_RAW_MESSAGE_COMPACT_BYTES => merged,
+      _ if incoming_replaces_body => incoming,
+      _ => previous,
+   }
+}
+
 impl RawMessageCache {
    pub(crate) fn has_id(&self, message_id: u64) -> bool {
       message_id != 0 && self.ids.contains(&message_id)
@@ -126,8 +179,7 @@ impl RawMessageCache {
    }
 
    pub(crate) fn insert(&mut self, id: &str, compact_json: String) {
-      let added = id.len().saturating_add(compact_json.len());
-      if let Some(pos) = self.entries.iter().position(|e| e.id == id) {
+      let compact_json = if let Some(pos) = self.entries.iter().position(|e| e.id == id) {
          if let Some(removed) = self.entries.remove(pos) {
             self.total_bytes = self
                .total_bytes
@@ -135,8 +187,14 @@ impl RawMessageCache {
             if let Some(n) = removed.id_num {
                self.ids.remove(&n);
             }
+            merge_message_json(removed.compact_json, compact_json)
+         } else {
+            compact_json
          }
-      }
+      } else {
+         compact_json
+      };
+      let added = id.len().saturating_add(compact_json.len());
       while self.entries.len() >= MAX_RAW_MESSAGE_CACHE_ENTRIES
          || self.total_bytes.saturating_add(added) > MAX_RAW_MESSAGE_CACHE_TOTAL_BYTES
       {

@@ -1,12 +1,19 @@
 use std::{
+   cell::Cell,
+   ffi::c_void,
    fs,
-   sync::PoisonError,
+   sync::{
+      Mutex,
+      PoisonError,
+   },
 };
 
 use phencord_common::{
    PhencordConfig,
    PhencordPaths,
 };
+use phencord_sigscan::StyleOffsets;
+use serde_json::json;
 
 #[cfg(unix)]
 use super::net_backup::{
@@ -15,6 +22,10 @@ use super::net_backup::{
    write_file_atomic_private,
 };
 use super::{
+   builder::{
+      Builder,
+      UI_IMG_ELEMENT_ID,
+   },
    callbacks::{
       ACTION_MD_VTBL,
       BACKDROP_MD_VTBL,
@@ -32,12 +43,16 @@ use super::{
    },
    raw_div::{
       INTERNED,
+      RawDiv,
+      RawImg,
       RawSelectOption,
       SharedString,
       SharedStringStatic,
       shared_string_to_str,
    },
+   symbols::GpuiSymbols,
 };
+use crate::plugins::api::Ui;
 
 #[test]
 fn mouse_down_box_vtables_have_zero_size_to_skip_discord_dealloc() {
@@ -257,6 +272,35 @@ fn apply_settings_json_preserves_security_fields_validates_backdrop_and_clears_q
 }
 
 #[test]
+fn old_backup_that_names_removed_plugins_is_restored() {
+   let ids = crate::plugins::tests_inventory::REMOVED_IDS;
+   let root = std::env::temp_dir().join(format!("phencord-old-backup-{}", std::process::id()));
+   let paths = PhencordPaths::from_root(root.clone());
+   paths.ensure_dirs().expect("create temp dirs");
+
+   let mut config = serde_json::to_value(PhencordConfig::default()).unwrap();
+   for &id in ids {
+      config["plugins"][id] = json!(true);
+      config["plugin_settings"][id] = json!({ "provider": "giphy" });
+   }
+   config["plugins"]["petpet"] = json!(true);
+   config["favorite_plugins"] = json!(ids);
+   let backup = json!({ "version": "0.3.6", "exported_at_unix": 123, "config": config });
+   let restored = apply_settings_json(&paths, &backup.to_string());
+   let saved = PhencordConfig::load_or_default(&paths.config_file);
+   let _ = fs::remove_dir_all(&root);
+
+   restored.expect("an old backup must be accepted");
+   let saved = saved.unwrap();
+   assert_eq!(saved.plugins.get("petpet"), Some(&true));
+   for &id in ids {
+      assert_eq!(saved.plugins.get(id), Some(&true), "{id}");
+      assert!(saved.plugin_settings.contains_key(id), "{id}");
+   }
+   assert_eq!(saved.favorite_plugins, ids);
+}
+
+#[test]
 fn url_and_filename_sanitizers_block_ssrf_and_injection() {
    assert!(
       validate_public_https_url("https://raw.githubusercontent.com/u/r/main/t.theme.css").is_ok()
@@ -391,6 +435,32 @@ fn select_tab_closes_theme_modal_when_switching_to_plugins() {
       !has_active_modal(),
       "switching from Themes to Plugins must dismiss open ThemeInfo modal"
    );
+}
+
+/// Discord draws no last frame of the settings when they close.
+#[test]
+fn settings_open_again_without_the_plugin_that_was_open_in_them() {
+   use super::state::{
+      ModalState,
+      OPEN_PLUGIN_MODAL,
+      PluginModal,
+      Tab,
+      has_active_modal,
+      select_tab,
+   };
+
+   let _input_guard = crate::native_input::INPUT_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   select_tab(Tab::Plugins);
+   *OPEN_PLUGIN_MODAL
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner) = Some(ModalState::Open(PluginModal::PluginInfo(
+      "dearrow".to_owned(),
+   )));
+   crate::settings::note_closed();
+   select_tab(Tab::Plugins);
+   assert!(!has_active_modal());
 }
 
 #[test]
@@ -760,30 +830,16 @@ fn clamp_img_metrics_clamps_bounds_and_non_finite_values() {
    assert_eq!(clamp_img_metrics(f32::INFINITY, 5.0), (16.0, 5.0));
 }
 
-#[test]
-fn push_img_url_does_not_intern_url_or_id_and_clamps_style() {
-   use std::{
-      ffi::c_void,
-      sync::Mutex,
-   };
+/// The address, its place in memory and the id of the picture built last.
+static SEEN: Mutex<(Option<String>, Option<usize>, Option<String>)> =
+   Mutex::new((None, None, None));
 
-   use phencord_sigscan::StyleOffsets;
+thread_local! {
+   static CHILDREN: Cell<usize> = const { Cell::new(0) };
+}
 
-   use super::{
-      builder::{
-         Builder,
-         UI_IMG_ELEMENT_ID,
-      },
-      raw_div::{
-         RawDiv,
-         RawImg,
-      },
-      symbols::GpuiSymbols,
-   };
-
-   static SEEN: Mutex<(Option<String>, Option<usize>, Option<String>)> =
-      Mutex::new((None, None, None));
-
+/// Builders that build nothing.
+fn mock_symbols() -> &'static GpuiSymbols {
    unsafe extern "C" fn mock_from_url(ptr: *const u8, len: usize) -> *mut c_void {
       let s = std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len) })
          .unwrap()
@@ -825,6 +881,7 @@ fn push_img_url_does_not_intern_url_or_id_and_clamps_style() {
       _p: *mut RawDiv,
       _c: *mut RawDiv,
    ) -> *mut RawDiv {
+      CHILDREN.set(CHILDREN.get() + 1);
       out
    }
    unsafe extern "C" fn mock_div_any(
@@ -956,10 +1013,36 @@ fn push_img_url_does_not_intern_url_or_id_and_clamps_style() {
       }),
       style_font_family_off:     None,
    };
+   &SYM
+}
 
+/// Without the whole row the parts before it would leak, in every frame.
+#[test]
+fn a_row_goes_without_a_picture_that_cannot_be_built() {
+   let builder = Builder::new(mock_symbols());
+   let picture = Ui::Picture {
+      url:   String::new(),
+      size:  16.0,
+      round: true,
+   };
+   assert!(builder.ui_div(&picture, 0).is_none());
+   let row = |children| {
+      Ui::Row {
+         gap: 0.0,
+         padding: 0.0,
+         children,
+      }
+   };
+   let row = row(vec![row(vec![]), picture, row(vec![])]);
+   assert!(builder.ui_div(&row, 0).is_some());
+   assert_eq!(CHILDREN.get(), 2);
+}
+
+#[test]
+fn push_img_url_does_not_intern_url_or_id_and_clamps_style() {
    let url =
       String::from("https://cdn.discordapp.com/avatars/123456789012345678/deadbeef.png?size=32");
-   let b = Builder::new(&SYM);
+   let b = Builder::new(mock_symbols());
    assert!(
       b.push_img_url(RawDiv::zeroed(), UI_IMG_ELEMENT_ID, &url, 16.0, 8.0)
          .is_some()

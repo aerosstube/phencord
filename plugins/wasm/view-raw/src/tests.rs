@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use phencord_sdk::{
    Cx,
    CxV2,
+   GetMessageRoute,
    Grant,
    GrantV2,
    HostApi,
@@ -19,6 +20,8 @@ use phencord_sdk::{
    NarratorUtterance,
    Plugin,
    PluginV2,
+   RestResponse,
+   RestRoute,
    SettingReader,
    SettingValue,
    StoreQuery,
@@ -36,7 +39,6 @@ use phencord_sdk::{
    UiOp,
    UiPanelItem,
    UiTarget,
-   Verdict,
 };
 use serde_json::json;
 
@@ -58,6 +60,7 @@ struct MockRawHost {
    copy_ok:     Option<Result<bool, HostError>>,
    toasts:      Vec<(String, ToastKind)>,
    store_reads: Vec<(u64, Vec<StoreQuery>)>,
+   asked:       Vec<RestRoute>,
    cancelled:   Vec<u64>,
    css:         Option<String>,
    next_req_id: u64,
@@ -212,6 +215,10 @@ impl HostApiV2 for MockRawHost {
       self.store_reads.push((self.next_req_id, queries.to_vec()));
       Ok(self.next_req_id)
    }
+   fn rest_send(&mut self, route: &RestRoute) -> Result<u64, HostError> {
+      self.asked.push(route.clone());
+      Ok(1000 + self.asked.len() as u64)
+   }
    fn cancel_request(&mut self, req_id: u64) -> Result<(), HostError> {
       self.cancelled.push(req_id);
       Ok(())
@@ -220,7 +227,6 @@ impl HostApiV2 for MockRawHost {
 
 fn default_settings() -> ViewRawSettings {
    ViewRawSettings {
-      click_method:         "Left".to_owned(),
       message_context_menu: false,
       sort_keys:            true,
       strip_sensitive_data: true,
@@ -245,7 +251,8 @@ fn sorts_keys_strips_sensitive_data_and_honors_target_toggles() {
       GrantV2::UiTapLayout,
       GrantV2::ContextMenus,
       GrantV2::ClipboardWrite,
-      GrantV2::DiscordStoreRead
+      GrantV2::DiscordStoreRead,
+      GrantV2::DiscordRestRead
    ]);
    assert!(m.hooks.contains(ImplementedHooks::UI_ACTION));
    assert!(!m.hooks.contains(ImplementedHooks::UI_MOUSE));
@@ -254,7 +261,6 @@ fn sorts_keys_strips_sensitive_data_and_honors_target_toggles() {
    assert!(m.hooks.contains(ImplementedHooks::MENU_CONTRIBUTOR));
 
    let settings = ViewRawSettings {
-      click_method: "Right".to_owned(),
       show_raw_guild: false,
       ..default_settings()
    };
@@ -273,7 +279,7 @@ fn sorts_keys_strips_sensitive_data_and_honors_target_toggles() {
    let pos_z = formatted.find("\"z_field\"").unwrap();
    assert!(pos_a < pos_id && pos_id < pos_z);
    assert!(inspect_raw_object(RawInspectKind::Guild, &json!({"id": "1"}), &settings).is_none());
-   assert!(build_css(&settings).contains("--phencord-viewraw-click: \"right\""));
+   assert!(build_css(&settings).contains("--phencord-viewraw-context-menu: 0"));
 
    let sensitive = json!({
        "id": "msg_sens_1",
@@ -308,76 +314,93 @@ fn sorts_keys_strips_sensitive_data_and_honors_target_toggles() {
    assert!(rendered.contains("public"));
 }
 
+/// What Discord 2.0.102043 draws over a message, seen in a live window. `at`
+/// is `0` for the box around a button and `1` for the bar.
+fn bar_node(message: u64, at: usize) -> UiNodeSnapshot {
+   let el = |label: Option<&str>| {
+      UiAncestorInfo {
+         id_name:       Some("el".to_owned()),
+         id_number:     Some(7),
+         automation_id: None,
+         label:         label.map(str::to_owned),
+      }
+   };
+   let around = [
+      el(None),
+      el(Some("Message Actions")),
+      el(None),
+      UiAncestorInfo {
+         id_name:       Some("msg".to_owned()),
+         id_number:     Some(message),
+         automation_id: Some(format!("chat-messages-130000000000000002-{message}")),
+         label:         Some("Mia , hi , 7:06 PM".to_owned()),
+      },
+   ];
+   UiNodeSnapshot {
+      node_handle:        1,
+      matched_target_idx: u16::try_from(at).unwrap(),
+      id_name:            Some("el".to_owned()),
+      id_number:          Some(8),
+      automation_id:      None,
+      label:              None,
+      child_count:        [2, 8][at],
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          around[at..].to_vec(),
+   }
+}
+
 #[test]
-fn shows_hover_button_only_for_cached_messages_and_uses_2_0_101686_anchor() {
+fn copies_messages_from_before_it_was_on() {
    let mut host = MockRawHost::default();
    let mut p = ViewRaw::default();
    p.apply_enable(&mut CxV2::new(&mut host)).unwrap();
-
-   let cached_id = 140_000_000_000_000_101u64;
-   let uncached_id = 140_000_000_000_000_102u64;
-
-   let hover_node = |ancestors: Vec<UiAncestorInfo>| {
-      UiNodeSnapshot {
-         node_handle: 0,
-         matched_target_idx: 0,
-         id_name: None,
-         id_number: None,
-         automation_id: None,
-         label: None,
-         child_count: 4,
-         background_rgba: None,
-         view_id: None,
-         nearest_id: None,
-         ancestors,
+   let message = 140_000_000_000_000_101u64;
+   assert!(
+      p.on_ui(&mut CxV2::new(&mut host), &bar_node(message, 0))
+         .is_empty(),
+      "a second button in the box of another one"
+   );
+   let ops = p.on_ui(&mut CxV2::new(&mut host), &bar_node(message, 1));
+   let [
+      UiOp::InsertElement(UiInsert {
+         index: 7,
+         element: UiElement::Leaf(UiLeafElement::IconButton(button)),
+      }),
+   ] = ops.as_slice()
+   else {
+      panic!("no button, {ops:?}");
+   };
+   let click = UiActionEvent {
+      action_id:    button.action_id.clone(),
+      target_id:    button.target_id.clone(),
+      payload_json: button.payload_json.clone(),
+   };
+   p.on_ui_action_v2(&mut CxV2::new(&mut host), &click);
+   assert_eq!(host.asked, vec![RestRoute::GetMessage(GetMessageRoute {
+      channel_id: "130000000000000002".to_owned(),
+      message_id: message.to_string(),
+   })]);
+   assert!(host.clipboard.is_empty() && host.toasts.is_empty());
+   let answer = |status_code: u16| {
+      RestResponse {
+         status_code,
+         body_json: json!({ "id": message.to_string(), "content": "old", "email": "a@b.c" })
+            .to_string(),
       }
    };
+   p.on_rest_response(&mut CxV2::new(&mut host), 1001, Ok(&answer(200)));
+   assert!(host.clipboard[0].contains("old") && !host.clipboard[0].contains("a@b.c"));
+   assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Success)]));
 
-   assert!(
-      p.on_ui(
-         &mut CxV2::new(&mut host),
-         &hover_node(vec![UiAncestorInfo {
-            id_name:       None,
-            id_number:     None,
-            automation_id: Some(format!("message-row-{uncached_id}")),
-            label:         None,
-         }])
-      )
-      .is_empty()
-   );
-
-   let msg = json!({ "id": cached_id.to_string(), "content": "cached msg" }).to_string();
-   assert_eq!(
-      p.on_incoming_message(&mut Cx::new(&mut host), &msg),
-      Verdict::Pass
-   );
-   assert!(p.has_cached_raw_message(cached_id));
-
-   let ops = p.on_ui(
-      &mut CxV2::new(&mut host),
-      &hover_node(vec![UiAncestorInfo {
-         id_name:       None,
-         id_number:     None,
-         automation_id: Some(format!("message-row-{cached_id}")),
-         label:         None,
-      }]),
-   );
-   assert!(matches!(ops.as_slice(), [UiOp::InsertElement(UiInsert {
-      index:   3,
-      element: UiElement::Leaf(UiLeafElement::IconButton(_)),
-   })]));
-
-   // Legacy `msg` named int still resolves cleanly.
-   let legacy_ops = p.on_ui(
-      &mut CxV2::new(&mut host),
-      &hover_node(vec![UiAncestorInfo {
-         id_name:       Some("msg".to_owned()),
-         id_number:     Some(cached_id),
-         automation_id: None,
-         label:         None,
-      }]),
-   );
-   assert_eq!(legacy_ops.len(), 1);
+   p.on_ui_action_v2(&mut CxV2::new(&mut host), &click);
+   p.on_rest_response(&mut CxV2::new(&mut host), 1002, Ok(&answer(404)));
+   assert_eq!(host.clipboard.len(), 1);
+   assert!(matches!(host.toasts.as_slice(), [
+      _,
+      (_, ToastKind::Failure)
+   ]));
 }
 
 #[test]
@@ -416,7 +439,7 @@ fn click_uses_live_settings_and_uncached_toasts_error() {
    host
       .settings
       .insert("stripSensitiveData".into(), SettingValue::Bool(true));
-   p.copy_cached_message(&mut CxV2::new(&mut host), &msg_id.to_string());
+   p.copy_message(&mut CxV2::new(&mut host), None, &msg_id.to_string());
    assert_eq!(host.clipboard.len(), 1);
    assert!(host.clipboard[0].contains("hello edited raw"));
    assert!(!host.clipboard[0].contains("secret-token"));
@@ -428,7 +451,7 @@ fn click_uses_live_settings_and_uncached_toasts_error() {
 
    host.clipboard.clear();
    host.toasts.clear();
-   p.copy_cached_message(&mut CxV2::new(&mut host), "999000000000000991");
+   p.copy_message(&mut CxV2::new(&mut host), None, "999000000000000991");
    assert!(host.clipboard.is_empty());
    assert!(matches!(host.toasts.as_slice(), [(_, ToastKind::Failure)]));
 
@@ -436,7 +459,7 @@ fn click_uses_live_settings_and_uncached_toasts_error() {
    host
       .settings
       .insert("showRawMessage".into(), SettingValue::Bool(false));
-   p.copy_cached_message(&mut CxV2::new(&mut host), &msg_id.to_string());
+   p.copy_message(&mut CxV2::new(&mut host), None, &msg_id.to_string());
    assert!(host.clipboard.is_empty() && host.toasts.is_empty());
    let _ = UiActionEvent {
       action_id:    String::new(),

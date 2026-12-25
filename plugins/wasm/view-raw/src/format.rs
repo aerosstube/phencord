@@ -12,17 +12,6 @@ use serde_json::{
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct ViewRawSettings {
    #[setting(
-        key = "clickMethod",
-        label = "Click Method",
-        description = "Change the button to view the raw content/data of any message.",
-        default = "Left",
-        options = [
-            ("Left Click to view the raw content.", "Left"),
-            ("Right click to view the raw content.", "Right"),
-        ]
-    )]
-   pub click_method:         String,
-   #[setting(
       key = "messageContextMenu",
       label = "Message Context Menu",
       description = "Show in message context menu",
@@ -228,15 +217,10 @@ pub fn inspect_raw_object(
 }
 
 pub fn build_css(settings: &ViewRawSettings) -> String {
-   let click = match settings.click_method.as_str() {
-      "Right" => "right",
-      _ => "left",
-   };
    let ctx_menu = usize::from(settings.message_context_menu);
    format!(
-      "/* Phencord: ViewRaw (click={click}, contextMenu={ctx_menu}) */\n\
+      "/* Phencord: ViewRaw (contextMenu={ctx_menu}) */\n\
          :root {{\n\
-           --phencord-viewraw-click: \"{click}\";\n\
            --phencord-viewraw-context-menu: {ctx_menu};\n\
          }}\n\
          .phencord-viewraw-modal pre {{\n\

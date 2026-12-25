@@ -13,7 +13,6 @@ use super::{
 use crate::plugins::permissions_rpc_dev::{
    ServerInfoExtra,
    ServerInfoSummary,
-   refresh_server_info_if_stale,
    server_info_picker_snapshot,
 };
 
@@ -106,7 +105,6 @@ fn render_selected_details(
 /// Renders the `Server Info` section with a clickable server picker over
 /// Discord's live store.
 pub(super) fn render_server_info_section(b: &Builder, mut root: RawDiv) -> RawDiv {
-   refresh_server_info_if_stale();
    let (guilds, selected_id, extras) = server_info_picker_snapshot();
 
    root = b.push_div(root, b.divider());

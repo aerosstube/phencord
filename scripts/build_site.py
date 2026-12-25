@@ -23,6 +23,7 @@ import release_notes
 import site_cord as cord
 import site_markdown as markdown
 import site_plugins
+from site_pictures import compare, figure, image, live, shot
 from site_themes import SHOWN, THEMES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,8 +57,6 @@ PICTURES = {
 # The size of the channel list and where the hidden channels are in it.
 CHANNELS, HIDDEN = (302, 645), (156, 366, 546)
 PAGES = ("home", "install", "plugins", "themes", "wallpapers", "vencord", "phoenix", "manual", "404")
-# How wide a picture is shown, so that a browser can take the smaller file.
-WIDTHS = {"full": "(min-width: 78rem) 70rem, 92vw", "half": "(min-width: 72rem) 46rem, 92vw", "list": "(min-width: 40rem) 19rem, 92vw"}
 CALL = re.compile(r"\{\{([\w-]+)((?:[^{}]|\{\w+\})*)\}\}")
 ADDRESS = re.compile(r'\b(href|src|srcset)="([^"]*)"')
 
@@ -119,45 +118,10 @@ def read_page(name):
     return dict(re.findall(r"^(\w+): ?(.*)$", head, re.MULTILINE)), body
 
 
-def picture_size(path):
-    """Width and height of a WebP file. Pages name them, so that nothing jumps while pictures load."""
-    data = path.read_bytes()[:30]
-    if data[12:16] == b"VP8X":
-        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
-    if data[12:16] == b"VP8L":
-        bits = int.from_bytes(data[21:25], "little")
-        return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
-    return int.from_bytes(data[26:28], "little") & 0x3FFF, int.from_bytes(data[28:30], "little") & 0x3FFF
-
-
-def image(name, alt, width="full", extra="", lazy=True):
-    size = picture_size(ROOT / SITE / "media" / f"{name}.webp")
-    later = ' loading="lazy"' if lazy else ""
-    return (
-        f'<img src="/media/{name}.webp" srcset="/media/{name}-800.webp 800w, /media/{name}.webp {size[0]}w" sizes="{WIDTHS[width]}"'
-        f' width="{size[0]}" height="{size[1]}" alt="{escape(alt)}" decoding="async"{later}{extra}>'
-    )
-
-
-def shot(name, alt, width="full", color=""):
-    return cord.held(image(name, alt, width), color)
-
-
-def compare(with_it, without, alt, alt_without):
-    """Two pictures of one window with a cord between them. style.css says where the cord hangs at first."""
-    pictures = image(without, alt_without, lazy=False) + image(with_it, alt, extra=' class="with"', lazy=False)
-    handle = '<span class="pull" aria-hidden="true"><i></i></span><input type="range" min="0" max="100" value="46" aria-label="How much of the window shows Phencord">'
-    return cord.held(f'<div class="stack">{pictures}</div>') + handle
-
-
-def figure(name, alt, caption):
-    return f'<figure>{shot(name, alt)}<figcaption>{caption}</figcaption></figure>'
-
-
 def picture_of(plugin):
     """The plugin at work. The names in the channel list are small, so its picture is a cutout, and a cord leads from the hidden channels to the caption."""
     if plugin.slug not in PICTURES:
-        return ""
+        return live(plugin.slug)
     name, width, alt = PICTURES[plugin.slug]
     if name != "channels":
         return f'<section class="part">{shot(name, alt, width)}</section>'
@@ -355,7 +319,7 @@ def where(totals):
         cells = "".join(f'<td role="cell" data-what="{what}"><span class="{state}">{word(system, state)}</span></td>' for what, state in states)
         rows.append(
             f'<tr role="row"><th scope="row" role="rowheader">{head_of(system)}</th><td role="cell"><div><b>{totals[system]}</b>'
-            f'{cord.thread(totals[system], totals["all"] - totals["waiting"])}</div></td>{cells}</tr>'
+            f'{cord.thread(totals[system], totals["all"])}</div></td>{cells}</tr>'
         )
     names = "".join(f'<th scope="col" role="columnheader">{name}</th>' for name in ("System", "Plugins that work, fully or partly", "Themes", "Wallpaper"))
     return (
@@ -555,7 +519,6 @@ def pages(release=None):
         "groups": groups(plugins),
         "system-choices": "".join(f'<label><input type="radio" name="system" value="{system}">{name}</label>' for system, name in SYSTEMS.items()),
         "plugin-list": plugin_list(plugins, markdown.site_link("plugins/")),
-        "waiting-list": "".join(f"<div><dt>{escape(name)}</dt><dd>{markdown.inline(reason, markdown.site_link('plugins/'))}</dd></div>" for name, reason in site_plugins.read_waiting(ROOT)),
         "manual": manual.body.partition("</ul>")[2],
         "manual-title": escape(manual.title),
         "manual-contents": "".join(f'<a href="#{name}">{escape(text)}</a>' for level, name, text in manual.headings if level == 2),

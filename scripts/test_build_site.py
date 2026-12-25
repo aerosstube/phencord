@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 import build_site as site
 import site_cord as cord
+import site_pictures as pictures
 
 URL = "https://example.com/some/path/"
 EMPTY = {"area", "base", "br", "circle", "col", "hr", "img", "input", "link", "meta", "path", "source", "stop", "use", "wbr"}
@@ -126,10 +127,10 @@ class SiteTests(unittest.TestCase):
                 file = FILES[target(path, image["src"])[0]]
                 self.assertIn("alt", image, path)
                 if file.suffix == ".webp":
-                    self.assertEqual((int(image["width"]), int(image["height"])), site.picture_size(file), image["src"])
+                    self.assertEqual((int(image["width"]), int(image["height"])), pictures.picture_size(file), image["src"])
                     self.assertGreater(len(image["alt"]), 20, image["src"])
                 for small in re.findall(r"(\S+) (\d+)w", image.get("srcset", "")):
-                    self.assertEqual(site.picture_size(FILES[target(path, small[0])[0]])[0], int(small[1]), small[0])
+                    self.assertEqual(pictures.picture_size(FILES[target(path, small[0])[0]])[0], int(small[1]), small[0])
 
     def test_search_engines_can_tell_the_pages_apart(self):
         titles = {path: tag(path, r"<title>(.*?)</title>") for path in HTML}
@@ -194,17 +195,13 @@ class SiteTests(unittest.TestCase):
     def test_numbers_come_from_the_list_of_plugins(self):
         totals = site.site_plugins.read_totals(site.ROOT)
         rows = re.findall(r'<th scope="row" role="rowheader">([^<]+?)(?: <span class="note">[^<]+</span>)?</th><td role="cell"><div><b>(\d+)</b><span class="thread" style="--n:(\d+);--all:(\d+)"', HTML["index.html"])
-        works = totals["all"] - totals["waiting"]
-        self.assertEqual(rows, [(name, *[str(totals[system])] * 2, str(works)) for system, name in site.SYSTEMS.items()])
-        self.assertIn(f"{works} plugins for Discord Phoenix", "".join(PAGES["plugins/index.html"].text))
+        self.assertEqual(rows, [(name, *[str(totals[system])] * 2, str(totals["all"])) for system, name in site.SYSTEMS.items()])
+        self.assertIn(f"{totals['all']} plugins for Discord Phoenix", "".join(PAGES["plugins/index.html"].text))
         for path in ("index.html", "plugins/index.html", "vencord/index.html", "phoenix/index.html"):
             page = " ".join("".join(PAGES[path].text).split())
-            self.assertRegex(page, rf"\b{works} (Vencord-style )?plugins\b", path)
-            self.assertNotRegex(page, rf"\b{totals['all']} (Vencord-style )?plugins\b", path)
-            if path != "index.html":
-                self.assertIn(f"{totals['waiting']} more are ", page.replace("more are waiting", "more are "), path)
+            self.assertRegex(page, rf"\b{totals['all']} (Vencord-style )?plugins\b", path)
         groups = re.findall(r'<a href="#([^"]+)">[^<]+ <span>(\d+)</span></a>', HTML["plugins/index.html"])
-        self.assertEqual(sum(int(count) for _, count in groups), works)
+        self.assertEqual(sum(int(count) for _, count in groups), totals["all"])
         for group, count in groups:
             self.assertEqual(HTML["plugins/index.html"].partition(f'<table id="{group}"')[2].partition("</table>")[0].count("<tr role=\"row\" data-works="), int(count), group)
         works = re.findall(r'<tr role="row" data-works="([^"]*)">', HTML["plugins/index.html"])
@@ -217,8 +214,8 @@ class SiteTests(unittest.TestCase):
         page = " ".join("".join(PAGES["plugins/dearrow/index.html"].text).split())
         for words in ("Install Phencord, then open", "You can turn it on or off without restarting Discord.", "sponsor.ajay.app", "can do nothing beyond this list, except reach other websites from Phencord's fixed list."):
             self.assertIn(words, page)
-        page = " ".join("".join(PAGES["plugins/platform-indicators/index.html"].text).split())
-        self.assertIn("Discord also shows List, Badges and Color Mobile Indicator. They do nothing yet.", page)
+        page = " ".join("".join(PAGES["plugins/call-timer/index.html"].text).split())
+        self.assertIn("Discord also shows Show In Hover Card. It does nothing yet.", page)
         self.assertIn("can do nothing beyond this list. It cannot open", page)
         page = " ".join("".join(PAGES["plugins/show-hidden-channels/index.html"].text).split())
         self.assertIn("ShowHiddenChannels takes its name and idea from Vencord", page)
@@ -293,11 +290,59 @@ class SiteTests(unittest.TestCase):
         figure = page.partition('<figure class="part channels">')[2].partition("</figure>")[0]
         self.assertRegex(figure, r"<figcaption>The rows named No&nbsp;Access are channels")
         width, height = map(int, re.search(r'<svg class="pointer" viewBox="0 0 (\d+) (\d+)"', figure).groups())
-        whole = site.picture_size(site.ROOT / site.SITE / "media/channels.webp")
+        whole = pictures.picture_size(site.ROOT / site.SITE / "media/channels.webp")
         self.assertAlmostEqual(whole[1] / whole[0], height / width, places=2)
         # Three pins in the picture and one next to it.
         pins = [float(x) for x in re.findall(r'<use href="#pin" x="([\d.]+)"', figure)]
         self.assertEqual([x < width for x in pins], [True, True, True, False])
+
+    def test_every_cutout_belongs_to_a_plugin_and_is_light(self):
+        slugs = {plugin.slug for plugin in site.site_plugins.read_plugins(site.ROOT)}
+        files = {path.stem.removeprefix("plugin-"): path for path in (site.ROOT / site.SITE / "media").glob("plugin-*.webp")}
+        self.assertEqual(set(pictures.LIVE), set(files))
+        self.assertLessEqual(set(pictures.LIVE), slugs - set(site.PICTURES))
+        for slug, path in files.items():
+            self.assertLessEqual(path.stat().st_size, 40_000, slug)
+            self.assertIn(path, FILES.values(), slug)
+
+    def test_a_cutout_says_what_it_shows(self):
+        for slug, shown in pictures.LIVE.items():
+            # One short sentence without a period, in the letters of an English keyboard.
+            self.assertRegex(shown["words"], r"^[A-Z0-9][ -~]{9,89}(?<![.!;])$", slug)
+            self.assertNotRegex(shown["words"], r" - |--", slug)
+            page = HTML[f"plugins/{slug}/index.html"]
+            figure = page.partition('<figure class="part live">')[2].partition("</figure>")[0]
+            self.assertIn(f'alt="{escape(shown["words"])}"', figure)
+            self.assertIn(f'<figcaption>{escape(shown["words"], quote=False)}</figcaption>', figure)
+        for slug in ("vc-narrator", "show-hidden-channels"):
+            self.assertNotIn(slug, pictures.LIVE)
+            self.assertNotIn('class="part live"', HTML[f"plugins/{slug}/index.html"])
+
+    def test_the_loop_stays_inside_the_cutout(self):
+        for slug, shown in pictures.LIVE.items():
+            figure = HTML[f"plugins/{slug}/index.html"].partition('<figure class="part live">')[2].partition("</figure>")[0]
+            self.assertEqual('<svg class="pointer"' in figure, "spot" in shown, slug)
+            if "spot" in shown:
+                width, height = map(int, re.search(r'<svg class="pointer" viewBox="0 0 (\d+) (\d+)"', figure).groups())
+                self.assertEqual((width, height), pictures.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp"), slug)
+                points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
+                self.assertTrue(all(1 <= x <= width - 1 and 1 <= y <= height - 1 for x, y in points), slug)
+
+    def test_the_tail_and_its_pin_stay_inside_the_cutout(self):
+        radius = float(re.search(r'<circle id="pin" r="([\d.]+)"', (site.ROOT / site.SITE / "materials.svg").read_text(encoding="utf-8"))[1])
+        for slug, shown in pictures.LIVE.items():
+            if "spot" not in shown:
+                self.assertNotIn("tail", shown, slug)
+                continue
+            figure = HTML[f"plugins/{slug}/index.html"].partition('<figure class="part live">')[2].partition("</figure>")[0]
+            width, height = pictures.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp")
+            points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
+            pins = [tuple(map(float, pin)) for pin in re.findall(r'<use href="#pin" x="([-\d.]+)" y="([-\d.]+)"', figure)]
+            # The pin holds the end of the cord, so the page has the tail that plugins.json asks for.
+            self.assertEqual(pins, points[-1:], slug)
+            self.assertAlmostEqual(math.dist(*points[-2:]), shown.get("tail", ("", 22))[1], delta=0.2, msg=slug)
+            (x, y), = pins
+            self.assertTrue(radius <= x <= width - radius and radius <= y <= height - radius, slug)
 
     def test_the_first_picture_is_loaded_at_once(self):
         for path in ("themes/index.html", "wallpapers/index.html"):
@@ -334,20 +379,18 @@ class SiteTests(unittest.TestCase):
     def test_text_is_escaped(self):
         for path, text in HTML.items():
             self.assertNotRegex(re.sub(r"<script.*?</script>", "", text, flags=re.DOTALL), r"&(?!#?\w+;)", path)
-        self.assertIn("Enable Client Themes &amp; App Icons", HTML["plugins/fakenitro/index.html"])
+        self.assertIn("Enable Client Themes", HTML["plugins/fakenitro/index.html"])
 
     def test_names_from_the_guides_are_escaped(self):
         plugins, convert = site.site_plugins.read_plugins(site.ROOT), site.markdown.convert
         odd = [replace(plugin, name=f"{plugin.name}<i>", group=f"{plugin.group} & <i>") for plugin in plugins]
         with (
             unittest.mock.patch.object(site.site_plugins, "read_plugins", lambda root: odd),
-            unittest.mock.patch.object(site.site_plugins, "read_waiting", lambda root: [("Waits<i>", "For a fix")]),
             unittest.mock.patch.object(site.markdown, "convert", lambda *given: replace(convert(*given), title="Manual<i>")),
         ):
             made = {page.path: page.body for page in site.pages()}
         for path, body in made.items():
             self.assertNotIn("<i>", body.replace('<span class="pull" aria-hidden="true"><i></i></span>', ""), path)
-        self.assertIn("<dt>Waits&lt;i&gt;</dt>", made["plugins/"])
         self.assertIn("<h1>Manual&lt;i&gt;</h1>", made["manual/"])
         self.assertIn("ShowHiddenChannels&lt;i&gt;</a>", made[""])
         group = f"{escape(plugins[0].group)} &amp; &lt;i&gt;"
@@ -457,6 +500,15 @@ class PartTests(unittest.TestCase):
         starts = {float(x) for x in re.findall(r'<path class="run[^"]*" d="M([\d.]+) ', cord.leaving_card())}
         self.assertEqual(len(starts), 1)
         self.assertLess(abs(starts.pop() - max(turns)), 1.5)
+
+    def test_the_tail_of_a_loop_goes_where_its_name_says(self):
+        for name in cord.TAILS:
+            for wide, high in ((30, 30), (150, 16), (15, 100)):
+                way = re.search(r'<path class="cord" d="M([^"]+)"', cord.loop((200, 200, wide, high), (400, 400), (name, 22)))[1]
+                *_, (ax, ay), (bx, by) = [tuple(map(float, point.split())) for point in way.split("L")]
+                sides = {"right": bx - 200, "left": 200 - bx, "down": by - ay, "up": ay - by}
+                self.assertTrue(all(sides[word] > 0 for word in name.split()), (name, wide, high))
+        self.assertEqual(cord.loop((200, 200, 30, 30), (400, 400)), cord.loop((200, 200, 30, 30), (400, 400), ("down right", 22)))
 
     def test_half_of_the_loop_is_behind_the_tag(self):
         self.assertRegex(site.tag("Words", "address"), r'^<a class="tag" href="address"><svg class="behind" .*?<use href="#tag-behind"/></svg><svg .*?<use href="#tag"/></svg>')

@@ -1,15 +1,8 @@
-//! Unified Host-Resident Plugin Registry, Compact Declarative Catalog &
-//! Strictly Lazy Lifecycle Manager.
+//! Unified Host-Resident Plugin Registry & Strictly Lazy Lifecycle Manager.
 //!
 //! Host-resident `Native` plugin (1 total):
 //! - `plugins/fakenitro/mod.rs` — native FakeNitro (emoji/sticker/GoLive/client
 //!   themes)
-//!
-//! Compact declarative catalog (`plugins/catalog/`):
-//! - 24 non-Native user stub entries (`13` `UnsupportedOnPhoenix`, `7`
-//!   `NotYetWorking`, `4` `BuiltIntoDiscord`) preserving all 31 `SettingDef`
-//!   keys
-//! - 1 hidden platform-unavailable marker (`noMiddleClickPaste`)
 //!
 //! **Lazy loading guarantee:** disabled plugins NEVER invoke `on_enable()`,
 //! NEVER attach native hooks, NEVER register CSS/theme tokens, and NEVER
@@ -23,7 +16,6 @@ pub mod api;
 pub mod fakenitro;
 
 #[forbid(unsafe_code)] mod availability;
-#[forbid(unsafe_code)] mod catalog;
 #[forbid(unsafe_code)] mod dispatch;
 #[forbid(unsafe_code)] mod host_helpers;
 #[forbid(unsafe_code)] mod lifecycle;
@@ -49,10 +41,7 @@ mod tests_availability_partial;
 mod tests_availability_rules;
 #[cfg(test)]
 #[forbid(unsafe_code)]
-mod tests_catalog;
-#[cfg(test)]
-#[forbid(unsafe_code)]
-mod tests_inventory;
+pub(crate) mod tests_inventory;
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod tests_lifecycle;
@@ -122,6 +111,11 @@ pub use lifecycle::{
    reset_for_tests,
 };
 #[allow(unused_imports)] pub use registry::all_native_specs;
+#[cfg_attr(
+   not(any(target_os = "macos", target_os = "windows")),
+   allow(unused_imports)
+)]
+pub use registry::is_no_f1_active;
 pub(crate) use registry::legacy_aliases;
 pub use registry::{
    FAKENITRO_SPEC,
@@ -129,14 +123,6 @@ pub use registry::{
    canonical_plugin_id,
    find_spec,
    is_enabled,
-};
-#[cfg_attr(
-   not(any(target_os = "macos", target_os = "windows")),
-   allow(unused_imports)
-)]
-pub use registry::{
-   is_no_f1_active,
-   is_no_middle_click_paste_active,
 };
 #[cfg(test)] pub use support::plugin_partial_notice;
 pub use support::{

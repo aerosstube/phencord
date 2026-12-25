@@ -23,7 +23,7 @@ fn manifest_has_no_dead_settings_and_requires_only_client_policy() {
    assert_eq!(m.base.name, "PictureInPicture");
    assert_eq!(
       m.base.description,
-      "Adds picture in picture to videos (next to the Download button)"
+      "Keeps a playing video or sound in a small floating player when you scroll away or change the channel"
    );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Media", "Utility"]);

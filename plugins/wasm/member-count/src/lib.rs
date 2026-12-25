@@ -12,14 +12,13 @@ use std::collections::{
    VecDeque,
 };
 
-pub use format::{
-   build_css,
-   format_member_count_summary,
-};
+pub use format::format_member_count_summary;
+use format::short;
 use parse::{
    GuildDeletePayload,
    GuildMemberListUpdatePayload,
    GuildPayload,
+   PassiveUpdatePayload,
    ReadyPayload,
    ReadySupplementalPayload,
    VoiceStateBatchPayload,
@@ -29,7 +28,6 @@ use phencord_sdk::{
    Cx,
    CxV2,
    GatewayEvent,
-   HostApiV2,
    Plugin,
    PluginError,
    PluginManifest,
@@ -37,10 +35,35 @@ use phencord_sdk::{
    PluginV2,
    SettingValue,
    Settings,
+   UiBoxSpec,
+   UiColor,
+   UiElement,
+   UiInsert,
+   UiLeafElement,
+   UiLeafTarget,
+   UiNodeSnapshot,
+   UiOp,
+   UiTarget,
+   UiTextOp,
+   UiTextSnapshot,
+   UiTextSpec,
+   helpers::note_on_name,
+   json_id_str,
 };
 use serde_json::json;
 
 pub const PANEL_ID: &str = "memberCount";
+/// The list of channels, its number is the open server.
+const CHANNEL_LIST_ID: &str = "channel-list-box";
+/// What stands in its place when no server is open. Groups have a member list
+/// too.
+const DM_LIST_ID: &str = "dm-list-box";
+/// The column on the right. Its first child cannot be seen, the second one is
+/// the list.
+const MEMBER_LIST_ID: &str = "member-list-aside";
+const TOOLTIP_PREFIX: &str = "mana-tooltip-of:";
+const COLOR_ONLINE_GREEN: u32 = 0x23A5_5AFF;
+const COLOR_MUTED: u32 = 0xB5BA_C1FF;
 const MAX_PANEL_ROWS: usize = 8;
 const MAX_GUILDS: usize = 512;
 const MAX_VOICE_USERS_PER_GUILD: usize = 512;
@@ -77,8 +100,58 @@ pub struct MemberCountSettings {
 pub struct GuildMemberCountEntry {
    pub name:     String,
    pub total:    u64,
-   pub online:   u64,
+   /// Discord tells it when the server gets opened.
+   pub online:   Option<u64>,
    pub in_voice: BTreeSet<String>,
+}
+
+fn places(settings: MemberCountSettings) -> Vec<UiTarget> {
+   if !settings.member_list {
+      return Vec::new();
+   }
+   [CHANNEL_LIST_ID, DM_LIST_ID, MEMBER_LIST_ID]
+      .map(|id| UiTarget::Leaf(UiLeafTarget::Id(id.to_owned())))
+      .to_vec()
+}
+
+fn text_places(settings: MemberCountSettings) -> Vec<UiTarget> {
+   settings
+      .tool_tip
+      .then(|| UiTarget::Leaf(UiLeafTarget::IdPrefix(TOOLTIP_PREFIX.to_owned())))
+      .into_iter()
+      .collect()
+}
+
+/// The line above the member list.
+fn line(guild: &GuildMemberCountEntry, show_voice: bool) -> UiElement {
+   let word = |text: String, color: u32| {
+      UiLeafElement::Text(UiTextSpec {
+         text,
+         color: Some(UiColor::Rgba(color)),
+         font_size_px: Some(12.0),
+         bold: true,
+         tooltip: None,
+      })
+   };
+   // Nothing to see, but with the gap behind it the line begins where the
+   // headings of the list do.
+   let mut children = vec![word(String::new(), COLOR_MUTED)];
+   if let Some(online) = guild.online {
+      children.push(word(
+         format!("{} Online", short(online)),
+         COLOR_ONLINE_GREEN,
+      ));
+   }
+   children.push(word(format!("{} Members", short(guild.total)), COLOR_MUTED));
+   if show_voice && !guild.in_voice.is_empty() {
+      let in_voice = short(guild.in_voice.len() as u64);
+      children.push(word(format!("{in_voice} In Voice"), COLOR_MUTED));
+   }
+   UiElement::Row(UiBoxSpec {
+      gap_px: Some(8.0),
+      padding_px: Some(8.0),
+      children,
+   })
 }
 
 #[phencord_sdk::plugin_v2(
@@ -89,18 +162,20 @@ pub struct GuildMemberCountEntry {
     tags = ["Servers", "Utility"],
     default_enabled = false,
     requires_restart = false,
-    needs = [Gateway, DynamicTheme],
-    needs_v2 = [SettingsPanelSnapshot],
+    needs = [Gateway],
+    needs_v2 = [SettingsPanelSnapshot, UiTapLayout, UiTapText],
     gateway_events = [
         "READY",
         "READY_SUPPLEMENTAL",
         "GUILD_CREATE",
+        "GUILD_UPDATE",
         "GUILD_DELETE",
         "VOICE_STATE_UPDATE",
         "VOICE_STATE_UPDATE_BATCH",
+        "PASSIVE_UPDATE_V2",
         "GUILD_MEMBER_LIST_UPDATE",
     ],
-    hooks = [GatewayEvent],
+    hooks = [GatewayEvent, UiLayout, UiText],
 )]
 #[derive(Debug, Default)]
 pub struct MemberCount {
@@ -108,6 +183,7 @@ pub struct MemberCount {
    order:             VecDeque<String>,
    total_voice_users: usize,
    last_panel_json:   Option<String>,
+   active_guild_id:   Option<String>,
 }
 
 impl MemberCount {
@@ -153,32 +229,38 @@ impl MemberCount {
       .to_string()
    }
 
-   fn publish_panel_if_changed(&mut self, show_voice: bool, host: &mut dyn HostApiV2) {
-      let payload = self.panel_snapshot_json(show_voice);
-      if self.last_panel_json.as_deref() == Some(payload.as_str()) {
-         return;
-      }
-      if host.publish_panel_snapshot(PANEL_ID, &payload).is_ok() {
+   fn publish_panel_if_changed(&mut self, cx: &mut CxV2<'_, MemberCountSettings>) {
+      let payload = self.panel_snapshot_json(cx.settings().voice_activity);
+      if self.last_panel_json.as_deref() != Some(payload.as_str())
+         && cx
+            .ui_tap()
+            .publish_panel_snapshot(PANEL_ID, &payload)
+            .is_ok()
+      {
          self.last_panel_json = Some(payload);
       }
    }
 
+   /// The one server with this name.
+   fn guild_named(&self, name: &str) -> Option<&GuildMemberCountEntry> {
+      let mut named = self.guilds.values().filter(|guild| guild.name == name);
+      named.next().filter(|_| named.next().is_none())
+   }
+
    fn insert_guild(&mut self, guild: GuildPayload) {
+      let name = guild.name();
       let Some(id) = guild.id else {
          return;
       };
-      let name = guild
-         .properties
-         .and_then(|p| p.name)
-         .or(guild.name)
-         .unwrap_or_else(|| id.clone());
+      let name = name.unwrap_or_else(|| id.clone());
       let total = guild.member_count.unwrap_or(0);
-      let online = match guild.approximate_presence_count.unwrap_or(0) {
+      let mut online = match guild.approximate_presence_count.unwrap_or(0) {
          0 => guild.presences,
-         n => n,
+         n => Some(n),
       };
 
       if let Some(prev) = self.guilds.remove(&id) {
+         online = online.or(prev.online);
          self.total_voice_users = self.total_voice_users.saturating_sub(prev.in_voice.len());
          if let Some(pos) = self.order.iter().position(|existing| existing == &id) {
             self.order.remove(pos);
@@ -257,38 +339,6 @@ impl MemberCount {
          self.total_voice_users = self.total_voice_users.saturating_sub(1);
       }
    }
-   pub fn enable_with_host(
-      &mut self,
-      settings: &MemberCountSettings,
-      host: &mut dyn HostApiV2,
-   ) -> Result<(), PluginError> {
-      let css = build_css(settings);
-      host.set_css(&css)?;
-      self.last_panel_json = None;
-      self.publish_panel_if_changed(settings.voice_activity, host);
-      Ok(())
-   }
-
-   pub fn disable_with_host(&mut self, host: &mut dyn HostApiV2) {
-      self.guilds.clear();
-      self.order.clear();
-      self.total_voice_users = 0;
-      self.last_panel_json = None;
-      let _ = host.clear_panel_snapshot(PANEL_ID);
-      let _ = host.clear_css();
-      let _ = host.clear_semantic_tokens();
-   }
-
-   pub fn on_setting_changed_with_host(
-      &mut self,
-      settings: &MemberCountSettings,
-      host: &mut dyn HostApiV2,
-   ) {
-      let css = build_css(settings);
-      let _ = host.set_css(&css);
-      self.publish_panel_if_changed(settings.voice_activity, host);
-   }
-
    fn apply_gateway_event(&mut self, event: &GatewayEvent) -> bool {
       // Filter event.name strictly BEFORE any JSON deserialization.
       match event.name.as_str() {
@@ -311,15 +361,28 @@ impl MemberCount {
             self.insert_guild(data);
             true
          },
+         "GUILD_UPDATE" => {
+            let Ok(data) = serde_json::from_str::<GuildPayload>(&event.payload_json) else {
+               return false;
+            };
+            let known = data.id.as_deref().and_then(|id| self.guilds.get_mut(id));
+            let (Some(known), Some(name)) = (known, data.name()) else {
+               return false;
+            };
+            known.name = name;
+            true
+         },
          "GUILD_DELETE" => {
             let Ok(data) = serde_json::from_str::<GuildDeletePayload>(&event.payload_json) else {
                return false;
             };
-            if let Some(id) = data.id.as_deref() {
-               self.remove_guild(id);
-               return true;
+            match data.id.as_deref() {
+               Some(id) if data.unavailable != Some(true) => {
+                  self.remove_guild(id);
+                  true
+               },
+               _ => false,
             }
-            false
          },
          "READY_SUPPLEMENTAL" => {
             let Ok(data) = serde_json::from_str::<ReadySupplementalPayload>(&event.payload_json)
@@ -351,6 +414,25 @@ impl MemberCount {
             }
             true
          },
+         // Servers that are not open.
+         "PASSIVE_UPDATE_V2" => {
+            let Ok(update) = serde_json::from_str::<PassiveUpdatePayload>(&event.payload_json)
+            else {
+               return false;
+            };
+            let gid = update.guild_id.as_deref();
+            for user in update.removed_voice_states.iter().flatten() {
+               self.apply_voice_state(gid, VoiceStatePayload {
+                  guild_id:   None,
+                  user_id:    json_id_str(Some(user)),
+                  channel_id: None,
+               });
+            }
+            for vs in update.updated_voice_states {
+               self.apply_voice_state(gid, vs);
+            }
+            true
+         },
          "GUILD_MEMBER_LIST_UPDATE" => {
             let Ok(update) =
                serde_json::from_str::<GuildMemberListUpdatePayload>(&event.payload_json)
@@ -363,7 +445,7 @@ impl MemberCount {
                .and_then(|id| self.guilds.get_mut(id))
             {
                if let Some(online) = update.online_count {
-                  entry.online = online;
+                  entry.online = Some(online);
                }
                if update.id.as_deref() == Some("everyone") {
                   if let Some(total) = update.member_count {
@@ -375,17 +457,6 @@ impl MemberCount {
             false
          },
          _ => false,
-      }
-   }
-
-   pub fn on_gateway_event_with_host(
-      &mut self,
-      settings: &MemberCountSettings,
-      event: &GatewayEvent,
-      host: &mut dyn HostApiV2,
-   ) {
-      if self.apply_gateway_event(event) {
-         self.publish_panel_if_changed(settings.voice_activity, host);
       }
    }
 }
@@ -409,17 +480,10 @@ impl PluginV2 for MemberCount {
 
    fn enable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) -> Result<(), PluginError> {
       let settings = *cx.settings();
-      let css = build_css(&settings);
-      cx.ui().set_css(&css)?;
+      cx.ui_tap().set_ui_targets(&places(settings))?;
+      cx.ui_tap().set_ui_text_scopes(&text_places(settings))?;
       self.last_panel_json = None;
-      let payload = self.panel_snapshot_json(settings.voice_activity);
-      if cx
-         .ui_tap()
-         .publish_panel_snapshot(PANEL_ID, &payload)
-         .is_ok()
-      {
-         self.last_panel_json = Some(payload);
-      }
+      self.publish_panel_if_changed(cx);
       Ok(())
    }
 
@@ -428,9 +492,10 @@ impl PluginV2 for MemberCount {
       self.order.clear();
       self.total_voice_users = 0;
       self.last_panel_json = None;
+      self.active_guild_id = None;
+      let _ = cx.ui_tap().set_ui_targets(&[]);
+      let _ = cx.ui_tap().set_ui_text_scopes(&[]);
       let _ = cx.ui_tap().clear_panel_snapshot(PANEL_ID);
-      let _ = cx.ui().clear_css();
-      let _ = cx.ui().clear_semantic_tokens();
    }
 
    fn on_setting_changed_v2(
@@ -440,31 +505,61 @@ impl PluginV2 for MemberCount {
       _value: &SettingValue,
    ) {
       let settings = *cx.settings();
-      let css = build_css(&settings);
-      let _ = cx.ui().set_css(&css);
-      let payload = self.panel_snapshot_json(settings.voice_activity);
-      if self.last_panel_json.as_deref() != Some(payload.as_str())
-         && cx
-            .ui_tap()
-            .publish_panel_snapshot(PANEL_ID, &payload)
-            .is_ok()
-      {
-         self.last_panel_json = Some(payload);
-      }
+      let _ = cx.ui_tap().set_ui_targets(&places(settings));
+      let _ = cx.ui_tap().set_ui_text_scopes(&text_places(settings));
+      self.publish_panel_if_changed(cx);
+      let _ = cx.ui().request_refresh();
    }
 
    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+      let shown = |plugin: &Self| {
+         let guild = plugin.guilds.get(plugin.active_guild_id.as_deref()?)?;
+         Some((guild.online, guild.total, guild.in_voice.len()))
+      };
+      let before = shown(self);
       if self.apply_gateway_event(event) {
-         let payload = self.panel_snapshot_json(cx.settings().voice_activity);
-         if self.last_panel_json.as_deref() != Some(payload.as_str())
-            && cx
-               .ui_tap()
-               .publish_panel_snapshot(PANEL_ID, &payload)
-               .is_ok()
-         {
-            self.last_panel_json = Some(payload);
+         self.publish_panel_if_changed(cx);
+         if shown(self) != before {
+            let _ = cx.ui().request_refresh();
          }
       }
+   }
+
+   fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
+      match (node.id_name.as_deref(), node.id_number) {
+         (Some(CHANNEL_LIST_ID), Some(guild)) => self.active_guild_id = Some(guild.to_string()),
+         (Some(DM_LIST_ID), _) => self.active_guild_id = None,
+         (Some(MEMBER_LIST_ID), _) => {
+            let guild = self
+               .active_guild_id
+               .as_deref()
+               .and_then(|id| self.guilds.get(id));
+            if let Some(guild) = guild.filter(|guild| guild.total > 0) {
+               return vec![UiOp::InsertElement(UiInsert {
+                  index:   1,
+                  element: line(guild, cx.settings().voice_activity),
+               })];
+            }
+         },
+         _ => {},
+      }
+      Vec::new()
+   }
+
+   fn on_ui_text(
+      &mut self,
+      _cx: &mut CxV2<'_, Self::Settings>,
+      snap: &UiTextSnapshot,
+   ) -> Vec<UiTextOp> {
+      let Some(guild) = self.guild_named(&snap.text).filter(|guild| guild.total > 0) else {
+         return Vec::new();
+      };
+      let total = short(guild.total);
+      let counts = match guild.online {
+         Some(online) => format!("{} of {total} online", short(online)),
+         None => format!("{total} members"),
+      };
+      vec![UiTextOp::SetText(note_on_name(&snap.text, &counts))]
    }
 }
 

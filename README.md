@@ -46,9 +46,9 @@ Windows and Macs with Apple Silicon get everything below. Linux and Intel Macs g
 
 ## Plugins, themes and wallpapers
 
-### 126 plugins with the names you know
+### 141 plugins with the names you know
 
-Most of the plugins start and stop while Discord is running, and Phencord tells you when one needs a restart. Of the 141 built-in plugins, 126 work today on at least one system, fully or partly. The other 15 are waiting for a fix.
+Most of the plugins start and stop while Discord is running, and Phencord tells you when one needs a restart. All 141 built-in plugins work on at least one system, fully or partly.
 
 - **FakeNitro** sends emoji and stickers from any server. Others see them as pictures.
 - **ShowHiddenChannels** lists channels you cannot open and shows who is in the voice channels. Channel names and messages stay hidden, because Discord does not send them.
@@ -86,11 +86,11 @@ Set a picture as the background of the whole window and choose how much of it sh
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something today, of 141 | 124 | 125 | 64 | 44 |
+| Plugins that do something today, of 141 | 141 | 140 | 69 | 50 |
 | Themes | ✓ | ✓ | - | ✓ |
 | Wallpaper | ✓ | ✓ | - | - |
 
-Checked with Discord Phoenix 2.0.102043. We counted the plugins by reading the code of each one, not by trying every one by hand. Nobody has tried Phencord on an Intel Mac yet. Windows and Linux here mean standard 64-bit PCs. There are [installers for Windows and Linux on ARM](https://github.com/aerosstube/phencord/releases/latest) too, but Phencord has no settings pages there yet, and Discord's own build for Linux on ARM has expired.
+Checked with Discord Phoenix 2.0.102043. We counted the plugins by reading the code of each one. On Windows we also tried all of them in Discord, except some that only make sounds, need a real call or work in other programs. Nobody has tried Phencord on an Intel Mac yet. Windows and Linux here mean standard 64-bit PCs. There are [installers for Windows and Linux on ARM](https://github.com/aerosstube/phencord/releases/latest) too, but Phencord has no settings pages there yet, and Discord's own build for Linux on ARM has expired.
 
 With all plugins on, Discord opens 0.3 seconds later on Windows and 0.1 seconds later on Linux. On a Mac we could not measure a difference. [How we measured](https://github.com/aerosstube/phencord/pull/62)
 

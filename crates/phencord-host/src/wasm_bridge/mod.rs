@@ -14,7 +14,6 @@ mod host_caches;
 mod host_impl;
 mod host_ui;
 mod live;
-mod mention_avatars_bridge;
 mod registry;
 mod restart;
 mod settings_diff;
@@ -29,6 +28,7 @@ mod v2_overlay;
 mod v2_policy_state;
 mod v2_policy_wave3;
 mod v2_spoiler_bridge;
+mod v2_stream_preview;
 mod v2_timers;
 mod v2_wave4_bridge;
 pub(crate) mod voice_hooks;
@@ -80,6 +80,7 @@ pub(crate) use dispatch::{
    dispatch_timer,
    evaluate_open_url,
    remember_gateway_event,
+   remember_message,
 };
 use host_impl::LoaderHostBackend;
 pub(crate) use live::takes_events;
@@ -145,6 +146,7 @@ use snapshot::{
    host_dynamic_theme_fingerprint,
    publish_ui_snapshot,
 };
+pub(crate) use toolbox::is_toolbox_plugin;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use v2_backend_policy::{
@@ -160,6 +162,7 @@ pub(crate) use v2_backend_policy::{
    set_telemetry_policy,
    set_typing_suppression,
 };
+pub(crate) use v2_dispatch::press_plugin_button;
 #[allow(unused_imports)]
 pub(crate) use v2_policy_state::{
    active_custom_idle_timeout_ms,

@@ -13,6 +13,7 @@ mod x64;
 pub use callers::find_callers;
 pub(crate) use callers::find_callers_near;
 pub(crate) use saved_args::{
+   arm64_stp,
    keeps_args,
    keeps_saved_args,
 };

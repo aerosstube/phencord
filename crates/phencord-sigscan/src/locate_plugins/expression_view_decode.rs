@@ -3,7 +3,10 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
+use std::collections::{
+   HashMap,
+   HashSet,
+};
 
 use super::composer_decode::Func;
 use crate::{
@@ -13,6 +16,7 @@ use crate::{
       StepOp,
       arg0_reg,
       arg1_reg,
+      arm64_stp,
       change_of,
       decode_func,
       is_stack_reg,
@@ -135,70 +139,166 @@ pub(super) fn saves_sret(img: &BinaryImage<'_>, steps: &[Step]) -> bool {
    keeps_saved_args(img, steps, &[sret_reg(img)], 0)
 }
 
+const NONE_QUERY_LOOKBACK: usize = 32;
+
+fn is_callee_saved(img: &BinaryImage<'_>, reg: u8) -> bool {
+   match (img.arch, img.format) {
+      (Arch::Arm64, _) => (19..=29).contains(&reg),
+      (Arch::X64, BinaryFormat::Pe) => matches!(reg, 3 | 5 | 6 | 7 | 12..=15),
+      (Arch::X64, _) => matches!(reg, 3 | 5 | 12..=15),
+   }
+}
+
 /// Checks whether the call site in `GifView::new` stores
 /// `Option::<Query>::None` (`-1`) into the `arg1` slot passed to `gif_load`.
+/// Handles store-then-address, address-then-store, register-sourced `-1`,
+/// ARM64 `stp` (`rt1` and `rt2`), and hoisted `-1` setup across a 32-step
+/// window uniformly on AArch64 and x86-64.
 pub(super) fn passes_none_query(img: &BinaryImage<'_>, preceding: &[Step]) -> bool {
-   let window = &preceding[preceding.len().saturating_sub(10)..];
-   match img.arch {
-      Arch::X64 => {
-         let query_reg = arg1_reg(img);
-         let mut stored_none = false;
-         for step in window {
-            match step.op {
-               StepOp::Store {
-                  base,
-                  offset: 0,
-                  size: 8,
-                  imm: Some(u64::MAX),
-                  ..
-               } if base == query_reg => stored_none = true,
-               StepOp::Call { .. } | StepOp::IndirectBranch => stored_none = false,
-               _ if writes_reg(img, step, query_reg) => stored_none = false,
-               _ => {},
-            }
+   let window = &preceding[preceding.len().saturating_sub(NONE_QUERY_LOOKBACK)..];
+   let query_reg = arg1_reg(img);
+   let mut neg_one_regs: HashSet<u8> = HashSet::new();
+   let mut none_slots: HashSet<(u8, i64)> = HashSet::new();
+   let mut slot_regs: HashMap<u8, (u8, i64)> = HashMap::new();
+
+   let record_store = |base: u8,
+                       offset: i64,
+                       size: u8,
+                       is_neg1: bool,
+                       slot_regs: &HashMap<u8, (u8, i64)>,
+                       none_slots: &mut HashSet<(u8, i64)>| {
+      let mut targets = [(base, offset), (0, 0)];
+      let mut count = 1usize;
+      if let Some(&(sb, soff)) = slot_regs.get(&base) {
+         if let Some(full) = soff.checked_add(offset) {
+            targets[1] = (sb, full);
+            count = 2;
          }
-         stored_none
-      },
-      Arch::Arm64 => {
-         let mut neg_one_regs = HashSet::new();
-         let mut none_slots = HashSet::new();
-         let mut arg1_is_none = false;
-         for step in window {
-            match step.op {
-               StepOp::MovImm {
-                  reg,
-                  value: u64::MAX,
-               } => {
+      }
+      for &(tb, toff) in &targets[..count] {
+         if is_neg1 && size == 8 {
+            none_slots.insert((tb, toff));
+         } else {
+            let end = toff.saturating_add(i64::from(size.max(1)));
+            none_slots
+               .retain(|&(sb, soff)| !(sb == tb && soff < end && toff < soff.saturating_add(8)));
+         }
+      }
+   };
+
+   let invalidate = |reg: u8,
+                     neg_one_regs: &mut HashSet<u8>,
+                     slot_regs: &mut HashMap<u8, (u8, i64)>,
+                     none_slots: &mut HashSet<(u8, i64)>| {
+      neg_one_regs.remove(&reg);
+      slot_regs.retain(|&k, &mut (base, _)| k != reg && base != reg);
+      none_slots.retain(|&(base, _)| base != reg);
+   };
+
+   for step in window {
+      if img.arch == Arch::Arm64 {
+         if let Some((base, rt1, rt2, off1, off2)) = arm64_stp(img, step.va) {
+            let size = if off2.wrapping_sub(off1) == 8 { 8 } else { 4 };
+            for (rt, off) in [(rt1, off1), (rt2, off2)] {
+               let is_neg1 = size == 8 && rt != 31 && neg_one_regs.contains(&rt);
+               record_store(base, off, size, is_neg1, &slot_regs, &mut none_slots);
+            }
+            continue;
+         }
+      }
+      match step.op {
+         StepOp::MovImm { reg, value } => {
+            if !(img.arch == Arch::Arm64 && reg == 31) {
+               invalidate(reg, &mut neg_one_regs, &mut slot_regs, &mut none_slots);
+               if value == u64::MAX {
                   neg_one_regs.insert(reg);
-               },
-               StepOp::Store {
-                  reg: Some(r),
-                  base,
-                  offset,
-                  size: 8,
-                  ..
-               } if neg_one_regs.contains(&r) => {
-                  none_slots.insert((base, offset));
-               },
-               StepOp::AddImm { rd: 1, rn, imm } => {
-                  arg1_is_none = none_slots.contains(&(rn, imm));
-                  neg_one_regs.remove(&1);
-               },
-               StepOp::Call { .. } | StepOp::IndirectBranch => {
-                  neg_one_regs.clear();
-                  none_slots.clear();
-                  arg1_is_none = false;
-               },
-               _ => {
-                  neg_one_regs.retain(|&r| !writes_reg(img, step, r));
-                  if writes_reg(img, step, 1) {
-                     arg1_is_none = false;
-                  }
-               },
+               }
             }
-         }
-         arg1_is_none
-      },
+         },
+         StepOp::MovReg { rd, rm } => {
+            if img.arch == Arch::Arm64 && rd == 31 {
+               continue;
+            }
+            let is_neg1 = !(img.arch == Arch::Arm64 && rm == 31) && neg_one_regs.contains(&rm);
+            let slot = if img.arch == Arch::Arm64 && rm == 31 {
+               None
+            } else {
+               slot_regs
+                  .get(&rm)
+                  .copied()
+                  .or_else(|| is_stack_reg(img.arch, rm).then_some((rm, 0)))
+            };
+            if rd != rm {
+               invalidate(rd, &mut neg_one_regs, &mut slot_regs, &mut none_slots);
+            }
+            if is_neg1 {
+               neg_one_regs.insert(rd);
+            }
+            if let Some(s) = slot {
+               slot_regs.insert(rd, s);
+            }
+         },
+         StepOp::AddImm { rd, rn, imm } => {
+            if rd == rn && is_stack_reg(img.arch, rd) {
+               invalidate(rd, &mut neg_one_regs, &mut slot_regs, &mut none_slots);
+               continue;
+            }
+            let resolved = slot_regs
+               .get(&rn)
+               .and_then(|&(sb, soff)| soff.checked_add(imm).map(|o| (sb, o)))
+               .unwrap_or((rn, imm));
+            invalidate(rd, &mut neg_one_regs, &mut slot_regs, &mut none_slots);
+            slot_regs.insert(rd, resolved);
+         },
+         StepOp::Store {
+            reg,
+            base,
+            offset,
+            size,
+            imm,
+         } => {
+            let is_neg1 = size == 8
+               && (imm == Some(u64::MAX)
+                  || reg.is_some_and(|r| {
+                     !(img.arch == Arch::Arm64 && r == 31) && neg_one_regs.contains(&r)
+                  }));
+            record_store(base, offset, size, is_neg1, &slot_regs, &mut none_slots);
+         },
+         StepOp::Call { .. } | StepOp::IndirectBranch => {
+            neg_one_regs.retain(|&r| is_callee_saved(img, r));
+            slot_regs.retain(|&r, &mut (base, _)| {
+               is_callee_saved(img, r)
+                  && (is_stack_reg(img.arch, base) || is_callee_saved(img, base))
+            });
+            none_slots.clear();
+         },
+         _ => {
+            let mut written = Vec::new();
+            for &r in &neg_one_regs {
+               if writes_reg(img, step, r) {
+                  written.push(r);
+               }
+            }
+            for &r in slot_regs.keys() {
+               if writes_reg(img, step, r) {
+                  written.push(r);
+               }
+            }
+            for &(base, _) in &none_slots {
+               if !(img.arch == Arch::Arm64 && base == 31) && writes_reg(img, step, base) {
+                  written.push(base);
+               }
+            }
+            for r in written {
+               invalidate(r, &mut neg_one_regs, &mut slot_regs, &mut none_slots);
+            }
+         },
+      }
+   }
+   if let Some(&slot) = slot_regs.get(&query_reg) {
+      none_slots.contains(&slot)
+   } else {
+      none_slots.contains(&(query_reg, 0))
    }
 }
 

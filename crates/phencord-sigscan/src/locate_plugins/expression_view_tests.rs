@@ -606,3 +606,98 @@ fn expression_view_accepts_platform_probes_stp_rt2_and_outlined_stubs() {
    assert_eq!(sigs.emoji_view_new_rva, names.at("emoji_new"));
    assert_eq!(sigs.gif_view_load_rva, names.at("gif_load"));
 }
+
+#[test]
+fn passes_none_query_accepts_reordered_stores_hoisted_neg1_and_stp_rt2() {
+   let with_query = |setup: Vec<Op>| -> Prog {
+      let mut prog = pickers(GIF, EMOJI);
+      let gif_new = prog.iter_mut().find(|(n, _)| *n == "gif_new").unwrap();
+      gif_new.1 = body(&[
+         &SAVE_SRET,
+         &[Op::Loc(GIF), Op::Pad(0x200)],
+         &HOME_PAGE,
+         &setup,
+         &[Op::Call("gif_load"), Op::Call("gif_search")],
+         &COPY_GIF,
+         &[Op::Call("copy")],
+      ]);
+      prog
+   };
+
+   // 1. x86-64: store `-1` into stack slot BEFORE `lea arg1, [rbp+0x40]`;
+   //    ARM64: compute `add x1, sp, #0x40` BEFORE `mov x8, #-1; str x8, [x1]`.
+   let flipped_order = vec![
+      Op::Arm(&[0x9101_03E1, 0x9280_0008, 0xF900_0028]),
+      Op::Pe(&[
+         0x48, 0xC7, 0x45, 0x40, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8D, 0x55, 0x40,
+      ]),
+      Op::Elf(&[
+         0x48, 0xC7, 0x45, 0x40, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8D, 0x75, 0x40,
+      ]),
+   ];
+   for target in targets() {
+      let (sigs, names) = scan(target, &with_query(flipped_order.clone()));
+      assert_eq!(
+         sigs.gif_view_load_rva,
+         names.at("gif_load"),
+         "{target:?}: flipped store/address order"
+      );
+   }
+
+   // 2. x86-64: register-sourced `-1` (`mov rax, -1; lea arg1, [rbp+0x40]; mov
+   //    [arg1], rax`), ARM64: `mov x8, #-1` hoisted 16 instructions before
+   //    `str` + `add x1`.
+   let hoisted_or_reg = vec![
+      Op::Arm(&[0x9280_0008]),
+      Op::Arm(&[0xD503_201F; 14]),
+      Op::Arm(&[0xF900_23E8, 0x9101_03E1]),
+      Op::Pe(&[
+         0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8D, 0x55, 0x40, 0x48, 0x89, 0x02,
+      ]),
+      Op::Elf(&[
+         0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8D, 0x75, 0x40, 0x48, 0x89, 0x06,
+      ]),
+   ];
+   for target in targets() {
+      let (sigs, names) = scan(target, &with_query(hoisted_or_reg.clone()));
+      assert_eq!(
+         sigs.gif_view_load_rva,
+         names.at("gif_load"),
+         "{target:?}: hoisted or register-sourced -1"
+      );
+   }
+
+   // 3. ARM64: `stp x9, x8, [sp, #0x38]` stores `-1` via `rt2` at `sp + 0x40`.
+   let arm_stp_rt2 = vec![Op::Arm(&[0x9280_0008, 0xA903_A3E9, 0x9101_03E1])];
+   let (sigs, names) = scan((BinaryFormat::MachO, Arch::Arm64), &with_query(arm_stp_rt2));
+   assert_eq!(sigs.gif_view_load_rva, names.at("gif_load"));
+
+   // 4. Decoys: overwriting the `-1` slot with `0`, or clobbering `arg1` after
+   // storing `-1` directly into `[arg1]`, must still be rejected.
+   let overwritten_slot = vec![
+      Op::Arm(&[0x9280_0008, 0xF900_23E8, 0xF900_23FF, 0x9101_03E1]),
+      Op::Pe(&[
+         0x48, 0xC7, 0x45, 0x40, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0xC7, 0x45, 0x40, 0x00, 0x00, 0x00,
+         0x00, 0x48, 0x8D, 0x55, 0x40,
+      ]),
+      Op::Elf(&[
+         0x48, 0xC7, 0x45, 0x40, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0xC7, 0x45, 0x40, 0x00, 0x00, 0x00,
+         0x00, 0x48, 0x8D, 0x75, 0x40,
+      ]),
+   ];
+   let clobbered_arg1 = vec![
+      Op::Arm(&[0x9101_03E1, 0x9280_0008, 0xF900_0028, 0xAA14_03E1]),
+      Op::Pe(&[
+         0x48, 0x8D, 0x55, 0x40, 0x48, 0xC7, 0x02, 0xFF, 0xFF, 0xFF, 0xFF, 0x4C, 0x89, 0xE2,
+      ]),
+      Op::Elf(&[
+         0x48, 0x8D, 0x75, 0x40, 0x48, 0xC7, 0x06, 0xFF, 0xFF, 0xFF, 0xFF, 0x4C, 0x89, 0xE6,
+      ]),
+   ];
+   for target in targets() {
+      let (sigs, _) = scan(target, &with_query(overwritten_slot.clone()));
+      assert_eq!(sigs.gif_view_load_rva, None, "{target:?}: overwritten slot");
+      let (sigs, _) = scan(target, &with_query(clobbered_arg1.clone()));
+      assert_eq!(sigs.gif_view_load_rva, None, "{target:?}: clobbered arg1");
+   }
+}

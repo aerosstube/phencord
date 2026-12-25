@@ -15,7 +15,6 @@ use api::{
    MAX_USER_DECORS,
    PresetDecoration,
    clamp_tooltip,
-   is_snowflake,
    parse_presets_response,
    parse_user_decorations_map,
    user_decoration_url,
@@ -43,19 +42,21 @@ use phencord_sdk::{
    UiColor,
    UiElement,
    UiLeafElement,
-   UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
    UiSurfaceKind,
    UiTarget,
    UiTextSpec,
+   profile::{
+      OpenProfile,
+      Profile,
+   },
 };
 
 const MAX_IN_FLIGHT_HTTP: usize = 2;
 const RATE_LIMIT_BACKOFF_MS: u64 = 15_000;
 const ACTION_AUTH: &str = "decor.auth";
 const BADGE_ID: &str = "decor-active";
-const PROFILE_PREFIXES: &[&str] = &["profile-body-", "user-profile-", "member-row-"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Settings)]
 pub struct DecorSettings {
@@ -78,46 +79,9 @@ pub struct DecorSettings {
    pub agreed_to_guidelines: bool,
 }
 
-/// Single verified `"profile-body"` anchor (no nested duplicate targets).
+/// Profile body and DM-sidebar username anchors.
 pub fn decor_ui_targets() -> Vec<UiTarget> {
-   vec![UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
-      "profile-body".to_owned(),
-   ))]
-}
-
-fn resolve_profile_user_id(node: &UiNodeSnapshot) -> Option<String> {
-   if let Some(n) = node.id_number.filter(|&n| n != 0) {
-      let s = n.to_string();
-      if is_snowflake(&s) {
-         return Some(s);
-      }
-   }
-   for anc in &node.ancestors {
-      for raw in [anc.id_name.as_deref(), anc.automation_id.as_deref()]
-         .into_iter()
-         .flatten()
-      {
-         for prefix in PROFILE_PREFIXES {
-            if let Some(rest) = raw.strip_prefix(prefix) {
-               let head = rest.split(['-', '.']).next().unwrap_or("");
-               if is_snowflake(head) {
-                  return Some(head.to_owned());
-               }
-            }
-         }
-      }
-      // Elements without a name of their own have a number that means nobody.
-      if anc.id_name.as_deref() == Some("el") {
-         continue;
-      }
-      if let Some(n) = anc.id_number.filter(|&n| n != 0) {
-         let s = n.to_string();
-         if is_snowflake(&s) {
-            return Some(s);
-         }
-      }
-   }
-   None
+   OpenProfile::targets()
 }
 
 fn build_css(settings: &DecorSettings, preset_count: usize) -> String {
@@ -159,6 +123,7 @@ pub struct Decor {
    user_decorations: BoundedCache<Option<String>>,
    pending_http:     BTreeMap<u64, PendingKind>,
    backoff_until_ms: Option<u64>,
+   profile:          OpenProfile,
 }
 
 impl Default for Decor {
@@ -169,6 +134,7 @@ impl Default for Decor {
          user_decorations: BoundedCache::new(MAX_USER_DECORS),
          pending_http:     BTreeMap::new(),
          backoff_until_ms: None,
+         profile:          OpenProfile::default(),
       }
    }
 }
@@ -269,6 +235,7 @@ impl PluginV2 for Decor {
       self.pending_http.clear();
       self.presets.clear();
       self.user_decorations.clear();
+      self.profile = OpenProfile::default();
       self.backoff_until_ms = None;
       let _ = cx.ui_tap().set_ui_targets(&[]);
       let _ = cx.ui().remove_badge(BADGE_ID);
@@ -293,11 +260,17 @@ impl PluginV2 for Decor {
       if !self.enabled {
          return Vec::new();
       }
-      let anchor = node.id_name.as_deref().or(node.automation_id.as_deref());
-      if anchor != Some("profile-body") {
+      if let Some(changed) = self.profile.name(node) {
+         if changed {
+            let _ = cx.ui().request_refresh();
+         }
          return Vec::new();
       }
-      let Some(uid) = resolve_profile_user_id(node) else {
+      let Some(Profile {
+         user_id: uid,
+         beside_dm,
+      }) = self.profile.body(node)
+      else {
          return Vec::new();
       };
       if !self.user_decorations.contains_key(&uid) {
@@ -354,7 +327,7 @@ impl PluginV2 for Decor {
       // Beside each other the text and the button are wider than a profile.
       vec![UiOp::PushElement(UiElement::Column(UiBoxSpec {
          gap_px: Some(6.0),
-         padding_px: Some(4.0),
+         padding_px: Some(if beside_dm { 12.0 } else { 4.0 }),
          children,
       }))]
    }

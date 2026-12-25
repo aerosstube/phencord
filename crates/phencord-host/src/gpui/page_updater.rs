@@ -251,6 +251,18 @@ fn this_build(b: &Builder, cfg: &PhencordConfig) -> RawDiv {
    b.page_section("This build", "", line)
 }
 
+/// What to say when no update is known. It promises no more than the last
+/// check has shown.
+fn nothing_new(banner: &UpdateBannerState) -> &'static str {
+   if banner.last_checked_unix.is_none() {
+      "Not checked yet"
+   } else if banner.last_error.is_some() {
+      "The last check for updates did not work"
+   } else {
+      "Up to date"
+   }
+}
+
 /// What there is to install, and the buttons for it.
 fn updates(b: &Builder, banner: &UpdateBannerState, channel: UpdateChannel) -> RawDiv {
    let in_flight = crate::self_update::is_update_in_flight();
@@ -281,8 +293,7 @@ fn updates(b: &Builder, banner: &UpdateBannerState, channel: UpdateChannel) -> R
                channel.label()
             )
          },
-         UpdateKind::UpToDate if banner.last_checked_unix.is_none() => "Not checked yet".to_owned(),
-         UpdateKind::UpToDate => "Up to date".to_owned(),
+         UpdateKind::UpToDate => nothing_new(banner).to_owned(),
          UpdateKind::NewRelease => {
             banner
                .message
@@ -374,6 +385,19 @@ fn updates(b: &Builder, banner: &UpdateBannerState, channel: UpdateChannel) -> R
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[test]
+   fn a_check_that_failed_does_not_say_up_to_date() {
+      let mut banner = UpdateBannerState::default();
+      assert_eq!(nothing_new(&banner), "Not checked yet");
+      banner.last_checked_unix = Some(1);
+      assert_eq!(nothing_new(&banner), "Up to date");
+      banner.last_error = Some("no network".to_owned());
+      assert_eq!(
+         nothing_new(&banner),
+         "The last check for updates did not work"
+      );
+   }
 
    #[test]
    fn check_every_choices_clamps_out_of_range_and_inserts_custom_hours_sorted() {

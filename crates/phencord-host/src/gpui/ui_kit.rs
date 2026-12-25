@@ -139,18 +139,29 @@ pub(crate) fn build_ui(ui: &Ui, plugin: usize) -> Option<RawAnyElement> {
 pub(crate) fn build_pseudo_element(
    style: &phencord_themes::ElementStyle,
    is_before: bool,
+   instance_key: Option<u64>,
 ) -> Option<RawAnyElement> {
    let sym = SYMBOLS.get()?;
    let b = Builder::new(sym);
-   b.build_pseudo_div(style, is_before)
+   b.build_pseudo_div_for(style, is_before, instance_key)
       .map(|div| b.div_into_any(div))
 }
 
 impl Builder {
+   #[cfg(test)]
    pub(super) fn build_pseudo_div(
       &self,
       style: &phencord_themes::ElementStyle,
       is_before: bool,
+   ) -> Option<RawDiv> {
+      self.build_pseudo_div_for(style, is_before, None)
+   }
+
+   pub(super) fn build_pseudo_div_for(
+      &self,
+      style: &phencord_themes::ElementStyle,
+      is_before: bool,
+      instance_key: Option<u64>,
    ) -> Option<RawDiv> {
       let has_color = style.color.is_some();
       let tag = match (is_before, has_color) {
@@ -160,9 +171,13 @@ impl Builder {
          (false, false) => "phencord-theme-pseudo-after",
       };
 
-      if let Some(ref image_path) = style.content_image_path {
+      if let Some(image_path) = style.pick_image_path(instance_key) {
          if style.display_none {
             return None;
+         }
+         if style.effect == Some(phencord_themes::PseudoEffect::Snow) {
+            let key = instance_key.unwrap_or(0);
+            return self.build_snow_pseudo_div(style, tag, image_path, key);
          }
          // Build `RawImg` before allocating `RawDiv` so missing symbols or a
          // rejected handle never leak a `RawDiv`.

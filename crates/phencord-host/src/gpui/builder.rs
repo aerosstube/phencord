@@ -270,14 +270,32 @@ impl Builder {
 
    /// Prepares a local-file `RawImg` for a theme `::before` / `::after`
    /// `content: url(...)` rule before allocating its outer `RawDiv`.
-   ///
-   /// Applies `object-fit` (defaulting to CSS `fill`) strictly when sigscan
-   /// proved the handle field offset and discriminants on this Discord build;
-   /// otherwise silently leaves Discord's default fit untouched.
    pub(super) fn prepare_pseudo_file_img(
       &self,
       path: &str,
       style: &phencord_themes::ElementStyle,
+   ) -> Option<(DivChildImgFn, RawImg)> {
+      self.prepare_pseudo_file_img_with(path, style, |img_style| {
+         img_style.size(gpui_frac(1.0), gpui_frac(1.0));
+         if !style.corner_radii.is_empty() {
+            img_style.write_corner_radii(&style.corner_radii);
+         }
+         img_style.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+      })
+   }
+
+   /// Prepares a local-file `RawImg` for a theme `::before` / `::after` rule
+   /// with custom inline `StyleRefinement` configuration (used by lying snow
+   /// stretches).
+   ///
+   /// Applies `object-fit` (defaulting to CSS `fill`) strictly when sigscan
+   /// proved the handle field offset and discriminants on this Discord build;
+   /// otherwise silently leaves Discord's default fit untouched.
+   pub(super) fn prepare_pseudo_file_img_with(
+      &self,
+      path: &str,
+      style: &phencord_themes::ElementStyle,
+      configure_img: impl FnOnce(&mut StyleMut<'_>),
    ) -> Option<(DivChildImgFn, RawImg)> {
       if path.is_empty() {
          return None;
@@ -325,11 +343,7 @@ impl Builder {
             THEME_PSEUDO_IMG_ID.len(),
          );
          let mut img_style = StyleMut::new(raw_img.as_mut_ptr(), st);
-         img_style.size(gpui_frac(1.0), gpui_frac(1.0));
-         if !style.corner_radii.is_empty() {
-            img_style.write_corner_radii(&style.corner_radii);
-         }
-         img_style.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+         configure_img(&mut img_style);
       }
       Some((child_img, raw_img))
    }

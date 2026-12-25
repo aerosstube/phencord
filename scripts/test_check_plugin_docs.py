@@ -63,6 +63,22 @@ class PluginDocsTests(unittest.TestCase):
         self.assertIn(nowhere, wrong(MARKED.replace("| - | - | - | part |", "| - | - | - | - |")))
         self.assertIn(nowhere, wrong(MARKED.replace("| A cat | - | - | - | part |", "| A cat |")))
 
+    def test_a_plugin_is_not_whole_where_it_misses_something(self):
+        full = "| **ClearURLs** | Cleans links | ✓ | ✓ | ✓ | ✓ |"
+        self.assertEqual(cpd.too_good(full, {"ClearURLs": {"OutgoingMessage"}}), [])
+        for need, system in (("UiTapText", "an Intel Mac"), ("IncomingMessage", "Linux"), ("Gateway", "Linux")):
+            line = f"docs/PLUGINS.md: ClearURLs cannot work fully on {system}, it needs {need}"
+            self.assertEqual(cpd.too_good(full, {"ClearURLs": {"OutgoingMessage", need}}), [line])
+        for mark in ("part", "-"):
+            self.assertEqual(cpd.too_good(full.replace("✓", mark), {"ClearURLs": {"UiTapText", "Gateway"}}), [])
+
+    def test_what_a_plugin_needs_comes_out_of_its_attribute(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "plugins/wasm/oneko/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text('#[phencord_sdk::plugin_v2(\n    name = "oneko",\n    needs = [Gateway],\n    needs_v2 = [\n        UiTapLayout,\n        Timers,\n    ],\n)]\nstruct A;')
+            self.assertEqual(cpd.needs(Path(folder)), {"oneko": {"Gateway", "UiTapLayout", "Timers"}})
+
     def test_the_headline_counts_all_plugins(self):
         self.assertEqual(wrong(readme=README.replace("### 3", "### 2")), ["README.md: says ['2'] plugins with the names, there are 3"])
         self.assertEqual(wrong(readme=README.replace("### 3 plugins with", "### Plugins with")), ["README.md: says [] plugins with the names, there are 3"])
@@ -94,6 +110,7 @@ class PluginDocsTests(unittest.TestCase):
         texts = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.COUNTED}
         self.assertEqual(cpd.problems(cpd.built_plugins(cpd.ROOT), texts), [])
         self.assertEqual(cpd.wrong_totals(texts), [])
+        self.assertEqual(cpd.too_good(texts[cpd.LIST], cpd.needs(cpd.ROOT)), [])
         guides = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.GUIDES}
         self.assertEqual(cpd.wrong_ways(cpd.settings_heading(cpd.ROOT), guides), [])
 

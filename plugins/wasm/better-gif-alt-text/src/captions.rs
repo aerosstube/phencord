@@ -35,6 +35,34 @@ fn row(snap: &UiTextSnapshot) -> Option<(u64, Vec<u32>)> {
    Some((message_id, place))
 }
 
+fn is_non_caption_segment(seg: &str) -> bool {
+   seg.starts_with("message-content-")
+      || seg.starts_with("message-author-")
+      || seg.starts_with("message-time-")
+      || seg.starts_with("{}/word/")
+      || matches!(seg, "one-text" | "pretty-text")
+}
+
+/// Message id from `msg-<id>` or `chat-messages-<ch>-<id>` when no screen
+/// reader emits `chat-row-<id>.<place>`.
+fn fallback_message_id(snap: &UiTextSnapshot) -> Option<u64> {
+   if !snap.id_path.iter().any(|s| s == "{}/reveal")
+      || snap.id_path.iter().any(|s| is_non_caption_segment(s))
+   {
+      return None;
+   }
+   snap.id_path.iter().find_map(|seg| {
+      if let Some(rest) = seg.strip_prefix("msg-") {
+         return rest.parse::<u64>().ok().filter(|&id| id != 0);
+      }
+      if let Some(rest) = seg.strip_prefix("chat-messages-") {
+         let (_, msg) = rest.split_once('-')?;
+         return msg.parse::<u64>().ok().filter(|&id| id != 0);
+      }
+      None
+   })
+}
+
 impl Captions {
    pub(crate) fn is_empty(&self) -> bool {
       self.messages.is_empty()
@@ -67,19 +95,27 @@ impl Captions {
       if snap.text != "GIF" {
          return None;
       }
-      let (message_id, place) = row(snap)?;
-      let gifs = self.messages.get_mut(&message_id)?;
-      let index = match gifs.places.binary_search(&place) {
-         Ok(index) => index,
-         Err(index) => {
-            if gifs.places.len() >= gifs.descriptions.len() {
-               return None;
-            }
-            gifs.places.insert(index, place);
-            index
-         },
-      };
-      gifs.descriptions.get(index)?.clone()
+      if let Some((message_id, place)) = row(snap) {
+         let gifs = self.messages.get_mut(&message_id)?;
+         let index = match gifs.places.binary_search(&place) {
+            Ok(index) => index,
+            Err(index) => {
+               if gifs.places.len() >= gifs.descriptions.len() {
+                  return None;
+               }
+               gifs.places.insert(index, place);
+               index
+            },
+         };
+         return gifs.descriptions.get(index)?.clone();
+      }
+      let message_id = fallback_message_id(snap)?;
+      let gifs = self.messages.get(&message_id)?;
+      let first = gifs.descriptions.first()?;
+      if gifs.descriptions.len() == 1 || gifs.descriptions.iter().all(|d| d == first) {
+         return first.clone();
+      }
+      None
    }
 
    pub(crate) fn clear(&mut self) {

@@ -717,3 +717,61 @@ fn look_reads_theme_colors_and_falls_back_to_discord_defaults() {
    assert_eq!(pic_dark.cover, 0.42);
    assert_eq!(pic_dark.dim, 0.05);
 }
+
+#[test]
+fn without_wallpaper_support_gallery_hides_pictures_and_draws_colors_only_cards() {
+   let folder = Folder::new("gallery-no-wallpaper");
+   let paths = folder.paths();
+   let img = png_bytes(16, 16, [220, 40, 40]);
+   fs::write(paths.backgrounds_dir.join("unused.png"), &img).unwrap();
+   fs::write(
+      paths.themes_dir.join("user.theme.css"),
+      ":root { --phencord-bg-image: \"backgrounds/unused.png\"; --accent: #ff5500; }\n",
+   )
+   .unwrap();
+   fs::write(paths.backgrounds_dir.join("extra.png"), &img).unwrap();
+
+   // Without wallpaper support: every built-in theme moves into `Colors`,
+   // zero `Wallpapers` entries, zero `Kind::Picture` entries, user `.theme.css`
+   // stays in `Yours`.
+   let entries = list_for(&paths, false);
+   assert!(
+      entries.iter().all(|e| e.group != Group::Wallpapers),
+      "no Wallpapers group when backdrop is unsupported"
+   );
+   assert!(
+      entries.iter().all(|e| e.kind == Kind::Theme),
+      "no Kind::Picture entries when backdrop is unsupported"
+   );
+   assert_eq!(
+      entries.iter().filter(|e| e.group == Group::Colors).count(),
+      BUILT_IN.len()
+   );
+   assert!(
+      entries
+         .iter()
+         .any(|e| e.file == "user.theme.css" && e.group == Group::Yours)
+   );
+
+   // A wallpaper theme card draws colors only (`wallpaper == None`), with a
+   // different cache key and different rendered pixels than with wallpaper.
+   let ny = entries
+      .iter()
+      .find(|e| e.file == "new-year.theme.css")
+      .unwrap();
+   let no_wp = plan_for(&paths, ny, ThemeMode::Dark, false).unwrap();
+   let with_wp = plan_for(&paths, ny, ThemeMode::Dark, true).unwrap();
+   assert!(no_wp.wallpaper.is_none());
+   assert!(with_wp.wallpaper.is_some());
+   assert_ne!(no_wp.key, with_wp.key);
+   assert_ne!(no_wp.draw().unwrap(), with_wp.draw().unwrap());
+
+   // Picture entries return None from `plan_for(..., false)`.
+   let pic_entry = Entry {
+      file:  "extra.png".to_owned(),
+      name:  "Extra".to_owned(),
+      group: Group::Yours,
+      kind:  Kind::Picture,
+   };
+   assert!(plan_for(&paths, &pic_entry, ThemeMode::Dark, false).is_none());
+}

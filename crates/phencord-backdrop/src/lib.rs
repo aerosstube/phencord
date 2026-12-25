@@ -159,6 +159,11 @@ pub fn show_through(hwnd: *mut c_void, switch: &mut dyn FnMut(bool)) -> Placemen
    }
 }
 
+/// Whether this system can draw a wallpaper behind Discord.
+pub const fn supports_wallpaper() -> bool {
+   cfg!(any(target_os = "macos", target_os = "windows"))
+}
+
 /// Whether the user told the system to do without animations.
 pub fn prefers_less_motion() -> bool {
    #[cfg(target_os = "macos")]

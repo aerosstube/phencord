@@ -38,12 +38,18 @@ pub(super) fn reset_unknown_shape_for_tests() {
    UNKNOWN_SHAPE.store(false, Ordering::Relaxed);
 }
 
+/// Whether [`address_to_file`] has a chance. Discord's handle would be left
+/// over otherwise, so nobody should ask for one.
+pub(super) fn can_convert(path: &str) -> bool {
+   path.len() >= MIN_LEN && !UNKNOWN_SHAPE.load(Ordering::Relaxed)
+}
+
 /// Returns whether `handle` is one for a file now. It is untouched otherwise.
 ///
 /// # Safety
 /// `handle` has to be what `img_from_url` returned for `path`, not used yet.
 pub(super) unsafe fn address_to_file(handle: *mut std::ffi::c_void, path: &str, kind: u64) -> bool {
-   if path.len() < MIN_LEN || UNKNOWN_SHAPE.load(Ordering::Relaxed) {
+   if !can_convert(path) {
       return false;
    }
    let words = handle.cast::<u64>();

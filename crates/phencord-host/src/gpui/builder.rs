@@ -292,7 +292,7 @@ impl Builder {
       style: &phencord_themes::ElementStyle,
       configure_img: impl FnOnce(&mut StyleMut<'_>),
    ) -> Option<(DivChildImgFn, RawImg)> {
-      if path.is_empty() {
+      if !super::file_img::can_convert(path) {
          return None;
       }
       let (Some(from_url), Some(into_elem), Some(child_img), Some(st), Some(kind)) = (
@@ -361,6 +361,9 @@ impl Builder {
       size: [u64; 2],
       stretch: bool,
    ) -> Option<RawDiv> {
+      if !super::file_img::can_convert(path) {
+         return None;
+      }
       let (Some(from_url), Some(into_elem), Some(child_img), Some(st), Some(kind)) = (
          self.sym.img_from_url,
          self.sym.img_into_element,

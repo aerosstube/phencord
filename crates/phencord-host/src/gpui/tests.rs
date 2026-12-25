@@ -1418,7 +1418,14 @@ fn file_img_translates_url_handle_rejects_unknown_and_writes_nothing_without_kin
          PATH.len() as u64
       ]);
    });
+
+   // 4. Nobody asks for a handle again that could not be used, it would be left
+   //    over with every frame. The same for a path that is too short.
+   let build = |path: &str| Builder::new(&SYMS_WITH_KIND).file_img("card", path, [252.0, 192.0]);
+   assert!(build(PATH).is_none());
    reset_unknown_shape_for_tests();
+   assert!(build("/a.png").is_none());
+   assert_eq!(FROM_URL_CALLS.get(), 2);
 }
 
 #[test]

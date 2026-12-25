@@ -55,7 +55,10 @@ use youtube::{
 
 const MAX_IN_FLIGHT_HTTP: usize = 2;
 const MAX_WAITING: usize = 64;
+/// After the website asked for a pause.
 const RATE_LIMIT_BACKOFF_MS: u64 = 15_000;
+/// Phencord lets four requests through at once and then one in this time.
+const NEXT_REQUEST_MS: u64 = 6_000;
 const TOGGLE_ACTION: &str = "dearrow.toggle";
 /// The name of a title, behind it stand the message and the place of the embed.
 /// Discord draws every word by itself, the words after the first one have
@@ -139,8 +142,8 @@ pub fn dearrow_text_scopes() -> Vec<UiTarget> {
     default_enabled = false,
     requires_restart = false,
     needs = [IncomingMessage, UiSurface, Time],
-    needs_v2 = [HttpFetch, UiTapLayout, UiTapText],
-    hooks = [IncomingMessage, UiLayout, UiText, UiAction, HttpResponse],
+    needs_v2 = [HttpFetch, UiTapLayout, UiTapText, Timers],
+    hooks = [IncomingMessage, UiLayout, UiText, UiAction, HttpResponse, TimerCallback],
 )]
 #[derive(Debug)]
 pub struct Dearrow {
@@ -152,6 +155,8 @@ pub struct Dearrow {
    pending_http:     BTreeMap<u64, String>,
    waiting:          VecDeque<String>,
    backoff_until_ms: Option<u64>,
+   /// Goes on with the videos that wait once the pause is over.
+   retry_timer:      Option<u64>,
 }
 
 impl Default for Dearrow {
@@ -164,6 +169,7 @@ impl Default for Dearrow {
          pending_http:     BTreeMap::new(),
          waiting:          VecDeque::new(),
          backoff_until_ms: None,
+         retry_timer:      None,
       }
    }
 }
@@ -197,70 +203,72 @@ impl Dearrow {
       self.backoff_until_ms.is_some_and(|u| now_ms < u)
    }
 
-   /// Asks about a video, or queues it when both slots are busy.
+   /// Asks about a video now or as soon as there is room.
    fn fetch_or_wait(&mut self, cx: &mut CxV2<'_, DearrowSettings>, video_id: &str) {
-      if self.entries.contains_key(video_id) || self.pending_http.values().any(|v| v == video_id) {
-         return;
-      }
-      if !self.is_backed_off(cx) && self.pending_http.len() < MAX_IN_FLIGHT_HTTP {
-         self.maybe_fetch_video(cx, video_id);
-         self.drain_waiting(cx);
-      } else if self.waiting.len() < MAX_WAITING && !self.waiting.iter().any(|v| v == video_id) {
+      if !self.is_known(video_id)
+         && self.waiting.len() < MAX_WAITING
+         && !self.waiting.iter().any(|v| v == video_id)
+      {
          self.waiting.push_back(video_id.to_owned());
       }
+      self.drain_waiting(cx);
+   }
+
+   /// Whether the answer about a video is there or on its way.
+   fn is_known(&self, video_id: &str) -> bool {
+      self.entries.contains_key(video_id) || self.pending_http.values().any(|v| v == video_id)
    }
 
    fn drain_waiting(&mut self, cx: &mut CxV2<'_, DearrowSettings>) {
-      if self.is_backed_off(cx) {
-         return;
-      }
-      while self.pending_http.len() < MAX_IN_FLIGHT_HTTP {
+      while self.pending_http.len() < MAX_IN_FLIGHT_HTTP && !self.is_backed_off(cx) {
          let Some(next) = self.waiting.pop_front() else {
             break;
          };
-         self.maybe_fetch_video(cx, &next);
-         if self.is_backed_off(cx) {
-            if self.waiting.len() < MAX_WAITING {
-               self.waiting.push_front(next);
-            }
-            break;
+         if self.is_known(&next) {
+            continue;
+         }
+         match Self::fetch_video(cx, &next) {
+            Some(Ok(req_id)) => {
+               self.pending_http.insert(req_id, next);
+            },
+            Some(Err(HostError::LimitExceeded)) => self.pause(cx, next, NEXT_REQUEST_MS),
+            Some(Err(_)) | None => {},
          }
       }
    }
 
-   fn maybe_fetch_video(&mut self, cx: &mut CxV2<'_, DearrowSettings>, video_id: &str) {
-      if self.entries.contains_key(video_id)
-         || self.pending_http.values().any(|v| v == video_id)
-         || self.pending_http.len() >= MAX_IN_FLIGHT_HTTP
-      {
-         return;
+   /// Nobody is asked for a while. `video_id` is the first one after it.
+   fn pause(&mut self, cx: &mut CxV2<'_, DearrowSettings>, video_id: String, delay_ms: u64) {
+      if !self.waiting.contains(&video_id) {
+         self.waiting.push_front(video_id);
       }
       let now_ms = cx.time().now_ms().unwrap_or(0);
-      if self.backoff_until_ms.is_some_and(|u| now_ms < u) {
-         return;
+      self.backoff_until_ms = Some(now_ms.saturating_add(delay_ms));
+      self.stop_timer(cx);
+      self.retry_timer = cx.system().set_timer(delay_ms, false).ok();
+   }
+
+   fn stop_timer(&mut self, cx: &mut CxV2<'_, DearrowSettings>) {
+      if let Some(timer) = self.retry_timer.take() {
+         let _ = cx.system().cancel_timer(timer);
       }
-      let Some(url) = branding_url(video_id) else {
-         return;
-      };
+   }
+
+   fn fetch_video(
+      cx: &mut CxV2<'_, DearrowSettings>,
+      video_id: &str,
+   ) -> Option<Result<u64, HostError>> {
+      let url = branding_url(video_id)?;
       if !cx.http().is_allowed_http_url(&url) {
-         return;
+         return None;
       }
-      let req = HttpRequest {
+      Some(cx.http().http_fetch(&HttpRequest {
          method: HttpMethod::Get,
          url,
          headers: Vec::new(),
          body: None,
          timeout_ms: Some(6_000),
-      };
-      match cx.http().http_fetch(&req) {
-         Ok(req_id) => {
-            self.pending_http.insert(req_id, video_id.to_owned());
-         },
-         Err(HostError::LimitExceeded) => {
-            self.backoff_until_ms = Some(now_ms.saturating_add(RATE_LIMIT_BACKOFF_MS));
-         },
-         Err(_) => {},
-      }
+      }))
    }
 
    fn apply_ui_targets(&self, cx: &mut CxV2<'_, DearrowSettings>) -> Result<(), PluginError> {
@@ -316,6 +324,7 @@ impl PluginV2 for Dearrow {
       self.waiting.clear();
       self.toggled_original.clear();
       self.backoff_until_ms = None;
+      self.stop_timer(cx);
       let _ = cx.ui_tap().set_ui_text_scopes(&[]);
       let _ = cx.ui_tap().set_ui_targets(&[]);
    }
@@ -502,8 +511,7 @@ impl PluginV2 for Dearrow {
          return;
       }
       if ev.status == 429 || matches!(ev.error, Some(HostError::LimitExceeded)) {
-         let now_ms = cx.time().now_ms().unwrap_or(0);
-         self.backoff_until_ms = Some(now_ms.saturating_add(RATE_LIMIT_BACKOFF_MS));
+         self.pause(cx, video_id, RATE_LIMIT_BACKOFF_MS);
       } else if ev.error.is_none() && (200..300).contains(&ev.status) {
          if let Some(entry) = parse_branding_response(&video_id, &ev.body) {
             self.entries.insert(video_id, entry);
@@ -511,6 +519,14 @@ impl PluginV2 for Dearrow {
          }
       }
       self.drain_waiting(cx);
+   }
+
+   fn on_timer(&mut self, cx: &mut CxV2<'_, Self::Settings>, timer_id: u64, _now_ms: u64) {
+      if self.retry_timer == Some(timer_id) {
+         self.retry_timer = None;
+         self.backoff_until_ms = None;
+         self.drain_waiting(cx);
+      }
    }
 }
 

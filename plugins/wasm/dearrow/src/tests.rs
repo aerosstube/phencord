@@ -675,7 +675,7 @@ fn cached_and_duplicate_videos_do_not_stall_waiting_videos() {
    answer_at(&mut h, base + 1, "Fill B");
    answer_at(&mut h, base + 2, "Fresh");
 
-   // A 429 backoff keeps queued videos instead of dropping the next one.
+   // After a 429 the video itself is asked for again, before those that wait.
    let v5 = "video-5-abc";
    let v6 = "video-6-abc";
    let v7 = "video-7-abc";
@@ -693,7 +693,7 @@ fn cached_and_duplicate_videos_do_not_stall_waiting_videos() {
       error:   None,
    });
    assert_eq!(h.host().http_requests.len(), before_429 + 2);
-   // After backoff expires, completing v6 fills both free slots with v7 and v8.
+   // After backoff expires, completing v6 fills both free slots with v5 and v7.
    h.host_mut().v1.now_ms = 20_000;
    let req6 = h.host().http_requests[before_429 + 1].0;
    h.dispatch_http_response(&HttpResponseEvent {
@@ -704,8 +704,99 @@ fn cached_and_duplicate_videos_do_not_stall_waiting_videos() {
       error:   None,
    });
    assert_eq!(h.host().http_requests.len(), before_429 + 4);
-   assert!(h.host().http_requests[before_429 + 2].1.url.ends_with(v7));
-   assert!(h.host().http_requests[before_429 + 3].1.url.ends_with(v8));
+   assert!(h.host().http_requests[before_429 + 2].1.url.ends_with(v5));
+   assert!(h.host().http_requests[before_429 + 3].1.url.ends_with(v7));
+}
+
+#[test]
+fn a_channel_full_of_videos_gets_all_its_titles() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   let asked = |h: &TestHarnessV2<Dearrow>| -> Vec<String> {
+      let id = |url: &str| url[url.len() - 11..].to_owned();
+      let requests = h.host().http_requests.iter();
+      requests.map(|(_, request)| id(&request.url)).collect()
+   };
+   let answer_to = |h: &mut TestHarnessV2<Dearrow>, index: usize| {
+      let req_id = h.host().http_requests[index].0;
+      h.dispatch_http_response(&HttpResponseEvent {
+         req_id,
+         status: 200,
+         headers: Vec::new(),
+         body: br#"{"titles": [], "thumbnails": []}"#.to_vec(),
+         error: None,
+      });
+   };
+   let videos: Vec<String> = (0..7).map(|i| format!("video-{i}-abc")).collect();
+   // Four requests pass at once, then one every six seconds.
+   h.host_mut().http_left = Some(4);
+   for id in &videos {
+      h.dispatch_incoming(&message("", &[id]));
+   }
+   assert_eq!(asked(&h), videos[..2]);
+   answer_to(&mut h, 0);
+   answer_to(&mut h, 1);
+   assert_eq!(asked(&h), videos[..4]);
+   answer_to(&mut h, 2);
+   answer_to(&mut h, 3);
+   let timer = |h: &TestHarnessV2<Dearrow>| {
+      let timers: Vec<_> = h.host().active_timers.clone().into_iter().collect();
+      let [(id, (6_000, false))] = timers[..] else {
+         panic!("one timer for six seconds, not {timers:?}");
+      };
+      id
+   };
+   for next in 5..=7 {
+      let id = timer(&h);
+      // Nobody asks in the pause, whatever comes.
+      h.host_mut().http_left = Some(1);
+      h.dispatch_incoming(&message("", &[&videos[6]]));
+      assert_eq!(asked(&h), videos[..next - 1]);
+      h.host_mut().active_timers.remove(&id);
+      h.dispatch_timer(id, 0);
+      assert_eq!(asked(&h), videos[..next]);
+      answer_to(&mut h, next - 1);
+   }
+   assert!(h.host().active_timers.is_empty());
+
+   // Switched off in a pause, it does not go on.
+   h.host_mut().http_left = Some(0);
+   h.dispatch_incoming(&message("", &["one-more-ab"]));
+   let id = timer(&h);
+   h.disable();
+   assert_eq!(h.host().cancelled_timers.last(), Some(&id));
+   h.host_mut().http_left = None;
+   h.dispatch_timer(id, 0);
+   assert_eq!(asked(&h), videos);
+}
+
+#[test]
+fn the_pause_of_the_website_takes_the_place_of_the_short_one() {
+   let mut h = TestHarnessV2::<Dearrow>::new();
+   h.enable().unwrap();
+   h.host_mut().http_left = Some(2);
+   h.dispatch_incoming(&message("", &["video-0-abc", "video-1-abc", "video-2-abc"]));
+   for (index, status) in [(0, 200), (1, 429)] {
+      let req_id = h.host().http_requests[index].0;
+      h.dispatch_http_response(&HttpResponseEvent {
+         req_id,
+         status,
+         headers: Vec::new(),
+         body: br#"{"titles": [], "thumbnails": []}"#.to_vec(),
+         error: None,
+      });
+   }
+   let timers: Vec<_> = h.host().active_timers.clone().into_iter().collect();
+   let [(timer, (15_000, false))] = timers[..] else {
+      panic!("only the pause of the website, not {timers:?}");
+   };
+   h.host_mut().http_left = None;
+   h.dispatch_timer(timer, 0);
+   // The one that was refused comes first.
+   let asked = &h.host().http_requests[2..];
+   let asked: Vec<_> = asked.iter().map(|(_, request)| &request.url).collect();
+   assert_eq!(asked.len(), 2);
+   assert!(asked[0].ends_with("video-1-abc") && asked[1].ends_with("video-2-abc"));
 }
 
 #[test]

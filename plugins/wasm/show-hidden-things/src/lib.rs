@@ -38,6 +38,7 @@ use phencord_sdk::{
    UiTextOp,
    UiTextSnapshot,
    Verdict,
+   helpers::note_on_name,
 };
 use store::Store;
 
@@ -354,14 +355,23 @@ impl PluginV2 for ShowHiddenThings {
       if !snap.id_path.iter().any(|id| id.starts_with(TOOLTIP_PREFIX)) {
          return Vec::new();
       }
-      // MemberCount puts its numbers behind the name.
-      let name = snap.text.rsplit_once(" (").map_or("", |(name, _)| name);
+      // MemberCount puts its numbers behind the name or in front of it.
+      let before = snap.text.rsplit_once(" (").map(|(name, _)| name);
+      let after = snap
+         .text
+         .strip_prefix('(')
+         .and_then(|text| text.split_once(") "))
+         .map(|(_, name)| name);
       let now_ms = cx.time().unix_ms().unwrap_or(0);
-      if [name, &snap.text]
-         .iter()
+      if [Some(&*snap.text), before, after]
+         .into_iter()
+         .flatten()
          .any(|name| self.store.is_paused(name, now_ms))
       {
-         return vec![UiTextOp::SetText(format!("{} (invites paused)", snap.text))];
+         return vec![UiTextOp::SetText(note_on_name(
+            &snap.text,
+            "invites paused",
+         ))];
       }
       Vec::new()
    }

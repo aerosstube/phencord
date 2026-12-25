@@ -191,13 +191,18 @@ fn the_tooltip_of_a_server_tells_its_counts() {
          { "id": "1", "name": "Lab", "member_count": 1200, "approximate_presence_count": 40 },
          { "id": "2", "name": "Home", "member_count": 3 },
          { "id": "3", "name": "Twin", "member_count": 4 },
-         { "id": "4", "name": "Twin", "member_count": 5 }
+         { "id": "4", "name": "Twin", "member_count": 5 },
+         { "id": "5", "name": "A name that fills both lines of the tooltip", "member_count": 6 }
       ] }),
    ));
    assert_eq!(tooltip(&mut h, "Lab"), "Lab (40 of 1,200 online)");
    assert_eq!(tooltip(&mut h, "Home"), "Home (3 members)");
    assert_eq!(tooltip(&mut h, "Twin"), "Twin", "which one?");
    assert_eq!(tooltip(&mut h, "Add a Server"), "Add a Server");
+   assert_eq!(
+      tooltip(&mut h, "A name that fills both lines of the tooltip"),
+      "(6 members) A name that fills both lines of the tooltip"
+   );
 }
 
 #[test]

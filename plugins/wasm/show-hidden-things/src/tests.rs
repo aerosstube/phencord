@@ -248,7 +248,7 @@ fn servers_with_paused_invites_say_so_in_their_tooltip() {
    );
    assert_eq!(
       tooltip(&mut h, "Night Owls (3 members)"),
-      says("Night Owls (3 members) (invites paused)")
+      says("(invites paused) Night Owls (3 members)")
    );
    assert!(tooltip(&mut h, "Foxes").is_empty());
    assert!(text(&mut h, TextContext::Unknown, "Night Owls", "guild-header").is_empty());
@@ -389,15 +389,15 @@ fn long_or_unnamed_paused_servers_do_not_mark_unrelated_tooltips() {
    );
    assert_eq!(
       tooltip(&mut h, &cyrillic),
-      says(&format!("{cyrillic} (invites paused)"))
+      says(&format!("(invites paused) {cyrillic}"))
    );
    assert_eq!(
-      tooltip(&mut h, &format!("{cyrillic} (3 members)")),
-      says(&format!("{cyrillic} (3 members) (invites paused)"))
+      tooltip(&mut h, &format!("(3 members) {cyrillic}")),
+      says(&format!("(invites paused) (3 members) {cyrillic}"))
    );
    assert_eq!(
       tooltip(&mut h, &emoji),
-      says(&format!("{emoji} (invites paused)"))
+      says(&format!("(invites paused) {emoji}"))
    );
    assert!(tooltip(&mut h, "Mute").is_empty());
 

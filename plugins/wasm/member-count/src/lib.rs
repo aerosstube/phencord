@@ -47,6 +47,7 @@ use phencord_sdk::{
    UiTextOp,
    UiTextSnapshot,
    UiTextSpec,
+   helpers::note_on_name,
    json_id_str,
 };
 use serde_json::json;
@@ -544,13 +545,12 @@ impl PluginV2 for MemberCount {
       let Some(guild) = self.guild_named(&snap.text).filter(|guild| guild.total > 0) else {
          return Vec::new();
       };
-      // Discord cuts off what does not fit into two lines.
       let total = short(guild.total);
       let counts = match guild.online {
          Some(online) => format!("{} of {total} online", short(online)),
          None => format!("{total} members"),
       };
-      vec![UiTextOp::SetText(format!("{} ({counts})", snap.text))]
+      vec![UiTextOp::SetText(note_on_name(&snap.text, &counts))]
    }
 }
 

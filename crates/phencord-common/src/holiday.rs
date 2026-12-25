@@ -160,6 +160,15 @@ mod tests {
          assert_eq!(config.start_in_holidays(holidays, THEME), Start::Nothing);
          assert_eq!(config, kept);
       }
+      // Switching to another theme later in the same winter does not re-apply
+      // the holiday theme until the next winter.
+      let mut switched = config.clone();
+      switched.active_theme = Some("midnight.theme.css".to_owned());
+      assert_eq!(
+         switched.start_in_holidays(Some(2027), THEME),
+         Start::Nothing
+      );
+      assert_eq!(switched.active_theme.as_deref(), Some("midnight.theme.css"));
       // The next winter it comes back, if another look is on by then.
       assert_eq!(
          config.clone().start_in_holidays(Some(2028), THEME),

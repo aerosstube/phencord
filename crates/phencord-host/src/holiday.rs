@@ -1,6 +1,6 @@
 //! The New Year's look. It is put on when Discord starts, once in a winter, and
-//! our small window asks whether it stays. Without an answer the next start
-//! brings the old look back.
+//! our small window asks whether it stays until the end of the holidays. The
+//! old look comes back after them, or at the next start without an answer.
 
 #![forbid(unsafe_code)]
 
@@ -131,13 +131,13 @@ fn holiday_prompt_spec() -> UpdatePromptSpec {
          status:  "Put on for you".to_owned(),
       },
       body:               "Discord got a knitted sweater, and it is snowing. Your mouse sweeps \
-                           the snow away. Keep it on?"
+                           the snow away. Keep it on until January 25?"
          .to_owned(),
       primary_label:      "Keep It On".to_owned(),
       busy_primary_label: None,
       secondary_label:    Some("Take It Off".to_owned()),
       primary_dismisses:  true,
-      on_update:          Arc::new(|| answer(PhencordConfig::keep_look)),
+      on_update:          Arc::new(|| answer(PhencordConfig::keep_holiday_on)),
       on_dismiss:         Arc::new(|_| answer(PhencordConfig::take_holiday_off)),
    }
 }
@@ -463,9 +463,9 @@ mod tests {
       let dec14_2330: u64 = 1_797_291_000;
       assert_eq!(holidays_at(dec14_2330, &utc_plus_2), Some(2027));
       assert_eq!(holidays_at(dec14_2330, &utc_minus_5), None);
-      // 2027-01-15 01:00:00 UTC
-      let jan15_0100: u64 = dec14_2330 + 31 * 86_400 + 5_400;
-      assert_eq!(holidays_at(jan15_0100, &utc_plus_2), None);
-      assert_eq!(holidays_at(jan15_0100, &utc_minus_5), Some(2027));
+      // 2027-01-26 01:00:00 UTC
+      let jan26_0100: u64 = dec14_2330 + 42 * 86_400 + 5_400;
+      assert_eq!(holidays_at(jan26_0100, &utc_plus_2), None);
+      assert_eq!(holidays_at(jan26_0100, &utc_minus_5), Some(2027));
    }
 }

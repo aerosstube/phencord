@@ -186,7 +186,7 @@ fn holiday_prompt_texts_stay_on_card_and_do_not_overlap() {
          status:  "Put on for you".to_owned(),
       };
       *body = "Discord got a knitted sweater, and it is snowing. Your mouse sweeps the snow \
-               away. Keep it on?"
+               away. Keep it on until January 25?"
          .to_owned();
       *primary_label = "Keep It On".to_owned();
       *secondary_label = Some("Take It Off".to_owned());

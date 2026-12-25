@@ -159,7 +159,7 @@ fn holiday_prompt() -> WinRenderMode {
          status:  "Put on for you".to_owned(),
       },
       body:               "Discord got a knitted sweater, and it is snowing. Your mouse sweeps \
-                           the snow away. Keep it on?"
+                           the snow away. Keep it on until January 25?"
          .to_owned(),
       primary_label:      "Keep It On".to_owned(),
       secondary_label:    Some("Take It Off".to_owned()),

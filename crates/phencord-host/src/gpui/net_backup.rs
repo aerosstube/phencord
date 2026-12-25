@@ -483,8 +483,8 @@ fn sanitize_imported_config(
    imported.updates.dismissed_phoenix_version = local.updates.dismissed_phoenix_version.clone();
    imported.safe_mode = local.safe_mode;
    imported.holiday = phencord_common::holiday::Holiday {
-      year:   local.holiday.year,
-      before: None,
+      year: local.holiday.year,
+      ..Default::default()
    };
 
    // Require `backdrop.image` to stay strictly contained inside Phencord's root
@@ -614,6 +614,7 @@ mod tests {
                   ..BackdropConfig::default()
                },
             }),
+            after:  Some(Before::default()),
          },
          ..PhencordConfig::default()
       };
@@ -637,6 +638,7 @@ mod tests {
             theme:    Some("old.theme.css".to_owned()),
             backdrop: BackdropConfig::default(),
          }),
+         after:  Some(Before::default()),
       };
       local.save(&paths.config_file).unwrap();
 
@@ -648,14 +650,15 @@ mod tests {
                theme:    Some("other.theme.css".to_owned()),
                backdrop: BackdropConfig::default(),
             }),
+            after:  None,
          },
          ..PhencordConfig::default()
       };
       apply_settings_json(&paths, &serde_json::to_string(&import2).unwrap()).unwrap();
       let saved2 = PhencordConfig::load_or_default(&paths.config_file).unwrap();
       assert_eq!(saved2.holiday, Holiday {
-         year:   2027,
-         before: None,
+         year: 2027,
+         ..Holiday::default()
       });
       assert_eq!(
          saved2.active_theme.as_deref(),

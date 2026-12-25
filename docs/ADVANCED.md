@@ -44,15 +44,17 @@ Open **User Settings > Phencord Settings > Themes** to switch themes, add a pict
 
 ### Built-in themes and wallpapers
 
-Phencord ships with 12 built-in themes under **Local Themes**, with no download needed. Seven include a wallpaper under **With a wallpaper** (Cord Garden, Blue Hour, Northern Lights, Last Light, Rainy Evening, Above the Clouds and New Year), and five change colors only under **Colors only** (Midnight, Catppuccin Mocha, Tokyo Night, Gruvbox Dark and Catppuccin Latte).
+Phencord ships with 12 built-in themes under **Local Themes**, with no download needed. On Windows and Macs with Apple Silicon, seven include a wallpaper under **With a wallpaper** (Cord Garden, Blue Hour, Northern Lights, Last Light, Rainy Evening, Above the Clouds and New Year), and five change colors only under **Colors only** (Midnight, Catppuccin Mocha, Tokyo Night, Gruvbox Dark and Catppuccin Latte). Between December 15 and January 25, **New Year** hangs first so it is easy to find. On Linux, where wallpapers are not supported, all 12 built-in themes appear under **Colors only**, while **With a wallpaper**, **Add a picture**, **Wallpaper** and an empty **Yours** section are hidden.
 
 Click a card to put a theme on, and click the active card again to take it off. The first time you turn on a built-in theme, Phencord unpacks its `.theme.css` into `themes/`, its wallpaper into `backgrounds/` and any decorations into `backgrounds/<theme>/`, without overwriting files that already exist.
 
-Wallpapers show on Windows and on Macs with Apple Silicon. On Linux, built-in themes apply their colors without a wallpaper. While a wallpaper is active, the **Wallpaper** section lets you toggle **Show the wallpaper** and **Falling snow**, adjust **How much the window hides** (surface opacity), **Shade on the picture** (dim), **Blur** and **Size** (Fill the window, Show all of it, Stretch), pick **Use another picture...** or click **Open Backgrounds Folder**. When the active theme defines lying snow (`-phencord-effect: snow`), a separate **Lying snow** toggle also appears (including on Linux). Changes made here are saved per theme under `theme_backdrops` in `config.json` (up to 64 themes) and override the theme's defaults without editing its file.
+When the active theme brings snow (`--phencord-bg-snow: 1` or `-phencord-effect: snow`), a **Snow** section appears at the top of **Local Themes** above the cards with up to two independent switches: **Falling snow** (where wallpapers are supported) and **Lying snow** (on all systems, including Linux). For themes without `--phencord-bg-snow: 1`, **Falling snow** stays under **Wallpaper** below the cards instead of appearing twice.
+
+Below the cards on Windows and Apple Silicon Macs, while a wallpaper is active, the **Wallpaper** section lets you toggle **Show the wallpaper**, adjust **How much the window hides**, **Shade on the picture**, **Blur** and **Size** (Fill the window, Show all of it, Stretch), pick **Use another picture...** or click **Open Backgrounds Folder**. Changes made here are saved per theme under `theme_backdrops` in `config.json` (up to 64 themes) and override the theme's defaults without editing its file. Below **Wallpaper**, **Theme files** holds **Open Themes Folder**, **Load missing Themes** and **Edit QuickCSS**.
 
 ### Add a picture
 
-Under **Yours**, click **Add a picture** to pick a PNG, JPEG or WebP file from your computer (up to 32 MiB, decoded within a 128 MiB buffer and up to 16384 px per side, resized to at most 4096 px per side for display). Phencord copies the image into `backgrounds/`, samples its colors to create a matching dark and light `.theme.css` in `themes/` and puts it on right away.
+On Windows and Macs with Apple Silicon, click **Add a picture** under **Yours** to pick a PNG, JPEG or WebP file from your computer (up to 32 MiB, decoded within a 128 MiB buffer and up to 16384 px per side, resized to at most 4096 px per side for display). Phencord copies the image into `backgrounds/`, samples its colors to create a matching dark and light `.theme.css` in `themes/` and puts it on right away.
 
 Any PNG, JPEG or WebP picture you put directly into `backgrounds/` that no theme already uses also appears under **Yours** and becomes a theme when you click it. The Themes page lists up to 60 `.theme.css` files from `themes/` (up to 2 MiB each) and up to 60 pictures from `backgrounds/`. Subfolders under `backgrounds/<theme>/` used for theme decorations stay hidden from the picture list.
 
@@ -75,7 +77,7 @@ Element rules can place local pictures in `::before` and `::after` with `content
 
 Use `object-fit: fill` (default), `contain` or `cover` (only valid on `::before` and `::after`). If `width` or `height` is omitted and not fixed by `min-*`, `flex-grow` or opposite insets, the picture fills `100%` along that axis. Pictures follow position, size, insets, padding, `border-radius`, `opacity` and `display: none`, and never catch clicks, hover or scrolling.
 
-Add `-phencord-effect: snow;` to a `::before` or `::after` rule with a picture to turn it into a snow drift along the host element's upper edge. Any other value, or using `-phencord-effect` without a picture or outside `::before` and `::after`, is rejected as a rule error. Inside the picture, the edge sits `-top` points below its top, so snow rises above the edge and drips hang below it. To vary the cap picture across instances of the same selector (such as `#guild::after`), add `-phencord-pick: url("a.webp"), url("b.webp"), url("c.webp");` on the same `::before` or `::after` rule; each path is validated like `content: url(...)` and one picture is chosen deterministically from the element's instance key, falling back to `content` when none is available.
+Add `-phencord-effect: snow;` to a `::before` or `::after` rule with a picture to turn it into a snow drift along the host element's upper edge. Any other value, or using `-phencord-effect` without a picture or outside `::before` and `::after`, is rejected as a rule error. Inside the picture, the edge sits `-top` points below its top, so snow rises above the edge and drips hang below it. To vary the cap picture across instances of the same selector (such as `#guild::after`), add `-phencord-pick: url("a.webp"), url("b.webp"), url("c.webp");` (1 to 32 `url(...)` entries) on the same `::before` or `::after` rule; each path is validated like `content: url(...)` and one picture is chosen deterministically from the element's instance key, falling back to `content` when none is available.
 
 **Falling snow** (`snow`, default `false`) and **Lying snow** (`lying_snow`, default `true`) in `backdrop` and `theme_backdrops` control the two effects independently and take effect immediately without restarting. With both on, new drifts start at 25% height and grow to full height over 10 minutes while Discord is in the foreground (on Linux, where there is no wallpaper or falling snow, drifts grow while Discord is in front). With **Falling snow** off and **Lying snow** on, new drifts start full, still sweep into falling white grains, and regrow at the same rate while Discord is in front; existing drifts keep their current depth without jumping when **Falling snow** is toggled. Turning **Lying snow** off hides `-phencord-effect: snow` drifts completely (no hitboxes or listeners) while leaving plain decorative pictures such as the garland, snowman and hat intact. Moving the mouse across a drift sweeps snow into falling white grains, and on narrow elements under 64 points wide such as server icons, entering the element drops the cap at once. Phencord keeps state for up to 128 active drifts and drops entries not drawn for two minutes. When Reduce Motion is enabled in the OS, falling snow stays off and lying snow stays full and static with no falling grains unless **Lying snow** is turned off. Drifts and grains never block clicks, scrolling or menus.
 
@@ -94,16 +96,16 @@ Add `-phencord-effect: snow;` to a `::before` or `::after` rule with a picture t
 
 ### New Year theme
 
-Between December 15 and January 14 (local time), once per winter, Phencord puts on the built-in **New Year** theme automatically at startup on macOS and Windows (skipped in Safe Mode and if it is already active). It dresses Discord with a dark and light knitted sweater wallpaper, garland, snowman, hat and snow.
+Between December 15 and January 25 (local time), **New Year** hangs first on **Themes**. Once per winter on macOS and Windows, Phencord puts it on automatically at startup (skipped in Safe Mode and if it is already active), dressing Discord with a dark and light knitted sweater wallpaper, garland, snowman, hat, falling snow and lying snow. On Linux it does not turn on automatically, though you can still choose **New Year** under **Colors only** for its colors and **Lying snow**.
 
 Phencord saves your previous theme and wallpaper under `holiday.before` in `config.json`. Once the wallpaper has drawn and after a 4-second pause so you can see it, a **Happy New Year!** card in the bottom-right corner asks whether to keep it.
 
-- Click **Keep It On** to keep the New Year theme.
+- Click **Keep It On** to keep the New Year theme until the holidays are over. The first time Discord starts after January 25, Phencord takes it off and brings back the theme and wallpaper you had before.
 - Click **Take It Off** (or close the card) to restore your previous theme and wallpaper right away.
-- Pick any other theme, or turn the active theme off, under **User Settings > Phencord Settings > Themes** to dismiss the card and keep your choice.
+- Pick any other theme, or turn the active theme off, under **User Settings > Phencord Settings > Themes** to dismiss the card and keep your choice. What you choose yourself also stays after January 25, even if it is **New Year**.
 - Close Discord without answering, and Phencord restores your previous theme and wallpaper automatically the next time Discord starts, without asking again that winter.
 
-Outside the holidays, or after taking it off, you can turn **New Year** on or off anytime under **Themes > Local Themes > With a wallpaper**.
+Outside the holidays, or after taking it off, you can turn **New Year** on or off anytime under **Themes > Local Themes** (**With a wallpaper**, or **Colors only** on Linux).
 
 ## When something goes wrong
 
@@ -140,7 +142,7 @@ Open **User Settings > Phencord Settings > Updater** to control automatic checks
 
 Phencord has two update channels. **Beta** is the default and gets the numbered releases. **Nightly** is built from `main` once a day if something has changed since the last release. It is for trying things out.
 
-Switch in **User Settings > Phencord Settings > Updater > Release Channel**, or install a nightly from the terminal.
+Switch in **User Settings > Phencord Settings > Updater > Release channel**, or install a nightly from the terminal.
 
 ```sh
 # macOS and Linux

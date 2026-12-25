@@ -164,11 +164,6 @@ fn own_themes(supports_wallpaper: bool, holidays: bool) -> Vec<Entry> {
    themes
 }
 
-#[cfg(test)]
-fn list(paths: &PhencordPaths) -> Vec<Entry> {
-   list_for(paths, phencord_backdrop::supports_wallpaper())
-}
-
 pub(crate) fn list_for(paths: &PhencordPaths, supports_wallpaper: bool) -> Vec<Entry> {
    let mut list = own_themes(supports_wallpaper, crate::holiday::is_now());
    let mut used: HashSet<String> = BUILT_IN
@@ -305,24 +300,6 @@ fn look_again(paths: &PhencordPaths, mode: ThemeMode, supports_wallpaper: bool, 
    }
 }
 
-#[cfg(test)]
-fn draw_all(
-   paths: &PhencordPaths,
-   entries: &[Entry],
-   mode: ThemeMode,
-   is_current: &dyn Fn() -> bool,
-   refresh: fn(),
-) -> Result<()> {
-   draw_all_for(
-      paths,
-      entries,
-      mode,
-      phencord_backdrop::supports_wallpaper(),
-      is_current,
-      refresh,
-   )
-}
-
 fn draw_all_for(
    paths: &PhencordPaths,
    entries: &[Entry],
@@ -430,11 +407,6 @@ impl Plan {
       };
       phencord_backdrop::card::draw_card(&self.look, picture.as_ref())
    }
-}
-
-#[cfg(test)]
-fn plan(paths: &PhencordPaths, entry: &Entry, mode: ThemeMode) -> Option<Plan> {
-   plan_for(paths, entry, mode, phencord_backdrop::supports_wallpaper())
 }
 
 fn plan_for(

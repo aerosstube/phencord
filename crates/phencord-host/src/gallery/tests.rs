@@ -144,7 +144,7 @@ fn list_groups_builtin_user_themes_and_unused_pictures_and_caps_at_60() {
    fs::write(paths.backgrounds_dir.join(".hidden.png"), &img).unwrap();
    fs::write(paths.backgrounds_dir.join("readme.txt"), "not a picture").unwrap();
 
-   let entries = list(&paths);
+   let entries = list_for(&paths, true);
 
    // Every built-in appears once in its proper group.
    let builtin_wall = BUILT_IN.iter().filter(|t| t.wallpaper.is_some()).count();
@@ -196,7 +196,7 @@ fn list_groups_builtin_user_themes_and_unused_pictures_and_caps_at_60() {
       ".theme-light { --phencord-bg-image: \"backgrounds/unused_photo.PNG\"; }\n",
    )
    .unwrap();
-   let after_claim = list(&paths);
+   let after_claim = list_for(&paths, true);
    assert!(
       !after_claim
          .iter()
@@ -214,7 +214,7 @@ fn list_groups_builtin_user_themes_and_unused_pictures_and_caps_at_60() {
       .unwrap();
       fs::write(big_paths.backgrounds_dir.join(format!("p{i:02}.png")), &img).unwrap();
    }
-   let capped = list(&big_paths);
+   let capped = list_for(&big_paths, true);
    let user_themes: Vec<&Entry> = capped
       .iter()
       .filter(|e| e.group == Group::Yours && e.kind == Kind::Theme)
@@ -300,7 +300,7 @@ fn unpack_writes_theme_decorations_preserves_edits_and_list_hides_theme_subdirs(
    let img = png_bytes(8, 8, [40, 120, 200]);
    fs::write(&dec_file, &img).unwrap();
    fs::write(paths.backgrounds_dir.join("top-pic.png"), &img).unwrap();
-   let entries = list(&paths);
+   let entries = list_for(&paths, true);
    let pics: Vec<&str> = entries
       .iter()
       .filter(|e| e.group == Group::Yours && e.kind == Kind::Picture)
@@ -430,20 +430,22 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
       kind:  Kind::Theme,
    };
 
-   let k_dark = plan(&paths, &entry, ThemeMode::Dark).unwrap().key;
-   let k_light = plan(&paths, &entry, ThemeMode::Light).unwrap().key;
+   let k_dark = plan_for(&paths, &entry, ThemeMode::Dark, true).unwrap().key;
+   let k_light = plan_for(&paths, &entry, ThemeMode::Light, true)
+      .unwrap()
+      .key;
    assert_ne!(k_dark, k_light, "card key must change with Dark/Light mode");
 
    // Changing theme CSS changes the key.
    let css2 =
       ":root { --phencord-bg-image: \"backgrounds/w.png\"; }\n.theme-dark { --accent: #445566; }\n";
    fs::write(paths.themes_dir.join("my.theme.css"), css2).unwrap();
-   let k_css_changed = plan(&paths, &entry, ThemeMode::Dark).unwrap().key;
+   let k_css_changed = plan_for(&paths, &entry, ThemeMode::Dark, true).unwrap().key;
    assert_ne!(k_dark, k_css_changed, "card key must change with theme CSS");
 
    // Changing the wallpaper picture changes the key.
    fs::write(paths.backgrounds_dir.join("w.png"), &img2).unwrap();
-   let k_pic_changed = plan(&paths, &entry, ThemeMode::Dark).unwrap().key;
+   let k_pic_changed = plan_for(&paths, &entry, ThemeMode::Dark, true).unwrap().key;
    assert_ne!(
       k_css_changed, k_pic_changed,
       "card key must change with wallpaper picture"
@@ -466,10 +468,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
       .unwrap_or_else(PoisonError::into_inner)
       .clear();
 
-   draw_all(
+   draw_all_for(
       &paths,
       std::slice::from_ref(&entry),
       ThemeMode::Dark,
+      true,
       &|| true,
       bump_refresh,
    )
@@ -481,10 +484,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
    assert!(REFRESHES.load(Ordering::Relaxed) >= 1);
 
    // Switching to Light draws a new card and removes the old Dark card file.
-   draw_all(
+   draw_all_for(
       &paths,
       std::slice::from_ref(&entry),
       ThemeMode::Light,
+      true,
       &|| true,
       bump_refresh,
    )
@@ -498,10 +502,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
    // newer `CARDS` map or delete the newer card file!
    let before_cards = CARDS.read().unwrap_or_else(PoisonError::into_inner).clone();
    let refreshes_before = REFRESHES.load(Ordering::Relaxed);
-   draw_all(
+   draw_all_for(
       &paths,
       std::slice::from_ref(&entry),
       ThemeMode::Dark,
+      true,
       &|| false,
       bump_refresh,
    )
@@ -532,10 +537,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
       // to pass, then interrupt before post-draw insert (3).
       n < 3
    };
-   draw_all(
+   draw_all_for(
       &paths,
       &[entry2],
       ThemeMode::Dark,
+      true,
       &interrupted_mid,
       bump_refresh,
    )

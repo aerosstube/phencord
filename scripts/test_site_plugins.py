@@ -267,7 +267,7 @@ class RepositoryTests(unittest.TestCase):
     def test_the_settings_of_fakenitro_are_the_ones_of_its_window(self):
         fields = re.findall(r"^   pub (\w+):", re.search(r"pub struct FakeNitroConfig \{(.*?)\n\}", sp.native_code(docs.ROOT), re.DOTALL)[1], re.MULTILINE)
         window = (docs.ROOT / sp.NATIVE_WINDOW).read_text(encoding="utf-8")
-        self.assertEqual({field for *_, field in sp.NATIVE_SETTING.findall(window)}, set(fields) - {"enabled"})
+        self.assertEqual({field for _, _, field in sp.native_settings(window)}, set(fields) - {"enabled"})
 
     def test_the_window_of_fakenitro_may_quote(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -16,6 +16,7 @@ use cache::{
    CachedLinkTarget,
    DiscordMessageLink,
    LinkEmbedCache,
+   PartialLinkTarget,
    extract_discord_message_links,
    parse_discord_message_url,
 };
@@ -87,15 +88,16 @@ pub struct MessageLinkEmbeds {
    late:    LatePreviews,
 }
 
-fn target_of(msg: &Value) -> CachedLinkTarget {
-   CachedLinkTarget {
+fn partial_target_of(msg: &Value) -> PartialLinkTarget {
+   let has_author = msg.get("author").is_some_and(Value::is_object);
+   PartialLinkTarget {
       guild_id:    msg.get("guild_id").and_then(json_str_id),
       author_id:   msg_author_id(msg),
-      author_name: truncate_utf8_bytes(&msg_author_name(msg), 64),
-      content:     truncate_utf8_bytes(
-         msg.get("content").and_then(Value::as_str).unwrap_or(""),
-         LINK_EMBED_MAX_CONTENT_BYTES,
-      ),
+      author_name: has_author.then(|| truncate_utf8_bytes(&msg_author_name(msg), 64)),
+      content:     msg
+         .get("content")
+         .and_then(Value::as_str)
+         .map(|s| truncate_utf8_bytes(s, LINK_EMBED_MAX_CONTENT_BYTES)),
       timestamp:   msg
          .get("timestamp")
          .and_then(Value::as_str)
@@ -149,6 +151,7 @@ fn is_allowed(
 fn is_in_named_guild(
    t: &CachedLinkTarget,
    source: &Source,
+   source_channel: Option<&Channel>,
    link: &DiscordMessageLink,
    channel: Option<&Channel>,
 ) -> Option<bool> {
@@ -159,11 +162,17 @@ fn is_in_named_guild(
    {
       return Some(guild == link.guild_id);
    }
-   // History pages carry no guild_id: accept only a link into the same channel,
-   // guild or DM the linking message is in.
-   let same_channel = source.channel_id.as_ref() == Some(&link.channel_id);
-   let here = source.guild_id.as_deref().unwrap_or("@me");
-   (same_channel || here == link.guild_id).then_some(true)
+   // History pages carry no guild_id: accept a link into the same channel only
+   // when the source guild does not contradict the link, and never treat an
+   // unconfirmed source channel as a DM.
+   let source_guild = source
+      .guild_id
+      .as_deref()
+      .or(source_channel.map(|c| c.guild_id.as_str()));
+   let same_channel = source.channel_id.as_ref() == Some(&link.channel_id)
+      && source_guild.is_none_or(|g| g == link.guild_id);
+   let same_guild = source_guild == Some(link.guild_id.as_str());
+   (same_channel || same_guild).then_some(true)
 }
 
 impl Plugin for MessageLinkEmbeds {
@@ -247,7 +256,7 @@ impl PluginV2 for MessageLinkEmbeds {
          msg.get("id").and_then(json_str_id),
          msg.get("channel_id").and_then(json_str_id),
       ) {
-         self.cache.insert(ch_id, id, target_of(&msg));
+         self.cache.upsert(ch_id, id, partial_target_of(&msg));
       }
 
       let Some(content) = msg.get("content").and_then(Value::as_str) else {
@@ -289,6 +298,16 @@ impl PluginV2 for MessageLinkEmbeds {
          }
       }
 
+      let source_channel = source
+         .channel_id
+         .as_deref()
+         .and_then(|id| self.late.channel(id))
+         .and_then(Option::as_ref);
+      let source_guild = source
+         .guild_id
+         .as_deref()
+         .or(source_channel.map(|c| c.guild_id.as_str()));
+
       let mut new_embeds = Vec::new();
       let mut unknown = Vec::new();
       for link in links {
@@ -301,16 +320,28 @@ impl PluginV2 for MessageLinkEmbeds {
             continue;
          }
          // Strictly enforce guild/DM boundary isolation: never leak private
-         // DMs across guilds or allow mismatched guild_id URLs to pull
-         // cached messages from another guild.
-         if link.guild_id == "@me" && source.guild_id.is_some() {
-            continue;
+         // DMs into guilds, and defer @me links when source.guild_id is absent
+         // until the source channel is confirmed to be a DM.
+         if link.guild_id == "@me" {
+            match source_guild {
+               Some("@me") => {},
+               Some(_) => continue,
+               None => {
+                  unknown.push(link);
+                  continue;
+               },
+            }
          }
          let channel = self.late.channel(&link.channel_id).and_then(Option::as_ref);
          let known = self
             .cache
             .get(&link.channel_id, &link.message_id)
-            .and_then(|t| Some((t, is_in_named_guild(t, &source, &link, channel)?)));
+            .and_then(|t| {
+               Some((
+                  t,
+                  is_in_named_guild(t, &source, source_channel, &link, channel)?,
+               ))
+            });
          // Discord takes no card for a message it shows already.
          let Some((t, in_named_guild)) = known.filter(|_| !was_read_before(payload_json)) else {
             unknown.push(link);
@@ -376,6 +407,21 @@ impl PluginV2 for MessageLinkEmbeds {
       };
       let mut ops = Vec::new();
       for link in &waiting.links {
+         if link.guild_id == "@me" {
+            if waiting.source.guild_id.is_some() {
+               continue;
+            }
+            let Some(src_id) = waiting.source.channel_id.as_deref() else {
+               continue;
+            };
+            let Some(src_channel) = self.late.channel(src_id) else {
+               self.ask_channel(cx, src_id);
+               continue;
+            };
+            if src_channel.as_ref().is_none_or(|c| c.guild_id != "@me") {
+               continue;
+            }
+         }
          let Some(channel) = self.late.channel(&link.channel_id) else {
             self.ask_channel(cx, &link.channel_id);
             continue;
@@ -430,11 +476,11 @@ impl PluginV2 for MessageLinkEmbeds {
          });
       if let Some(msg) = found {
          // The channel was looked up before, it is in the server of the link.
-         let target = CachedLinkTarget {
+         let target = PartialLinkTarget {
             guild_id: (link.guild_id != "@me").then_some(link.guild_id),
-            ..target_of(&msg)
+            ..partial_target_of(&msg)
          };
-         self.cache.insert(link.channel_id, link.message_id, target);
+         self.cache.upsert(link.channel_id, link.message_id, target);
          let _ = cx.ui().request_refresh();
       }
    }

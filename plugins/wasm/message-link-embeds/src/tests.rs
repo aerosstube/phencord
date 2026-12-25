@@ -620,3 +620,159 @@ fn a_history_page_previews_links_into_its_own_channel() {
    let text = format!("above\n<#{HERE}>");
    assert_eq!(out["embeds"][0]["description"], text);
 }
+
+#[test]
+fn guild_history_message_never_embeds_or_fetches_a_dm_link() {
+   // Cached DM message must never leak into a guild history message (no
+   // guild_id).
+   let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   h.enable().expect("enable messageLinkEmbeds");
+   let dm_msg = json!({
+      "id": TARGET,
+      "channel_id": THERE,
+      "author": { "id": "800000000000000008", "username": "Bea" },
+      "content": "private dm secret"
+   });
+   assert!(dispatch_json(&mut h, dm_msg).is_none());
+   assert!(dispatch_json(&mut h, linker(&link("@me", THERE))).is_none());
+
+   // Drawing checks the source channel first and stops once Discord confirms it
+   // is a guild.
+   assert!(draw(&mut h).is_empty());
+   let (req, queries) = h.host().store_reads[0].clone();
+   assert_eq!(queries, vec![StoreQuery::Channel(HERE.to_owned())]);
+   h.dispatch_store_response(
+      req,
+      Ok(&[StoreSnapshotEntry {
+         query_index:   0,
+         found:         true,
+         snapshot_json: Some(
+            json!({ "id": HERE, "guild_id": GUILD, "name": "general" }).to_string(),
+         ),
+      }]),
+   );
+   assert!(draw(&mut h).is_empty());
+   assert_eq!(h.host().store_reads.len(), 1);
+   assert!(h.host().rest_requests.is_empty());
+
+   // A second history message in the same confirmed guild channel does not even
+   // queue.
+   assert!(dispatch_json(&mut h, linker(&link("@me", THERE))).is_none());
+   assert!(draw(&mut h).is_empty());
+   assert_eq!(h.host().store_reads.len(), 1);
+
+   // Real DM history message linking to a DM still renders once both DM
+   // channels confirm.
+   let mut dm_h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   dm_h.enable().expect("enable messageLinkEmbeds");
+   assert!(dispatch_json(&mut dm_h, linker(&link("@me", THERE))).is_none());
+   assert!(draw(&mut dm_h).is_empty());
+   let (src_req, src_q) = dm_h.host().store_reads[0].clone();
+   assert_eq!(src_q, vec![StoreQuery::Channel(HERE.to_owned())]);
+   dm_h.dispatch_store_response(
+      src_req,
+      Ok(&[StoreSnapshotEntry {
+         query_index:   0,
+         found:         true,
+         snapshot_json: Some(json!({ "id": HERE, "guild_id": null }).to_string()),
+      }]),
+   );
+   assert!(draw(&mut dm_h).is_empty());
+   answer_channel(&mut dm_h, Some(json!({ "id": THERE, "guild_id": null })));
+   assert!(draw(&mut dm_h).is_empty());
+   answer_message(&mut dm_h, TARGET);
+   assert_eq!(draw(&mut dm_h), ["Bea", "from long ago"]);
+
+   // Even after THERE is confirmed as a DM and TARGET is cached, a guild
+   // history message (no guild_id) linking to @me/THERE/TARGET must not embed.
+   let guild_ch = "555555555555555555";
+   let guild_hist = json!({
+      "id": (LINKER + 1).to_string(),
+      "channel_id": guild_ch,
+      "author": { "id": "700000000000000007", "username": "c" },
+      "content": link("@me", THERE)
+   });
+   assert!(dispatch_json(&mut dm_h, guild_hist).is_none());
+
+   // Same-channel history target must not embed when source.guild_id
+   // contradicts the link.
+   let mut mismatch_h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   mismatch_h.enable().expect("enable messageLinkEmbeds");
+   assert!(
+      dispatch_json(
+         &mut mismatch_h,
+         json!({ "id": TARGET, "channel_id": HERE, "content": "above" })
+      )
+      .is_none()
+   );
+   let forged = json!({
+      "id": LINKER.to_string(),
+      "channel_id": HERE,
+      "guild_id": "444444444444444444",
+      "content": link(GUILD, HERE)
+   });
+   assert!(dispatch_json(&mut mismatch_h, forged).is_none());
+}
+
+#[test]
+fn partial_message_update_keeps_cached_author_and_content_for_link_previews() {
+   let mut h = TestHarnessV2::<MessageLinkEmbeds>::new();
+   h.enable().expect("enable messageLinkEmbeds");
+   let original = json!({
+      "id": TARGET,
+      "channel_id": HERE,
+      "guild_id": GUILD,
+      "author": { "id": "800000000000000008", "username": "Bob" },
+      "content": "Original text",
+      "timestamp": "2026-05-01T12:00:00.000Z"
+   });
+   assert!(dispatch_json(&mut h, original).is_none());
+
+   // Embed-unfurl update omits content, author, timestamp, and guild_id.
+   let unfurl = json!({
+      "id": TARGET,
+      "channel_id": HERE,
+      "embeds": [{ "url": "https://example.com", "title": "Example" }]
+   });
+   assert!(dispatch_json(&mut h, unfurl).is_none());
+
+   let ref_msg = json!({
+      "id": LINKER.to_string(),
+      "channel_id": HERE,
+      "guild_id": GUILD,
+      "content": link(GUILD, HERE)
+   });
+   let out = dispatch_json(&mut h, ref_msg.clone()).expect("preview keeps original data");
+   assert_eq!(out["embeds"][0]["author"]["name"], "Bob");
+   assert_eq!(
+      out["embeds"][0]["description"],
+      format!("Original text\n<#{HERE}>")
+   );
+   assert_eq!(out["embeds"][0]["timestamp"], "2026-05-01T12:00:00.000Z");
+
+   // Content-only edit updates content while keeping author, guild_id, and
+   // timestamp.
+   let edit = json!({
+      "id": TARGET,
+      "channel_id": HERE,
+      "content": "Edited text"
+   });
+   assert!(dispatch_json(&mut h, edit).is_none());
+   let out2 = dispatch_json(&mut h, ref_msg).expect("preview shows edited content with author");
+   assert_eq!(out2["embeds"][0]["author"]["name"], "Bob");
+   assert_eq!(
+      out2["embeds"][0]["description"],
+      format!("Edited text\n<#{HERE}>")
+   );
+   assert_eq!(out2["embeds"][0]["timestamp"], "2026-05-01T12:00:00.000Z");
+
+   // An embed-only update for an unseen message must not create an empty stub.
+   let unseen_id = "123456789012345677";
+   let unseen_unfurl = json!({
+      "id": unseen_id,
+      "channel_id": THERE,
+      "embeds": [{ "url": "https://example.com" }]
+   });
+   assert!(dispatch_json(&mut h, unseen_unfurl).is_none());
+   assert!(h.plugin().cache.get(THERE, unseen_id).is_none());
+}

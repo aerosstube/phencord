@@ -82,8 +82,9 @@ def _card_shape(width, height, left, right, deep):
 
 
 def _paper(shape, paint, on_top=""):
+    """A piece of paper and the shadow it casts. style.css says how far from the paper the shadow falls."""
     return (
-        f'<path d="{shape}" fill="{SHADOW}" fill-opacity=".42" transform="translate(5 7)"/>'
+        f'<path class="cast" d="{shape}" fill="{SHADOW}" fill-opacity=".42"/>'
         f'<path d="{shape}" fill="url(#{paint})" stroke="#6b5228" stroke-opacity=".5" stroke-width=".8"/>{on_top}'
     )
 
@@ -156,7 +157,7 @@ def tag():
     shape = "M20 0H164.5Q168 0 168 3.5V52.5Q168 56 164.5 56H20L2 39Q0 37 0 34V22Q0 19 2 17Z"
 
     def strand(way):
-        return f'<g fill="none" stroke-linecap="round"><path d="{way}" stroke="#05181e" stroke-opacity=".55" stroke-width="3.2"/><path d="{way}" stroke="#f1e9d7" stroke-width="2"/></g>'
+        return f'<g class="strand" fill="none" stroke-linecap="round"><path d="{way}" stroke="#05181e" stroke-opacity=".55" stroke-width="3.2"/><path d="{way}" stroke="#f1e9d7" stroke-width="2"/></g>'
 
     hole = '<circle cx="14" cy="28" r="4.4" fill="#0f3b45" stroke="#8a6430" stroke-width="1.6"/>'
     behind, above = strand("M-32.2 28C-20 43 2 41 14 28"), strand("M-32.2 28C-20 13 2 15 14 28")

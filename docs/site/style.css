@@ -18,6 +18,7 @@
   --narrow: Bahnschrift, "DIN Alternate", "Barlow Semi Condensed", "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
   --plain: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Cantarell, Ubuntu, "Noto Sans", sans-serif;
   --side: clamp(1.25rem, 4vw, 4rem);
+  --up: 0;
   --wide: min(85rem, 100vw - 2 * var(--side));
 }
 
@@ -109,19 +110,37 @@ stop { transition: stop-color 0.6s; }
 .card .hole { display: none; }
 .both .hole { display: inline; }
 .card b { position: relative; font: 700 1.42em/1.1 var(--narrow); white-space: nowrap; }
-/* The parts of the tag move on their own. As a whole it would be a layer, and the cord behind the card would come to the front. */
-.card:hover, .tag:hover > * { translate: -1px -1px; }
-.card:active, .tag:active > * { translate: 2px 2px; }
+/* Under the mouse the card and the tag rise from the board, under a finger they go down. Their shadows and the ends of
+   the cords that are tied to them move along, the other ends stay where they are. The numbers are points of the drawings.
+   The parts of the tag move on their own. As a whole it would be a layer, and the cord behind the card would come to the front. */
+@property --card { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --tag { syntax: "<number>"; inherits: true; initial-value: 0; }
+.card { --up: var(--card, 0); }
+.tag { --up: var(--tag, 0); }
+.card, .tag > * { translate: calc(var(--up) * -0.125em) calc(var(--up) * -0.1875em); }
+.cast { transform: translate(calc(5px + var(--up) * 4px), calc(7px + var(--up) * 5px)); }
+.wide .run { transform-origin: 318.6px 36.7px; transform: matrix(calc(1 + var(--up) * 2 / 455.1), calc(var(--up) * 3 / 455.1), 0, 1, 0, 0); }
+.wide .shadow { transform: translate(calc(6px + var(--up) * 4px), calc(9px + var(--up) * 5px)) matrix(calc(1 - var(--up) * 2 / 455.1), calc(var(--up) * -2 / 455.1), 0, 1, 0, 0); }
+.strand { --pull: calc(var(--card, 0) - var(--tag, 0)); transform-origin: 14px 28px; transform: matrix(calc(1 + var(--pull) * 2 / 46.2), calc(var(--pull) * 3 / 46.2), 0, 1, 0, 0); }
+@media (hover: hover) {
+  .card:hover, .both:has(.card:hover) { --card: 1; }
+  .both:has(.tag:hover) { --tag: 1; }
+}
+.card:active, .both:has(.card:active) { --card: -0.6; }
+.both:has(.tag:active) { --tag: -0.6; }
 .tag { position: relative; display: grid; place-items: center; width: 10.5em; aspect-ratio: 168 / 56; margin-left: 1.7em; padding-left: 1em; color: var(--ink); text-decoration: none; font: 700 1.05em/1 var(--narrow); }
 .tag span { position: relative; }
 .both { isolation: isolate; }
+.both .card { --card: inherit; }
 .tag .behind { z-index: -1; }
 
 /* ---- Pictures are held by corners of cord ---- */
 .pinned { position: relative; }
 .pinned > img, .stack { border-radius: 0.4rem; box-shadow: 0.5rem 0.7rem 0 var(--shade); }
 .stack { position: relative; overflow: clip; }
-.stack img { width: 100%; }
+/* Browsers scale a layer that holds a picture and nothing else in a coarse way. With a color behind it, which nobody sees, the
+   pictures stay as sharp as the others while they move and come through. */
+.stack img { width: 100%; background: rgb(0 0 0 / 0.01); }
 .hold { --cord: #ffc24f; position: absolute; z-index: 2; width: max(2.1rem, 6.2%); aspect-ratio: 1; overflow: visible; pointer-events: none; }
 .hold.coral { --cord: #ff8a5e; }
 .hold.rose { --cord: #f277a8; }
@@ -134,9 +153,15 @@ stop { transition: stop-color 0.6s; }
 /* ---- Pull the cord: the same window with and without Phencord ---- */
 .compare { width: min(70rem, 100vw - 2 * var(--side)); margin: 2.25rem auto 0; }
 .part + .compare { margin-top: 4.5rem; }
-.compare .frame { --at: 46%; --grip: min(1.5rem, var(--side)); container-type: inline-size; position: relative; }
-.compare .with { position: absolute; inset: 0; height: 100%; clip-path: inset(0 calc(100% - var(--at)) 0 0); }
-.pull { position: absolute; z-index: 3; top: -1.2rem; bottom: -1.2rem; left: var(--at); width: 4px; translate: -50% 0; pointer-events: none; background: var(--twist); box-shadow: 0 0 0 1px rgb(5 24 30 / 0.55), 5px 6px 0 rgb(3 22 28 / 0.28); }
+/* The cord hangs at --to hundredths of the width, on a whole pixel, or on the way there, --rest before it. The upper picture is cut
+   at the cord by a box that moves with it, and moves back in this box by as much. So nothing has to be painted again. */
+@property --rest { syntax: "<number>"; inherits: true; initial-value: 0; }
+.compare .frame { --to: 46; --rest: 0; --at: calc(var(--to) * 1cqw + var(--rest) * 1cqw); --grip: min(1.5rem, var(--side)); container-type: inline-size; position: relative; }
+@supports (width: round(1px, 1px)) { .compare .frame { --at: calc(round(var(--to) * 1cqw, 1px) + var(--rest) * 1cqw); } }
+.compare .with { position: absolute; inset: 0; overflow: clip; translate: calc(var(--at) - 100%); }
+.compare .with img { height: 100%; translate: calc(100% - var(--at)); }
+.compare .with, .compare .with img, .pull { will-change: translate; }
+.pull { position: absolute; z-index: 3; top: -1.2rem; bottom: -1.2rem; left: 0; width: 4px; translate: calc(var(--at) - 50%); pointer-events: none; background: var(--twist); box-shadow: 0 0 0 1px rgb(5 24 30 / 0.55), 5px 6px 0 rgb(3 22 28 / 0.28); }
 .pull::before, .pull::after { content: ""; position: absolute; top: -0.35rem; left: 50%; width: 0.8rem; height: 0.8rem; translate: -50% 0; border-radius: 50%; background: var(--brass); box-shadow: 3px 4px 0 var(--shade); }
 .pull::after { top: auto; bottom: -0.35rem; }
 /* Here the grip lies between two messages. */
@@ -263,6 +288,11 @@ span.part::before { background: linear-gradient(90deg, var(--ring) 50%, transpar
 .choice:has(label:nth-child(1) :checked) img:nth-child(1), .choice:has(label:nth-child(2) :checked) img:nth-child(2),
 .choice:has(label:nth-child(3) :checked) img:nth-child(3), .choice:has(label:nth-child(4) :checked) img:nth-child(4),
 .choice:has(label:nth-child(5) :checked) img:nth-child(5) { display: block; }
+/* site.js puts the new picture on top, and the one before stays below until the new one has come through. */
+.fades { display: grid; }
+.choice .fades img { display: block; grid-area: 1 / 1; visibility: hidden; }
+.choice .fades .shown { visibility: visible; }
+.fades .coming { z-index: 1; }
 .spools { position: relative; z-index: 3; display: flex; justify-content: center; gap: clamp(0.25rem, 4vw - 0.55rem, 2.5rem); margin-bottom: 2.75rem; }
 .spools label { position: relative; isolation: isolate; display: grid; justify-items: center; align-content: end; gap: 0.6rem; text-align: center; font: 600 1.0625rem/1.2 var(--narrow); color: var(--soft); cursor: pointer; }
 .spools input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -399,7 +429,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .hero .words { position: relative; bottom: 0; width: auto; padding: 1.25rem 0 1.9rem 2.2rem; }
   /* The pin is at a known share of the bird, and the cord ends as the first turn on the card. */
   .hero .down { --turn: calc(15.5 / 336 * var(--button)); --drop: calc(var(--wide) * 0.2095 * var(--bird)); display: block; position: absolute; z-index: -1; left: var(--turn); top: calc(-1 * var(--drop)); width: calc(var(--wide) * 0.3182 * var(--bird) - var(--turn)); height: var(--drop); overflow: visible; max-width: none; }
-  .hero .down.line { top: -1px; height: calc(100% + 0.3em + 1px); }
+  .hero .down.line { top: -1px; height: calc(100% + 0.45em + 1px); }
   .hero .down.dim { translate: 5px 7px; }
   .down .run { stroke-linecap: butt; stroke: var(--tail, #8088ff); transition: stroke 0.6s; }
   .down .run.dark { stroke: #05181e; }
@@ -410,7 +440,8 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .hint { bottom: auto; right: calc(100% - 100% * var(--bird)); top: calc(var(--wide) * 0.655 * var(--bird)); font-size: 0.875rem; }
   .hero h1 { font-size: clamp(2.35rem, 9.6vw, 4rem); }
   .hero .lead { font-size: 1.1875rem; margin-top: 0.8em; }
-  .hero .card { position: relative; top: 0; width: var(--button); }
+  /* It moves along the cord that comes down to it, so that the cord goes on being its first turn. */
+  .hero .card { position: relative; top: 0; width: var(--button); translate: 0 calc(var(--up) * -0.1875em); }
   .hero .also { position: relative; top: 0; width: auto; margin-top: 1.6rem; font-size: 0.9375rem; }
   .compare, .hero + .compare { margin-top: 3.75rem; }
   .side, .side.flip, .side:has(.steps), .questions, .manual, .pair { grid-template-columns: minmax(0, 1fr); }
@@ -468,7 +499,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .channels figcaption { margin-top: 1.6rem; font-size: 1.25rem; }
   /* The text in the pictures would be too small, so they show the left part. */
   .compare .stack img, .choice .stack img { aspect-ratio: 1; object-fit: cover; object-position: left; }
-  .compare .frame { --at: 66%; }
+  .compare .frame { --to: 66; }
   .pull i { width: 2.75rem; }
   .known li:nth-child(n + 7) { display: none; }
   .both .tag, .both .hole { display: none; }
@@ -494,6 +525,13 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   html { scroll-behavior: smooth; }
   .laid { stroke-dasharray: 1 1; animation: lay 0.09s calc(0.3s + var(--i) * 0.085s) linear backwards; }
   @keyframes lay { from { stroke-dashoffset: 1; } }
+  .card, .both { transition: --card 0.2s cubic-bezier(0.2, 0.7, 0.3, 1), --tag 0.2s cubic-bezier(0.2, 0.7, 0.3, 1); }
+  .card:active, .both:has(:active) { transition-duration: 0.08s; }
+  .both .card { transition: none; }
+  .spools label:has(:checked)::before { transform-origin: top; animation: hang 0.25s ease-out; }
+  .spools label:has(:checked)::after { animation: fall 0.25s ease-out; }
+  @keyframes hang { from { scale: 1 0; } }
+  @keyframes fall { from { translate: -50% -3.2rem; } }
 }
 @media (forced-colors: active) {
   .card, .tag, .filter label:has(:checked) { outline: 2px solid; }

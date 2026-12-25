@@ -55,21 +55,81 @@ if (hint) {
   document.querySelector('.hero .touch').addEventListener('click', change);
 }
 
+// How long something moves, in milliseconds. People who asked for less motion get it at once.
+const long = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250);
+
+// The cord goes along with the hand that pulls it. After a click somewhere else and with the keys it glides there first, and
+// gets to the hand in the same time when the hand goes on meanwhile. A finger may only want to scroll the page, so the cord
+// waits until it moves sideways or goes up again.
 // style.css says where the cord hangs at first, that depends on the width of the window.
 for (const input of document.querySelectorAll('.compare input')) {
   const frame = input.parentElement;
-  input.value = parseFloat(getComputedStyle(frame).getPropertyValue('--at'));
-  input.addEventListener('input', () => frame.style.setProperty('--at', `${input.value}%`));
+  const read = (name) => parseFloat(getComputedStyle(frame).getPropertyValue(name));
+  let begins = 'keys';
+  let mayScroll = false;
+  let arrival = 0;
+  let glide;
+  const move = () => {
+    const now = performance.now();
+    const rest = read('--to') + read('--rest') - input.value;
+    frame.style.setProperty('--to', input.value);
+    // Whoever takes the cord itself has it at once, whoever presses far from it has to wait.
+    if (begins) arrival = now + long() * (begins === 'keys' ? 1 : Math.min(1, Math.abs(rest) / 10));
+    begins = '';
+    glide?.cancel();
+    if (arrival > now) glide = frame.animate({ '--rest': [rest, 0] }, { duration: arrival - now, easing: 'ease-out' });
+  };
+  input.value = read('--to');
+  input.addEventListener('pointerdown', (event) => {
+    begins = 'hand';
+    mayScroll = event.pointerType !== 'mouse';
+  });
+  // Nothing else tells that a hand is gone again when it has changed nothing.
+  input.addEventListener('keydown', () => (begins = 'keys'));
+  input.addEventListener('input', () => {
+    if (!mayScroll) move();
+    mayScroll = false;
+  });
+  // The page scrolls now.
+  input.addEventListener('pointercancel', () => (input.value = read('--to')));
+  input.addEventListener('change', () => {
+    if (+input.value !== read('--to')) move();
+    begins = 'keys';
+  });
 }
 
 // The warnings of the other systems are folded away.
 for (const row of document.querySelectorAll('details[data-system]')) row.open = !system || row.dataset.system === system;
 
-// The other pictures come when somebody is about to choose one.
+// A new picture is ready before it comes through, and the one before stays below it for that long. They all lie in the same
+// place then, so the browser loads them as soon as that place is near.
 for (const choice of document.querySelectorAll('.choice')) {
-  const load = () => choice.querySelectorAll('img').forEach((image) => (image.loading = 'eager'));
-  choice.addEventListener('pointerenter', load, { once: true });
-  choice.addEventListener('focusin', load, { once: true });
+  const stack = choice.querySelector('.stack');
+  const inputs = [...choice.querySelectorAll('input')];
+  const chosen = () => stack.children[inputs.findIndex((input) => input.checked)];
+  let shown = chosen();
+  let fading;
+  let latest = 0;
+  const fade = async (next) => {
+    next.classList.add('shown', 'coming');
+    await next.animate({ opacity: [0, 1] }, { duration: long(), easing: 'ease-in-out' }).finished;
+    shown.classList.remove('shown');
+    next.classList.remove('coming');
+    shown = next;
+  };
+  const change = async () => {
+    const mine = ++latest;
+    const next = chosen();
+    await next.decode().catch(() => {});
+    await fading;
+    // Somebody may have chosen another one meanwhile, or the same one again.
+    if (mine === latest && next !== shown) fading = fade(next);
+  };
+  shown.classList.add('shown');
+  stack.classList.add('fades');
+  choice.addEventListener('change', change);
+  // Some browsers bring an earlier choice back after a reload, and only now.
+  addEventListener('pageshow', change);
 }
 
 function copyButton(code, words) {

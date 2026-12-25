@@ -100,6 +100,11 @@ pub(super) fn panel() -> Option<Panel> {
    (top > 0.0 && rail > 0.0).then_some(Panel { top, rail })
 }
 
+#[cfg(test)]
+pub(crate) fn panel_bounds() -> Option<(f32, f32)> {
+   panel().map(|p| (p.top, p.rail))
+}
+
 #[inline]
 pub(crate) fn is_shown_in(window: usize) -> bool {
    window != 0 && WINDOW.load(Ordering::Relaxed) == window

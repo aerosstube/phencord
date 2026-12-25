@@ -480,9 +480,110 @@ mod tests {
    use super::{
       ElementId,
       IdPath,
+      POINTS_TAG,
+      add_bottom_padding,
       element_id,
       shared_str,
+      width,
    };
+
+   fn set_len(buf: &mut [u8], off: usize, tag: u32, val: f32) {
+      buf[off..off + 4].copy_from_slice(&tag.to_ne_bytes());
+      buf[off + 4..off + 8].copy_from_slice(&val.to_ne_bytes());
+   }
+
+   fn get_len(buf: &[u8], off: usize) -> (u32, f32) {
+      let tag = u32::from_ne_bytes(buf[off..off + 4].try_into().unwrap());
+      let val = f32::from_ne_bytes(buf[off + 4..off + 8].try_into().unwrap());
+      (tag, val)
+   }
+
+   #[test]
+   fn width_reads_points_and_rejects_null_or_other_tags() {
+      const STYLE_OFF: usize = 8;
+      const SIZE_OFF: usize = 16;
+
+      let null_inter = [0u8; 32];
+      // SAFETY: `null_inter` has a null `base_style` pointer at `STYLE_OFF`.
+      assert_eq!(
+         unsafe { width(null_inter.as_ptr(), STYLE_OFF, SIZE_OFF) },
+         None
+      );
+
+      let mut style = [0u8; 64];
+      let mut inter = [0u8; 32];
+      inter[STYLE_OFF..STYLE_OFF + 8].copy_from_slice(&(style.as_ptr() as usize).to_ne_bytes());
+
+      set_len(&mut style, SIZE_OFF, POINTS_TAG, 72.0);
+      // SAFETY: `inter + STYLE_OFF` points to live `style` containing `size`.
+      assert_eq!(
+         unsafe { width(inter.as_ptr(), STYLE_OFF, SIZE_OFF) },
+         Some(72.0)
+      );
+
+      for other_tag in [1u32, 2, u32::MAX] {
+         set_len(&mut style, SIZE_OFF, other_tag, 0.5);
+         // SAFETY: as above.
+         assert_eq!(
+            unsafe { width(inter.as_ptr(), STYLE_OFF, SIZE_OFF) },
+            None,
+            "tag={other_tag}"
+         );
+      }
+   }
+
+   #[test]
+   fn add_bottom_padding_updates_none_and_points_only() {
+      const STYLE_OFF: usize = 8;
+      const PADDING_OFF: usize = 16;
+      const BOTTOM_OFF: usize = PADDING_OFF + 16;
+
+      let mut null_inter = [0u8; 32];
+      // SAFETY: `null_inter` has a null `base_style` pointer at `STYLE_OFF`.
+      assert_eq!(
+         unsafe { add_bottom_padding(null_inter.as_mut_ptr(), STYLE_OFF, PADDING_OFF, 12.0) },
+         None
+      );
+
+      let mut style = [0u8; 64];
+      // Put distinct markers on top/right/left edges to prove only bottom
+      // moves.
+      set_len(&mut style, PADDING_OFF, POINTS_TAG, 1.0);
+      set_len(&mut style, PADDING_OFF + 8, POINTS_TAG, 2.0);
+      set_len(&mut style, PADDING_OFF + 24, POINTS_TAG, 4.0);
+      let mut inter = [0u8; 32];
+      inter[STYLE_OFF..STYLE_OFF + 8].copy_from_slice(&(style.as_mut_ptr() as usize).to_ne_bytes());
+
+      // `None` (`u32::MAX`) becomes `POINTS_TAG` with `0 + by`.
+      set_len(&mut style, BOTTOM_OFF, u32::MAX, 99.0);
+      // SAFETY: `inter + STYLE_OFF` points to live `style` with 4 padding
+      // edges.
+      assert_eq!(
+         unsafe { add_bottom_padding(inter.as_mut_ptr(), STYLE_OFF, PADDING_OFF, 16.0) },
+         Some(0.0)
+      );
+      assert_eq!(get_len(&style, BOTTOM_OFF), (POINTS_TAG, 16.0));
+
+      // Existing `POINTS_TAG` adds `by` and returns the previous value.
+      assert_eq!(
+         unsafe { add_bottom_padding(inter.as_mut_ptr(), STYLE_OFF, PADDING_OFF, 12.0) },
+         Some(16.0)
+      );
+      assert_eq!(get_len(&style, BOTTOM_OFF), (POINTS_TAG, 28.0));
+
+      // Non-points tag (e.g. fraction = 1) returns `None` and stays untouched.
+      set_len(&mut style, BOTTOM_OFF, 1, 0.25);
+      assert_eq!(
+         unsafe { add_bottom_padding(inter.as_mut_ptr(), STYLE_OFF, PADDING_OFF, 12.0) },
+         None
+      );
+      assert_eq!(get_len(&style, BOTTOM_OFF), (1, 0.25));
+
+      // Neighboring edges are untouched throughout.
+      assert_eq!(get_len(&style, PADDING_OFF), (POINTS_TAG, 1.0));
+      assert_eq!(get_len(&style, PADDING_OFF + 8), (POINTS_TAG, 2.0));
+      assert_eq!(get_len(&style, PADDING_OFF + 24), (POINTS_TAG, 4.0));
+   }
 
    fn shared(tag: u8, ptr: *const u8, len: usize) -> [u64; 3] {
       [u64::from(tag), ptr as u64, len as u64]

@@ -151,10 +151,10 @@ fn a_wallpaper_marks_the_main_screen_over_theme_and_discord_colors() {
       0xCCCC_CCFF,
       0x1122_33FF
    ]);
-   // The wallpaper changes nothing but the alpha of the main screen; cards and
-   // menus (`background-base-low`) share a color with it and stay solid.
+   // The wallpaper changes nothing but the alpha of the main screen and cards;
+   // menus and settings share those colors and stay solid in `theme_paint`.
    assert_eq!(table(true), [
-      0x1122_33FF,
+      0x1122_33FA,
       0x0102_03FD,
       0xCCCC_CCFC,
       0x1122_33FB

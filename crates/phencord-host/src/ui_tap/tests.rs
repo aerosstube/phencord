@@ -40,6 +40,7 @@ use super::{
    THEME_RULES,
    THEME_SYNC_PENDING,
    UI_TAP_POISONED,
+   WANTED_BACKDROP,
    WANTED_PLUGINS,
    WANTED_THEME,
    changes_layout,
@@ -67,6 +68,7 @@ use super::{
       },
    },
    sync,
+   sync_backdrop,
    sync_theme,
    table::Table,
 };
@@ -131,6 +133,7 @@ fn setup_sync(off_ui_thread: bool) -> SetupGuard {
    let guard = setup_with_theme_lock(Some(true), Some(true));
    WANTED_PLUGINS.store(false, Ordering::Release);
    WANTED_THEME.store(false, Ordering::Release);
+   WANTED_BACKDROP.store(false, Ordering::Release);
    SYNC_DEFERRED.store(false, Ordering::Release);
    THEME_SYNC_PENDING.store(false, Ordering::SeqCst);
    UI_TAP_POISONED.store(false, Ordering::Release);
@@ -500,6 +503,7 @@ impl Drop for ThemeSyncTestGuard {
       set_cold_relayout(None);
       WANTED_THEME.store(false, Ordering::Release);
       WANTED_PLUGINS.store(false, Ordering::Release);
+      WANTED_BACKDROP.store(false, Ordering::Release);
       ACTIVE.store(false, Ordering::Release);
       *THEME_RULES.write().unwrap_or_else(PoisonError::into_inner) = None;
       THEME_GENERATION.fetch_add(1, Ordering::AcqRel);
@@ -783,4 +787,72 @@ fn cold_theme_repaint_wakes_idle_window_and_retries_bounded_via_trailing() {
       take_relayouts().is_empty(),
       "exhausted cold repaint must not strand REFRESH_WANTED while inactive"
    );
+}
+
+#[test]
+fn sync_backdrop_toggles_hook_and_respects_other_holders() {
+   let _g = setup_sync(false);
+
+   // Turning backdrop on attaches the UI tap and lays out the window once seen.
+   sync_backdrop(true);
+   assert_eq!(attaches(), 1);
+   assert!(live());
+   assert!(WANTED_BACKDROP.load(Ordering::Acquire));
+   saw_main_window(WINDOW);
+   on_ui_thread();
+   assert_eq!(take_relayouts(), [WINDOW]);
+
+   // Duplicate `true` is a no-op.
+   sync_backdrop(true);
+   assert_eq!(attaches(), 1);
+   on_ui_thread();
+   assert!(take_relayouts().is_empty());
+
+   // Turning backdrop off disables the tap and lays out the window again.
+   sync_backdrop(false);
+   assert!(!live());
+   assert!(!WANTED_BACKDROP.load(Ordering::Acquire));
+   on_ui_thread();
+   assert_eq!(take_relayouts(), [WINDOW]);
+
+   // Turning backdrop back on with a cached main window lays out at once.
+   sync_backdrop(true);
+   assert!(live());
+   on_ui_thread();
+   assert_eq!(take_relayouts(), [WINDOW]);
+   sync_backdrop(false);
+   on_ui_thread();
+   assert_eq!(take_relayouts(), [WINDOW]);
+
+   // Duplicate `false` is a no-op.
+   sync_backdrop(false);
+   on_ui_thread();
+   assert!(take_relayouts().is_empty());
+
+   // Turning backdrop off while a UI plugin is still enabled keeps the hook
+   // live until the plugin is also disabled.
+   sync(true);
+   assert!(live());
+   sync_backdrop(true);
+   sync_backdrop(false);
+   assert!(
+      live(),
+      "plugin must keep tap active after backdrop turns off"
+   );
+   sync(false);
+   assert!(!live());
+
+   // Off the UI thread, `sync_backdrop(true)` defers attach until
+   // `on_ui_thread`.
+   drop(_g);
+   let _g2 = setup_sync(true);
+   sync_backdrop(true);
+   assert_eq!(attaches(), 0);
+   assert!(!live());
+   WAITS.set(Some(false));
+   on_ui_thread();
+   assert_eq!(attaches(), 1);
+   assert!(live());
+   sync_backdrop(false);
+   assert!(!live());
 }

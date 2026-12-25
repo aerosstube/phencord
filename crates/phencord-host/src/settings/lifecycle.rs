@@ -104,10 +104,12 @@ pub(crate) fn take_pending_for_tests() -> bool {
 }
 
 /// Forgets that the settings were open, for whoever knows that they are closed.
-/// Discord draws no last frame without them that would tell.
+/// Discord draws no last frame without them that would tell. What was open in
+/// them is closed as well.
 pub(crate) fn note_closed() {
    OPEN.store(false, Ordering::Release);
    SETTINGS_WINDOW_PTR.store(0, Ordering::Release);
+   crate::gpui::close_modal_immediate();
 }
 
 /// Selects a Phencord Settings `tab` and queues User Settings navigation to

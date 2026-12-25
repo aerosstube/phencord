@@ -8,6 +8,7 @@
 
 mod actions;
 mod calm;
+mod holiday;
 #[cfg(target_os = "macos")] mod menu;
 mod model;
 mod picture;
@@ -16,6 +17,7 @@ mod sheet;
 #[cfg(test)] mod tests;
 mod view;
 mod window;
+mod winter;
 mod words;
 mod work;
 
@@ -86,11 +88,21 @@ fn fill(
    news: UnboundedReceiver<News>,
    cx: &mut App,
 ) -> Entity<Installer> {
+   fill_with_festive(window, run, news, holiday::is_festive_today(), cx)
+}
+
+fn fill_with_festive(
+   window: &mut Window,
+   run: impl Fn(Command) + 'static,
+   news: UnboundedReceiver<News>,
+   is_festive: bool,
+   cx: &mut App,
+) -> Entity<Installer> {
    run(Command::Look(None));
    run(Command::CheckUpdate);
    let installer = cx.new(|cx| {
       Installer::listen(news, cx);
-      Installer::new(run, window, cx)
+      Installer::with_festive(run, is_festive, window, cx)
    });
    let asked = installer.clone();
    window.on_window_should_close(cx, move |_, cx| {

@@ -32,13 +32,7 @@ GITHUB = f"https://github.com/{release_notes.REPO}"
 DOWNLOAD = f"{GITHUB}/releases/latest/download/"
 # Files that go to the site as they are.
 FILES = {
-    f"{SITE}/style.css": "style.css",
-    f"{SITE}/site.js": "site.js",
-    f"{SITE}/new-year.css": "new-year.css",
-    f"{SITE}/new-year.js": "new-year.js",
-    f"{SITE}/snow.js": "snow.js",
-    f"{SITE}/bird.js": "bird.js",
-    f"{SITE}/indexnow.txt": "indexnow.txt",
+    **{f"{SITE}/{name}": name for name in ("style.css", "site.js", "new-year.css", "new-year.js", "snow.js", "bird.js", "indexnow.txt")},
     "assets/phencord.svg": "media/phencord.svg",
     "assets/phencord-128.png": "media/phencord-128.png",
     "assets/phencord-logo.svg": "media/phencord-logo.svg",

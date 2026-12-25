@@ -32,6 +32,7 @@ use gpui::{
 
 use crate::{
    model::Sheet,
+   picture::paper::Spot,
    screens::Button,
    view::{
       LEFT,
@@ -46,6 +47,7 @@ use crate::{
       Installer,
       put,
    },
+   winter::SHEET_SNOW,
    words::letters,
 };
 
@@ -216,6 +218,21 @@ impl Installer {
             (f64::from(bounds.origin.y) - top) / scene.view.scale(),
          ];
          paint(paper, on_pixels(scene.view, at, paper), window);
+         if let Some(winter) = &self.winter {
+            winter.paint_lying(
+               SHEET_SNOW,
+               bounds.origin,
+               size[0],
+               scene.view.scale(),
+               window,
+            );
+         }
+         self.sheet_at = Some(Spot {
+            x:      at[0],
+            y:      at[1],
+            width:  size[0],
+            height: size[1],
+         });
       }
    }
 }

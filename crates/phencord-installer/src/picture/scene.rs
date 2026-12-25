@@ -7,6 +7,11 @@ use std::f64::consts::{
    TAU,
 };
 
+#[cfg(feature = "festive")]
+use super::outfit::{
+   Head,
+   Outfit,
+};
 use super::{
    bird::{
       Bird,
@@ -41,6 +46,11 @@ pub const CORDS: Layers = 4;
 pub const LIVE: Layers = 8;
 pub const MAIN: Layers = 16;
 pub const LABEL: Layers = 32;
+#[cfg(feature = "festive")]
+pub const OUTFIT: Layers = 64;
+#[cfg(feature = "festive")]
+pub const EVERYTHING: Layers = 127;
+#[cfg(not(feature = "festive"))]
 pub const EVERYTHING: Layers = 63;
 
 /// A pin that falls out: `out` seconds after it sprang, or `back` from 0 to 1
@@ -88,7 +98,7 @@ impl View {
       [(x - left) / self.scale(), (y - top) / self.scale()]
    }
 
-   pub(super) fn place(&self) -> Place {
+   pub(crate) fn place(&self) -> Place {
       let [left, top] = self.corner();
       Place {
          scale: self.scale() * self.dpr,
@@ -147,16 +157,21 @@ pub struct Scene {
    /// Where the shadow of each pin leans to.
    pub lean:       Vec<Point>,
 
-   pub clock:  f64,
+   pub clock:      f64,
    /// The bird is on its pins except in the air.
-   pub in_air: Vec<Point>,
-   pub loose:  Vec<LoosePin>,
-   pub loops:  Vec<Loop>,
-   pub cord:   Option<FreeCord>,
+   pub in_air:     Vec<Point>,
+   pub loose:      Vec<LoosePin>,
+   pub loops:      Vec<Loop>,
+   pub cord:       Option<FreeCord>,
+   /// What the bird wears around New Year.
+   #[cfg(feature = "festive")]
+   pub outfit:     Outfit,
+   #[cfg(feature = "festive")]
+   pub is_festive: bool,
    /// 1 under the pointer, below 0 while pressed.
-   pub raised: [f64; 2],
+   pub raised:     [f64; 2],
    /// The palette the person has chosen.
-   pub own:    usize,
+   pub own:        usize,
 
    // ---- Pixels ----
    pub view:           View,
@@ -225,6 +240,10 @@ impl Scene {
          loose: bird.loose.map(loose_pin).to_vec(),
          loops: Loop::all_of(&bird),
          cord: None,
+         #[cfg(feature = "festive")]
+         outfit: Outfit::new(),
+         #[cfg(feature = "festive")]
+         is_festive: false,
          raised: [0.0; 2],
          own: 0,
          view: View {
@@ -253,11 +272,6 @@ impl Scene {
          .map_or_else(|| self.view.scale(), |(_, scale)| scale)
    }
 
-   pub fn to_stage(&self, [x, y]: Point) -> Point {
-      let [left, top] = self.corner();
-      [(x - left) / self.scale(), (y - top) / self.scale()]
-   }
-
    pub(super) fn place(&self) -> Place {
       let [left, top] = self.corner();
       let dpr = self.view.dpr;
@@ -270,6 +284,11 @@ impl Scene {
 
    pub fn count(&self) -> f64 {
       self.bird.stretches() as f64
+   }
+
+   #[cfg(feature = "festive")]
+   pub fn head(&self) -> Head {
+      Head::of(&self.bird, &self.in_air)
    }
 
    pub fn all_laid(&self) -> bool {

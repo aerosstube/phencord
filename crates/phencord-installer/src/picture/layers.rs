@@ -7,6 +7,11 @@ use tiny_skia::{
    Transform,
 };
 
+#[cfg(feature = "festive")]
+use super::outfit::{
+   self,
+   FestiveAssets,
+};
 use super::{
    bird::{
       Point,
@@ -67,7 +72,7 @@ use super::{
 pub(super) const THICK: f64 = 1.3;
 const OUTLINE_INK: Dye = Dye::Plain([5, 24, 30]);
 /// The shadows of the bird are one layer, seen that much.
-const SHADE: u32 = 102;
+pub(super) const SHADE: u32 = 102;
 
 /// A finished picture: blue, green, red and opacity of every pixel.
 pub struct Image {
@@ -78,28 +83,36 @@ pub struct Image {
 
 /// What has been painted so far, each layer on its own.
 pub struct Painted {
-   pub(super) desk: Desk,
-   board:           Vec<u8>,
+   pub(super) desk:    Desk,
+   #[cfg(feature = "festive")]
+   pub(super) festive: Option<FestiveAssets>,
+   #[cfg(feature = "festive")]
+   pub(super) worn:    Option<(Image, [f64; 2])>,
+   pub(super) board:   Vec<u8>,
    /// How much of each pixel lies in a shadow.
-   shades:          Vec<u8>,
-   cords:           Canvas,
-   live:            Canvas,
+   pub(super) shades:  Vec<u8>,
+   pub(super) cords:   Canvas,
+   pub(super) live:    Canvas,
    /// Colors by the height on the board, for the dyes that were needed.
-   heights:         Vec<(Color, Vec<Rgb>)>,
+   heights:            Vec<(Color, Vec<Rgb>)>,
 }
 
 impl Painted {
    pub fn new() -> Self {
       Self {
-         desk:    Desk {
+         desk:                                Desk {
             pins:   Pins::new(1.0),
             fibers: paper::make_fibers(),
          },
-         board:   Vec::new(),
-         shades:  Vec::new(),
-         cords:   Canvas::new(1.0, 1.0),
-         live:    Canvas::new(1.0, 1.0),
-         heights: Vec::new(),
+         #[cfg(feature = "festive")]
+         festive:                             None,
+         #[cfg(feature = "festive")]
+         worn:                                None,
+         board:                               Vec::new(),
+         shades:                              Vec::new(),
+         cords:                               Canvas::new(1.0, 1.0),
+         live:                                Canvas::new(1.0, 1.0),
+         heights:                             Vec::new(),
       }
    }
 }
@@ -355,6 +368,10 @@ impl Scene {
       for (head, radius) in heads {
          lines::cover_disc(&mut shades, columns, place, head, radius);
       }
+      #[cfg(feature = "festive")]
+      if let Some((worn, corner)) = &self.painted.worn {
+         outfit::paint_shadow(&mut shades, columns, place, offset, worn, *corner);
+      }
       self.painted.shades = shades;
    }
 
@@ -502,6 +519,8 @@ impl Scene {
       let sharpness = self.scale() * view.dpr;
       if sharpness != before || is_new {
          self.painted.desk.pins = Pins::new(sharpness);
+         #[cfg(feature = "festive")]
+         self.ensure_festive(sharpness);
       }
       self.dirty = EVERYTHING;
    }
@@ -512,7 +531,7 @@ impl Scene {
       self.stack()
    }
 
-   fn paint_layers(&mut self, has_board: bool) {
+   pub(super) fn paint_layers(&mut self, has_board: bool) {
       self.mix_dyes();
       let [width, height] = [self.view.width, self.view.height].map(|side| side * self.view.dpr);
       if self.dirty & BOARD != 0 {
@@ -534,9 +553,13 @@ impl Scene {
          if has_board {
             self.painted.board = board::paint(columns, self.painted.cords.height());
             logo::paint(&mut self.painted.board, columns, place);
+            #[cfg(feature = "festive")]
+            self.paint_garland(columns);
          }
       }
       if self.dirty & SHADES != 0 {
+         #[cfg(feature = "festive")]
+         self.dress();
          self.paint_shades();
       }
       if self.dirty & CORDS != 0 {
@@ -546,53 +569,6 @@ impl Scene {
          self.paint_live();
       }
       self.dirty &= !(BOARD | SHADES | CORDS | LIVE);
-   }
-
-   /// The bird without the board, for a page that has a ground of its own:
-   /// blue, green, red and opacity, not multiplied by it.
-   pub fn paint_bird(&mut self) -> Image {
-      self.paint_layers(false);
-      let columns = self.painted.cords.width();
-      let mut pixels = vec![0; columns * self.painted.cords.height() * 4];
-      let seen = (self.seen * 255.0) as u32;
-      let layers = [&self.painted.cords, &self.painted.live].map(|layer| layer.pixels.data());
-      let lift_rows = |first: usize, pixels: &mut [u8]| {
-         let shades = &self.painted.shades[first * columns..];
-         let layers = layers.map(|layer| &layer[first * columns * 4..]);
-         let part_of = |whole: u32, part: u32| (whole * part * 257 + 32_768) >> 16;
-         for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let at = i * 4;
-            let [cords, live] = layers.map(|layer| &layer[at..at + 4]);
-            let shade = part_of(u32::from(shades[i]), SHADE);
-            let [covered, moving] = [cords[3], live[3]].map(u32::from);
-            if covered == 0 && moving == 0 {
-               if shade > 0 {
-                  *pixel = [0x1C, 0x16, 0x03, part_of(shade, seen) as u8];
-               }
-               continue;
-            }
-            let all = covered + part_of(shade, 255 - covered);
-            let all = moving + part_of(all, 255 - moving);
-            for (k, shadow) in [0x1C, 0x16, 0x03].into_iter().enumerate() {
-               let under = part_of(shadow, shade);
-               let under = u32::from(cords[2 - k]) + part_of(under, 255 - covered);
-               let sum = u32::from(live[2 - k]) + part_of(under, 255 - moving);
-               let plain = if all >= 255 {
-                  sum
-               } else {
-                  sum * 255 / all.max(1)
-               };
-               pixel[k] = plain.min(255) as u8;
-            }
-            pixel[3] = part_of(all, seen) as u8;
-         }
-      };
-      lines::in_bands(&mut pixels, columns * 4, lift_rows);
-      Image {
-         width: columns as u32,
-         height: self.painted.cords.height() as u32,
-         pixels,
-      }
    }
 
    /// All layers on each other.

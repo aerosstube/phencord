@@ -115,6 +115,10 @@ impl Motion {
       }
       if sprang {
          self.shake_around(loose.pin);
+         #[cfg(feature = "festive")]
+         if self.scene.is_festive {
+            self.scene.outfit.hop(60.0, -1.9);
+         }
       }
       moving
    }

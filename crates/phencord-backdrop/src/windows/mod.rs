@@ -3,6 +3,8 @@
 //! CPU).
 
 mod snow;
+mod snow_layers;
+mod snow_math;
 mod sync;
 pub(crate) mod win32;
 mod win32_helpers;
@@ -337,6 +339,9 @@ unsafe extern "system" fn wnd_proc(
          },
          WM_DESTROY => {
             BACKDROP_HWND.store(0, Ordering::Release);
+            // SAFETY: Releases DirectComposition snow tree and kills any
+            // fallback timer on the worker thread before tearing down `hwnd`.
+            unsafe { snow::shutdown(hwnd) };
             let old_bmp = LOCAL.with(|cell| cell.borrow_mut().take_bitmap());
             // SAFETY: Releases owned `HBITMAP` outside any `LOCAL` borrow and
             // terminates message loop.

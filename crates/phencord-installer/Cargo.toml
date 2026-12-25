@@ -8,6 +8,10 @@ license.workspace = true
 name = "phencord-installer"
 path = "src/main.rs"
 
+[features]
+default = ["festive"]
+festive = []
+
 [dependencies]
 anyhow.workspace = true
 futures.workspace = true

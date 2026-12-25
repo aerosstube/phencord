@@ -102,7 +102,21 @@ fn find_in_lowered_row(
    }
    let depth = nearest(ancestors)?;
    if ancestors[depth] != named {
-      return None;
+      // Without a screen reader, Discord draws the message timestamp directly
+      // inside the header (`inside = ["el", "el"]`, four unnamed wrappers deep
+      // under the header labelled `"<Author> <Time>"`).
+      let is_plain_time = !twice
+         && depth == 4
+         && inside == [Some("el"), Some("el")]
+         && ancestors[..depth].iter().all(|&a| a == (None, None, None))
+         && matches!(
+            ancestors[depth],
+            (Some("el"), None, Some(all))
+               if all
+                  .strip_suffix(text)
+                  .is_some_and(|head| !head.trim().is_empty() && head.ends_with(' '))
+         );
+      return is_plain_time.then_some(InRow::Time);
    }
    let header = ancestors[depth + 1..].iter().find_map(|&(.., label)| label);
    let is_last = header.is_some_and(|all| all.ends_with(text) && !all.starts_with(text));
@@ -498,6 +512,45 @@ mod tests {
       ]);
       assert_eq!(context, WitTextContext::Unknown);
       assert_eq!(path.last().unwrap(), "message-time-42");
+
+      // Without a screen reader, the time sits directly inside the header
+      // (`["el", "el"]`, 4 unnamed wrappers below the header labelled
+      // `"Alice 3:08 PM"`).
+      let (context, path) = place("3:08 PM", &["el", "el"], &[
+         NONE, NONE, NONE, NONE, header, EL,
+      ]);
+      assert_eq!(context, WitTextContext::Unknown);
+      assert_eq!(path.last().unwrap(), "message-time-42");
+
+      // Non-header depths, non-empty wrappers, or missing space boundary must
+      // never be mistaken for a timestamp.
+      for (txt, inside_el, ancs) in [
+         ("3:08 PM", &["el", "el"][..], &[NONE, NONE, header, EL][..]),
+         ("3:08 PM", &["el", "el", "el"], &[
+            NONE, NONE, NONE, NONE, header, EL,
+         ]),
+         ("3:08 PM", &["el", "el"], &[
+            NONE, EL, NONE, NONE, header, EL,
+         ]),
+         ("PM", &["el", "el"], &[
+            NONE,
+            NONE,
+            NONE,
+            NONE,
+            named("Alice3:08PM"),
+            EL,
+         ]),
+         ("Alice 3:08 PM", &["el", "el"], &[
+            NONE, NONE, NONE, NONE, header, EL,
+         ]),
+      ] {
+         let (ctx, p) = place(txt, inside_el, ancs);
+         assert_eq!(ctx, WitTextContext::Unknown);
+         assert!(
+            !p.iter().any(|s| s.starts_with("message-time-")),
+            "false message-time match for {txt:?} in {inside_el:?}: {p:?}"
+         );
+      }
 
       // Above a reply, the one it answers. The id is of the message below.
       let (context, path) = place("@Alice", &["el", "el"], &[named("@Alice"), NONE, EL]);

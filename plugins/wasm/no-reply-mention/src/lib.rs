@@ -44,8 +44,9 @@ const COMPOSER: &str = "composer-area";
 const LINE_ABOVE: &str = "Toolbar";
 const TOOLTIPS: &str = "layers-tips";
 /// Elements of the reply bar that Discord always creates even without a screen
-/// reader.
-const REPLY_NAME: &str = "reply-name";
+/// reader. Role-colored authors use `reply-bar-styled-name` instead of plain
+/// `reply-name` / `reply-bar-name`.
+const REPLY_NAMES: [&str; 3] = ["reply-name", "reply-bar-name", "reply-bar-styled-name"];
 const REPLY_MENTION_WRAP: &str = "reply-mention-wrap";
 const REPLY_MENTION_ICON: &str = "reply-mention-icon";
 const TARGET_MENTION_ICON: u16 = 2;
@@ -313,8 +314,9 @@ impl PluginV2 for NoReplyMention {
       let Some(off) = SWITCH.iter().position(|&s| Some(s) == label) else {
          return Vec::new();
       };
-      // The sign and the word come last. The mouse over it brings a part more.
-      if node.child_count < 3 || !self.is_reply_silenced(cx) {
+      // The sign and the word come last (2 children at rest without a screen
+      // reader, 3+ when hovered or with screen-reader chrome).
+      if node.child_count < 2 || !self.is_reply_silenced(cx) {
          self.turned = false;
          return Vec::new();
       }
@@ -361,12 +363,12 @@ impl PluginV2 for NoReplyMention {
                UiTextOp::SetColor(color),
             ];
          }
-         // The name stands right before the switch (`reply-name` always, or
-         // under `Toolbar` when a screen reader wraps the bar).
+         // The name stands right before the switch (one of `REPLY_NAMES`
+         // always, or under `Toolbar` when a screen reader wraps the bar).
          let in_reply_name = snap
             .id_path
             .iter()
-            .any(|name| name == REPLY_NAME || name.ends_with(LINE_ABOVE));
+            .any(|name| REPLY_NAMES.contains(&name.as_str()) || name.ends_with(LINE_ABOVE));
          if !HINTS.contains(&text) && !["ON", "OFF"].contains(&text) && in_reply_name {
             let guild = cx.messages().active_guild_id().ok().flatten();
             let known = self.targets.lookup_name(text, guild.as_deref()).0.is_some();

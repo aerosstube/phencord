@@ -57,6 +57,11 @@ use crate::{
       scene::View,
    },
    window::Installer,
+   winter::{
+      CARD_SNOW,
+      TAG_SNOW,
+      papers,
+   },
    words::{
       COLUMN,
       TEXT_LINE,
@@ -127,8 +132,68 @@ fn ring(focus: &FocusHandle, units: Units, window: &Window) -> Option<Div> {
    })
 }
 
+/// Where words are, no flakes fall there: left, top, right, bottom in pixels
+/// of the window.
+pub(crate) fn quiet_places_for(view: View, fit_height: Pixels) -> [[f64; 4]; 2] {
+   let [left, top] = view.corner();
+   let scale = view.scale();
+   let high = f64::from(fit_height) / scale;
+   let on_window = |[a, b, c, d]: [f64; 4]| {
+      [
+         a * scale + left,
+         b * scale + top,
+         c * scale + left,
+         d * scale + top,
+      ]
+   };
+   [
+      on_window([LEFT, 503.0 - high, LEFT + COLUMN, 503.0]),
+      on_window([LEFT, 592.0, 838.0, 612.0]),
+   ]
+}
+
 impl Installer {
-   fn pictures(&self) -> impl IntoElement + use<> {
+   fn quiet_places(&self) -> [[f64; 4]; 2] {
+      quiet_places_for(self.motion.scene.view, self.fit.height)
+   }
+
+   fn paint_snow_on_buttons(&mut self, window: &mut Window) {
+      let Some(winter) = &self.winter else {
+         return;
+      };
+      let view = self.motion.scene.view;
+      let [left, top] = view.corner();
+      let raised = self.motion.scene.raised;
+      let has = [!self.is_waiting(), self.tag_label().is_some()];
+      for (which, spot, by) in [(CARD_SNOW, CARD, [0.8, 1.2]), (TAG_SNOW, TAG, [0.7, 1.0])] {
+         if !has[which] {
+            continue;
+         }
+         let at = [
+            spot.x - raised[which] * by[0],
+            spot.y - raised[which] * by[1],
+         ];
+         let corner = point(
+            px((at[0] * view.scale() + left) as f32),
+            px((at[1] * view.scale() + top) as f32),
+         );
+         winter.paint_lying(which, corner, spot.width, view.scale(), window);
+      }
+   }
+
+   fn sweep(&mut self, at: [f64; 2]) -> bool {
+      let sheet = self.sheet_at.filter(|_| self.model.sheet != Sheet::None);
+      let papers = papers(!self.is_waiting(), self.tag_label().is_some(), sheet);
+      self
+         .winter
+         .as_mut()
+         .is_some_and(|winter| winter.sweep(at, papers))
+   }
+
+   fn pictures(&self, entity: gpui::Entity<Self>) -> impl IntoElement + use<> {
+      let is_festive = self.winter.is_some();
+      let outfit = self.pictures.outfit.clone();
+      let at = self.pictures.outfit_at;
       let view = self.motion.scene.view;
       let board = self.pictures.board.clone();
       let is_waiting = self.is_waiting();
@@ -149,14 +214,43 @@ impl Installer {
       ];
       canvas(
          |_, _, _| (),
-         move |bounds, (), window, _| {
+         move |bounds, (), window, cx| {
             if let Some(board) = &board {
                paint(board, bounds, window);
+            }
+            if let Some(outfit) = &outfit {
+               let side = |pixels: i32| px((f64::from(pixels) / view.dpr) as f32);
+               let pixels = outfit.size(0);
+               let place = Bounds {
+                  origin: point(px((at[0] / view.dpr) as f32), px((at[1] / view.dpr) as f32)),
+                  size:   size(side(pixels.width.0), side(pixels.height.0)),
+               };
+               paint(outfit, place, window);
+            }
+            if is_festive {
+               entity.update(cx, |this, cx| {
+                  if let Some(winter) = &this.winter {
+                     winter.paint_falling(view, &this.quiet_places(), window, cx);
+                  }
+               });
             }
             for (paper, at) in &papers {
                if let Some(paper) = paper {
                   paint(paper, on_pixels(view, *at, paper), window);
                }
+            }
+            if is_festive {
+               entity.update(cx, |this, _| this.paint_snow_on_buttons(window));
+               window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                  if phase.bubble() {
+                     let at = [f64::from(event.position.x), f64::from(event.position.y)];
+                     entity.update(cx, |this, cx| {
+                        if this.sweep(view.to_stage(at)) {
+                           cx.notify();
+                        }
+                     });
+                  }
+               });
             }
          },
       )
@@ -424,7 +518,7 @@ impl Render for Installer {
          .on_mouse_move(cx.listener(|this, event, _, cx| this.move_pointer(event, cx)))
          .on_mouse_exit(cx.listener(|this, _, _, _| this.forget_pointer()))
          .on_click(cx.listener(|this, event, _, cx| this.click_board(event, cx)))
-         .child(self.pictures())
+         .child(self.pictures(cx.entity()))
          .child(stage)
    }
 }

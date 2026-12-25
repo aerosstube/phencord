@@ -40,6 +40,9 @@ struct Game {
    /// Whether Discord has said so since. Until then it may still repeat the
    /// status from before.
    is_settled: bool,
+   /// Whether somebody has picked another one. From then on others see what
+   /// was picked.
+   is_picked:  bool,
 }
 
 #[derive(Debug, Default)]
@@ -143,6 +146,9 @@ pub(crate) fn auto_dnd_status_override(has_playing_game: bool, current_status: u
    if policy.exclude_invisible && (current_status == 3 || current_status == 4) {
       return None;
    }
+   if st.auto_dnd.game.as_ref().is_some_and(|game| game.is_picked) {
+      return None;
+   }
    Some(status_to_code(policy.target_status))
 }
 
@@ -182,6 +188,7 @@ pub(crate) fn auto_dnd_on_presence_game(
       let is_repeated = !game.is_settled && before.is_some_and(is);
       game.is_settled |= is(game.expected);
       let is_picked = !is(game.expected) && !is_repeated && (is_only_account || is_invisible);
+      game.is_picked |= is_picked && is_only_account;
       let is_over = !has_playing_game && !is_invisible;
       if is_over {
          auto_dnd.game = None;
@@ -199,6 +206,7 @@ pub(crate) fn auto_dnd_on_presence_game(
    auto_dnd.game = has_playing_game.then_some(Game {
       expected:   if stays { status } else { target },
       is_settled: stays || is(target),
+      is_picked:  false,
    });
    let left_behind = auto_dnd.left_behind.take();
    if has_playing_game && is(target) {
@@ -210,8 +218,9 @@ pub(crate) fn auto_dnd_on_presence_game(
       auto_dnd.keep(&plugin_id, None);
    }
    if !has_playing_game {
-      // By now somebody may have chosen another status elsewhere.
-      return left_behind.filter(|_| is(target));
+      // By now somebody may have chosen another status elsewhere. Invisible is
+      // always somebody's choice, the account never gets it from a game.
+      return left_behind.filter(|_| !stays && is(target));
    }
    if stays {
       return None;

@@ -456,20 +456,22 @@ fn auto_dnd_gives_the_status_back_after_discord_was_closed_during_a_game() {
    const ONLINE: u8 = 0;
    const IDLE: u8 = 1;
    const DND: u8 = 2;
+   const INVISIBLE: u8 = 3;
    const UNKNOWN: u8 = 4;
    let _g = TestGuard::acquire();
    let home = TempHome::new("auto-dnd");
    let paths = home.paths();
-   let policy = AutoDndPolicy {
-      enabled:           true,
-      exclude_invisible: true,
-      target_status:     UserStatus::Dnd,
-   };
-   let start = || {
+   let start_with = |target_status| {
+      let policy = AutoDndPolicy {
+         enabled: true,
+         exclude_invisible: true,
+         target_status,
+      };
       reset_for_tests();
       v2_policy_state::set_auto_dnd_paths(&paths);
       v2_policy_state::set_auto_dnd_policy("autoDnd", Some(&policy));
    };
+   let start = || start_with(UserStatus::Dnd);
    // The disk is written on another thread a little later.
    let wait_for_disk = |status: Option<UserStatus>| {
       let until = Instant::now() + Duration::from_secs(10);
@@ -506,6 +508,13 @@ fn auto_dnd_gives_the_status_back_after_discord_was_closed_during_a_game() {
    assert_eq!(presence(true, ONLINE), Some(UserStatus::Dnd));
    wait_for_disk(Some(UserStatus::Online));
    assert_eq!(presence(false, DND), Some(UserStatus::Online));
+   wait_for_disk(None);
+
+   // The game was to make invisible by then, and they have chosen that
+   // themselves on another device.
+   closed_during_a_game();
+   start_with(UserStatus::Invisible);
+   assert_eq!(presence(false, INVISIBLE), None, "nobody becomes visible");
    wait_for_disk(None);
 }
 
@@ -595,6 +604,12 @@ impl Playing {
       v2_policy_state::auto_dnd_on_presence_game(has_game, status, true)
    }
 
+   /// What others see of it, after Discord has said it.
+   fn seen(has_game: bool, status: u8) -> u8 {
+      let _ = Self::says(has_game, status);
+      v2_policy_state::auto_dnd_status_override(has_game, status).unwrap_or(status)
+   }
+
    /// Begins a game online, and Discord has taken Do Not Disturb over.
    fn begin() {
       reset_for_tests();
@@ -646,6 +661,45 @@ fn a_status_picked_during_a_game_stays_after_it() {
    Playing::begin();
    assert_eq!(Playing::says(true, Playing::IDLE), None);
    assert_eq!(Playing::comes_back_with_the_plugin_off(), None);
+}
+
+#[test]
+fn others_see_the_status_picked_during_a_game() {
+   let _g = TestGuard::acquire();
+   Playing::begin();
+   assert_eq!(Playing::seen(true, Playing::DND), Playing::DND);
+   for picked in [
+      Playing::ONLINE,
+      Playing::IDLE,
+      Playing::DND,
+      Playing::ONLINE,
+   ] {
+      assert_eq!(Playing::seen(true, picked), picked);
+   }
+   // Invisible for a while, then online again, all by hand.
+   Playing::begin();
+   for (has_game, picked) in [(false, Playing::INVISIBLE), (true, Playing::ONLINE)] {
+      assert_eq!(Playing::seen(has_game, picked), picked);
+   }
+   // The next game begins from there.
+   assert_eq!(Playing::seen(false, Playing::ONLINE), Playing::ONLINE);
+   assert_eq!(Playing::seen(true, Playing::ONLINE), Playing::DND);
+
+   reset_for_tests();
+   Playing::choose(UserStatus::Invisible);
+   assert_eq!(Playing::seen(true, Playing::ONLINE), Playing::INVISIBLE);
+   assert_eq!(Playing::seen(true, Playing::DND), Playing::DND);
+   assert_eq!(Playing::seen(true, Playing::ONLINE), Playing::ONLINE);
+
+   // Of two accounts nobody knows which one has picked it.
+   reset_for_tests();
+   Playing::choose(UserStatus::Invisible);
+   for account in [1, 2] {
+      crate::plugins::note_ready_account(account, account as u64 * 10);
+   }
+   for status in [Playing::ONLINE, Playing::DND, Playing::ONLINE] {
+      assert_eq!(Playing::seen(true, status), Playing::INVISIBLE);
+   }
 }
 
 #[test]

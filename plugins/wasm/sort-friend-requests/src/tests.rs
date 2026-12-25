@@ -3,19 +3,32 @@
 #![forbid(unsafe_code)]
 
 use phencord_sdk::{
+   CxV2,
    GatewayEvent,
    Grant,
    GrantV2,
+   HostApi,
+   HostApiV2,
+   HostError,
    ImplementedHooks,
+   LogLevel,
+   NarratorUtterance,
+   PluginV2,
    SettingKind,
+   SettingReader,
    SettingValue,
    StoreQuery,
    StoreSnapshotEntry,
+   ThemeToken,
+   UiBadge,
    UiElement,
    UiInsert,
    UiLeafElement,
+   UiMenuItem,
    UiNodeSnapshot,
    UiOp,
+   UiPanelItem,
+   UiTarget,
    testing::{
       MockHostV2,
       TestHarnessV2,
@@ -333,4 +346,233 @@ fn friends_have_the_same_row_and_get_no_date() {
    );
    assert!(h.dispatch_ui(&friend_row(BOB)).is_empty());
    assert_eq!(h.host().store_reads.len(), 1);
+}
+
+#[derive(Default)]
+struct RateLimitedHost {
+   limit_store: bool,
+   store_reads: Vec<(u64, Vec<StoreQuery>)>,
+   next_id:     u64,
+}
+
+impl SettingReader for RateLimitedHost {
+   fn get_bool(&self, _: &str) -> Option<bool> {
+      None
+   }
+   fn get_string(&self, _: &str) -> Option<String> {
+      None
+   }
+   fn get_number(&self, _: &str) -> Option<f64> {
+      None
+   }
+}
+
+impl HostApi for RateLimitedHost {
+   fn log(&mut self, _: LogLevel, _: &str) {}
+   fn now_ms(&mut self) -> Result<u64, HostError> {
+      Ok(0)
+   }
+   fn unix_ms(&mut self) -> Result<u64, HostError> {
+      Ok(0)
+   }
+   fn store_get(&mut self, _: &str) -> Result<Option<String>, HostError> {
+      Ok(None)
+   }
+   fn store_set(&mut self, _: &str, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn store_remove(&mut self, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn store_clear(&mut self) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn current_user_id(&mut self) -> Result<Option<String>, HostError> {
+      Ok(None)
+   }
+   fn is_own_account(&mut self, _: &str) -> Result<bool, HostError> {
+      Ok(false)
+   }
+   fn is_foreign_user(&mut self, _: &str) -> Result<bool, HostError> {
+      Ok(false)
+   }
+   fn active_channel_id(&mut self) -> Result<Option<String>, HostError> {
+      Ok(None)
+   }
+   fn active_guild_id(&mut self) -> Result<Option<String>, HostError> {
+      Ok(None)
+   }
+   fn emit_local_notice(&mut self, _: &str, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn set_call_idle_policy(&mut self, _: bool, _: bool) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn set_notification_volume_scale(&mut self, _: Option<f32>) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn set_volume_boost(&mut self, _: Option<f64>) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn os_double_click_ms(&mut self) -> Result<Option<u64>, HostError> {
+      Ok(None)
+   }
+   fn request_streamer_mode(&mut self, _: bool) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn narrator_speak(&mut self, _: &NarratorUtterance) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn narrator_stop(&mut self) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn show_toast(&mut self, _: &str, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn upsert_badge(&mut self, _: &UiBadge) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn remove_badge(&mut self, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn upsert_panel_item(&mut self, _: &UiPanelItem) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn remove_panel_item(&mut self, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn register_menu_item(&mut self, _: &UiMenuItem) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn unregister_menu_item(&mut self, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn set_css(&mut self, _: &str) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn clear_css(&mut self) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn set_semantic_tokens(&mut self, _: &[ThemeToken]) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn clear_semantic_tokens(&mut self) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn request_refresh(&mut self) -> Result<(), HostError> {
+      Ok(())
+   }
+}
+
+impl HostApiV2 for RateLimitedHost {
+   fn set_wave3_client_policy(
+      &mut self,
+      _: u32,
+      _: Option<u32>,
+      _: Option<u8>,
+   ) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn set_ui_targets(&mut self, _: &[UiTarget]) -> Result<(), HostError> {
+      Ok(())
+   }
+   fn store_read(&mut self, queries: &[StoreQuery]) -> Result<u64, HostError> {
+      if self.limit_store {
+         return Err(HostError::LimitExceeded);
+      }
+      self.next_id += 1;
+      self.store_reads.push((self.next_id, queries.to_vec()));
+      Ok(self.next_id)
+   }
+}
+
+#[test]
+fn skips_store_reads_for_known_friends_invalid_ids_and_retries_rate_limit() {
+   let mut h = TestHarnessV2::<SortFriendRequestsPlugin>::new();
+   h.enable().unwrap();
+
+   // 600 accepted friends (> MAX_QUERIED_MISSING = 512) + 1 blocked + 1
+   // pending.
+   let mut items = Vec::with_capacity(602);
+   for i in 0..600u64 {
+      let id = 200_000_000_000_000_000u64 + i;
+      items.push(format!(r#"{{"id":"{id}","type":1}}"#));
+   }
+   items.push(format!(r#"{{"id":"{BOB}","type":2}}"#));
+   items.push(format!(
+      r#"{{"id":"{ALICE}","type":3,"since":"2026-05-14T10:00:00Z"}}"#
+   ));
+   h.dispatch_gateway(&gw_ev(
+      "READY",
+      &format!(r#"{{"relationships":[{}]}}"#, items.join(",")),
+   ));
+
+   // Scrolling through all 600 friends and the blocked user issues zero store
+   // reads.
+   for i in 0..600u64 {
+      let id = (200_000_000_000_000_000u64 + i).to_string();
+      assert!(h.dispatch_ui(&friend_row(&id)).is_empty());
+   }
+   assert!(h.dispatch_ui(&friend_row(BOB)).is_empty());
+   assert!(h.host().store_reads.is_empty());
+
+   // Accepting ALICE's request marks her as non-pending without re-querying.
+   h.dispatch_gateway(&gw_ev(
+      "RELATIONSHIP_UPDATE",
+      &format!(r#"{{"id":"{ALICE}","type":1}}"#),
+   ));
+   assert!(h.dispatch_ui(&friend_row(ALICE)).is_empty());
+   assert!(h.host().store_reads.is_empty());
+
+   // Invalid non-snowflake friend row IDs are ignored.
+   for bad in [Some(0), Some(42)] {
+      let mut bad_row = row_node("friend");
+      bad_row.id_number = bad;
+      assert!(h.dispatch_ui(&bad_row).is_empty());
+   }
+   assert!(h.host().store_reads.is_empty());
+
+   // Async LimitExceeded on an unknown row does not permanently suppress
+   // retries.
+   assert!(h.dispatch_ui(&friend_row(CAROL)).is_empty());
+   assert_eq!(h.host().store_reads.len(), 1);
+   let req1 = h.host().store_reads[0].0;
+   h.dispatch_store_response(req1, Err(HostError::LimitExceeded));
+   assert!(h.dispatch_ui(&friend_row(CAROL)).is_empty());
+   assert_eq!(h.host().store_reads.len(), 2);
+
+   // Sync LimitExceeded from store_read also allows retrying on the next frame.
+   let mut host = RateLimitedHost {
+      limit_store: true,
+      ..Default::default()
+   };
+   let mut p = SortFriendRequestsPlugin::default();
+   p.enable_v2(&mut CxV2::new(&mut host)).unwrap();
+   assert!(
+      p.on_ui(&mut CxV2::new(&mut host), &friend_row(CAROL))
+         .is_empty()
+   );
+   assert!(host.store_reads.is_empty());
+
+   host.limit_store = false;
+   assert!(
+      p.on_ui(&mut CxV2::new(&mut host), &friend_row(CAROL))
+         .is_empty()
+   );
+   assert_eq!(host.store_reads.len(), 1);
+   let (req, _) = host.store_reads[0].clone();
+   let snap = format!(r#"{{"user_id":"{CAROL}","kind":3,"since":"2026-01-09T05:00:00Z"}}"#);
+   p.on_store_response(
+      &mut CxV2::new(&mut host),
+      req,
+      Ok(&[StoreSnapshotEntry {
+         query_index:   0,
+         found:         true,
+         snapshot_json: Some(snap),
+      }]),
+   );
+   assert_eq!(
+      p.on_ui(&mut CxV2::new(&mut host), &friend_row(CAROL)).len(),
+      1
+   );
 }

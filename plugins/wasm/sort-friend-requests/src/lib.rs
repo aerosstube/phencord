@@ -11,18 +11,19 @@ use std::collections::{
    VecDeque,
 };
 
-pub use payload::{
-   MAX_RELATIONSHIPS,
-   format_since_chip,
-   is_valid_snowflake,
-};
 use payload::{
+   MAX_NON_PENDING_RELATIONSHIPS,
    RELATIONSHIP_TYPE_PENDING_INCOMING,
    ReadyPayload,
    RelationshipPayload,
    RelationshipRemovePayload,
    StoreRelationshipPayload,
    extract_request_row_user_id,
+};
+pub use payload::{
+   MAX_RELATIONSHIPS,
+   format_since_chip,
+   is_valid_snowflake,
 };
 use phencord_sdk::{
    Cx,
@@ -79,7 +80,10 @@ fn request_row_targets() -> Vec<UiTarget> {
 
 fn node_user_id(node: &UiNodeSnapshot) -> Option<String> {
    if node.id_name.as_deref() == Some(FRIEND_ROW) {
-      return node.id_number.map(|id| id.to_string());
+      return node
+         .id_number
+         .map(|id| id.to_string())
+         .filter(|id| is_valid_snowflake(id));
    }
    node
       .id_name
@@ -139,6 +143,8 @@ pub struct SortFriendRequestsPlugin {
    show_dates:         bool,
    since_cache:        HashMap<String, String>,
    since_order:        VecDeque<String>,
+   known_other:        HashSet<String>,
+   known_other_order:  VecDeque<String>,
    queried_missing:    HashSet<String>,
    queried_order:      VecDeque<String>,
    pending_store_reqs: HashMap<u64, String>,
@@ -162,6 +168,7 @@ impl SortFriendRequestsPlugin {
    }
 
    fn cache_since(&mut self, uid: String, chip: String) {
+      self.known_other.remove(&uid);
       self.queried_missing.remove(&uid);
       if !self.since_cache.contains_key(&uid) {
          while self.since_order.len() >= MAX_CACHED_RELATIONSHIPS {
@@ -174,8 +181,23 @@ impl SortFriendRequestsPlugin {
       self.since_cache.insert(uid, chip);
    }
 
+   fn mark_known_other(&mut self, uid: String) {
+      self.since_cache.remove(&uid);
+      if self.known_other.contains(&uid) {
+         return;
+      }
+      while self.known_other_order.len() >= MAX_NON_PENDING_RELATIONSHIPS {
+         if let Some(old) = self.known_other_order.pop_front() {
+            self.known_other.remove(&old);
+         }
+      }
+      self.known_other_order.push_back(uid.clone());
+      self.known_other.insert(uid);
+   }
+
    fn remove_cached(&mut self, uid: &str) {
       self.since_cache.remove(uid);
+      self.known_other.remove(uid);
       self.queried_missing.remove(uid);
    }
 
@@ -206,7 +228,7 @@ impl SortFriendRequestsPlugin {
       };
       if rel.kind != Some(RELATIONSHIP_TYPE_PENDING_INCOMING) {
          let had = self.since_cache.contains_key(&uid);
-         self.remove_cached(&uid);
+         self.mark_known_other(uid);
          return had;
       }
       let Some(chip) = rel.since.as_deref().and_then(format_since_chip) else {
@@ -260,6 +282,8 @@ impl PluginV2 for SortFriendRequestsPlugin {
       self.cancel_pending_store_reqs(cx);
       self.since_cache.clear();
       self.since_order.clear();
+      self.known_other.clear();
+      self.known_other_order.clear();
       self.queried_missing.clear();
       self.queried_order.clear();
       let _ = cx.ui_tap().set_ui_targets(&[]);
@@ -312,10 +336,15 @@ impl PluginV2 for SortFriendRequestsPlugin {
             self.cancel_pending_store_reqs(cx);
             self.since_cache.clear();
             self.since_order.clear();
+            self.known_other.clear();
+            self.known_other_order.clear();
             self.queried_missing.clear();
             self.queried_order.clear();
-            for rel in ready.relationships {
+            for rel in ready.relationships.pending {
                let _ = self.upsert_relationship(rel);
+            }
+            for uid in ready.relationships.other_ids {
+               self.mark_known_other(uid);
             }
             if self.show_dates && !self.since_cache.is_empty() {
                let _ = cx.ui().request_refresh();
@@ -365,15 +394,24 @@ impl PluginV2 for SortFriendRequestsPlugin {
             })),
          })];
       }
+      let in_flight = self
+         .pending_store_reqs
+         .values()
+         .any(|pending| pending == &uid);
       if !self.queried_missing.contains(&uid)
+         && !self.known_other.contains(&uid)
+         && !in_flight
          && self.pending_store_reqs.len() < MAX_IN_FLIGHT_STORE_REQS
       {
-         self.mark_queried(&uid);
-         if let Ok(req_id) = cx
+         match cx
             .rest()
             .store_read(&[StoreQuery::Relationship(uid.clone())])
          {
-            self.pending_store_reqs.insert(req_id, uid);
+            Ok(req_id) => {
+               self.pending_store_reqs.insert(req_id, uid);
+            },
+            Err(HostError::LimitExceeded) => {},
+            Err(_) => self.mark_queried(&uid),
          }
       }
       Vec::new()
@@ -391,8 +429,13 @@ impl PluginV2 for SortFriendRequestsPlugin {
       if !self.active {
          return;
       }
-      let Ok(entries) = res else {
-         return;
+      let entries = match res {
+         Ok(entries) => entries,
+         Err(HostError::LimitExceeded) => return,
+         Err(_) => {
+            self.mark_queried(&expected_uid);
+            return;
+         },
       };
       let mut updated = false;
       for entry in entries {
@@ -414,7 +457,9 @@ impl PluginV2 for SortFriendRequestsPlugin {
             updated = true;
          }
       }
-      if updated && self.show_dates {
+      if !updated {
+         self.mark_queried(&expected_uid);
+      } else if self.show_dates {
          let _ = cx.ui().request_refresh();
       }
    }

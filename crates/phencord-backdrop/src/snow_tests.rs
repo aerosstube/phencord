@@ -1,4 +1,4 @@
-use super::*;
+use crate::snow::*;
 
 /// Every flake over `width` by `height` after `time`.
 fn flakes(time: f64, width: f32, height: f32) -> impl Iterator<Item = Flake> {

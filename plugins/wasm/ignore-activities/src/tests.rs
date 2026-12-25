@@ -12,7 +12,11 @@ use phencord_sdk::{
    SettingKind,
    SettingReader,
    SettingValue,
-   testing::MockHost,
+   testing::{
+      MockHost,
+      MockHostV2,
+      TestHarnessV2,
+   },
 };
 use serde_json::json;
 
@@ -189,7 +193,10 @@ fn manifest_v2_and_ignored_list_hides_by_id_or_name() {
    let manifest = <IgnoreActivities as PluginV2>::manifest_v2();
    assert_eq!(manifest.base.id, "ignoreActivities");
    assert_eq!(manifest.base.settings.len(), 9);
-   assert_eq!(manifest.needs_v2, vec![GrantV2::PresenceControl]);
+   assert_eq!(manifest.needs_v2, vec![
+      GrantV2::PresenceControl,
+      GrantV2::Timers
+   ]);
 
    let mut host = PresenceMockHost::new();
    let mut plugin = IgnoreActivities::default();
@@ -239,6 +246,45 @@ fn names_typed_into_the_field_hide_their_apps() {
          .map(|name| plugin.should_filter_outbound_activity(0, name, None));
       assert_eq!(hidden, [true, true, false], "{typed}");
    }
+}
+
+#[test]
+fn own_activities_count_as_listed_when_their_plugins_start_later() {
+   const LISTED: &str = "12345678901234567";
+   const OWN: &str = "1108588077900898414";
+   let mut host = MockHostV2::for_plugin::<IgnoreActivities>();
+   host.v1.set_bool("importCustomRPC", true);
+   host.v1.set_string("idsList", LISTED);
+   let mut plugin = TestHarnessV2::<IgnoreActivities>::with_host(host);
+   let shown = |plugin: &TestHarnessV2<IgnoreActivities>| {
+      let policy = plugin.host().presence_filter.clone().expect("filter");
+      assert!(policy.whitelist_mode);
+      (policy.ignored_app_ids, plugin.host().presence_publishes)
+   };
+
+   // After a restart this plugin is the first of the three.
+   plugin.enable().expect("enable");
+   assert_eq!(shown(&plugin), (vec![LISTED.to_owned()], 1));
+   let timers: Vec<u64> = plugin.host().active_timers.keys().copied().collect();
+   assert_eq!(timers.len(), 1);
+
+   plugin.host_mut().own_rpc_app_ids = vec![OWN.to_owned()];
+   for _ in 0..2 {
+      // Discord hears of it once.
+      plugin.dispatch_timer(timers[0], 0);
+      assert_eq!(shown(&plugin), (vec![OWN.to_owned(), LISTED.to_owned()], 2));
+   }
+   plugin.host_mut().own_rpc_app_ids.clear();
+   plugin.dispatch_timer(timers[0], 0);
+   assert_eq!(shown(&plugin), (vec![LISTED.to_owned()], 3));
+
+   for wanted in [false, true] {
+      plugin.set_setting("importCustomRPC", SettingValue::Bool(wanted));
+      assert_eq!(plugin.host().active_timers.len(), usize::from(wanted));
+   }
+   plugin.disable();
+   assert!(plugin.host().active_timers.is_empty());
+   assert!(plugin.host().presence_filter.is_none());
 }
 
 #[test]

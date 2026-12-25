@@ -37,9 +37,9 @@ pub(crate) struct MessagePayload {
    #[serde(default, deserialize_with = "deserialize_opt_id")]
    id:            Option<String>,
    #[serde(default)]
-   content:       String,
+   content:       Option<String>,
    #[serde(default)]
-   sticker_items: Vec<StickerItem>,
+   sticker_items: Option<Vec<StickerItem>>,
 }
 
 #[derive(Debug, Default)]
@@ -50,13 +50,36 @@ pub(crate) struct MessageCache {
 
 impl MessageCache {
    /// Keeps the expressions of `msg`, a new one, an old one or an edited one.
+   /// A partial update can omit `content` or `sticker_items`.
    pub(crate) fn record(&mut self, msg: &MessagePayload) {
       let Some(id) = msg.id.as_deref().and_then(validate_snowflake) else {
          return;
       };
+      if msg.content.is_none() && msg.sticker_items.is_none() {
+         return;
+      }
+      let existing = self.by_id.get(id);
       let mut found = Vec::new();
-      emojis_of(&msg.content, &mut found);
-      stickers_of(&msg.sticker_items, &mut found);
+      match msg.content.as_deref() {
+         Some(content) => emojis_of(content, &mut found),
+         None => {
+            if let Some(prev) = existing {
+               for expr in prev.iter().filter(|e| e.kind == ExpressionKind::Emoji) {
+                  push(&mut found, expr.clone());
+               }
+            }
+         },
+      }
+      match msg.sticker_items.as_deref() {
+         Some(items) => stickers_of(items, &mut found),
+         None => {
+            if let Some(prev) = existing {
+               for expr in prev.iter().filter(|e| e.kind == ExpressionKind::Sticker) {
+                  push(&mut found, expr.clone());
+               }
+            }
+         },
+      }
       if found.is_empty() {
          self.remove(id);
          return;

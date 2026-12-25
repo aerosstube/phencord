@@ -153,3 +153,62 @@ fn a_sticker_can_be_saved_and_plain_messages_get_nothing() {
    h.disable();
    assert!(h.dispatch_build_menu_items(&message(STICKER)).is_empty());
 }
+
+#[test]
+fn partial_updates_keep_cached_emoji_and_stickers_until_edited_out() {
+   const EMOJI_MSG: &str = "444444444444444447";
+   const STICKER_MSG: &str = "444444444444444448";
+   let mut h = enabled();
+
+   // Emoji message gets a link preview update omitting `content`.
+   says(
+      &mut h,
+      &json!({ "id": EMOJI_MSG, "content": format!("<:owl:{OWL}> https://example.com") }),
+   );
+   says(
+      &mut h,
+      &json!({ "id": EMOJI_MSG, "embeds": [{ "url": "https://example.com" }] }),
+   );
+   assert_eq!(
+      ids(&h.dispatch_build_menu_items(&message(EMOJI_MSG))),
+      vec![
+         ITEM_COPY_LINK,
+         ITEM_OPEN_IMAGE,
+         ITEM_DOWNLOAD,
+         ITEM_CLONE_EMOJI
+      ]
+   );
+
+   // Sticker message gets a pin update omitting both fields, then a content
+   // edit omitting `sticker_items`.
+   says(
+      &mut h,
+      &json!({
+         "id": STICKER_MSG,
+         "content": "",
+         "sticker_items": [{ "id": WAVE, "name": "Wave", "format_type": 1 }]
+      }),
+   );
+   says(&mut h, &json!({ "id": STICKER_MSG, "pinned": true }));
+   assert_eq!(
+      ids(&h.dispatch_build_menu_items(&message(STICKER_MSG))),
+      vec![ITEM_COPY_LINK, ITEM_OPEN_IMAGE, ITEM_DOWNLOAD]
+   );
+   says(
+      &mut h,
+      &json!({ "id": STICKER_MSG, "content": "added text" }),
+   );
+   assert_eq!(
+      ids(&h.dispatch_build_menu_items(&message(STICKER_MSG))),
+      vec![ITEM_COPY_LINK, ITEM_OPEN_IMAGE, ITEM_DOWNLOAD]
+   );
+
+   // Explicitly clearing content or sticker_items removes them.
+   says(&mut h, &json!({ "id": EMOJI_MSG, "content": "plain" }));
+   assert!(h.dispatch_build_menu_items(&message(EMOJI_MSG)).is_empty());
+   says(&mut h, &json!({ "id": STICKER_MSG, "sticker_items": [] }));
+   assert!(
+      h.dispatch_build_menu_items(&message(STICKER_MSG))
+         .is_empty()
+   );
+}

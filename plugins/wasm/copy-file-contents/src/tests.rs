@@ -599,3 +599,51 @@ fn caps_filename_id_total_cache_bytes_and_falls_back_to_node_chat_row_id() {
    assert!(cache.pending_bytes() <= MAX_PENDING_FETCH_BYTES);
    assert_eq!(cache.pending_fetches.len(), 16);
 }
+
+#[test]
+fn repeat_clicks_on_an_old_message_reuse_cache_and_dedupe_rest_requests() {
+   let message = 140_000_000_000_000_055u64;
+   let mut host = TestHostV2::new();
+   let mut plugin = CopyFileContents::default();
+   plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+
+   let click = UiActionEvent {
+      action_id:    ACTION_COPY_FILE.to_owned(),
+      target_id:    Some(message.to_string()),
+      payload_json: Some("1@130000000000000007".to_owned()),
+   };
+
+   // Double-click while the first GetMessage is still in flight asks only once.
+   plugin.handle_ui_action(&mut CxV2::new(&mut host), &click);
+   plugin.handle_ui_action(&mut CxV2::new(&mut host), &click);
+   assert_eq!(host.asked.len(), 1);
+
+   let file = |name: &str| {
+      json!({
+          "id": "150000000000000055",
+          "filename": name,
+          "content_type": "text/plain",
+          "size": 64,
+          "url": format!("https://cdn.discordapp.com/attachments/1/2/{name}")
+      })
+   };
+   let answer = RestResponse {
+      status_code: 200,
+      body_json:   json!({
+          "id": message.to_string(),
+          "attachments": [file("one.txt"), file("two.txt")]
+      })
+      .to_string(),
+   };
+   let before_refresh = host.inner.refresh_requests;
+   plugin.on_rest_response(&mut CxV2::new(&mut host), 1, Ok(&answer));
+   assert_eq!(host.fetches.len(), 1);
+   assert!(host.inner.refresh_requests > before_refresh);
+
+   // Clicking the same stale button payload again uses the local cache with no
+   // second GetMessage REST call.
+   plugin.handle_ui_action(&mut CxV2::new(&mut host), &click);
+   assert_eq!(host.asked.len(), 1);
+   assert_eq!(host.fetches.len(), 2);
+   assert!(host.fetches[1].1.ends_with("/two.txt"));
+}

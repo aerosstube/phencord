@@ -177,6 +177,17 @@ impl CopyFileContents {
       };
       if let Some((att_index, channel_id)) = payload.split_once('@') {
          if let Ok(att_index) = att_index.parse::<usize>() {
+            if let Some(att) = self
+               .cache
+               .get(msg_id)
+               .and_then(|items| items.iter().find(|a| a.att_index == att_index).cloned())
+            {
+               self.copy_attachment(cx, &att);
+               return;
+            }
+            if self.asked.values().any(|&v| v == (msg_id, att_index)) {
+               return;
+            }
             self.ask_for_message(cx, channel_id, msg_id, att_index);
          }
          return;
@@ -336,6 +347,7 @@ impl PluginV2 for CopyFileContents {
       if let Some((_, items)) = found.filter(|(id, _)| *id == msg_id) {
          let att = items.iter().find(|a| a.att_index == att_index).cloned();
          self.cache.record(msg_id, items);
+         let _ = cx.ui().request_refresh();
          if let Some(att) = att {
             self.copy_attachment(cx, &att);
             return;

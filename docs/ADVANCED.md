@@ -281,7 +281,7 @@ Build it and copy `brb.wasm` into Phencord's `plugins` folder. It appears on the
 cargo run --release -p phencord-wasm-build -- --plugin brb --out my-plugins
 ```
 
-A plugin gets only the permissions it lists in `needs`. The [140 built-in WebAssembly plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
+A plugin gets only the permissions it lists in `needs`. Sign-in keys stay out of its reach: in the events from Discord, every field called `token` or ending in `_token` is empty. The [140 built-in WebAssembly plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
 
 ## Repository layout
 

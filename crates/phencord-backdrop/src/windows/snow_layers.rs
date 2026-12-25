@@ -222,8 +222,13 @@ impl SnowLayers {
       if self.hwnd != hwnd as usize {
          // SAFETY: `hwnd` is a live window owned by the calling thread.
          let target = unsafe { self.dcomp.CreateTargetForHwnd(HWND(hwnd), true)? };
-         // SAFETY: `self.root` is owned by `self.dcomp`.
-         unsafe { target.SetRoot(&self.root)? };
+         // SAFETY: `self.root` is owned by `self.dcomp`. A layer hangs on one
+         // window only, and the old one may be gone, so its answer says
+         // nothing.
+         unsafe {
+            let _ = self.target.SetRoot(None::<&IDCompositionVisual>);
+            target.SetRoot(&self.root)?;
+         }
          self.target = target;
          self.hwnd = hwnd as usize;
          return self.rebuild_scene(key, running);

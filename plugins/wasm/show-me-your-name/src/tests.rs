@@ -197,3 +197,31 @@ fn only_names_of_known_messages_change() {
    assert!(h.host().ui_text_scopes.is_empty());
    assert_eq!(author(&mut h, "Ally"), "Ally");
 }
+
+#[test]
+fn author_names_starting_with_at_are_not_stripped() {
+   let mut h = Harness::new();
+   h.host_mut().v1.active_guild_id = Some("120000000000000001".to_owned());
+   h.enable().expect("enable");
+   let message = json!({
+      "id": "42",
+      "content": "hi",
+      "author": { "id": ALICE, "username": "alice99", "global_name": "@alice" },
+      "referenced_message": {
+         "id": "41", "author": { "id": BOB, "username": "bob", "global_name": "@bobby" }
+      }
+   });
+   assert_eq!(h.dispatch_incoming(&message.to_string()), Verdict::Pass);
+
+   assert_eq!(author(&mut h, "@alice"), "alice99 (@alice)");
+   h.set_setting("displayNames", SettingValue::Bool(true));
+   assert_eq!(author(&mut h, "@alice"), "@alice");
+   set(&mut h, "mode", "user");
+   assert_eq!(author(&mut h, "@alice"), "@alice");
+
+   // Replies still keep Discord's synthetic leading '@'.
+   h.set_setting("displayNames", SettingValue::Bool(false));
+   set(&mut h, "mode", "user-nick");
+   h.set_setting("inReplies", SettingValue::Bool(true));
+   assert_eq!(replied_to(&mut h, "@@bobby"), "@bob (@bobby)");
+}

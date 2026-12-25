@@ -277,9 +277,13 @@ impl PluginV2 for ShowMeYourName {
       let Some(person) = message_of(&snap.id_path).and_then(|message| people.get(message)) else {
          return Vec::new();
       };
-      let (at, name) = match snap.text.strip_prefix('@') {
-         Some(name) => ("@", name),
-         None => ("", snap.text.as_str()),
+      let (at, name) = if snap.context == TextContext::ReplyAuthor {
+         snap
+            .text
+            .strip_prefix('@')
+            .map_or(("", snap.text.as_str()), |name| ("@", name))
+      } else {
+         ("", snap.text.as_str())
       };
       let in_dm = matches!(cx.messages().active_guild_id(), Ok(None));
       let shown = self.shown(cx.settings(), in_dm, person, name);

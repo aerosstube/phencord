@@ -429,7 +429,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .hero .words { position: relative; bottom: 0; width: auto; padding: 1.25rem 0 1.9rem 2.2rem; }
   /* The pin is at a known share of the bird, and the cord ends as the first turn on the card. */
   .hero .down { --turn: calc(15.5 / 336 * var(--button)); --drop: calc(var(--wide) * 0.2095 * var(--bird)); display: block; position: absolute; z-index: -1; left: var(--turn); top: calc(-1 * var(--drop)); width: calc(var(--wide) * 0.3182 * var(--bird) - var(--turn)); height: var(--drop); overflow: visible; max-width: none; }
-  .hero .down.line { top: -1px; height: calc(100% + 0.3em + 1px); }
+  .hero .down.line { top: -1px; height: calc(100% + 0.45em + 1px); }
   .hero .down.dim { translate: 5px 7px; }
   .down .run { stroke-linecap: butt; stroke: var(--tail, #8088ff); transition: stroke 0.6s; }
   .down .run.dark { stroke: #05181e; }
@@ -440,7 +440,8 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .hint { bottom: auto; right: calc(100% - 100% * var(--bird)); top: calc(var(--wide) * 0.655 * var(--bird)); font-size: 0.875rem; }
   .hero h1 { font-size: clamp(2.35rem, 9.6vw, 4rem); }
   .hero .lead { font-size: 1.1875rem; margin-top: 0.8em; }
-  .hero .card { position: relative; top: 0; width: var(--button); }
+  /* It moves along the cord that comes down to it, so that the cord goes on being its first turn. */
+  .hero .card { position: relative; top: 0; width: var(--button); translate: 0 calc(var(--up) * -0.1875em); }
   .hero .also { position: relative; top: 0; width: auto; margin-top: 1.6rem; font-size: 0.9375rem; }
   .compare, .hero + .compare { margin-top: 3.75rem; }
   .side, .side.flip, .side:has(.steps), .questions, .manual, .pair { grid-template-columns: minmax(0, 1fr); }

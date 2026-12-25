@@ -95,6 +95,16 @@ class MotionTests(unittest.TestCase):
             self.assertNear(moved([".strand"], HOLE, pull=pull), HOLE)
             self.assertNear(moved([".strand"], CARD_HOLE, pull=pull), (CARD_HOLE[0] + x - x_tag, CARD_HOLE[1] + y - y_tag))
 
+    def test_in_narrow_windows_the_card_stays_below_the_cord_that_comes_down_to_it(self):
+        narrow = STYLE.partition("@media (max-width: 60rem) {")[2].partition("\n}")[0]
+        way = parts(re.search(r"\.hero \.card \{[^}]* translate: ([^;]+);", narrow)[1], " ")
+        for up in (0, UNDER_THE_MOUSE, PRESSED):
+            self.assertEqual([number(part, up=up) for part in way], [0, self.lift(up)[1]])
+        # The cord ends behind the card, also when the first turn on it has gone down with the card.
+        end = number(re.search(r"\.hero \.down\.line \{[^}]* height: calc\(100% \+ ([\d.]+em) \+ 1px\);", narrow)[1])
+        turn = float(re.search(r'<symbol id="card-left".*?<g fill="none".*?<path d="M[\d.]+ ([\d.]+)Q', cord.card())[1])
+        self.assertGreater(end, turn + self.lift(PRESSED)[1])
+
     def test_nothing_moves_for_people_who_asked_for_less_motion(self):
         calm = re.sub(r"@media \(prefers-reduced-motion: no-preference\) \{.*?\n\}", "", STYLE, flags=re.DOTALL)
         self.assertNotEqual(calm, STYLE)

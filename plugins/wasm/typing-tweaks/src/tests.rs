@@ -22,7 +22,6 @@ use phencord_sdk::{
    TextRunColor,
    TextRunSpan,
    ThemeToken,
-   UiAncestorInfo,
    UiBadge,
    UiColor,
    UiElement,
@@ -242,40 +241,34 @@ fn typing(user: u64, name: &str, avatar: Option<&str>) -> GatewayEvent {
    )
 }
 
-/// The dots and the text of the line, as Discord lays them out.
-fn dots_and_text(line: &str) -> UiNodeSnapshot {
+/// The line as Discord lays it out while no screen reader asks for more.
+fn typing_line(line: &str) -> UiNodeSnapshot {
    UiNodeSnapshot {
       node_handle:        0,
       matched_target_idx: 0,
-      id_name:            Some("el".to_owned()),
-      id_number:          Some(7),
-      automation_id:      Some("TypingUsers.module__typingDots__".to_owned()),
-      label:              None,
-      child_count:        2,
+      id_name:            Some("typing-row".to_owned()),
+      id_number:          None,
+      automation_id:      Some("typing-row".to_owned()),
+      label:              Some(line.to_owned()),
+      child_count:        1,
       background_rgba:    None,
       view_id:            None,
       nearest_id:         None,
-      ancestors:          vec![UiAncestorInfo {
-         id_name:       Some("typing-row".to_owned()),
-         id_number:     None,
-         automation_id: None,
-         label:         Some(line.to_owned()),
-      }],
+      ancestors:          Vec::new(),
    }
 }
 
-/// The names of the pictures between the dots and the text.
+/// The names of the pictures at the start of the line.
 fn pictures(ops: &[UiOp]) -> Vec<String> {
    match ops {
       [] => Vec::new(),
       [
          UiOp::InsertElement(UiInsert {
-            index: 1,
+            index: 0,
             element: UiElement::Row(row),
          }),
       ] => {
-         assert!(matches!(row.children[0], UiLeafElement::Text(_)));
-         row.children[1..]
+         row.children
             .iter()
             .map(|leaf| {
                match leaf {
@@ -306,16 +299,19 @@ fn manifest_asks_for_what_the_line_needs() {
 }
 
 #[test]
-fn pictures_of_the_named_people_stand_in_front_of_the_text() {
+fn pictures_of_the_named_people_stand_at_the_start_of_the_line() {
    let mut host = MockTextHost::default();
    let mut p = TypingTweaks::default();
    p.apply_enable(&mut CxV2::new(&mut host)).unwrap();
-   assert_eq!(host.targets.len(), 1);
+   // The box around the dots and the text is there for screen readers only.
+   assert_eq!(host.targets, [UiTarget::Leaf(
+      UiLeafTarget::IdOrAutomation("typing-row".to_owned())
+   )]);
    let line = "Mia and Kai are typing...";
 
    // Nothing is known about the channel yet.
    assert!(
-      p.on_ui(&mut CxV2::new(&mut host), &dots_and_text(line))
+      p.on_ui(&mut CxV2::new(&mut host), &typing_line(line))
          .is_empty()
    );
    p.on_ui_text(
@@ -331,7 +327,7 @@ fn pictures_of_the_named_people_stand_in_front_of_the_text() {
       p.on_gateway_event(&mut Cx::new(&mut host), &event);
    }
    assert_eq!(host.refresh, 4);
-   let ops = p.on_ui(&mut CxV2::new(&mut host), &dots_and_text(line));
+   let ops = p.on_ui(&mut CxV2::new(&mut host), &typing_line(line));
    assert_eq!(pictures(&ops), ["avatar:2/a_0af9", "avatar:5"]);
 
    // A blocked person is not in the line, nor somebody who has stopped.
@@ -344,7 +340,7 @@ fn pictures_of_the_named_people_stand_in_front_of_the_text() {
    ] {
       p.on_gateway_event(&mut Cx::new(&mut host), &event);
    }
-   let all = dots_and_text("Mia, Kai and Leo are typing...");
+   let all = typing_line("Mia, Kai and Leo are typing...");
    let ops = p.on_ui(&mut CxV2::new(&mut host), &all);
    assert_eq!(pictures(&ops), ["avatar:3/77"]);
    host.now_ms = 10_000;
@@ -380,7 +376,7 @@ fn a_direct_message_has_a_picture_too() {
    ] {
       p.on_gateway_event(&mut Cx::new(&mut host), &event);
    }
-   let line = dots_and_text("Mia is typing...");
+   let line = typing_line("Mia is typing...");
    let ops = p.on_ui(&mut CxV2::new(&mut host), &line);
    assert_eq!(pictures(&ops), ["avatar:2/ab"]);
 }
@@ -410,9 +406,7 @@ fn several_people_get_their_names() {
    assert_eq!(p.on_ui_text(&mut CxV2::new(&mut host), &several), [
       UiTextOp::SetText("Mia, Leo, and 2 others are typing...".to_owned())
    ]);
-   let room = make_snap(&["\u{a0}\u{a0}"], open_line(GENERAL, Some(LAB)));
-   assert!(p.on_ui_text(&mut CxV2::new(&mut host), &room).is_empty());
-   let ops = p.on_ui(&mut CxV2::new(&mut host), &dots_and_text(&several.text));
+   let ops = p.on_ui(&mut CxV2::new(&mut host), &typing_line(&several.text));
    assert_eq!(pictures(&ops), ["avatar:2", "avatar:3", "avatar:5"]);
 
    host
@@ -439,7 +433,7 @@ fn short_names_inside_several_typing_line_keep_formatting_and_avatars() {
    assert_eq!(p.on_ui_text(&mut CxV2::new(&mut host), &several), [
       UiTextOp::SetText("al, ping, and 2 others are typing...".to_owned())
    ]);
-   let ops = p.on_ui(&mut CxV2::new(&mut host), &dots_and_text(&several.text));
+   let ops = p.on_ui(&mut CxV2::new(&mut host), &typing_line(&several.text));
    assert_eq!(pictures(&ops), ["avatar:2", "avatar:3", "avatar:4"]);
 
    // Same when one of the four typists is named "are" (whole word in the line).
@@ -452,7 +446,7 @@ fn short_names_inside_several_typing_line_keep_formatting_and_avatars() {
    assert_eq!(p2.on_ui_text(&mut CxV2::new(&mut host2), &several), [
       UiTextOp::SetText("are, Mia, and 2 others are typing...".to_owned())
    ]);
-   let ops = p2.on_ui(&mut CxV2::new(&mut host2), &dots_and_text(&several.text));
+   let ops = p2.on_ui(&mut CxV2::new(&mut host2), &typing_line(&several.text));
    assert_eq!(pictures(&ops), ["avatar:10", "avatar:11", "avatar:12"]);
 
    // Prefix nicknames ("al" vs "alex") keep the order Discord wrote them in.
@@ -471,7 +465,7 @@ fn short_names_inside_several_typing_line_keep_formatting_and_avatars() {
    }
    let ops = p3.on_ui(
       &mut CxV2::new(&mut host3),
-      &dots_and_text("alex and al are typing..."),
+      &typing_line("alex and al are typing..."),
    );
    assert_eq!(pictures(&ops), ["avatar:21", "avatar:20"]);
 }
@@ -763,10 +757,6 @@ fn a_nickname_of_the_server_names_the_person_too() {
       "member": { "nick": "Captain", "roles": [], "user": { "id": "2", "username": "mia", "global_name": "Mia" } },
    });
    p.on_gateway_event(&mut Cx::new(&mut host), &ev("TYPING_START", start));
-   let mut node = dots_and_text(line);
-   let ops = p.on_ui(&mut CxV2::new(&mut host), &node);
+   let ops = p.on_ui(&mut CxV2::new(&mut host), &typing_line(line));
    assert_eq!(pictures(&ops), ["avatar:2"]);
-   // Only the element with the dots and the text has room for them.
-   node.child_count = 3;
-   assert!(p.on_ui(&mut CxV2::new(&mut host), &node).is_empty());
 }

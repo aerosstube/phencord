@@ -1068,3 +1068,85 @@ fn push_img_url_does_not_intern_url_or_id_and_clamps_style() {
    assert_eq!(seen.1, Some(url.as_ptr() as usize));
    assert_eq!(seen.2.as_deref(), Some(UI_IMG_ELEMENT_ID));
 }
+
+#[test]
+fn mouse_down_blurs_focused_input_only_on_capture_outside_its_hitbox() {
+   use super::{
+      actions::Action,
+      callbacks::{
+         MouseDownDecision,
+         decide_mouse_down,
+         is_action_input_focused,
+      },
+   };
+   use crate::native_input::{
+      self,
+      InputField,
+   };
+
+   let _input_guard = crate::native_input::INPUT_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   native_input::blur();
+
+   let search = Action::FocusInput(InputField::PluginSearch);
+   let online = Action::FocusInput(InputField::OnlineThemeUrl);
+   let setting_a = Action::FocusPluginSettingText("demo".into(), "keyA".into());
+   let setting_b = Action::FocusPluginSettingText("demo".into(), "keyB".into());
+   let param_a = Action::FocusThemeParamText("a.theme.css".into(), "glow".into());
+   let param_b = Action::FocusThemeParamText("a.theme.css".into(), "accent".into());
+   let non_input = Action::ReloadAll;
+
+   // Capture phase (0): blur only when this exact input is focused and the
+   // pointer is outside its hitbox.
+   assert_eq!(
+      decide_mouse_down(0, false, true),
+      MouseDownDecision::BlurOutside
+   );
+   assert_eq!(decide_mouse_down(0, true, true), MouseDownDecision::Ignore);
+   assert_eq!(
+      decide_mouse_down(0, false, false),
+      MouseDownDecision::Ignore
+   );
+   assert_eq!(decide_mouse_down(0, true, false), MouseDownDecision::Ignore);
+
+   // Bubble phase (1): dispatch only when hovered; never blur on outside
+   // clicks.
+   assert_eq!(
+      decide_mouse_down(1, true, true),
+      MouseDownDecision::Dispatch
+   );
+   assert_eq!(
+      decide_mouse_down(1, true, false),
+      MouseDownDecision::Dispatch
+   );
+   assert_eq!(decide_mouse_down(1, false, true), MouseDownDecision::Ignore);
+   assert_eq!(
+      decide_mouse_down(1, false, false),
+      MouseDownDecision::Ignore
+   );
+
+   // `is_action_input_focused` matches only the currently focused input action.
+   assert!(!is_action_input_focused(&search));
+   assert!(!is_action_input_focused(&non_input));
+
+   native_input::focus(InputField::PluginSearch, "");
+   assert!(is_action_input_focused(&search));
+   assert!(!is_action_input_focused(&online));
+   assert!(!is_action_input_focused(&setting_a));
+   assert!(!is_action_input_focused(&param_a));
+   assert!(!is_action_input_focused(&non_input));
+
+   native_input::focus_plugin_setting("demo", "keyA", "v");
+   assert!(is_action_input_focused(&setting_a));
+   assert!(!is_action_input_focused(&setting_b));
+   assert!(!is_action_input_focused(&search));
+
+   native_input::focus_theme_param("a.theme.css", "glow", "#fff");
+   assert!(is_action_input_focused(&param_a));
+   assert!(!is_action_input_focused(&param_b));
+   assert!(!is_action_input_focused(&setting_a));
+
+   native_input::blur();
+   assert!(!is_action_input_focused(&param_a));
+}

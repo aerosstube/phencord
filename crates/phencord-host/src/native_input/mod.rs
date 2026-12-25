@@ -16,6 +16,7 @@ mod keybinds_tests;
 mod macos_keys;
 mod state;
 #[cfg(test)] mod tests;
+mod text;
 #[cfg(test)] pub(crate) use tests::INPUT_TEST_LOCK;
 #[forbid(unsafe_code)]
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]

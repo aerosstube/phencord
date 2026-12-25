@@ -223,6 +223,40 @@ unsafe extern "C" fn restart_mouse_down(
    });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MouseDownDecision {
+   Ignore,
+   Dispatch,
+   BlurOutside,
+}
+
+pub(super) fn is_action_input_focused(action: &Action) -> bool {
+   match action {
+      Action::FocusInput(field) => native_input::is_focused(*field),
+      Action::FocusPluginSettingText(pid, key) => native_input::is_plugin_setting_focused(pid, key),
+      Action::FocusThemeParamText(file, param) => native_input::is_theme_param_focused(file, param),
+      _ => false,
+   }
+}
+
+pub(super) fn decide_mouse_down(
+   phase: u8,
+   hovered: bool,
+   this_input_focused: bool,
+) -> MouseDownDecision {
+   if phase == 0 {
+      if !hovered && this_input_focused {
+         MouseDownDecision::BlurOutside
+      } else {
+         MouseDownDecision::Ignore
+      }
+   } else if hovered {
+      MouseDownDecision::Dispatch
+   } else {
+      MouseDownDecision::Ignore
+   }
+}
+
 unsafe extern "C" fn action_mouse_down(
    self_ptr: *const u64,
    _event: *const c_void,
@@ -231,7 +265,7 @@ unsafe extern "C" fn action_mouse_down(
    window: *mut c_void,
    app: *mut c_void,
 ) {
-   if phase == 0 || self_ptr.is_null() || hitbox.is_null() || window.is_null() {
+   if self_ptr.is_null() || hitbox.is_null() || window.is_null() {
       return;
    }
    let _ = std::panic::catch_unwind(|| {
@@ -241,14 +275,23 @@ unsafe extern "C" fn action_mouse_down(
       let Some(is_hovered) = sym.hitbox_is_hovered else {
          return;
       };
-      if unsafe { is_hovered(hitbox, window) } == 0 {
+      let hovered = unsafe { is_hovered(hitbox, window) } != 0;
+      if phase == 0 && (hovered || !native_input::has_any_focus()) {
          return;
       }
       let id = unsafe { *self_ptr };
       let Some(action) = lookup_action(id) else {
          return;
       };
-      dispatch_action(action, window, app);
+      match decide_mouse_down(phase, hovered, is_action_input_focused(&action)) {
+         MouseDownDecision::Ignore => {},
+         MouseDownDecision::BlurOutside => {
+            native_input::blur();
+            crate::settings::notify_app(app);
+            crate::settings::refresh_window(window);
+         },
+         MouseDownDecision::Dispatch => dispatch_action(action, window, app),
+      }
    });
 }
 

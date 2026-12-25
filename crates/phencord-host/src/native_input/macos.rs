@@ -11,6 +11,7 @@ use std::{
    ptr,
    sync::atomic::{
       AtomicBool,
+      AtomicU64,
       Ordering,
    },
 };
@@ -33,15 +34,21 @@ use super::{
       KeyEdit,
       MAX_INPUT_BYTES,
       apply_edit,
+      blur_if_unchanged,
       ensure_settings_open_for_key_event,
+      focus_gen,
       has_any_focus,
    },
 };
 
+const NSEVENT_TYPE_LEFT_MOUSE_DOWN: u64 = 1;
+const NSEVENT_TYPE_RIGHT_MOUSE_DOWN: u64 = 3;
 const NSEVENT_TYPE_KEY_DOWN: u64 = 10;
 const NSEVENT_TYPE_KEY_UP: u64 = 11;
 const NSEVENT_TYPE_FLAGS_CHANGED: u64 = 12;
 const NSEVENT_TYPE_OTHER_MOUSE_DOWN: u64 = 25;
+const NSEVENT_MASK_LEFT_MOUSE_DOWN: u64 = 1u64 << NSEVENT_TYPE_LEFT_MOUSE_DOWN;
+const NSEVENT_MASK_RIGHT_MOUSE_DOWN: u64 = 1u64 << NSEVENT_TYPE_RIGHT_MOUSE_DOWN;
 const NSEVENT_MASK_KEY_DOWN: u64 = 1u64 << NSEVENT_TYPE_KEY_DOWN;
 const NSEVENT_MASK_KEY_UP: u64 = 1u64 << NSEVENT_TYPE_KEY_UP;
 const NSEVENT_MASK_FLAGS_CHANGED: u64 = 1u64 << NSEVENT_TYPE_FLAGS_CHANGED;
@@ -140,6 +147,7 @@ static RESIGN_ACTIVE_BLOCK: NotifyBlock = NotifyBlock {
 };
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+static PENDING_BLUR_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
 unsafe fn sel(name: &CStr) -> *mut c_void {
@@ -302,6 +310,17 @@ unsafe extern "C" fn key_down_monitor_invoke(
    }
    std::panic::catch_unwind(|| unsafe {
       let evt_type = msg0_u64(ns_event, c"type");
+      if evt_type == NSEVENT_TYPE_LEFT_MOUSE_DOWN || evt_type == NSEVENT_TYPE_RIGHT_MOUSE_DOWN {
+         if has_any_focus() {
+            PENDING_BLUR_GEN.store(focus_gen(), Ordering::Release);
+            dispatch_async_f(
+               &_dispatch_main_q as *const c_void,
+               ptr::null_mut(),
+               blur_if_unchanged_main,
+            );
+         }
+         return ns_event;
+      }
       if evt_type == NSEVENT_TYPE_OTHER_MOUSE_DOWN {
          // NoMiddleClickPaste: swallow middle mouse button (buttonNumber == 2)
          // when active.
@@ -479,7 +498,9 @@ unsafe extern "C" fn register_monitor_main(_ctx: *mut c_void) {
          let monitor = f(
             cls,
             sel(c"addLocalMonitorForEventsMatchingMask:handler:"),
-            NSEVENT_MASK_KEY_DOWN
+            NSEVENT_MASK_LEFT_MOUSE_DOWN
+               | NSEVENT_MASK_RIGHT_MOUSE_DOWN
+               | NSEVENT_MASK_KEY_DOWN
                | NSEVENT_MASK_KEY_UP
                | NSEVENT_MASK_FLAGS_CHANGED
                | NSEVENT_MASK_OTHER_MOUSE_DOWN,
@@ -492,6 +513,15 @@ unsafe extern "C" fn register_monitor_main(_ctx: *mut c_void) {
          }
       }
       register_resign_active_observer();
+   });
+}
+
+unsafe extern "C" fn blur_if_unchanged_main(_ctx: *mut c_void) {
+   let _ = std::panic::catch_unwind(|| {
+      let gen = PENDING_BLUR_GEN.swap(0, Ordering::AcqRel);
+      if blur_if_unchanged(gen) {
+         crate::settings::refresh_cached_ui();
+      }
    });
 }
 

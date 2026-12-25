@@ -417,3 +417,36 @@ fn ui_tap_trailing_timer_follows_the_subclass_to_a_new_window() {
    drop(first);
    pump();
 }
+
+#[test]
+fn mouse_down_outside_blurs_focused_input_on_windows() {
+   use crate::native_input::{
+      InputField,
+      blur,
+      focus,
+      is_focused,
+   };
+
+   let _env = TestEnv::acquire();
+   blur();
+   let app = AppWindow::open();
+   for msg in [
+      WM_LBUTTONDOWN,
+      WM_RBUTTONDOWN,
+      WM_NCLBUTTONDOWN,
+      WM_NCRBUTTONDOWN,
+   ] {
+      focus(InputField::PluginSearch, "");
+      assert!(is_focused(InputField::PluginSearch));
+      // SAFETY: Posts a mouse-down message to this thread's own test window.
+      unsafe {
+         assert_ne!(PostMessageW(app.0, msg, 0, 0), 0);
+      }
+      pump();
+      assert!(
+         !is_focused(InputField::PluginSearch),
+         "message {msg:#x} must blur a focused input when nothing refocused it"
+      );
+   }
+   blur();
+}

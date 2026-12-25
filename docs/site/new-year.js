@@ -1,4 +1,4 @@
-// New Year on the site, loaded from December 15 to January 14 only. It winds a spool for the New Year theme, lays snow on the upper
+// New Year on the site, loaded from December 15 to January 25 only. It winds a spool for the New Year theme, lays snow on the upper
 // edges of things and hangs flakes in the air. Without snow.js all of it stands still. With it this file only says where snow lies
 // and what it looks like, in the attributes that snow.js reads.
 

@@ -32,8 +32,8 @@ class DayTests(unittest.TestCase):
         run = subprocess.run(["node", "-e", PAGE, SCRIPT, *visits], capture_output=True, text=True, check=True)
         return json.loads(run.stdout)
 
-    def test_the_sweater_is_there_from_december_15_to_january_14(self):
-        days = {"2026-12-14": False, "2026-12-15": True, "2026-12-31": True, "2027-01-01": True, "2027-01-14": True, "2027-01-15": False, "2027-07-01": False, "2027-11-20": False}
+    def test_the_sweater_is_there_from_december_15_to_january_25(self):
+        days = {"2026-12-14": False, "2026-12-15": True, "2026-12-31": True, "2027-01-01": True, "2027-01-25": True, "2027-01-26": False, "2027-07-01": False, "2027-11-20": False}
         for (day, wanted), (dressed, _) in zip(days.items(), self.visit(*days), strict=True):
             self.assertEqual(dressed, wanted, day)
 

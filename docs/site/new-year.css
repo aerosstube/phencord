@@ -1,4 +1,4 @@
-/* The site from December 15 to January 14: the board wears a knitted sweater. The script in layout.html puts data-new-year on
+/* The site from December 15 to January 25: the board wears a knitted sweater. The script in layout.html puts data-new-year on
    <html> and asks for this file, on other days nobody loads it. A stitch is 10 by 8.8 points, and the light on the wool is one
    gray tile. It lies on flat colors, so everything that is knitted costs a few kilobytes. A map of colors and the tile have to
    begin at the same stitch, that is why their places depend on each other. */

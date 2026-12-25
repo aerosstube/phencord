@@ -1,9 +1,18 @@
+use std::panic;
+
 use super::*;
-use crate::image::{
-   BinaryFormat,
-   PointerMode,
-   RelativeReloc,
-   Section,
+use crate::{
+   image::{
+      BinaryFormat,
+      PointerMode,
+      RelativeReloc,
+      Section,
+   },
+   index::{
+      MAX_WORKERS,
+      PARALLEL_MIN_BYTES,
+      split_work_with,
+   },
 };
 
 const BASE: u64 = 0x1_4000_1000;
@@ -279,9 +288,9 @@ fn targets_at_both_bounds_count_and_no_targets_mean_no_hits() {
 #[test]
 fn a_panicking_worker_is_not_swallowed() {
    let run = || {
-      split_scan(100, 4, |range| {
+      split_work_with(100, 4, |range| {
          assert!(range.start < 50, "worker failed");
-         Vec::new()
+         Vec::<(u64, u64)>::new()
       })
    };
    assert!(panic::catch_unwind(run).is_err());

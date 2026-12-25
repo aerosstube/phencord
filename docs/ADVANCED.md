@@ -46,7 +46,7 @@ Open **User Settings > Phencord Settings > Themes** to switch themes, add a pict
 
 Phencord ships with 12 built-in themes under **Local Themes**, with no download needed. On Windows and Macs with Apple Silicon, seven include a wallpaper under **With a wallpaper** (Cord Garden, Blue Hour, Northern Lights, Last Light, Rainy Evening, Above the Clouds and New Year), and five change colors only under **Colors only** (Midnight, Catppuccin Mocha, Tokyo Night, Gruvbox Dark and Catppuccin Latte). Between December 15 and January 25, **New Year** hangs first so it is easy to find. On Linux, where wallpapers are not supported, all 12 built-in themes appear under **Colors only**, while **With a wallpaper**, **Add a picture**, **Wallpaper** and an empty **Yours** section are hidden.
 
-Click a card to put a theme on, and click the active card again to take it off. The first time you turn on a built-in theme, Phencord unpacks its `.theme.css` into `themes/`, its wallpaper into `backgrounds/` and any decorations into `backgrounds/<theme>/`, without overwriting files that already exist.
+Click a card to put a theme on, and click the active card again to take it off. The first time you turn on a built-in theme, Phencord unpacks its `.theme.css` into `themes/`, its wallpaper into `backgrounds/` and any decorations into `backgrounds/<theme>/`. A newer Phencord replaces these files with its own versions, but never one that you have edited.
 
 When the active theme brings snow (`--phencord-bg-snow: 1` or `-phencord-effect: snow`), a **Snow** section appears at the top of **Local Themes** above the cards with up to two independent switches: **Falling snow** (where wallpapers are supported) and **Lying snow** (on all systems, including Linux). For themes without `--phencord-bg-snow: 1`, **Falling snow** stays under **Wallpaper** below the cards instead of appearing twice.
 
@@ -281,7 +281,7 @@ Build it and copy `brb.wasm` into Phencord's `plugins` folder. It appears on the
 cargo run --release -p phencord-wasm-build -- --plugin brb --out my-plugins
 ```
 
-A plugin gets only the permissions it lists in `needs`. The [140 built-in WebAssembly plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
+A plugin gets only the permissions it lists in `needs`. Sign-in keys stay out of its reach: in the events from Discord, every field called `token` or ending in `_token` is empty. The [140 built-in WebAssembly plugins](../plugins/wasm) are the best examples, and [`wit/`](../wit) describes the whole interface.
 
 ## Repository layout
 

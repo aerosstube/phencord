@@ -13,6 +13,7 @@ mod json;
 mod list;
 mod parts;
 mod proto;
+mod redact;
 #[cfg(test)] mod tests;
 
 use std::sync::{
@@ -44,6 +45,7 @@ pub(crate) use self::{
       MAX_PART_BYTES,
       parts,
    },
+   redact::without_tokens,
 };
 
 /// Changes are worked into the state when they are longer than this and than
@@ -135,7 +137,8 @@ impl Session {
       }
       if event == MEMBER_LIST_UPDATE {
          if let Ok(payload) = str::from_utf8(payload) {
-            lock(&self.member_list).remember(connection, payload);
+            let clean = without_tokens(payload);
+            lock(&self.member_list).remember(connection, &clean);
          }
          return false;
       }
@@ -143,14 +146,18 @@ impl Session {
          return false;
       };
       self.heard_change.store(true, Ordering::Release);
+      let Ok(payload) = str::from_utf8(payload) else {
+         return false;
+      };
+      let clean = without_tokens(payload);
       let mut connections = lock(&self.connections);
       let Some(known) = connections.iter_mut().find(|c| c.id == connection) else {
          return false;
       };
-      known.changes_len += payload.len();
+      known.changes_len += clean.len();
       known.changes.push(Arc::new(Change {
          event,
-         payload: payload.into(),
+         payload: clean.as_bytes().into(),
       }));
       known.is_long()
    }
@@ -159,6 +166,7 @@ impl Session {
       let (Some(user), Ok(ready)) = (user, str::from_utf8(ready)) else {
          return;
       };
+      let ready = without_tokens(ready).into_owned();
       lock(&self.member_list).forget(connection);
       let mut connections = lock(&self.connections);
       connections.retain(|c| c.id != connection && c.user != user);
@@ -169,7 +177,7 @@ impl Session {
          id: connection,
          user,
          state: Arc::new(State {
-            ready:        ready.to_owned(),
+            ready,
             supplemental: None,
          }),
          changes: Vec::new(),

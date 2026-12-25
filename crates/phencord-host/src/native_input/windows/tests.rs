@@ -19,6 +19,10 @@ const PM_REMOVE: u32 = 0x0001;
 const WM_SYSKEYDOWN: u32 = 0x0104;
 const WM_KEYLAST: u32 = 0x0109;
 pub(super) const WS_POPUP_VISIBLE: u32 = 0x9000_0000;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+/// To the left of every screen and above it.
+const OFF_SCREEN: i32 = -32_000;
 const WH_GETMESSAGE: i32 = 3;
 const VK_F1: usize = 0x70;
 
@@ -42,6 +46,8 @@ unsafe extern "system" {
    ) -> *mut c_void;
    fn DestroyWindow(hwnd: *mut c_void) -> i32;
    fn DispatchMessageW(msg: *const Msg) -> isize;
+   fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
+   fn SetActiveWindow(hwnd: *mut c_void) -> *mut c_void;
    fn SetWindowsHookExW(id: i32, proc: HookProc, module: *mut c_void, thread: u32) -> *mut c_void;
    fn UnhookWindowsHookEx(hook: *mut c_void) -> i32;
 }
@@ -82,31 +88,47 @@ fn set_no_f1(enabled: bool) {
    crate::native_input::sync_no_f1();
 }
 
+/// Opens a top-level window on this thread.
+///
+/// The tests also run on a PC that somebody is using. Even a visible window
+/// stands outside of every screen, has no button in the taskbar, and does not
+/// take the focus.
+pub(super) fn open_unseen(style: u32) -> *mut c_void {
+   let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+   let null = ptr::null_mut();
+   // SAFETY: `STATIC` is a system class and `class` is NUL-terminated.
+   let hwnd = unsafe {
+      CreateWindowExW(
+         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+         class.as_ptr(),
+         ptr::null(),
+         style,
+         OFF_SCREEN,
+         OFF_SCREEN,
+         1,
+         1,
+         null,
+         null,
+         null,
+         null,
+      )
+   };
+   assert!(!hwnd.is_null(), "{}", std::io::Error::last_os_error());
+   // SAFETY: `hwnd` is the live window created above.
+   let screen = unsafe { MonitorFromWindow(hwnd, 0) };
+   assert!(screen.is_null(), "a window of a test is on a screen");
+   hwnd
+}
+
 /// Stands in for Discord's window; the test thread is its UI thread.
 pub(super) struct AppWindow(pub(super) *mut c_void);
 
 impl AppWindow {
    pub(super) fn open() -> Self {
-      let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-      let null = ptr::null_mut();
-      // SAFETY: `STATIC` is a system class and `class` is NUL-terminated.
-      let hwnd = unsafe {
-         CreateWindowExW(
-            0,
-            class.as_ptr(),
-            ptr::null(),
-            WS_POPUP_VISIBLE,
-            0,
-            0,
-            1,
-            1,
-            null,
-            null,
-            null,
-            null,
-         )
-      };
-      assert!(!hwnd.is_null(), "{}", std::io::Error::last_os_error());
+      let hwnd = open_unseen(WS_POPUP_VISIBLE);
+      // SAFETY: `hwnd` is a live window of this thread. It becomes the active
+      // one of the thread only, not of the desktop.
+      let _ = unsafe { SetActiveWindow(hwnd) };
       ensure_attached_on_ui_thread();
       assert_eq!(attached(), hwnd);
       Self(hwnd)

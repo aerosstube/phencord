@@ -1,6 +1,8 @@
 //! The themes that come with Phencord. They live inside of the library, their
 //! files get into the user's folders when somebody picks one.
 
+use std::iter;
+
 /// A theme of Phencord's own.
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltInTheme {
@@ -22,6 +24,15 @@ pub struct BuiltInAsset {
 }
 
 pub type BuiltInWallpaper = BuiltInAsset;
+
+impl BuiltInTheme {
+   /// Every file of the theme with its place in Phencord's folder.
+   pub fn files(&self) -> impl Iterator<Item = (String, &'static [u8])> + '_ {
+      let pictures = self.wallpaper.iter().chain(self.decorations);
+      iter::once((format!("themes/{}", self.file), self.css.as_bytes()))
+         .chain(pictures.map(|picture| (picture.path.to_owned(), picture.bytes)))
+   }
+}
 
 macro_rules! theme {
    ($name:literal) => {

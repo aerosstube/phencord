@@ -132,32 +132,27 @@ fn find_task_holders(
    range: &RangeInclusive<usize>,
 ) -> Option<(BTreeSet<u64>, usize)> {
    let mut vts = BTreeSet::new();
-   for sec in &img.data {
-      let pad = ((8 - (sec.va % 8)) % 8) as usize;
-      let bytes = sec.bytes;
-      let mut off = pad;
-      while off + 0x20 <= bytes.len() {
-         let raw_poll = u64::from_le_bytes(bytes[off + 0x18..off + 0x20].try_into().unwrap());
-         if img.decode_pointer(raw_poll) == Some(poll_va) {
-            let vt_va = sec.va + off as u64;
-            if let (Some(drop_va), Some(sz), Some(align)) = (
-               img.read_ptr(vt_va),
-               img.read_u64(vt_va + 8),
-               img.read_u64(vt_va + 16),
-            ) {
-               if let Ok(sz) = usize::try_from(sz) {
-                  if img.text.contains_va(drop_va)
-                     && align.is_power_of_two()
-                     && align <= 64
-                     && range.contains(&sz)
-                     && sz.is_multiple_of(8)
-                  {
-                     vts.insert((vt_va, sz));
-                  }
-               }
+   for slot in crate::index::data_pointers(img, &HashSet::from([poll_va])) {
+      let sec = &img.data[slot.sec_idx];
+      if slot.va < sec.va.saturating_add(0x18) {
+         continue;
+      }
+      let vt_va = slot.va - 0x18;
+      if let (Some(drop_va), Some(sz), Some(align)) = (
+         img.read_ptr(vt_va),
+         img.read_u64(vt_va + 8),
+         img.read_u64(vt_va + 16),
+      ) {
+         if let Ok(sz) = usize::try_from(sz) {
+            if img.text.contains_va(drop_va)
+               && align.is_power_of_two()
+               && align <= 64
+               && range.contains(&sz)
+               && sz.is_multiple_of(8)
+            {
+               vts.insert((vt_va, sz));
             }
          }
-         off += 8;
       }
    }
    let (vt_va, fut_size) = only(vts)?;

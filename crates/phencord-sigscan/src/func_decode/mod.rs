@@ -5,7 +5,7 @@
 //! functions.
 
 mod arm64;
-mod callers;
+pub(crate) mod callers;
 mod saved_args;
 #[cfg(test)] mod saved_args_tests;
 mod x64;

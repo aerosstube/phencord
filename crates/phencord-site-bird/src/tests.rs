@@ -1,3 +1,9 @@
+use std::sync::{
+   Mutex,
+   MutexGuard,
+   PoisonError,
+};
+
 use crate::{
    api,
    controller::{
@@ -38,6 +44,13 @@ use crate::{
 
 const FRAME: f64 = 1.0 / 60.0;
 
+/// The birds of the API stand in one list, and a freed place is given away
+/// again. So the tests that use it take turns.
+fn api_turn() -> MutexGuard<'static, ()> {
+   static TURN: Mutex<()> = Mutex::new(());
+   TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn settle(bird: &mut BirdController, what: &str) {
    for _ in 0..60 * 40 {
       if bird.advance(FRAME) & STEP_MOVING == 0 {
@@ -65,6 +78,7 @@ fn installer_rgba(look: Look, view: View, calm: bool, frames: usize) -> Vec<u8> 
 
 #[test]
 fn rgba_pixels_match_installer_exactly_for_every_preset() {
+   let _turn = api_turn();
    let view = View {
       width:  430.0,
       height: 310.0,
@@ -345,6 +359,7 @@ fn calm_mode_jumps_instantly_and_ignores_plucks() {
 
 #[test]
 fn api_handles_edge_inputs_and_dt_clamp_safely() {
+   let _turn = api_turn();
    assert_eq!(api::advance(0, FRAME), 0);
    assert_eq!(api::advance(9999, FRAME), 0);
    assert_eq!(api::show_preset(1, 999, 0), 0);

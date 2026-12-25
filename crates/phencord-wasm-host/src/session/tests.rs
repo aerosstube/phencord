@@ -505,6 +505,30 @@ fn moments_are_not_kept() {
 }
 
 #[test]
+fn tokens_are_not_kept() {
+   let session = Session::default();
+   let mut ready = ready();
+   ready["auth_token"] = json!("SECRET");
+   ready["connected_accounts"] = json!([{ "type": "spotify", "access_token": "SECRET" }]);
+   remember(&session, "READY", &ready);
+   remember(
+      &session,
+      "GUILD_CREATE",
+      &json!({ "id": "30", "token": "SECRET" }),
+   );
+   let list = json!({
+      "guild_id": "10", "token": "SECRET",
+      "ops": [{ "op": "SYNC", "range": [0, 99], "items": [] }]
+   });
+   remember(&session, MEMBER_LIST_UPDATE, &list);
+
+   let events = session.events().into_iter();
+   let kept: String = events.map(|event| event.payload_json).collect();
+   assert_eq!(kept.matches("token\":\"\"").count(), 4);
+   assert!(!kept.contains("SECRET"));
+}
+
+#[test]
 fn unreadable_change_is_left_out() {
    let session = Session::default();
    remember(&session, "READY", &ready());

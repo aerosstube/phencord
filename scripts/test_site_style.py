@@ -4,7 +4,7 @@ import unittest
 import build_site as site
 import site_cord as cord
 
-STYLE = (site.ROOT / site.SITE / "style.css").read_text(encoding="utf-8")
+STYLE, SCRIPT = ((site.ROOT / site.SITE / name).read_text(encoding="utf-8") for name in ("style.css", "site.js"))
 # Where the cord of the first screen starts on the card, and where the loop of the tag goes through it.
 START, HOLE, CARD_HOLE = (318.6, 36.7), (14, 28), (-32.2, 28)
 PIN = (cord.PIN[0], cord.PIN[1] - cord.CARD_TOP)
@@ -96,6 +96,19 @@ class MotionTests(unittest.TestCase):
         self.assertNotEqual(calm, STYLE)
         self.assertNotIn("animation:", calm)
         self.assertNotIn("transition: --", calm)
+
+
+class PictureTests(unittest.TestCase):
+    def test_pictures_stay_sharp_in_layers_of_their_own(self):
+        self.assertRegex(look(".stack img")["background"], r"^rgb\(0 0 0 / 0\.\d*[1-9]\)$")
+
+
+class ScriptTests(unittest.TestCase):
+    def test_the_style_knows_every_class_that_the_script_gives(self):
+        given = {name for words in re.findall(r"classList\.add\(([^)]+)\)", SCRIPT) for name in re.findall(r"'([\w-]+)'", words)} | set(re.findall(r"className = '([\w-]+)'", SCRIPT))
+        self.assertGreaterEqual(given, {"fades", "shown", "coming", "copy"})
+        for name in given:
+            self.assertRegex(STYLE, rf"\.{name}\b", name)
 
 
 if __name__ == "__main__":

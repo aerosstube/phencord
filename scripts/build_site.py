@@ -132,7 +132,8 @@ def picture_of(plugin):
 def choice(kind, options, legend, color, caption=""):
     """Spools above pictures of one window, one is shown. `options` are file, label, what the button shows and the text of the picture."""
     said = f'<p class="said-by">{caption}</p>' if caption else ""
-    pictures = "".join(image(name, alt, "stack") for name, _, _, alt in options)
+    # The first one is shown, so the others wait behind it.
+    pictures = "".join(image(name, alt, "stack", ' fetchpriority="low"' if i else "") for i, (name, _, _, alt) in enumerate(options))
     buttons = "".join(
         f'<label><input type="radio" name="{kind}"{" checked" if i == 0 else ""}><span>{escape(label)}</span>{art}</label>'
         for i, (_, label, art, _) in enumerate(options)

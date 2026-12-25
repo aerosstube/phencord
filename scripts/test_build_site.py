@@ -368,8 +368,9 @@ class SiteTests(unittest.TestCase):
 
     def test_the_first_picture_is_loaded_at_once(self):
         for path in ("themes/index.html", "wallpapers/index.html"):
-            first, second, *_ = [image for image in PAGES[path].images if "srcset" in image]
+            first, second, *others = [image for image in PAGES[path].images if "srcset" in image]
             self.assertEqual((first.get("loading"), first.get("fetchpriority"), second.get("loading")), (None, "high", "lazy"), path)
+            self.assertEqual({image.get("fetchpriority") for image in [second, *others]}, {"low"}, path)
 
     def test_a_theme_with_a_picture_has_a_page(self):
         table = HTML["themes/index.html"].partition('<div class="table addresses">')[2].partition("</table>")[0]

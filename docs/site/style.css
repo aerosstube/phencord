@@ -138,7 +138,9 @@ stop { transition: stop-color 0.6s; }
 .pinned { position: relative; }
 .pinned > img, .stack { border-radius: 0.4rem; box-shadow: 0.5rem 0.7rem 0 var(--shade); }
 .stack { position: relative; overflow: clip; }
-.stack img { width: 100%; }
+/* Browsers scale a layer that holds a picture and nothing else in a coarse way. With a color behind it, which nobody sees, the
+   pictures stay as sharp as the others while they move and come through. */
+.stack img { width: 100%; background: rgb(0 0 0 / 0.01); }
 .hold { --cord: #ffc24f; position: absolute; z-index: 2; width: max(2.1rem, 6.2%); aspect-ratio: 1; overflow: visible; pointer-events: none; }
 .hold.coral { --cord: #ff8a5e; }
 .hold.rose { --cord: #f277a8; }
@@ -280,6 +282,11 @@ span.part::before { background: linear-gradient(90deg, var(--ring) 50%, transpar
 .choice:has(label:nth-child(1) :checked) img:nth-child(1), .choice:has(label:nth-child(2) :checked) img:nth-child(2),
 .choice:has(label:nth-child(3) :checked) img:nth-child(3), .choice:has(label:nth-child(4) :checked) img:nth-child(4),
 .choice:has(label:nth-child(5) :checked) img:nth-child(5) { display: block; }
+/* site.js puts the new picture on top, and the one before stays below until the new one has come through. */
+.fades { display: grid; }
+.choice .fades img { display: block; grid-area: 1 / 1; visibility: hidden; }
+.choice .fades .shown { visibility: visible; }
+.fades .coming { z-index: 1; }
 .spools { position: relative; z-index: 3; display: flex; justify-content: center; gap: clamp(0.25rem, 4vw - 0.55rem, 2.5rem); margin-bottom: 2.75rem; }
 .spools label { position: relative; isolation: isolate; display: grid; justify-items: center; align-content: end; gap: 0.6rem; text-align: center; font: 600 1.0625rem/1.2 var(--narrow); color: var(--soft); cursor: pointer; }
 .spools input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -514,6 +521,10 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   .card, .both { transition: --card 0.2s cubic-bezier(0.2, 0.7, 0.3, 1), --tag 0.2s cubic-bezier(0.2, 0.7, 0.3, 1); }
   .card:active, .both:has(:active) { transition-duration: 0.08s; }
   .both .card { transition: none; }
+  .spools label:has(:checked)::before { transform-origin: top; animation: hang 0.25s ease-out; }
+  .spools label:has(:checked)::after { animation: fall 0.25s ease-out; }
+  @keyframes hang { from { scale: 1 0; } }
+  @keyframes fall { from { translate: -50% -3.2rem; } }
 }
 @media (forced-colors: active) {
   .card, .tag, .filter label:has(:checked) { outline: 2px solid; }

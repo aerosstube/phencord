@@ -311,6 +311,9 @@ impl SnowStore {
             timer:   TimerAction::Keep,
          };
       };
+      // Only what is on the screen hears the mouse, however long ago it was
+      // drawn.
+      entry.last_seen = now;
       entry.width = bw;
       entry.edge = live_edge;
 

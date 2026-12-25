@@ -415,6 +415,43 @@ fn snow_that_is_still_on_the_screen_outlives_every_pause() {
 }
 
 #[test]
+fn snow_that_hears_the_mouse_is_not_forgotten() {
+   let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)]; // edge at y = 516
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   for at in (0..=600).step_by(100) {
+      let _ = store.prepare_frame(1, None, 16.0, t0 + sec(at), BOTH_ON, true);
+   }
+
+   // It is full and was not laid out for long, others were. The mouse sweeps a
+   // gap into it, and the clock comes before the next picture.
+   let _ = store.prepare_frame(2, None, 16.0, t0 + sec(800), BOTH_ON, true);
+   dispatch_move_all(&mut store, &panel, 0x1, [250.0, 460.0], t0 + sec(801));
+   let at = t0 + sec(801) + ms(20);
+   assert!(dispatch_move_all(
+      &mut store,
+      &panel,
+      0x1,
+      [250.0, 580.0],
+      at
+   ));
+   store.on_timer(at + ms(17), BOTH_ON, true);
+   let (plan, _) = store.prepare_frame(1, None, 16.0, at + ms(20), BOTH_ON, true);
+   let plan = plan.unwrap();
+   assert!(!plan.grains.is_empty(), "the snow falls to its end");
+   assert!(matches!(plan.stretches, SnowStretches::Clipped { .. }));
+
+   // It is not the first one that makes room either.
+   for key in 3..=MAX_PILES as u64 {
+      let _ = store.prepare_frame(key, None, 16.0, t0 + sec(802), BOTH_ON, true);
+   }
+   dispatch_move_all(&mut store, &panel, 0x1, [250.0, 620.0], t0 + sec(803));
+   let _ = store.prepare_frame(1000, None, 16.0, t0 + sec(804), BOTH_ON, true);
+   assert_eq!(store.pile_count(), MAX_PILES);
+   assert!(store.contains_pile(1));
+}
+
+#[test]
 fn multi_pile_segment_sweeps_fast_mouse_and_exit_clears_segment() {
    let mut store = SnowStore::new();
    let t0 = Instant::now();

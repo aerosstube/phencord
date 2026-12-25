@@ -39,6 +39,8 @@ const PIECE: f64 = 0.62;
 const VEIL: [f32; 2] = [0.90, 0.44];
 /// Contrast that small text needs to be easy to read.
 const READABLE: f32 = 4.5;
+/// The same for the icon, which is larger than the words.
+const RECOGNIZABLE: f32 = 3.0;
 /// The text on the wallpaper keeps a little more.
 const READABLE_ON_PICTURE: f32 = 5.0;
 
@@ -134,21 +136,58 @@ fn adjust_for_picture(palette: &mut Palette) {
       ((text_lum + 0.05) * READABLE_ON_PICTURE - 0.05).min(1.0)
    };
    let ink = if is_dark { WHITE } else { BLACK };
-   let fix = |color: Color| {
-      let first = readable_on_lum(rgb(color), limit, strong, READABLE);
-      let out = if contrast(luminance(first), limit) >= READABLE {
-         first
-      } else {
-         readable_on_lum(first, limit, ink, READABLE)
+   let fix_on = |color: Color, behind: f32, least: f32| {
+      // Light on a dark card and dark on a light one, however bright the
+      // picture is in another place.
+      let is_fine = |color: &Rgb| {
+         let own = luminance(*color);
+         (own > behind) == is_dark && contrast(own, behind) >= least
       };
+      let way = |from: Rgb, to: Rgb| {
+         (0..=10)
+            .map(move |step| mix(from, to, step as f32 / 10.0))
+            .find(is_fine)
+      };
+      let out = way(rgb(color), strong)
+         .or_else(|| way(strong, ink))
+         .unwrap_or(ink);
       Color::of(out).alpha(color.a)
    };
+   let fix = |color: Color| fix_on(color, limit, READABLE);
+   // Badges, the icon and the second button put a tint of their own over the
+   // picture, which is as bright or as dark as it may be there.
+   let gray = (0..=255u8)
+      .map(|value| [value; 3])
+      .min_by(|a, b| {
+         let off = |gray: Rgb| (luminance(gray) - limit).abs();
+         off(*a).total_cmp(&off(*b))
+      })
+      .unwrap_or(card);
+   let tinted = |fill: Color| luminance(mix(gray, rgb(fill), fill.a as f32));
+   for chip in [
+      &mut palette.pill_new,
+      &mut palette.pill_warning,
+      &mut palette.pill_success,
+   ] {
+      chip.text = fix_on(chip.text, tinted(chip.fill), READABLE);
+   }
+   for medal in [
+      &mut palette.medal,
+      &mut palette.medal_warning,
+      &mut palette.medal_success,
+      &mut palette.medal_error,
+   ] {
+      medal.text = fix_on(medal.text, tinted(medal.fill), RECOGNIZABLE);
+   }
+   let behind = tinted(palette.secondary.fill);
+   palette.secondary.text = fix_on(palette.secondary.text, behind, READABLE);
+   palette.secondary.faint = palette.secondary.text;
    palette.title = fix(palette.title);
    palette.muted = fix(palette.muted);
    palette.error = fix(palette.error);
    palette.success = fix(palette.success);
    palette.close = fix(palette.close);
-   palette.pill.text = fix(palette.body);
+   palette.pill.text = fix_on(palette.body, tinted(palette.pill.fill), READABLE);
 }
 
 fn palette(look: &Look) -> Palette {

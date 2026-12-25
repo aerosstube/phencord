@@ -364,6 +364,53 @@ fn every_text_is_readable_on_adversarial_themes_and_pictures() {
             "secondary texts on picture for {:?}: {min_other:.2}",
             look.card
          );
+         let worn = &skin.palette;
+         for (name, color, fill, least) in [
+            ("pill", worn.pill.text, worn.pill.fill, READABLE),
+            ("new", worn.pill_new.text, worn.pill_new.fill, READABLE),
+            (
+               "warning",
+               worn.pill_warning.text,
+               worn.pill_warning.fill,
+               READABLE,
+            ),
+            (
+               "success",
+               worn.pill_success.text,
+               worn.pill_success.fill,
+               READABLE,
+            ),
+            (
+               "second button",
+               worn.secondary.text,
+               worn.secondary.fill,
+               READABLE,
+            ),
+            ("icon", worn.medal.text, worn.medal.fill, RECOGNIZABLE),
+            (
+               "icon of an error",
+               worn.medal_error.text,
+               worn.medal_error.fill,
+               RECOGNIZABLE,
+            ),
+         ] {
+            let tint = [fill.r, fill.g, fill.b];
+            let found = rendered
+               .pixels
+               .as_chunks::<4>()
+               .0
+               .iter()
+               .map(|&[r, g, b, _]| {
+                  let behind = mix([r, g, b], tint, fill.a as f32);
+                  contrast(seen(color, behind), luminance(behind))
+               })
+               .fold(f32::MAX, f32::min);
+            assert!(
+               found >= least - 0.15,
+               "{name} on picture for {:?}: {found:.2}",
+               look.card
+            );
+         }
       }
    }
    // Direct polarity regression around the L=0.18 crossover:

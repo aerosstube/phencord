@@ -711,7 +711,6 @@ mod tests {
 
       let starts = vec![
          text_va + sidebar_off as u64,
-         text_va + helper_off as u64,
          text_va + caller_off as u64,
          text_va + helper_off as u64,
          text_va + tid_fn_off as u64,

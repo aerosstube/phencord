@@ -380,7 +380,7 @@ def read_plugins(root):
     plugins = []
     for group, name, does, limits, marks in read_rows(root):
         systems = {system: MARKS[mark] for system, mark in zip(SYSTEMS, marks)}
-        texts = {"group": group, "does": does.rstrip(".") + ".", "limits": limits or ""}
+        texts = {"group": group, "does": does if does.endswith((".", "!", "?")) else f"{does}.", "limits": limits or ""}
         plugins.append(Plugin(name, in_words(name), slug_of(name), marks=systems, **texts, **code[name]))
     return plugins
 

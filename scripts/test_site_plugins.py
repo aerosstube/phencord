@@ -116,6 +116,13 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((native.name, native.does, native.limits), ("FakeNitro", "Sends pictures.", ""))
         self.assertEqual((loud.settings[0].about, loud.silent, native.silent), ('Say "hi", or [a = b).', (), ()))
 
+    def test_a_plugin_is_described_in_whole_sentences(self):
+        for cell, does in (("Say hi", "Say hi."), ("Say hi.", "Say hi."), ("Say hi! *Not on Linux.*", "Say hi!")):
+            with tempfile.TemporaryDirectory() as folder:
+                root = small_repository(folder)
+                write(root / docs.LIST, LIST.replace("Show a [cat](https://example.com)", cell))
+                self.assertEqual(sp.read_plugins(root)[2].does, does)
+
     def test_settings_read_like_the_window_of_the_program(self):
         attribute = [
             ("Mode", "Very loud", ("Quiet", "Very loud")),

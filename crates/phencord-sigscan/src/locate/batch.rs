@@ -86,6 +86,7 @@ fn gpui_backend_location_slots(img: &BinaryImage<'_>) -> HashSet<u64> {
 /// Runs all Phoenix locators in a single batched pass over `__TEXT,__text` for
 /// maximum speed.
 pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
+   let _index_guard = crate::index::enter(img);
    // Collect ALL target addresses up front so we only scan the 140MB text
    // section ONCE!
    let mut access_direct_slots = HashSet::new();

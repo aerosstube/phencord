@@ -261,24 +261,11 @@ fn handle_offset(img: &BinaryImage<'_>, method: u64) -> Option<u64> {
 /// Every place in the data that holds the address of one of `funcs`, found in
 /// one walk for all of them.
 fn slots_holding(img: &BinaryImage<'_>, funcs: &BTreeSet<u64>) -> Vec<(u64, u64)> {
-   let (Some(&first), Some(&last)) = (funcs.first(), funcs.last()) else {
-      return Vec::new();
-   };
-   let mut slots = Vec::new();
-   for sec in &img.data {
-      let start = sec.va.next_multiple_of(8);
-      let words = sec
-         .bytes
-         .get((start - sec.va) as usize..)
-         .unwrap_or_default();
-      for (i, word) in words.as_chunks::<8>().0.iter().enumerate() {
-         let func = img.decode_pointer(u64::from_le_bytes(*word));
-         if let Some(func) = func.filter(|f| (first..=last).contains(f) && funcs.contains(f)) {
-            slots.push((start + 8 * i as u64, func));
-         }
-      }
-   }
-   slots
+   let targets: HashSet<u64> = funcs.iter().copied().collect();
+   crate::index::data_pointers(img, &targets)
+      .into_iter()
+      .map(|s| (s.va, s.target_va))
+      .collect()
 }
 
 /// The start of the method table `slot` stands in: drop glue, size, alignment,

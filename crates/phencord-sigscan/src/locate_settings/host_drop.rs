@@ -345,37 +345,51 @@ fn find_unique_any_vtable_drop(
 ) -> Option<u64> {
    let min_size = (page_offset as u64).saturating_add(1);
    let mut matches = BTreeSet::new();
+   let mut seen_secs = HashSet::new();
 
    for sec in img.data.iter().chain(img.rodata.iter()) {
+      if !seen_secs.insert((sec.va, sec.bytes.as_ptr() as usize, sec.bytes.len())) {
+         continue;
+      }
       let pad = ((8 - (sec.va % 8)) % 8) as usize;
       let bytes = sec.bytes;
-      let mut off = pad;
-      while off + 0x20 <= bytes.len() {
-         let size = u64::from_le_bytes(bytes[off + 8..off + 16].try_into().unwrap());
-         let align = u64::from_le_bytes(bytes[off + 16..off + 24].try_into().unwrap());
-         if (min_size..=MAX_HOST_STATE_SIZE).contains(&size)
-            && (8..=64).contains(&align)
-            && align.is_power_of_two()
-            && size.is_multiple_of(align)
-         {
-            let vt_va = sec.va + off as u64;
-            if let (Some(drop_va), Some(tid_fn_va)) =
-               (img.read_ptr(vt_va), img.read_ptr(vt_va + 0x18))
+      if bytes.len() < pad + 0x20 {
+         continue;
+      }
+      let slot_count = (bytes.len() - pad - 0x18) / 8;
+      let parts = crate::index::split_work(slot_count, bytes.len(), |range| {
+         let mut local = Vec::new();
+         for idx in range {
+            let off = pad + idx * 8;
+            let size = u64::from_le_bytes(bytes[off + 8..off + 16].try_into().unwrap());
+            let align = u64::from_le_bytes(bytes[off + 16..off + 24].try_into().unwrap());
+            if (min_size..=MAX_HOST_STATE_SIZE).contains(&size)
+               && (8..=64).contains(&align)
+               && align.is_power_of_two()
+               && size.is_multiple_of(align)
             {
-               if drop_va != tid_fn_va
-                  && img.text.contains_va(drop_va)
-                  && img.text.contains_va(tid_fn_va)
-                  && img.find_function(drop_va).is_some_and(|r| {
-                     r.start == drop_va && r.end.saturating_sub(r.start) >= MIN_DROP_FN_SIZE
-                  })
-                  && is_tid_fn_start(img, tid_fn_va)
-                  && fn_returns_type_id(img, tid_fn_va, tid_candidates)
+               let vt_va = sec.va + off as u64;
+               if let (Some(drop_va), Some(tid_fn_va)) =
+                  (img.read_ptr(vt_va), img.read_ptr(vt_va + 0x18))
                {
-                  matches.insert(drop_va);
+                  if drop_va != tid_fn_va
+                     && img.text.contains_va(drop_va)
+                     && img.text.contains_va(tid_fn_va)
+                     && img.find_function(drop_va).is_some_and(|r| {
+                        r.start == drop_va && r.end.saturating_sub(r.start) >= MIN_DROP_FN_SIZE
+                     })
+                     && is_tid_fn_start(img, tid_fn_va)
+                     && fn_returns_type_id(img, tid_fn_va, tid_candidates)
+                  {
+                     local.push(drop_va);
+                  }
                }
             }
          }
-         off += 8;
+         local
+      });
+      for part in parts {
+         matches.extend(part);
       }
    }
 

@@ -107,7 +107,7 @@ fn append_fakenitro_settings_body(b: &Builder, mut body: RawDiv, cfg: &PhencordC
       b.switch_row(
          "pc-fn-sticker",
          "Enable Sticker Bypass",
-         "Send stickers that need Nitro, even where stickers are not allowed",
+         "Send stickers that need Nitro as pictures, where the channel allows them. Some of Discord's own stay locked.",
          fn_cfg.enable_sticker_bypass,
          Action::ToggleFakeNitroSticker,
       ),
@@ -172,7 +172,7 @@ fn append_fakenitro_settings_body(b: &Builder, mut body: RawDiv, cfg: &PhencordC
       b.switch_row(
          "pc-fn-compound",
          "Transform Compound Sentence",
-         "Show them like real ones in messages with other text too",
+         "Show emoji and stickers sent this way like real ones in messages with other text too",
          fn_cfg.transform_compound_sentence,
          Action::ToggleFakeNitroCompound,
       ),

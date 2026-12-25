@@ -473,9 +473,15 @@ pub(super) fn render_themes_page(
          hint = b.push_div(hint, b.card_title("Add links to .theme.css files"));
          hint = b.push_div(hint, b.body_text("Every link goes on a line of its own."));
          hint = b.push_div(
-                hint,
-                b.body_text("Start a line with @light or @dark to use that theme only while Discord is light or dark."),
-            );
+            hint,
+            b.body_text(
+               "Sync Online Themes saves the files into Local Themes, where you can turn one on.",
+            ),
+         );
+         hint = b.push_div(
+            hint,
+            b.body_text("@light and @dark in front of a link do nothing."),
+         );
          hint = b.push_div(
             hint,
             b.body_text(

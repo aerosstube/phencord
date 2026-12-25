@@ -182,13 +182,13 @@ pub struct FakeNitroConfig {
    pub emoji_size:                     u32,
    /// Show emoji sent this way like real ones, only on your screen.
    pub transform_emojis:               bool,
-   /// Send stickers that need Nitro, even where stickers are not allowed.
+   /// Send stickers that need Nitro as pictures, where the channel allows them.
    pub enable_sticker_bypass:          bool,
    /// How large the stickers you send are, in pixels (16..=1024).
    pub sticker_size:                   u32,
    /// Show stickers sent this way like real ones, only on your screen.
    pub transform_stickers:             bool,
-   /// Do the same in messages with other text.
+   /// Do both in messages with other text too.
    pub transform_compound_sentence:    bool,
    /// Share your screen in the quality that needs Nitro.
    pub enable_stream_quality_bypass:   bool,

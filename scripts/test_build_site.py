@@ -114,10 +114,12 @@ class SiteTests(unittest.TestCase):
         self.assertIn("plugins/index.html", linked("index.html"))
 
     def test_pages_load_files_of_the_site_only(self):
+        self.assertIn("snow.js", FILES)
         for path, page in PAGES.items():
             for file in page.files:
                 self.assertFalse(is_outside(file), f"{path}: {file}")
                 self.assertIn(target(path, file)[0], FILES, f"{path}: {file}")
+                self.assertNotIn("snow.js", file, path)
         for path in re.findall(r"url\(([^)#]+)\)", (site.ROOT / site.SITE / "style.css").read_text(encoding="utf-8")):
             self.assertIn(path, FILES)
 

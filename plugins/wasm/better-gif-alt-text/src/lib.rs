@@ -65,6 +65,13 @@ fn may_contain_gif(payload_json: &str) -> bool {
       || contains_ascii_ci(bytes, b"klipy.com")
 }
 
+fn message_id(msg: &Value) -> Option<u64> {
+   msg.get("id").and_then(|id| {
+      id.as_u64()
+         .or_else(|| id.as_str().and_then(|id| id.parse().ok()))
+   })
+}
+
 impl Plugin for BetterGifAltText {
    type Settings = NoSettings;
 
@@ -114,7 +121,19 @@ impl PluginV2 for BetterGifAltText {
       _cx: &mut CxV2<'_, Self::Settings>,
       payload_json: &str,
    ) -> Verdict {
-      if !self.enabled || !may_contain_gif(payload_json) {
+      if !self.enabled {
+         return Verdict::Pass;
+      }
+      if !may_contain_gif(payload_json) {
+         if !self.captions.is_empty() && payload_json.contains("\"embeds\"") {
+            if let Ok(msg) = serde_json::from_str::<Value>(payload_json) {
+               if msg.get("embeds").and_then(Value::as_array).is_some() {
+                  if let Some(id) = message_id(&msg) {
+                     self.captions.learn(id, Vec::new());
+                  }
+               }
+            }
+         }
          return Verdict::Pass;
       }
       let Ok(mut msg) = serde_json::from_str::<Value>(payload_json) else {
@@ -204,11 +223,7 @@ impl PluginV2 for BetterGifAltText {
                }
             }
          }
-         let id = msg.get("id").and_then(|id| {
-            id.as_u64()
-               .or_else(|| id.as_str().and_then(|id| id.parse().ok()))
-         });
-         if let Some(id) = id {
+         if let Some(id) = message_id(&msg) {
             self.captions.learn(id, captions);
          }
       }

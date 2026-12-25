@@ -36,6 +36,10 @@ fn row(snap: &UiTextSnapshot) -> Option<(u64, Vec<u32>)> {
 }
 
 impl Captions {
+   pub(crate) fn is_empty(&self) -> bool {
+      self.messages.is_empty()
+   }
+
    pub(crate) fn learn(&mut self, message_id: u64, mut descriptions: Vec<Option<String>>) {
       if descriptions.iter().all(Option::is_none) {
          if self.messages.remove(&message_id).is_some() {

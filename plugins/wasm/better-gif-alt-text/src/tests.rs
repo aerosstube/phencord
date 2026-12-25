@@ -269,3 +269,23 @@ fn forgets_old_messages() {
    assert_eq!(line(&mut h, "GIF", "chat-row-1.2.0.0.1"), None);
    assert!(line(&mut h, "GIF", "chat-row-2.2.0.0.1").is_some());
 }
+
+#[test]
+fn editing_out_all_gifs_without_mentioning_gif_clears_cached_captions() {
+   let mut h = TestHarnessV2::<BetterGifAltText>::new();
+   h.enable().expect("enable");
+   h.dispatch_incoming(&gifs("1001", &[CAT]));
+   let cat = Some("GIF - cat sleeping tired".to_owned());
+   assert_eq!(line(&mut h, "GIF", "chat-row-1001.2.0.0.1"), cat);
+
+   // Partial update without embeds keeps the cached caption.
+   h.dispatch_incoming(&json!({ "id": "1001", "pinned": true }).to_string());
+   assert_eq!(line(&mut h, "GIF", "chat-row-1001.2.0.0.1"), cat);
+   // Null embeds also keeps the cached caption.
+   h.dispatch_incoming(&json!({ "id": "1001", "embeds": null }).to_string());
+   assert_eq!(line(&mut h, "GIF", "chat-row-1001.2.0.0.1"), cat);
+
+   // Plain text edit with empty embeds and no "gif" keyword clears it.
+   h.dispatch_incoming(&json!({ "id": "1001", "content": "never mind", "embeds": [] }).to_string());
+   assert_eq!(line(&mut h, "GIF", "chat-row-1001.2.0.0.1"), None);
+}

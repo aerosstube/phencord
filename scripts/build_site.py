@@ -176,7 +176,7 @@ def theme_page(theme, parts):
         "others": "".join(f'<li><a href="/{other.path}">{cord.spool(other.colors)}<span>{other.name}</span></a></li>' for other in SHOWN if other != theme),
     }
     title = f"{theme.name} theme for Discord Phoenix - Phencord"
-    description = f"See {theme.name} in a real Discord Phoenix window, copy the address of its .theme.css file and turn it on with Phencord."
+    description = f"See {theme.name} in a real Discord Phoenix window. Built into Phencord, so you can turn it on in settings without downloading a file."
     body = fill((ROOT / SITE / "pages/theme.html").read_text(encoding="utf-8"), values)
     trails = (trail(("Themes", "themes/"), (theme.name, theme.path)),)
     return Page(theme.path, title, description, body, ("docs/site/pages/theme.html",), trails, "social-themes.jpg")

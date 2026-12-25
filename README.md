@@ -68,7 +68,7 @@ Most of the plugins start and stop while Discord is running, and Phencord tells 
 
 ### Themes
 
-Use the `.theme.css` files made for Vencord and BetterDiscord. Click **Open Themes Folder** on the **Themes** page and put one in there, or paste its direct link under **Online Themes** and click **Sync Online Themes**. Then turn it on under **Local Themes**, and the colors change right away. Parts that change the layout of the web-based Discord have no effect, and [fonts](docs/ADVANCED.md#themes) have to be on your computer.
+Phencord comes with 12 built-in themes, including seven with wallpapers and five classic color palettes (Midnight, Catppuccin Mocha, Catppuccin Latte, Tokyo Night and Gruvbox Dark). Open **User Settings > Phencord Settings > Themes** and click a card to turn one on, with no download needed. You can also click **Add a picture** to turn your own image into a theme, drop a `.theme.css` file for Vencord or BetterDiscord into the themes folder via **Open Themes Folder**, or paste a direct link under **Online Themes** and click **Sync Online Themes**. Colors change right away. Parts that change the layout of the web-based Discord have no effect, and [fonts](docs/ADVANCED.md#themes) have to be on your computer.
 
 <img src="docs/media/themes.webp" width="880" alt="One Discord Phoenix window with four themes: Catppuccin Latte, Gruvbox, Catppuccin Mocha and Midnight">
 
@@ -181,6 +181,6 @@ If Phencord is useful to you, a star helps other people find it.
 
 ## Credits and license
 
-The plugin names and ideas come from [Vencord](https://github.com/Vendicated/Vencord) and its contributors. Phencord is an independent project and is not affiliated with Discord Inc., Vencord or BetterDiscord.
+The plugin names and ideas come from [Vencord](https://github.com/Vendicated/Vencord) and its contributors. The built-in color themes use palettes from [Catppuccin](https://catppuccin.com/) (MIT), [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) by enkia (MIT), [Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev (MIT/X11) and [Midnight](https://github.com/refact0r/midnight-discord) by refact0r (MIT). Phencord is an independent project and is not affiliated with Discord Inc., Vencord or BetterDiscord.
 
 [MIT](LICENSE)

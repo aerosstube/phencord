@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use super::{
+   arm64_writes_reg,
    decode_func,
    keeps_args,
    keeps_saved_args,
@@ -214,6 +215,88 @@ fn arm64_accepts_stp_second_half_stack_probe_outlined_stub_and_early_branch() {
       &inline_probe,
       vec![BASE],
       |img, steps| keeps_saved_args(img, steps, &[sret_reg(img)], 0)
+   ));
+}
+
+#[test]
+fn arm64_simd_loads_do_not_clobber_gprs_except_on_writeback() {
+   // Vector/FP loads (`V == 1`) before saving `x0..x2` must NOT count as
+   // clobbering `x0`/`x1`.
+   assert!(!arm64_writes_reg(0x3DC0_0020, 0)); // ldr q0, [x1]
+   assert!(!arm64_writes_reg(0xFD40_0020, 0)); // ldr d0, [x1]
+   assert!(!arm64_writes_reg(0xFD40_0041, 1)); // ldr d1, [x2]
+   assert!(!arm64_writes_reg(0x3CC0_1020, 0)); // ldur q0, [x1, #1]
+
+   let simd_before_save = words(&[
+      0x3DC0_0020, // ldr q0, [x1]
+      0xFD40_0041, // ldr d1, [x2]
+      0x3CC0_1020, // ldur q0, [x1, #1]
+      0xAA00_03F3, // mov x19, x0
+      0xAA01_03F4, // mov x20, x1
+      0xAA02_03F5, // mov x21, x2
+      0xD65F_03C0, // ret
+   ]);
+   assert!(check_arm64(
+      BinaryFormat::MachO,
+      &simd_before_save,
+      vec![BASE],
+      |img, steps| keeps_args(img, steps, 3)
+   ));
+
+   // Integer `ldr x0, [x1]` and `ldur x0, [x1, #1]` in the same spot DO
+   // clobber `x0` and must fail.
+   for gpr_load in [0xF940_0020u32, 0xF840_1020] {
+      let clobbered = words(&[gpr_load, 0xAA00_03F3, 0xAA01_03F4, 0xAA02_03F5, 0xD65F_03C0]);
+      assert!(!check_arm64(
+         BinaryFormat::MachO,
+         &clobbered,
+         vec![BASE],
+         |img, steps| keeps_args(img, steps, 3)
+      ));
+   }
+
+   // Post-index vector load `ldr q0, [x1], #16` writes back `x1` (NOT `x0`).
+   assert!(!arm64_writes_reg(0x3CC1_0420, 0));
+   assert!(arm64_writes_reg(0x3CC1_0420, 1));
+   let post_idx_vec = words(&[
+      0x3CC1_0420, // ldr q0, [x1], #16
+      0xAA00_03F3, // mov x19, x0
+      0xAA01_03F4, // mov x20, x1 (clobbered!)
+      0xAA02_03F5, // mov x21, x2
+      0xD65F_03C0,
+   ]);
+   assert!(!check_arm64(
+      BinaryFormat::MachO,
+      &post_idx_vec,
+      vec![BASE],
+      |img, steps| keeps_args(img, steps, 3)
+   ));
+   assert!(check_arm64(
+      BinaryFormat::MachO,
+      &post_idx_vec,
+      vec![BASE],
+      |img, steps| keeps_args(img, steps, 1)
+   ));
+
+   // Pre-index vector load `ldr q0, [x1, #16]!` also updates `x1` (NOT `x0`).
+   let pre_idx_vec = words(&[
+      0x3CC1_0C20, // ldr q0, [x1, #16]!
+      0xAA00_03F3,
+      0xAA01_03F4,
+      0xAA02_03F5,
+      0xD65F_03C0,
+   ]);
+   assert!(!check_arm64(
+      BinaryFormat::MachO,
+      &pre_idx_vec,
+      vec![BASE],
+      |img, steps| keeps_args(img, steps, 3)
+   ));
+   assert!(check_arm64(
+      BinaryFormat::MachO,
+      &pre_idx_vec,
+      vec![BASE],
+      |img, steps| keeps_args(img, steps, 1)
    ));
 }
 

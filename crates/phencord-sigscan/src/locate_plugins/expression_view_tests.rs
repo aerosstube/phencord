@@ -701,3 +701,52 @@ fn passes_none_query_accepts_reordered_stores_hoisted_neg1_and_stp_rt2() {
       assert_eq!(sigs.gif_view_load_rva, None, "{target:?}: clobbered arg1");
    }
 }
+
+#[test]
+fn sends_burst_accepts_arm64_scratch_x8_writes_and_rejects_non_writing_ops() {
+   // Valid ARM64 `StepOp::Other` instructions initializing scratch `x8` before
+   // `ldr x9, [x8, #0x10]` (`0xF940_0909`).
+   let valid_inits: [(&str, &[u32]); 8] = [
+      ("ldp rt1 = x8", &[0xA942_2408, 0xF940_0909]), // ldp x8, x9, [x0, #0x20]
+      ("ldp rt2 = x8", &[0xA942_2009, 0xF940_0909]), // ldp x9, x8, [x0, #0x20]
+      ("ldur x8", &[0xF85F_0008, 0xF940_0909]),      // ldur x8, [x0, #-0x10]
+      ("ldrsw x8", &[0xB980_1008, 0xF940_0909]),     // ldrsw x8, [x0, #0x10]
+      ("sub imm x8", &[0xD100_4008, 0xF940_0909]),   // sub x8, x0, #0x10
+      ("movk x8", &[0xF280_0208, 0xF940_0909]),      // movk x8, #0x10
+      ("csel x8", &[0x9A80_0008, 0xF940_0909]),      // csel x8, x0, x0, eq
+      ("lsr x8", &[0xD343_FC08, 0xF940_0909]),       // lsr x8, x0, #3
+   ];
+   for (what, words) in valid_inits {
+      let mut prog = pickers(GIF, EMOJI);
+      let sends = prog.iter_mut().find(|(n, _)| *n == "sends_burst").unwrap();
+      sends.1 = body(&[&[Op::Arm(words)], &SWITCH_READ, &COND_BRANCH, &[Op::Call(
+         "copy",
+      )]]);
+      let (sigs, names) = scan((BinaryFormat::MachO, Arch::Arm64), &prog);
+      assert_eq!(
+         sigs.emoji_view_sends_burst_rva,
+         names.at("sends_burst"),
+         "arm64 scratch write: {what}"
+      );
+   }
+
+   // Decoys: instructions with low 5 bits == 8 (or no write to x8) that do NOT
+   // write `x8` must still reject reading `[x8, #0x10]` as an incoming `sret`.
+   let non_writes: [(&str, &[u32]); 3] = [
+      ("uninitialized x8 read", &[0xF940_0909]),
+      ("ccmp with nzcv=8", &[0xFA40_0808, 0xF940_0909]),
+      ("prfm prefetch with rt=8", &[0xF980_0808, 0xF940_0909]),
+   ];
+   for (what, words) in non_writes {
+      let mut prog = pickers(GIF, EMOJI);
+      let sends = prog.iter_mut().find(|(n, _)| *n == "sends_burst").unwrap();
+      sends.1 = body(&[&[Op::Arm(words)], &SWITCH_READ, &COND_BRANCH, &[Op::Call(
+         "copy",
+      )]]);
+      let (sigs, _) = scan((BinaryFormat::MachO, Arch::Arm64), &prog);
+      assert_eq!(
+         sigs.emoji_view_sends_burst_rva, None,
+         "arm64 non-write decoy: {what}"
+      );
+   }
+}

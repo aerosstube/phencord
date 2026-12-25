@@ -226,7 +226,9 @@ impl<'a> SaveState<'a> {
             self.mark_clobbered(base);
             if img.arch == Arch::Arm64 {
                if let Some(w) = img.read_u32(step.va) {
-                  if ((w >> 22) & 3) != 0 {
+                  // Only integer loads (`V == 0`) write GPR `rt`; SIMD/FP
+                  // pre-indexed loads update only `base`.
+                  if (w & 0x0400_0000) == 0 && ((w >> 22) & 3) != 0 {
                      let rt = (w & 0x1F) as u8;
                      self.update_frame(img.arch, rt, None);
                      self.mark_clobbered(rt);
@@ -415,29 +417,37 @@ fn outlined_leaf_steps(img: &BinaryImage<'_>, target: u64) -> Option<Vec<Step>> 
 
 /// Tells whether a raw ARM64 instruction word writes GPR `reg` (`0..=30`, plus
 /// `31` for `sp` updates). Covers `LDP`/`LDNP`, `LDUR`/`LDR*`, `ADRP`, `ADD`/
-/// `SUB` imm, `MOVK`/`MOVZ`/`MOVN`, logical/bitfield/CSEL/ALU ops, and atomic
-/// loads while returning `false` for stores, branches, compares, and SIMD/FP.
+/// `SUB` imm, `MOVK`/`MOVZ`/`MOVN`, logical/bitfield/CSEL/ALU ops, atomic
+/// loads, and pre/post-index base writebacks (including SIMD/FP loads/stores)
+/// while returning `false` for non-writeback stores, branches, compares, and
+/// SIMD/FP destination registers.
 pub(crate) fn arm64_writes_reg(w: u32, reg: u8) -> bool {
    let rd = (w & 0x1F) as u8;
-   // Integer LDP / LDNP / LDPSW: bits[29:25] == 10100, L == 1, opc != 11.
-   if (w & 0x3E40_0000) == 0x2840_0000 && (w >> 30) != 3 {
-      let rt2 = ((w >> 10) & 0x1F) as u8;
-      if (rd != 31 && rd == reg) || (rt2 != 31 && rt2 == reg) {
-         return true;
+   // Pair loads/stores (integer `V == 0` and SIMD/FP `V == 1`):
+   // bits[29:27] == 101, bit 25 == 0.
+   if (w & 0x3A00_0000) == 0x2800_0000 {
+      let is_vec = (w & 0x0400_0000) != 0;
+      let is_load = (w & 0x0040_0000) != 0;
+      if !is_vec && is_load && (w >> 30) != 3 {
+         let rt2 = ((w >> 10) & 0x1F) as u8;
+         if (rd != 31 && rd == reg) || (rt2 != 31 && rt2 == reg) {
+            return true;
+         }
       }
-      // Pre- or post-index writeback updates `rn`.
+      // Pre- or post-index writeback updates `rn` on both integer and SIMD/FP.
       let mode = (w >> 23) & 3;
       if (mode == 1 || mode == 3) && ((w >> 5) & 0x1F) as u8 == reg {
          return true;
       }
       return false;
    }
-   // Integer single-register loads (LDUR, LDR reg-offset, post/pre-index, imm)
-   // and atomic RMW ops (`ldadd`/`swp`/etc.).
-   if (w & 0x3B00_0000) == 0x3800_0000 {
+   // Integer single-register loads (`V == 0`: LDUR, LDR reg-offset,
+   // post/pre-index, imm including sign-extending LDRSB/LDRSH/LDRSW) and
+   // atomic RMW ops.
+   if (w & 0x3E00_0000) == 0x3800_0000 {
       let size = (w >> 30) & 3;
       let opc = (w >> 22) & 3;
-      let is_load = opc != 0 && !(size == 3 && opc == 2);
+      let is_load = opc != 0 && !(size == 3 && opc >= 2);
       let is_atomic = (w & 0x0120_0C00) == 0x0020_0000;
       if (is_load || is_atomic) && rd != 31 && rd == reg {
          return true;
@@ -447,6 +457,11 @@ pub(crate) fn arm64_writes_reg(w: u32, reg: u8) -> bool {
          return true;
       }
       return false;
+   }
+   // SIMD/FP single-register loads/stores (`V == 1`): never write GPR `rt`,
+   // but post-index and pre-index writeback still update GPR `rn`.
+   if (w & 0x3E00_0000) == 0x3C00_0000 {
+      return (w & 0x0120_0400) == 0x0000_0400 && ((w >> 5) & 0x1F) as u8 == reg;
    }
    // LDR literal (32/64/SW): bits[29:24] == 011000, opc != 11.
    if (w & 0x3F00_0000) == 0x1800_0000 && (w >> 30) != 3 {

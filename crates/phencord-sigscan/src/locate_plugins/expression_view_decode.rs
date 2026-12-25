@@ -17,6 +17,7 @@ use crate::{
       arg0_reg,
       arg1_reg,
       arm64_stp,
+      arm64_writes_reg,
       change_of,
       decode_func,
       is_stack_reg,
@@ -114,19 +115,20 @@ fn is_arm64_ldrb_from_base(img: &BinaryImage<'_>, va: u64, base: u8, index: u8) 
 pub(super) fn writes_reg(img: &BinaryImage<'_>, step: &Step, reg: u8) -> bool {
    match step.op {
       StepOp::MovReg { rd, .. }
-      | StepOp::AddImm { rd, .. }
       | StepOp::MovImm { reg: rd, .. }
       | StepOp::Addr { reg: rd, .. }
-      | StepOp::Load { reg: rd, .. } => rd == reg,
-      StepOp::PreIdxLoad { base, .. } => base == reg,
+      | StepOp::Load { reg: rd, .. } => rd == reg && !(img.arch == Arch::Arm64 && rd == 31),
+      StepOp::AddImm { rd, .. } => rd == reg,
+      StepOp::PreIdxLoad { base, .. } => {
+         base == reg
+            || (img.arch == Arch::Arm64
+               && img
+                  .read_u32(step.va)
+                  .is_some_and(|w| arm64_writes_reg(w, reg)))
+      },
       StepOp::Other if img.arch == Arch::Arm64 => {
-         img.read_u32(step.va).is_some_and(|w| {
-            let rd = (w & 0x1F) as u8;
-            rd == reg
-               && ((w & 0x9F00_0000) == 0x9000_0000
-                  || (w & 0xFFE0_0C00) == 0x3860_0800
-                  || (w & 0xFFE0_FFE0) == 0x2A00_03E0)
-         })
+         img.read_u32(step.va)
+            .is_some_and(|w| arm64_writes_reg(w, reg))
       },
       StepOp::Other if img.arch == Arch::X64 => change_of(img, step, reg) != Change::No,
       _ => false,

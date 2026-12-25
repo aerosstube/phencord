@@ -26,6 +26,26 @@ class SiteDocsTests(unittest.TestCase):
             if not link.startswith("https://"):
                 self.assertFalse(link.startswith("/phencord/"), link)
 
+    def test_manual_documents_039_themes_snow_and_updates(self):
+        manual = HTML["manual/index.html"]
+        text = " ".join("".join(PAGES["manual/index.html"].text).split())
+        for anchor in ("built-in-themes-and-wallpapers", "add-a-picture", "wallpaper-variables", "pictures-and-snow-in-element-rules", "new-year-theme", "automatic-updates"):
+            self.assertIn(f'id="{anchor}"', manual, anchor)
+        for phrase in (
+            "--phencord-bg-image",
+            "--phencord-bg-opacity",
+            "--phencord-bg-dim",
+            "--phencord-bg-blur",
+            "--phencord-bg-fit",
+            "--phencord-bg-snow",
+            "-phencord-effect: snow",
+            "December 15 and January 14",
+            "Take It Off",
+            "check_every_hours",
+            "1 to 168",
+        ):
+            self.assertIn(phrase, text, phrase)
+
 
 if __name__ == "__main__":
     unittest.main()

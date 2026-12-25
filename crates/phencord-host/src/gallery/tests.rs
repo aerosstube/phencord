@@ -249,6 +249,62 @@ fn unpack_writes_missing_files_preserves_user_edits_and_stays_in_root() {
 }
 
 #[test]
+fn unpack_writes_theme_decorations_preserves_edits_and_list_hides_theme_subdirs() {
+   use phencord_themes::built_in::BuiltInAsset;
+
+   const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake-test-decor";
+   static DECOR: [BuiltInAsset; 1] = [BuiltInAsset {
+      path:  "backgrounds/test-holiday/flake.png",
+      bytes: TINY_PNG,
+   }];
+   let theme = BuiltInTheme {
+      file:        "test-holiday.theme.css",
+      css:         "/**\n * @name Test Holiday\n */\n#user-panels-card::before { content: url(\"backgrounds/test-holiday/flake.png\"); }\n",
+      wallpaper:   None,
+      decorations: &DECOR,
+   };
+
+   let folder = Folder::new("gallery-decor-unpack");
+   let paths = folder.paths();
+
+   unpack_theme(&paths, &theme).unwrap();
+   let dec_file = paths.backgrounds_dir.join("test-holiday").join("flake.png");
+   assert!(dec_file.is_file());
+   assert_eq!(fs::read(&dec_file).unwrap(), TINY_PNG);
+
+   // Existing user file with the same name is never overwritten.
+   fs::write(&dec_file, b"user-custom-flake").unwrap();
+   unpack_theme(&paths, &theme).unwrap();
+   assert_eq!(fs::read(&dec_file).unwrap(), b"user-custom-flake");
+
+   // Files inside `backgrounds/<theme>/` NEVER appear under "My pictures".
+   let img = png_bytes(8, 8, [40, 120, 200]);
+   fs::write(&dec_file, &img).unwrap();
+   fs::write(paths.backgrounds_dir.join("top-pic.png"), &img).unwrap();
+   let entries = list(&paths);
+   let pics: Vec<&str> = entries
+      .iter()
+      .filter(|e| e.group == Group::Yours && e.kind == Kind::Picture)
+      .map(|e| e.file.as_str())
+      .collect();
+   assert_eq!(pics, vec!["top-pic.png"]);
+
+   // Refuses decoration path escaping out of Phencord root via symlink.
+   #[cfg(unix)]
+   {
+      let escape = Folder::new("gallery-decor-escape");
+      let outside = Folder::new("gallery-decor-outside");
+      let esc_paths = PhencordPaths::from_root(escape.0.clone());
+      fs::create_dir_all(&esc_paths.themes_dir).unwrap();
+      fs::create_dir_all(&esc_paths.backgrounds_dir).unwrap();
+      std::os::unix::fs::symlink(&outside.0, esc_paths.backgrounds_dir.join("test-holiday"))
+         .unwrap();
+      assert!(unpack_theme(&esc_paths, &theme).is_err());
+      assert!(!outside.0.join("flake.png").exists());
+   }
+}
+
+#[test]
 fn add_picture_and_wear_picture_deduplicate_rename_clean_and_reject_bad_inputs() {
    let folder = Folder::new("gallery-pictures");
    let paths = folder.paths();

@@ -905,6 +905,13 @@ fn late_plugin_gets_the_member_list_that_is_open() {
       hear(long.clone());
    }
    assert_eq!(told(), [7, 10, 11]);
+   long["ops"][0]["items"] = json!("x".repeat(1024 * 1024));
+   hear(long.clone());
+   assert_eq!(told(), [7, 10, 11], "nothing makes room for one too long");
+   long["ops"][0]["op"] = json!("SYNC");
+   hear(long);
+   hear(list("20", "SYNC", 100, 12));
+   assert_eq!(told(), [0; 0], "nor for a list too long");
 
    remember(&session, "READY", &ready());
    assert_eq!(told(), [0; 0], "Discord connected again");

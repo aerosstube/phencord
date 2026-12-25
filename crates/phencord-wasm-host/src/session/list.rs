@@ -61,6 +61,11 @@ impl MemberList {
       {
          return;
       }
+      // The whole list always stays, what changed in it only next to that.
+      let whole = self.updates.front().map_or(0, |whole| whole.len());
+      if whole + payload.len() > MAX_BYTES {
+         return;
+      }
       self.bytes += payload.len();
       self.updates.push_back(payload.into());
       while self.bytes > MAX_BYTES {

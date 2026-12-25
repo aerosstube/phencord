@@ -23,6 +23,9 @@ pub(super) struct Heard {
 
 impl Heard {
    pub(super) fn push(&mut self, message: &str) {
+      if message.len() > MAX_BYTES {
+         return;
+      }
       self.bytes += message.len();
       self.messages.push_back(message.into());
       while self.messages.len() > MAX_MESSAGES || self.bytes > MAX_BYTES {
@@ -86,8 +89,9 @@ mod tests {
       heard.push(&long);
       assert_eq!((heard.messages().len(), heard.bytes), (2, MAX_BYTES));
       heard.push("new");
-      assert_eq!(heard.messages(), [long.as_str().into(), "new".into()]);
+      let kept = [long.as_str().into(), "new".into()];
+      assert_eq!(heard.messages(), kept);
       heard.push(&"x".repeat(MAX_BYTES + 1));
-      assert_eq!((heard.messages().len(), heard.bytes), (0, 0));
+      assert_eq!(heard.messages(), kept, "one too long leaves the others");
    }
 }

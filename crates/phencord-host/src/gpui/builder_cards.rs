@@ -59,6 +59,16 @@ impl Builder {
       self.push_div(section, body)
    }
 
+   /// A control under its title.
+   pub(super) fn field(&self, title: &str, control: RawDiv) -> RawDiv {
+      let mut field = self.v_stack(8.0);
+      field = self.push_div(
+         field,
+         self.text_line(title, 14.0, Some(500.0), self.pal.text_primary),
+      );
+      self.push_div(field, control)
+   }
+
    /// Quiet text of 14 points, Discord's size for descriptions.
    pub(super) fn note(&self, text: &str) -> RawDiv {
       self.text_line(text, 14.0, None, self.pal.text_muted)

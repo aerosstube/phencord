@@ -16,6 +16,7 @@ use std::{
          Ordering,
       },
    },
+   time::Duration,
 };
 
 use anyhow::{
@@ -195,6 +196,8 @@ pub struct UpdateConfig {
    /// Automatically check for Phencord updates and Phoenix compatibility in
    /// background.
    pub auto_check:                bool,
+   /// Hours between two of these checks while Discord stays open.
+   pub check_every_hours:         u32,
    /// Show a bottom-right toast notification when an update is available.
    pub notify_on_update:          bool,
    /// GitHub repository slug (`owner/repo`) used for Releases checks.
@@ -223,12 +226,22 @@ impl UpdateConfig {
          _ => "beta",
       }
    }
+
+   /// Time between two automatic checks, `None` when there are none.
+   pub fn check_every(&self) -> Option<Duration> {
+      const HOUR: u64 = 60 * 60;
+      const WEEK: u32 = 7 * 24;
+      self
+         .auto_check
+         .then(|| Duration::from_secs(u64::from(self.check_every_hours.clamp(1, WEEK)) * HOUR))
+   }
 }
 
 impl Default for UpdateConfig {
    fn default() -> Self {
       Self {
          auto_check:                true,
+         check_every_hours:         1,
          notify_on_update:          true,
          github_repo:               "aerosstube/phencord".to_owned(),
          channel:                   "beta".to_owned(),

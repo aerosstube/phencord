@@ -70,7 +70,7 @@ static GLOBAL_UPDATER: LazyLock<Mutex<GlobalUpdater>> = LazyLock::new(|| {
       thread_started: false,
       paths:          None,
       scheduler:      UpdateScheduler::new(
-         false,
+         None,
          UpdateChannel::Beta,
          String::new(),
          Duration::ZERO,
@@ -205,6 +205,7 @@ pub(crate) fn start_background_updater(paths: PhencordPaths, fallback_cfg: Updat
       .map(|c| c.updates)
       .unwrap_or(fallback_cfg);
    let channel = UpdateChannel::parse(&upd_cfg.channel);
+   let every = upd_cfg.check_every();
    let mut g = GLOBAL_UPDATER
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
@@ -214,11 +215,11 @@ pub(crate) fn start_background_updater(paths: PhencordPaths, fallback_cfg: Updat
    g.initialized = true;
    g.paths = Some(paths);
    g.scheduler
-      .initialize(upd_cfg.auto_check, channel, upd_cfg.github_repo, now_mono());
+      .initialize(every, channel, upd_cfg.github_repo, now_mono());
    if current_banner().last_checked_unix.is_some() {
       g.scheduler.set_initial_banner_channel(channel);
    }
-   if upd_cfg.auto_check {
+   if every.is_some() {
       ensure_thread_started(&mut g);
    }
 }
@@ -233,7 +234,7 @@ pub(crate) fn on_update_config_changed(paths: &PhencordPaths, upd_cfg: &UpdateCo
    }
    g.paths = Some(paths.clone());
    let wake = g.scheduler.on_config_changed(
-      upd_cfg.auto_check,
+      upd_cfg.check_every(),
       UpdateChannel::parse(&upd_cfg.channel),
       upd_cfg.github_repo.clone(),
    );
@@ -258,7 +259,7 @@ pub(crate) fn note_ui_channel_switch(channel: UpdateChannel) {
 }
 
 /// Records completion of an explicit manual update check (Settings button or
-/// toast recheck) so the 6-hour timer resets and any displayed version is
+/// toast recheck) so the timer resets and any displayed version is
 /// tracked for this run.
 pub(crate) fn on_manual_check_finished(
    channel: UpdateChannel,

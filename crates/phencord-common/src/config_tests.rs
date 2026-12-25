@@ -336,3 +336,22 @@ fn migrates_legacy_startup_timings_and_reads_legacy_no_track_settings() {
 
    let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn updates_are_looked_for_every_hour_unless_the_user_says_otherwise() {
+   let hours = |updates: &UpdateConfig| updates.check_every().map(|every| every.as_secs() / 3600);
+   let old: PhencordConfig = serde_json::from_str(r#"{"updates":{"auto_check":true}}"#).unwrap();
+   assert_eq!(
+      hours(&old.updates),
+      Some(1),
+      "a file from before the setting"
+   );
+
+   let mut updates = UpdateConfig::default();
+   for (wanted, every) in [(1, 1), (6, 6), (24, 24), (0, 1), (u32::MAX, 168)] {
+      updates.check_every_hours = wanted;
+      assert_eq!(hours(&updates), Some(every), "{wanted}");
+   }
+   updates.auto_check = false;
+   assert_eq!(hours(&updates), None);
+}

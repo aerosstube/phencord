@@ -148,7 +148,7 @@ impl FakeDriver {
       let repo = "aerosstube/phencord".to_owned();
       Self {
          scheduler:          UpdateScheduler::new(
-            auto_check,
+            auto_check.then_some(6 * HOUR),
             channel,
             repo.clone(),
             Duration::ZERO,
@@ -205,9 +205,11 @@ impl FakeDriver {
          } => {
             self.channel_for_checks = channel;
             self.repo_for_checks = github_repo.clone();
-            let _ = self
-               .scheduler
-               .on_config_changed(auto_check, channel, github_repo);
+            let _ = self.scheduler.on_config_changed(
+               auto_check.then_some(6 * HOUR),
+               channel,
+               github_repo,
+            );
          },
          ScriptEvent::Wake { sleep_wall } => {
             self.wall += sleep_wall;
@@ -379,7 +381,7 @@ fn jitter_from_u64_spans_zero_to_15_minutes_and_never_exceeds_cap() {
    }
    // Complete-check also clamps any oversized jitter.
    let mut s = UpdateScheduler::new(
-      true,
+      Some(6 * HOUR),
       UpdateChannel::Beta,
       "aerosstube/phencord".to_owned(),
       Duration::ZERO,
@@ -394,7 +396,7 @@ fn jitter_from_u64_spans_zero_to_15_minutes_and_never_exceeds_cap() {
    let _ = s.complete_auto_check(1, t0(), 2 * SEC, 2 * HOUR, &outcome);
    assert_eq!(
       s.next_action(t0(), 2 * SEC),
-      SchedulerAction::Wait(CHECK_INTERVAL + MAX_JITTER)
+      SchedulerAction::Wait(6 * HOUR + MAX_JITTER)
    );
 }
 
@@ -461,7 +463,7 @@ fn system_wake_before_6h_does_not_check_and_shortens_remaining_wait() {
 #[test]
 fn backward_wall_clock_jump_falls_back_to_monotonic_clock() {
    let mut s = UpdateScheduler::new(
-      true,
+      Some(6 * HOUR),
       UpdateChannel::Beta,
       "aerosstube/phencord".to_owned(),
       Duration::ZERO,
@@ -529,7 +531,7 @@ fn channel_change_checks_immediately_and_discards_stale_inflight_result() {
       drv.wall += SEC;
       drv.channel_for_checks = UpdateChannel::Nightly;
       let _ = drv.scheduler.on_config_changed(
-         true,
+         Some(6 * HOUR),
          UpdateChannel::Nightly,
          "aerosstube/phencord".to_owned(),
       );
@@ -627,7 +629,7 @@ fn dismissed_notification_never_returns_automatically_in_same_run() {
    // Dismissing UpstreamWaitForPatch must not block a later UpstreamPatchReady
    // for a new Phencord version.
    let mut s = UpdateScheduler::new(
-      true,
+      Some(6 * HOUR),
       UpdateChannel::Beta,
       "aerosstube/phencord".to_owned(),
       Duration::ZERO,
@@ -812,7 +814,7 @@ fn notify_disabled_updates_page_without_claiming_notification_key() {
 #[test]
 fn ui_channel_switch_suppresses_duplicate_config_reload_trigger() {
    let mut s = UpdateScheduler::new(
-      true,
+      Some(6 * HOUR),
       UpdateChannel::Beta,
       "aerosstube/phencord".to_owned(),
       Duration::ZERO,
@@ -829,7 +831,7 @@ fn ui_channel_switch_suppresses_duplicate_config_reload_trigger() {
    s.sync_channel_for_manual_check(UpdateChannel::Nightly);
    // Subsequent config reload with Nightly must NOT ask for a second check.
    assert!(!s.on_config_changed(
-      true,
+      Some(6 * HOUR),
       UpdateChannel::Nightly,
       "aerosstube/phencord".to_owned(),
    ));
@@ -842,7 +844,7 @@ fn ui_channel_switch_suppresses_duplicate_config_reload_trigger() {
 #[test]
 fn initialize_preserves_early_session_dismissals_and_manual_check_time() {
    let mut s = UpdateScheduler::new(
-      false,
+      None,
       UpdateChannel::Beta,
       String::new(),
       Duration::ZERO,
@@ -852,7 +854,7 @@ fn initialize_preserves_early_session_dismissals_and_manual_check_time() {
    let key = notification_key_for_banner(&early_banner, UpdateChannel::Beta, true);
    s.on_manual_check_finished(t0(), SEC, 5 * MIN, UpdateChannel::Beta, key);
    s.initialize(
-      true,
+      Some(6 * HOUR),
       UpdateChannel::Beta,
       "aerosstube/phencord".to_owned(),
       2 * SEC,
@@ -883,4 +885,107 @@ fn initialize_preserves_early_session_dismissals_and_manual_check_time() {
          show_prompt:    false,
       }
    );
+}
+
+fn checked(every: Duration, at: Duration, jitter: Duration) -> UpdateScheduler {
+   let channel = UpdateChannel::Beta;
+   let mut s = UpdateScheduler::new(
+      Some(every),
+      channel,
+      "aerosstube/phencord".to_owned(),
+      Duration::ZERO,
+      None,
+   );
+   let outcome = AutoCheckOutcome {
+      channel,
+      github_repo: "aerosstube/phencord".to_owned(),
+      banner: mk_uptodate_banner(channel),
+      notify_on_update: true,
+   };
+   let _ = s.complete_auto_check(1, t0() + at, at, jitter, &outcome);
+   s
+}
+
+fn wants(s: &mut UpdateScheduler, every: Option<Duration>) -> bool {
+   s.on_config_changed(every, UpdateChannel::Beta, "aerosstube/phencord".to_owned())
+}
+
+#[test]
+fn checks_come_as_often_as_the_user_wants() {
+   for (every, times) in [(HOUR, 24), (6 * HOUR, 4), (24 * HOUR, 1)] {
+      let mut drv = FakeDriver::new(true, UpdateChannel::Beta, None);
+      let _ = wants(&mut drv.scheduler, Some(every));
+      drv.stop_mono = 24 * HOUR;
+      for _ in 0..40 {
+         drv.push_response(mk_uptodate_banner(UpdateChannel::Beta));
+      }
+      run_scheduler_loop(&mut drv);
+      assert_eq!(drv.checks.len(), times, "{every:?}");
+      let gaps: Vec<_> = drv
+         .checks
+         .windows(2)
+         .map(|pair| pair[1].at_mono - pair[0].at_mono)
+         .collect();
+      assert!(gaps.iter().all(|gap| *gap == every), "{gaps:?}");
+   }
+}
+
+#[test]
+fn hourly_checks_are_late_by_five_minutes_at_most() {
+   for (every, late) in [
+      (HOUR, 5 * MIN),
+      (2 * HOUR, 10 * MIN),
+      (6 * HOUR, 15 * MIN),
+      (24 * HOUR, 15 * MIN),
+   ] {
+      let s = checked(every, Duration::ZERO, MAX_JITTER);
+      assert_eq!(
+         s.next_action(t0(), Duration::ZERO),
+         SchedulerAction::Wait(every + late)
+      );
+   }
+   // The part is taken from the whole, so checks still spread out.
+   let s = checked(HOUR, Duration::ZERO, 6 * MIN);
+   assert_eq!(
+      s.next_action(t0(), Duration::ZERO),
+      SchedulerAction::Wait(HOUR + 2 * MIN)
+   );
+}
+
+#[test]
+fn another_interval_counts_from_the_last_check() {
+   let mut s = checked(6 * HOUR, Duration::ZERO, Duration::ZERO);
+   let now = 2 * HOUR;
+   assert_eq!(
+      s.next_action(t0() + now, now),
+      SchedulerAction::Wait(4 * HOUR)
+   );
+
+   assert!(wants(&mut s, Some(24 * HOUR)), "the sleeper has to wake up");
+   assert_eq!(
+      s.next_action(t0() + now, now),
+      SchedulerAction::Wait(22 * HOUR)
+   );
+
+   assert!(wants(&mut s, Some(HOUR)));
+   assert_eq!(s.next_action(t0() + now, now), SchedulerAction::RunCheck);
+
+   assert!(!wants(&mut s, Some(HOUR)), "nothing has changed");
+   assert!(wants(&mut s, None));
+   assert_eq!(s.next_action(t0() + now, now), SchedulerAction::Park);
+}
+
+#[test]
+fn waking_up_asks_by_the_chosen_interval() {
+   for (every, overdue) in [(HOUR, true), (6 * HOUR, false)] {
+      let mut s = checked(every, Duration::ZERO, Duration::ZERO);
+      // Two hours of sleep, the monotonic clock stood still.
+      assert!(s.on_system_wake(t0() + 2 * HOUR, MIN));
+      let expected = if overdue {
+         SchedulerAction::Wait(WAKE_GRACE_DELAY)
+      } else {
+         SchedulerAction::Wait(4 * HOUR)
+      };
+      assert_eq!(s.next_action(t0() + 2 * HOUR, MIN), expected, "{every:?}");
+   }
 }

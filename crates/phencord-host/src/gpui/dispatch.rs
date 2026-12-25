@@ -139,6 +139,7 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
             5 => OpenSelect::WallpaperOpacity,
             6 => OpenSelect::WallpaperFit,
             7 => OpenSelect::UpdateChannel,
+            8 => OpenSelect::CheckEvery,
             _ => OpenSelect::None,
          };
          let mut cur = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -320,6 +321,10 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
          });
          *OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
          dispatch_async::spawn_update_check(&paths);
+      },
+      Action::SetCheckEvery(hours) => {
+         mutate_config_and_reload(|cfg| cfg.updates.check_every_hours = hours);
+         *OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
       },
       Action::EditQuickCss => {
          let quickcss = paths.root.join("quickcss.css");

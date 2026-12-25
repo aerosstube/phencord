@@ -25,9 +25,14 @@ use super::{
 use crate::{
    func_decode::{
       self,
+      Change,
       StepOp,
    },
-   image::BinaryImage,
+   image::{
+      Arch,
+      BinaryFormat,
+      BinaryImage,
+   },
    locate::find_code_refs,
 };
 
@@ -110,26 +115,86 @@ pub(super) fn locate_op_fn(
    .map(|f| img.va_to_rva(f.0))
 }
 
-/// The first four arguments come in registers on every system. The function
-/// needs all of them after its first call, so it saves them before.
-fn keeps_register_args(img: &BinaryImage<'_>, f: Func) -> bool {
-   let args = [
-      func_decode::arg0_reg(img),
-      func_decode::arg1_reg(img),
-      func_decode::arg2_reg(img),
-      func_decode::arg3_reg(img),
-   ];
+/// All six arguments `(client, key0, key1, ids, len, app)` must be preserved:
+/// incoming register arguments before the first call and before being
+/// overwritten, plus two consecutive unwritten stack arguments on Win64 PE.
+pub(super) fn keeps_register_args(img: &BinaryImage<'_>, f: Func) -> bool {
+   let reg_args: &[u8] = match (img.arch, img.format) {
+      (Arch::Arm64, _) => &[0, 1, 2, 3, 4, 5],
+      (Arch::X64, BinaryFormat::Pe) => &[1, 2, 8, 9],
+      (Arch::X64, _) => &[7, 6, 2, 1, 8, 9],
+   };
+   let steps = func_decode::decode_func(img, f.0, f.1);
    let mut saved = HashSet::new();
-   for step in func_decode::decode_func(img, f.0, f.1) {
+   let mut clobbered = HashSet::new();
+   let mut written_stack = HashSet::new();
+   let mut stack_loads = HashSet::new();
+   let mut before_call = true;
+
+   for step in &steps {
+      if before_call {
+         match step.op {
+            StepOp::MovReg { rd, rm } => {
+               if reg_args.contains(&rm) && !reg_args.contains(&rd) && !clobbered.contains(&rm) {
+                  saved.insert(rm);
+               }
+               if reg_args.contains(&rd) {
+                  clobbered.insert(rd);
+               }
+            },
+            StepOp::Call { .. } | StepOp::IndirectBranch => {
+               before_call = false;
+            },
+            StepOp::Load { reg, .. } | StepOp::MovImm { reg, .. } | StepOp::Addr { reg, .. }
+               if reg_args.contains(&reg) =>
+            {
+               clobbered.insert(reg);
+            },
+            StepOp::AddImm { rd, .. } if reg_args.contains(&rd) => {
+               clobbered.insert(rd);
+            },
+            StepOp::PreIdxLoad { base, .. } if reg_args.contains(&base) => {
+               clobbered.insert(base);
+            },
+            StepOp::Other if img.arch == Arch::X64 => {
+               for &arg in reg_args {
+                  if func_decode::change_of(img, step, arg) != Change::No {
+                     clobbered.insert(arg);
+                  }
+               }
+            },
+            _ => {},
+         }
+      }
       match step.op {
-         StepOp::MovReg { rd, rm } if !args.contains(&rd) => {
-            saved.insert(rm);
+         StepOp::Store { base, offset, .. } if func_decode::is_stack_reg(img.arch, base) => {
+            written_stack.insert((base, offset));
          },
-         StepOp::Call { .. } => break,
+         StepOp::Load {
+            base,
+            offset,
+            size: 8,
+            ..
+         } if offset > 0
+            && func_decode::is_stack_reg(img.arch, base)
+            && !written_stack.contains(&(base, offset)) =>
+         {
+            stack_loads.insert((base, offset));
+         },
          _ => {},
       }
    }
-   args.iter().all(|arg| saved.contains(arg))
+
+   if !reg_args.iter().all(|arg| saved.contains(arg)) {
+      return false;
+   }
+   if img.arch == Arch::X64 && img.format == BinaryFormat::Pe {
+      return stack_loads.iter().any(|&(base, off)| {
+         off.checked_add(8)
+            .is_some_and(|next| stack_loads.contains(&(base, next)))
+      });
+   }
+   true
 }
 
 struct OpSite {

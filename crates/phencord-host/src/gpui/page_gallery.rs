@@ -20,6 +20,7 @@ use phencord_themes::ThemeEngine;
 use super::{
    actions::Action,
    builder::Builder,
+   builder_page::ROW_GAP,
    raw_div::RawDiv,
    state::OpenSelect,
    style::{
@@ -86,6 +87,13 @@ pub(super) fn render_gallery(
 ) -> RawDiv {
    let mode = ThemeEngine::global().active_mode();
    let entries = gallery::entries(paths, mode, native_input::schedule_ui_refresh);
+   let backdrop = crate::wallpaper::shown();
+   let own_backdrop = ThemeEngine::global().active_backdrop();
+   let theme_snows = own_backdrop.is_some_and(|own| own.snow == Some(true));
+   let falling = backdrop.as_ref().filter(|_| theme_snows);
+   if let Some(snow) = snow(b, falling.map(|backdrop| backdrop.snow)) {
+      root = b.push_div(root, snow);
+   }
    for (group, title, note) in GROUPS {
       let mut wall = b.style_div(b.flex(b.raw_div()), |s| {
          s.flex_wrap(FLEX_WRAP);
@@ -103,8 +111,8 @@ pub(super) fn render_gallery(
       }
       root = b.push_div(root, b.page_section(title, note, wall));
    }
-   if let Some(backdrop) = crate::wallpaper::shown() {
-      root = b.push_div(root, wallpaper(b, &backdrop));
+   if let Some(backdrop) = backdrop {
+      root = b.push_div(root, wallpaper(b, &backdrop, theme_snows));
    }
    b.push_div(root, files(b))
 }
@@ -240,8 +248,26 @@ fn check(b: &Builder) -> RawDiv {
    b.push_div(badge, mark)
 }
 
+/// The snow of a theme that brings some, above all pictures: whoever was given
+/// the New Year's look finds it at once. `falling` is whether it falls, `None`
+/// where it cannot.
+fn snow(b: &Builder, falling: Option<bool>) -> Option<RawDiv> {
+   let body = b.push_div(b.v_stack(ROW_GAP), falling_snow(b, falling?));
+   Some(b.page_section("Snow", "", body))
+}
+
+fn falling_snow(b: &Builder, is_on: bool) -> RawDiv {
+   b.switch_row(
+      "pc-th-snow",
+      "Falling snow",
+      "It falls behind the messages while Discord is in front",
+      is_on,
+      Action::ToggleSnow,
+   )
+}
+
 /// Settings of the wallpaper that is on.
-fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
+fn wallpaper(b: &Builder, backdrop: &BackdropConfig, theme_snows: bool) -> RawDiv {
    let mut body = b.v_stack(16.0);
    body = b.push_div(
       body,
@@ -253,16 +279,9 @@ fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
          Action::ToggleBackdrop,
       ),
    );
-   body = b.push_div(
-      body,
-      b.switch_row(
-         "pc-th-snow",
-         "Falling snow",
-         "It falls behind the messages while Discord is in front",
-         backdrop.snow,
-         Action::ToggleSnow,
-      ),
-   );
+   if !theme_snows {
+      body = b.push_div(body, falling_snow(b, backdrop.snow));
+   }
    let percent = |share: f32| (share * 100.0).round() as u16;
    let numbers = [
       Number {

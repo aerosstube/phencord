@@ -219,6 +219,9 @@ impl Canvas {
 
    /// Fills the frame with the picture, returns whether there was one to draw.
    fn wallpaper(&mut self, picture: &DecodedImage, dim: f32) -> bool {
+      if picture.width == 0 || picture.height == 0 {
+         return false;
+      }
       let Some(source) = ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(
          picture.width,
          picture.height,
@@ -248,7 +251,7 @@ impl Canvas {
          cut_h,
       );
       let small = imageops::resize(&*middle, width, height, FilterType::Triangle);
-      let left = 1.0 - dim.clamp(0.0, 1.0);
+      let left = 1.0 - share(dim);
       let corner = [FRAME.x + FRAME.width, FRAME.y + FRAME.height];
       self.paint([FRAME.x, FRAME.y], corner, |x, y| {
          let at = |points: f32, limit: u32| ((points * SCALE).max(0.0) as u32).min(limit - 1);
@@ -291,7 +294,7 @@ impl Canvas {
       // The chat and the boxes lie on the window, over a wallpaper each of them
       // hides only a part more.
       let (window, chat, boxes) = if has_wallpaper {
-         let cover = look.cover.clamp(0.0, 1.0);
+         let cover = share(look.cover);
          (cover, cover * 0.35, cover * 0.6)
       } else {
          (1.0, 1.0, 1.0)
@@ -413,6 +416,15 @@ impl Canvas {
          )
          .context("failed to write the card of a theme")?;
       Ok(png.into_inner())
+   }
+}
+
+/// A share between nothing and all, nothing for what is not a number.
+fn share(value: f32) -> f32 {
+   if value.is_finite() {
+      value.clamp(0.0, 1.0)
+   } else {
+      0.0
    }
 }
 

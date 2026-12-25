@@ -131,3 +131,33 @@ fn card_middle_reflects_wallpaper_when_present_and_theme_colors_without_one() {
       "dim should darken wallpaper: normal={red_mid:?}, dimmed={dimmed_mid:?}"
    );
 }
+
+#[test]
+fn a_picture_without_points_leaves_the_card_plain() {
+   let plain = draw_card(&look(), None).unwrap();
+   for [width, height] in [[0, 0], [0, 40], [40, 0]] {
+      let nothing = DecodedImage {
+         width,
+         height,
+         rgba: Vec::new(),
+      };
+      assert!(
+         draw_card(&look(), Some(&nothing)).unwrap() == plain,
+         "{width} x {height}"
+      );
+   }
+   let picture = solid_image(40, 30, [200, 40, 40]);
+   let strange = CardLook {
+      dim: f32::NAN,
+      cover: f32::INFINITY,
+      ..look()
+   };
+   let clear = CardLook {
+      dim: 0.0,
+      cover: 0.0,
+      ..look()
+   };
+   assert!(
+      draw_card(&strange, Some(&picture)).unwrap() == draw_card(&clear, Some(&picture)).unwrap()
+   );
+}

@@ -161,6 +161,49 @@ fn a_flake_is_soft_and_its_middle_is_where_it_should_be() {
    assert!(black.chunks(4).all(|pixel| pixel[0] >= pixel[2]));
 }
 
+#[test]
+fn invalid_dimensions_and_scales_produce_no_flakes_and_never_panic() {
+   for (w, h) in [
+      (0.0, 0.0),
+      (0.0, 800.0),
+      (800.0, 0.0),
+      (-100.0, 800.0),
+      (-100.0, -100.0),
+      (f32::NAN, 800.0),
+      (800.0, f32::NAN),
+      (f32::INFINITY, 800.0),
+      (800.0, f32::NEG_INFINITY),
+   ] {
+      assert_eq!(snowfall(w, h).count(), 0, "({w}, {h}) must yield 0 flakes");
+   }
+
+   // Painted handles zero/negative/NaN scale, NaN time, and mismatched resize
+   // without panicking, and restores pixels when turned off.
+   let clean = picture();
+   let mut shown = clean.clone();
+   let mut snow = Painted::default();
+   assert!(!snow.fall(&mut shown, WIDTH, 1.0, 1.0).is_empty());
+   assert_ne!(shown, clean);
+
+   // Invalid scale clears previous flakes and returns the old areas as dirty.
+   let dirty = snow.fall(&mut shown, WIDTH, 2.0, 0.0).to_vec();
+   assert!(!dirty.is_empty());
+   assert_eq!(shown, clean);
+   assert!(snow.fall(&mut shown, WIDTH, 2.0, -1.0).is_empty());
+   assert!(snow.fall(&mut shown, WIDTH, 2.0, f32::NAN).is_empty());
+   assert!(snow.fall(&mut shown, WIDTH, f64::NAN, 1.0).is_empty());
+   assert!(snow.fall(&mut shown, 0, 1.0, 1.0).is_empty());
+
+   // Shrinking buffer without calling forget() does not panic in clear().
+   snow.fall(&mut shown, WIDTH, 3.0, 1.0);
+   let mut smaller = vec![0u8; 200 * 200 * 4];
+   snow.clear(&mut smaller, 200);
+   snow.forget();
+   assert!(!snow.fall(&mut smaller, 200, 3.5, 1.0).is_empty());
+   snow.clear(&mut smaller, 200);
+   assert!(smaller.iter().all(|&b| b == 0));
+}
+
 /// `SNOW_DIR=/tmp cargo test -p phencord-backdrop draw_snow -- --ignored`
 #[test]
 #[ignore = "writes a picture to look at"]

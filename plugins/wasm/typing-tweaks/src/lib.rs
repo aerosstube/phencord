@@ -141,6 +141,21 @@ fn find_path_number(path: &[String], name: &str) -> Option<u64> {
 
 const MAX_TYPING_TEXT_OPS: usize = 4;
 
+fn names_any_typist(snap: &UiTextSnapshot, people: &[&Typist]) -> bool {
+   if !snap.runs.is_empty() {
+      return snap.runs.iter().any(|run| {
+         let range = run.start_byte as usize..run.end_byte as usize;
+         snap
+            .text
+            .get(range)
+            .is_some_and(|slice| people.iter().any(|p| p.name == slice))
+      });
+   }
+   people
+      .iter()
+      .any(|p| typists::find_word(&snap.text, &p.name).is_some())
+}
+
 #[phencord_sdk::plugin_v2(
     id = "typingTweaks",
     name = "TypingTweaks",
@@ -382,7 +397,7 @@ impl PluginV2 for TypingTweaks {
          let now_ms = cx.time().now_ms().unwrap_or(0);
          let people = self.typists.in_channel(self.channel, now_ms);
          // Discord names nobody when more than three people type.
-         if !people.iter().any(|p| snap.text.contains(&p.name)) {
+         if !names_any_typist(snap, &people) {
             if let Some(line) = several(&people) {
                return vec![UiTextOp::SetText(line)];
             }

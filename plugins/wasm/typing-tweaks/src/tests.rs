@@ -422,6 +422,61 @@ fn several_people_get_their_names() {
 }
 
 #[test]
+fn short_names_inside_several_typing_line_keep_formatting_and_avatars() {
+   let mut host = MockTextHost::default();
+   let mut p = TypingTweaks::default();
+   p.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+   let several = make_snap(
+      &["Several people are typing..."],
+      open_line(GENERAL, Some(LAB)),
+   );
+
+   // Substring nicknames ("al" in "Several", "ping" in "typing") and a whole
+   // word ("are") must not trick alternativeFormatting or avatar selection.
+   for (user, name) in [(2, "al"), (3, "ping"), (4, "Mia"), (5, "Leo")] {
+      p.on_gateway_event(&mut Cx::new(&mut host), &typing(user, name, None));
+   }
+   assert_eq!(p.on_ui_text(&mut CxV2::new(&mut host), &several), [
+      UiTextOp::SetText("al, ping, and 2 others are typing...".to_owned())
+   ]);
+   let ops = p.on_ui(&mut CxV2::new(&mut host), &dots_and_text(&several.text));
+   assert_eq!(pictures(&ops), ["avatar:2", "avatar:3", "avatar:4"]);
+
+   // Same when one of the four typists is named "are" (whole word in the line).
+   let mut host2 = MockTextHost::default();
+   let mut p2 = TypingTweaks::default();
+   p2.apply_enable(&mut CxV2::new(&mut host2)).unwrap();
+   for (user, name) in [(10, "are"), (11, "Mia"), (12, "Leo"), (13, "Kai")] {
+      p2.on_gateway_event(&mut Cx::new(&mut host2), &typing(user, name, None));
+   }
+   assert_eq!(p2.on_ui_text(&mut CxV2::new(&mut host2), &several), [
+      UiTextOp::SetText("are, Mia, and 2 others are typing...".to_owned())
+   ]);
+   let ops = p2.on_ui(&mut CxV2::new(&mut host2), &dots_and_text(&several.text));
+   assert_eq!(pictures(&ops), ["avatar:10", "avatar:11", "avatar:12"]);
+
+   // Prefix nicknames ("al" vs "alex") keep the order Discord wrote them in.
+   let mut host3 = MockTextHost::default();
+   let mut p3 = TypingTweaks::default();
+   p3.apply_enable(&mut CxV2::new(&mut host3)).unwrap();
+   p3.on_ui_text(
+      &mut CxV2::new(&mut host3),
+      &make_snap(
+         &["alex", " and ", "al", " are typing..."],
+         open_line(GENERAL, Some(LAB)),
+      ),
+   );
+   for (user, name) in [(20, "al"), (21, "alex")] {
+      p3.on_gateway_event(&mut Cx::new(&mut host3), &typing(user, name, None));
+   }
+   let ops = p3.on_ui(
+      &mut CxV2::new(&mut host3),
+      &dots_and_text("alex and al are typing..."),
+   );
+   assert_eq!(pictures(&ops), ["avatar:21", "avatar:20"]);
+}
+
+#[test]
 fn colors_only_name_runs_with_highest_role_color_and_respects_setting() {
    let mut host = MockTextHost::default();
    let mut p = TypingTweaks::default();

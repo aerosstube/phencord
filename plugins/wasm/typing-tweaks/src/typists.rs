@@ -89,14 +89,49 @@ impl Typists {
 
    /// The people `line` names, in its order.
    pub(crate) fn named_in(&self, line: &str, channel: u64, now_ms: u64) -> Vec<&Typist> {
-      let mut found: Vec<(usize, &Typist)> = self
-         .in_channel(channel, now_ms)
-         .into_iter()
-         .filter_map(|p| Some((line.find(&p.name)?, p)))
+      let all = self.in_channel(channel, now_ms);
+      let mut found: Vec<(usize, &Typist)> = all
+         .iter()
+         .copied()
+         .filter_map(|p| Some((find_word(line, &p.name)?, p)))
          .collect();
+      if several(&all).is_some() && found.len() < 2 {
+         return Vec::new();
+      }
       found.sort_by_key(|&(at, _)| at);
       found.into_iter().map(|(_, p)| p).collect()
    }
+}
+
+fn is_word_char(ch: char) -> bool {
+   ch.is_alphanumeric() || ch == '_'
+}
+
+/// Finds `name` in `line` on word boundaries so short nicknames do not match
+/// inside unrelated words such as "Several" or "typing".
+pub(crate) fn find_word(line: &str, name: &str) -> Option<usize> {
+   if name.is_empty() {
+      return None;
+   }
+   let starts_word = name.chars().next().is_some_and(is_word_char);
+   let ends_word = name.chars().next_back().is_some_and(is_word_char);
+   let mut offset = 0;
+   while let Some(rel) = line[offset..].find(name) {
+      let start = offset + rel;
+      let end = start + name.len();
+      let left_ok = !starts_word
+         || line[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_word_char(c));
+      let right_ok = !ends_word || line[end..].chars().next().is_none_or(|c| !is_word_char(c));
+      if left_ok && right_ok {
+         return Some(start);
+      }
+      let step = line[start..].chars().next().map_or(1, char::len_utf8);
+      offset = start + step;
+   }
+   None
 }
 
 /// What the line says instead of "Several people are typing...".

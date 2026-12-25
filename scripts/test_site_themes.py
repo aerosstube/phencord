@@ -33,10 +33,12 @@ class ThemePagesTests(unittest.TestCase):
             self.assertIn(f" * @name {theme.name}\n", css[theme.slug])
             page = HTML[f"themes/{theme.slug}/index.html"]
             self.assertRegex(page, rf'<img src="\.\./\.\./media/theme-{theme.slug}\.webp"[^>]* alt="Discord Phoenix with the {theme.name} theme"[^>]* fetchpriority="high"')
-            self.assertRegex(page, rf'<img src="\.\./\.\./media/theme-{theme.slug}-light\.webp"[^>]* alt="Discord Phoenix with the {theme.name} theme in light mode"[^>]* loading="lazy"')
+            self.assertRegex(page, rf'<img src="\.\./\.\./media/theme-{theme.slug}-{theme.other_mode}\.webp"[^>]* alt="Discord Phoenix with the {theme.name} theme in {theme.other_mode} mode"[^>]* loading="lazy"')
             others = page.partition("More themes with a wallpaper")[2].partition("</ul>")[0].split("<li>")[1:]
             self.assertEqual([other.slug for other in site.WITH_WALLPAPER if other != theme], [re.search(r'themes/([\w-]+)/"><svg ', other)[1] for other in others], theme.name)
             self.assertIn(f'href="../themes/{theme.slug}/">{theme.name}</a>', links)
+            self.assertIn(f"<h2>It has a {theme.other_mode} side too</h2>", page)
+        self.assertEqual([theme.slug for theme in site.WITH_WALLPAPER if theme.mode == "light"], ["above-the-clouds"])
         self.assertIn("From December 15 to January 14", HTML["themes/new-year/index.html"])
 
 

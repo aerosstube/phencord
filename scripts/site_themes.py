@@ -43,17 +43,22 @@ SHOWN = tuple(theme for theme in THEMES if theme.colors)
 
 @dataclass(frozen=True)
 class Wallpaper:
-    """A theme of Phencord's own with a wallpaper. It has a page with a picture in dark mode and one in light mode."""
+    """A theme of Phencord's own with a wallpaper. Its page shows it in the mode that suits it best, and in the other one."""
 
     slug: str
     name: str
     words: str
     colors: tuple[str, ...]
-    light: str = "The colors follow Discord's dark and light mode, and the picture stays."
+    follows: str = "The colors follow Discord's dark and light mode, and the picture stays."
     more: str = ""
+    mode: str = "dark"
 
     path = Theme.path
     picture = Theme.picture
+
+    @property
+    def other_mode(self):
+        return "light" if self.mode == "dark" else "dark"
 
 
 # In the order of the Themes page in Phencord's settings.
@@ -63,7 +68,7 @@ WITH_WALLPAPER = (
     Wallpaper("northern-lights", "Northern Lights", "Green light over a snowy valley and its lake.", ("#072520", "#1d7f5f", "#4fe0a0", "#b7f5d8", "#0f4a3f")),
     Wallpaper("last-light", "Last Light", "Dunes at the end of the day, with the moon already up.", ("#2a150d", "#a8562a", "#f2a04a", "#ecc79a", "#6b3418")),
     Wallpaper("rainy-evening", "Rainy Evening", "City lights behind a wet window.", ("#141d28", "#5fc6cc", "#33475a", "#e0a05a", "#c9484c")),
-    Wallpaper("above-the-clouds", "Above the Clouds", "Peaks over a sea of clouds in the first sun. Made for light mode, and it works in dark mode too.", ("#f4f8fa", "#c3dae7", "#8fb2c6", "#ffb070", "#5d7d92")),
+    Wallpaper("above-the-clouds", "Above the Clouds", "Peaks over a sea of clouds in the first sun.", ("#f4f8fa", "#c3dae7", "#8fb2c6", "#ffb070", "#5d7d92"), mode="light"),
     Wallpaper("new-year", "New Year", "A knitted sweater, a garland of pompoms, and snow you can sweep away with the mouse.", ("#bd352a", "#f4f1ea", "#1c6b4f", "#f2b84b", "#0e2e37"),
               "In light mode Discord wears another sweater, ice blue with white snow.",
               "From December 15 to January 14 Phencord puts this theme on by itself, once, and asks if you want to keep it. The falling snow and the snow that lies on the edges have a switch each."),

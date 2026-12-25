@@ -150,7 +150,7 @@ def themes(kind, shown, color):
 
 
 def picture_words(theme, mode=""):
-    return f"Discord Phoenix with the {theme.name} theme{mode}"
+    return f"Discord Phoenix with the {theme.name} theme{mode and f' in {mode} mode'}"
 
 
 def other_themes(theme, shown):
@@ -191,10 +191,11 @@ def wallpaper_theme_page(theme, parts):
         **parts,
         "name": theme.name,
         "words": theme.words,
-        "light-words": theme.light,
+        "other-mode": theme.other_mode,
+        "follows": theme.follows,
         "more": f"<p>{theme.more}</p>" if theme.more else "",
         "picture": shot(theme.picture, picture_words(theme), color="coral").replace(' loading="lazy"', ' fetchpriority="high"', 1),
-        "light": shot(f"{theme.picture}-light", picture_words(theme, " in light mode"), "half", "lilac"),
+        "other-side": shot(f"{theme.picture}-{theme.other_mode}", picture_words(theme, theme.other_mode), "half", "lilac"),
         "others": other_themes(theme, WITH_WALLPAPER),
     }
     title = f"{theme.name} theme for Discord Phoenix - Phencord"

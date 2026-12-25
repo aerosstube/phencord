@@ -511,3 +511,63 @@ fn arm64_fails_closed_on_missing_gate_missing_math_or_ambiguous_hits() {
       None
    );
 }
+
+#[test]
+fn arm64_low_side_boundary_cmp_at_high_idx_minus_one_returns_none_without_panic() {
+   let base = 0x1_0000_4000u64;
+   let prepaint = build_arm64_prepaint(0x86, 3, 1, 4);
+
+   // Case 1: `cmp w8, #1` at `high_idx - 1` and `b.ne contain_idx` at
+   // `high_idx` (would set `cover_start = high_idx + 1` and panic slicing).
+   let paint_spill = vec![
+      arm64_ldrb_uimm(8, 9, 0x86), // 0
+      arm64_fdiv_s(5, 0, 1),       // 1
+      arm64_fmul_s(3, 5, 1),       // 2
+      arm64_fdiv_s(4, 2, 5),       // 3
+      arm64_cmp_w_imm(8, 2),       // 4
+      arm64_b_cond(3, 12),         // 5: b.gt -> 8 (high_idx = 8, low_start = 6)
+      arm64_cbz_w(8, 5),           // 6: cbz w8 -> 11 (contain_idx = 11)
+      arm64_cmp_w_imm(8, 1),       // 7: high_idx - 1
+      arm64_b_cond(3, 1),          // 8: high_idx (`b.ne -> 11`)
+      NOP,                         // 9
+      NOP,                         // 10
+      arm64_fcmp_s(5, 6),          // 11: contain_idx
+      arm64_b_cond(1, 13),         // 12: b.le -> 13
+      RET,                         // 13
+   ];
+   // Case 2: `cmp w8, #1` at `high_idx - 2` and `b.ne contain_idx` at
+   // `high_idx - 1` (`cover_start == high_idx`, empty Cover arm).
+   let paint_empty_cover = vec![
+      arm64_ldrb_uimm(8, 9, 0x86), // 0
+      arm64_fdiv_s(5, 0, 1),       // 1
+      arm64_fmul_s(3, 5, 1),       // 2
+      arm64_fdiv_s(4, 2, 5),       // 3
+      arm64_cmp_w_imm(8, 2),       // 4
+      arm64_b_cond(4, 12),         // 5: b.gt -> 9 (high_idx = 9, low_start = 6)
+      arm64_cbz_w(8, 5),           // 6: cbz w8 -> 11
+      arm64_cmp_w_imm(8, 1),       // 7: high_idx - 2
+      arm64_b_cond(3, 1),          // 8: high_idx - 1 (`b.ne -> 11`)
+      NOP,                         // 9: high_idx
+      NOP,                         // 10
+      arm64_fcmp_s(5, 6),          // 11: contain_idx
+      arm64_b_cond(1, 13),         // 12: b.le -> 13
+      RET,                         // 13
+   ];
+
+   for paint in [&paint_spill, &paint_empty_cover] {
+      let mut text = Vec::new();
+      for w in paint {
+         text.extend_from_slice(&w.to_le_bytes());
+      }
+      let pre_va = base + text.len() as u64;
+      for w in &prepaint {
+         text.extend_from_slice(&w.to_le_bytes());
+      }
+      let end_va = base + text.len() as u64;
+      let img = make_arm64_image(&text, vec![base, pre_va, end_va]);
+      assert_eq!(
+         locate_img_object_fit_in_funcs(&img, &BTreeSet::from([(base, pre_va), (pre_va, end_va)])),
+         None
+      );
+   }
+}

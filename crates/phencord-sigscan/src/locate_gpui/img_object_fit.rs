@@ -517,17 +517,16 @@ fn match_arm64_geometry(
             contain_idx = Some(target);
          }
       } else if let Some((rn, imm)) = decode_cmp_w_imm(words[j]) {
-         if rn == fit_reg && imm <= MAX_ENUM_VAL {
-            if let Some(&br) = words.get(j + 1) {
-               if let Some((cond, target)) = decode_b_cond(words.len(), j + 1, br) {
-                  if cond == 0 && contain_idx.is_none() && target > j + 1 {
-                     contain_val = Some(imm as u8);
-                     contain_idx = Some(target);
-                  } else if cond == 1 && contain_idx == Some(target) {
-                     cover_val = Some(imm as u8);
-                     cover_body_start = Some(j + 2);
-                     break;
-                  }
+         if rn == fit_reg && imm <= MAX_ENUM_VAL && j + 1 < low_end {
+            let br = words[j + 1];
+            if let Some((cond, target)) = decode_b_cond(words.len(), j + 1, br) {
+               if cond == 0 && contain_idx.is_none() && target > j + 1 {
+                  contain_val = Some(imm as u8);
+                  contain_idx = Some(target);
+               } else if cond == 1 && contain_idx == Some(target) {
+                  cover_val = Some(imm as u8);
+                  cover_body_start = Some(j + 2);
+                  break;
                }
             }
          }
@@ -543,6 +542,9 @@ fn match_arm64_geometry(
 
    // Verify Cover arm compares ratios (`fcmp`) and selects `gt` (`fcsel ...,
    // gt` or `cset ..., gt`).
+   if cover_start >= high_idx {
+      return None;
+   }
    let cover_slice = &words[cover_start..high_idx.min(cover_start + 14).min(words.len())];
    let cover_has_fcmp = cover_slice.iter().any(|&w| is_arm64_fcmp_s(w));
    let cover_has_gt = cover_slice.iter().any(|&w| {

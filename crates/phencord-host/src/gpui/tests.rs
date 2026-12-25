@@ -1469,6 +1469,7 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
       surface_opacity: None,
       blur:            None,
       fit:             Some(BackdropFit::Contain),
+      snow:            None,
    });
 
    // 2. Second click (`WearTheme` while already on) takes the theme off while

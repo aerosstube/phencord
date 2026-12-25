@@ -1,6 +1,8 @@
 //! `Builder` select dropdowns, native `Mana::Select`, text inputs, and
 //! multi-line textareas.
 
+use std::sync::PoisonError;
+
 use super::{
    actions::{
       Action,
@@ -14,6 +16,10 @@ use super::{
       RawSelectOption,
       SharedString,
       intern,
+   },
+   state::{
+      OPEN_SELECT,
+      OpenSelect,
    },
    style::{
       CURSOR_IBEAM,
@@ -121,6 +127,37 @@ impl Builder {
       let mut out = RawDiv::zeroed();
       unsafe { div_child_select(&raw mut out, &raw mut wrap, &raw mut sel_with_opts) };
       Some(out)
+   }
+
+   /// A select, Discord's own where it is found and ours where it is not.
+   /// `choices` are value, label, and what ours does on a click.
+   pub(super) fn select_of(
+      &self,
+      id: &str,
+      title: &str,
+      (open_id, open): (u8, OpenSelect),
+      value: &str,
+      choices: impl IntoIterator<Item = (String, String, Action)>,
+      action: Action,
+   ) -> RawDiv {
+      let choices: Vec<_> = choices.into_iter().collect();
+      let options: Vec<_> = choices
+         .iter()
+         .map(|(value, label, _)| (value.clone(), label.clone()))
+         .collect();
+      if let Some(select) = self.native_select(id, title, value, &options, action) {
+         return select;
+      }
+      let label = options
+         .iter()
+         .find(|option| option.0 == value)
+         .map_or(value, |option| option.1.as_str());
+      let is_open = *OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner) == open;
+      let choices = choices
+         .into_iter()
+         .map(|(of, label, action)| (label, of == value, action))
+         .collect();
+      self.select_dropdown(id, open_id, is_open, label, choices)
    }
 
    /// Fallback Select dropdown used only if native `Mana::Select` symbols were

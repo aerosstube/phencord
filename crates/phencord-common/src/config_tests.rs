@@ -338,6 +338,25 @@ fn migrates_legacy_startup_timings_and_reads_legacy_no_track_settings() {
 }
 
 #[test]
+fn updates_are_looked_for_every_hour_unless_the_user_says_otherwise() {
+   let hours = |updates: &UpdateConfig| updates.check_every().map(|every| every.as_secs() / 3600);
+   let old: PhencordConfig = serde_json::from_str(r#"{"updates":{"auto_check":true}}"#).unwrap();
+   assert_eq!(
+      hours(&old.updates),
+      Some(1),
+      "a file from before the setting"
+   );
+
+   let mut updates = UpdateConfig::default();
+   for (wanted, every) in [(1, 1), (6, 6), (24, 24), (0, 1), (u32::MAX, 168)] {
+      updates.check_every_hours = wanted;
+      assert_eq!(hours(&updates), Some(every), "{wanted}");
+   }
+   updates.auto_check = false;
+   assert_eq!(hours(&updates), None);
+}
+
+#[test]
 fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
    let mut cfg = PhencordConfig::default();
 
@@ -364,6 +383,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
    cfg.change_backdrop(BackdropChange::SurfaceOpacity(0.65));
    cfg.change_backdrop(BackdropChange::Blur(6.0));
    cfg.change_backdrop(BackdropChange::Fit(BackdropFit::Stretch));
+   cfg.change_backdrop(BackdropChange::Snow(true));
 
    assert_eq!(cfg.backdrop, global_before);
    let blue = cfg.theme_backdrops["blue-hour.theme.css"];
@@ -373,6 +393,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       surface_opacity: Some(0.65),
       blur:            Some(6.0),
       fit:             Some(BackdropFit::Stretch),
+      snow:            Some(true),
    });
 
    // Tweaking theme B leaves theme A's tweak untouched.
@@ -385,6 +406,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       surface_opacity: None,
       blur:            None,
       fit:             None,
+      snow:            None,
    });
 
    // `BackdropTweak::apply` overrides only specified fields and hides when set.
@@ -395,6 +417,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       surface_opacity: 0.72,
       blur:            2.0,
       fit:             BackdropFit::Cover,
+      snow:            false,
    };
    blue.apply(&mut applied);
    assert!(!applied.enabled);
@@ -402,6 +425,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
    assert_eq!(applied.surface_opacity, 0.65);
    assert_eq!(applied.blur, 6.0);
    assert_eq!(applied.fit, BackdropFit::Stretch);
+   assert!(applied.snow);
 
    // Partial tweak leaves unspecified fields as the theme set them.
    let mut partial = BackdropConfig {
@@ -411,9 +435,11 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       surface_opacity: 0.72,
       blur:            4.0,
       fit:             BackdropFit::Contain,
+      snow:            true,
    };
    cfg.theme_backdrops["last-light.theme.css"].apply(&mut partial);
    assert!(partial.enabled);
+   assert!(partial.snow, "nobody touched the snow of the theme");
    assert_eq!(partial.dim, 0.55);
    assert_eq!(partial.surface_opacity, 0.72);
    assert_eq!(partial.blur, 4.0);
@@ -450,6 +476,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          surface_opacity: Some(f32::INFINITY),
          blur:            Some(f32::NEG_INFINITY),
          fit:             None,
+         snow:            None,
       });
    // Unsafe filenames are dropped.
    for bad in [
@@ -475,6 +502,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          surface_opacity: Some(0.01),
          blur:            Some(999.0),
          fit:             Some(BackdropFit::Contain),
+         snow:            None,
       });
    cfg.theme_backdrops
       .insert("clamped-hi.theme.css".to_owned(), BackdropTweak {
@@ -483,6 +511,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          surface_opacity: Some(3.0),
          blur:            Some(-10.0),
          fit:             None,
+         snow:            None,
       });
    cfg.theme_backdrops
       .insert("mixed-nan.theme.css".to_owned(), BackdropTweak {
@@ -491,6 +520,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          surface_opacity: Some(0.5),
          blur:            Some(f32::INFINITY),
          fit:             None,
+         snow:            None,
       });
 
    cfg.sanitize();
@@ -502,6 +532,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       surface_opacity: Some(0.1),
       blur:            Some(64.0),
       fit:             Some(BackdropFit::Contain),
+      snow:            None,
    });
    assert_eq!(cfg.theme_backdrops["clamped-hi.theme.css"], BackdropTweak {
       hidden:          true,
@@ -509,6 +540,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       surface_opacity: Some(1.0),
       blur:            Some(0.0),
       fit:             None,
+      snow:            None,
    });
    assert_eq!(cfg.theme_backdrops["mixed-nan.theme.css"], BackdropTweak {
       hidden:          true,
@@ -516,6 +548,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       surface_opacity: Some(0.5),
       blur:            None,
       fit:             None,
+      snow:            None,
    });
 
    // Cap at MAX_THEME_PARAM_THEMES (64); unsafe/empty entries sorting earlier

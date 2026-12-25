@@ -382,6 +382,11 @@ unsafe extern "C" fn select_callback(
             };
             mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::Fit(fit)));
          },
+         Action::SelectCheckEvery => {
+            if let Ok(hours) = val.parse::<u32>() {
+               mutate_config_and_reload(|cfg| cfg.updates.check_every_hours = hours);
+            }
+         },
          Action::SelectUpdateChannel => {
             let ch = UpdateChannel::parse(val);
             crate::self_update::note_ui_channel_switch(ch);

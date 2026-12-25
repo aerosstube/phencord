@@ -20,10 +20,7 @@ use super::{
    actions::Action,
    builder::Builder,
    raw_div::RawDiv,
-   state::{
-      OPEN_SELECT,
-      OpenSelect,
-   },
+   state::OpenSelect,
    style::{
       ALIGN_CENTER,
       BtnSize,
@@ -329,25 +326,13 @@ impl Number {
       if let Err(at) = steps.binary_search(&self.value) {
          steps.insert(at, self.value);
       }
-      let text = |value: u16| format!("{value}{}", self.unit);
-      let options: Vec<_> = steps.iter().map(|&v| (v.to_string(), text(v))).collect();
-      let (open_id, open) = self.open;
-      let select = b
-         .native_select(
-            self.id,
-            self.title,
-            &self.value.to_string(),
-            &options,
-            self.select,
-         )
-         .unwrap_or_else(|| {
-            let options = steps
-               .iter()
-               .map(|&v| (text(v), v == self.value, (self.set)(v)))
-               .collect();
-            b.select_dropdown(self.id, open_id, is_open(open), &text(self.value), options)
-         });
-      field(b, self.title, select)
+      let choices = steps.into_iter().map(|step| {
+         let label = format!("{step}{}", self.unit);
+         (step.to_string(), label, (self.set)(step))
+      });
+      let value = self.value.to_string();
+      let select = b.select_of(self.id, self.title, self.open, &value, choices, self.select);
+      b.field(self.title, select)
    }
 }
 
@@ -357,56 +342,27 @@ fn fit(b: &Builder, fit: BackdropFit) -> RawDiv {
       (BackdropFit::Contain, "contain", "Show all of it"),
       (BackdropFit::Stretch, "stretch", "Stretch"),
    ];
-   let options: Vec<_> = kinds
+   let value = kinds
       .iter()
-      .map(|&(_, value, label)| (value.to_owned(), label.to_owned()))
-      .collect();
-   let (_, value, label) = kinds
-      .into_iter()
-      .find(|&(kind, ..)| kind == fit)
-      .unwrap_or(kinds[0]);
-   let title = "Size";
-   let select = b
-      .native_select(
-         "pc-wp-fit",
-         title,
-         value,
-         &options,
-         Action::SelectWallpaperFit,
+      .find(|kind| kind.0 == fit)
+      .map_or("cover", |kind| kind.1);
+   let choices = kinds.iter().zip(0..).map(|(&(_, value, label), i)| {
+      (
+         value.to_owned(),
+         label.to_owned(),
+         Action::SetWallpaperFit(i),
       )
-      .unwrap_or_else(|| {
-         let options = kinds
-            .iter()
-            .zip(0..)
-            .map(|(&(kind, _, label), i)| {
-               (label.to_owned(), kind == fit, Action::SetWallpaperFit(i))
-            })
-            .collect();
-         b.select_dropdown(
-            "pc-wp-fit",
-            6,
-            is_open(OpenSelect::WallpaperFit),
-            label,
-            options,
-         )
-      });
-   field(b, title, select)
-}
-
-fn is_open(select: OpenSelect) -> bool {
-   *OPEN_SELECT
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      == select
-}
-
-fn field(b: &Builder, title: &str, select: RawDiv) -> RawDiv {
-   let mut field = b.v_stack(8.0);
-   field = b.push_div(
-      field,
-      b.text_line(title, 14.0, Some(500.0), b.pal.text_primary),
+   });
+   let title = "Size";
+   let select = b.select_of(
+      "pc-wp-fit",
+      title,
+      (6, OpenSelect::WallpaperFit),
+      value,
+      choices,
+      Action::SelectWallpaperFit,
    );
-   b.push_div(field, select)
+   b.field(title, select)
 }
 
 /// For people who have theme files of their own.

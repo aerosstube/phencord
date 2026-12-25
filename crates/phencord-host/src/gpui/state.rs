@@ -204,6 +204,7 @@ pub(super) enum OpenSelect {
    WallpaperOpacity,
    WallpaperFit,
    UpdateChannel,
+   CheckEvery,
 }
 
 static SELECTED_TAB: LazyLock<Mutex<Tab>> = LazyLock::new(|| Mutex::new(Tab::General));

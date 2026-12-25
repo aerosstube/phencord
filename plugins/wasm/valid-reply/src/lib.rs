@@ -46,6 +46,7 @@ use phencord_sdk::{
    UiTarget,
    UiTextSpec,
    Verdict,
+   helpers::was_read_before,
 };
 use serde_json::Value;
 
@@ -186,7 +187,7 @@ impl PluginV2 for ValidReply {
       let _ = cx.ui_tap().set_ui_targets(&[]);
    }
 
-   fn on_gateway_event_v2(&mut self, _cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+   fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
       if !self.enabled || event.name != "MESSAGE_DELETE" {
          return;
       }
@@ -195,7 +196,9 @@ impl PluginV2 for ValidReply {
          .as_ref()
          .and_then(id_of)
       {
-         self.cache.remove_message(id);
+         if self.cache.remove_message(id) {
+            let _ = cx.ui().request_refresh();
+         }
       }
    }
 
@@ -207,12 +210,25 @@ impl PluginV2 for ValidReply {
       if !self.enabled {
          return Verdict::Pass;
       }
+      let read_before = was_read_before(payload_json);
       let Ok(mut msg) = serde_json::from_str::<Value>(payload_json) else {
          return Verdict::Pass;
       };
+      if read_before {
+         if let Some(fields) = msg.as_object_mut() {
+            fields.remove("phencord_read_before");
+         }
+      }
       // An update of a message can come without its author.
-      if msg.get("author").is_some_and(Value::is_object) {
-         self.cache.learn(&msg, Some(payload_json));
+      let known = id_of(&msg).is_some_and(|id| self.cache.messages.contains_key(&id));
+      if known || msg.get("author").is_some_and(Value::is_object) {
+         self
+            .cache
+            .learn(&msg, (!read_before).then_some(payload_json));
+      }
+      if read_before {
+         self.cache.remember_missing(&msg);
+         return Verdict::Pass;
       }
       let Some(original) = self.cache.original_for(&msg) else {
          return Verdict::Pass;

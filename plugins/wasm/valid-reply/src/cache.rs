@@ -98,6 +98,16 @@ impl<K: Eq + Hash + Clone, V> BoundedMap<K, V> {
       Some(removed)
    }
 
+   pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) -> bool {
+      let before = self.map.len();
+      self.map.retain(|k, v| keep(k, v));
+      let changed = self.map.len() != before;
+      if changed {
+         self.order.retain(|k| self.map.contains_key(k));
+      }
+      changed
+   }
+
    pub fn len(&self) -> usize {
       self.map.len()
    }
@@ -173,6 +183,41 @@ impl ReplyCache {
       !self.is_negatively_cached(key, now_ms)
    }
 
+   fn merge_existing(&self, id: u64, msg: &Value) -> Option<CachedMessage> {
+      let existing = self.messages.get(&id)?;
+      if let (Some(prev), Some(patch)) = (existing.json.as_deref(), msg.as_object()) {
+         if let Ok(Value::Object(mut base)) = serde_json::from_str::<Value>(prev) {
+            for (key, value) in patch {
+               if key != "referenced_message" {
+                  base.insert(key.clone(), value.clone());
+               }
+            }
+            let merged = Value::Object(base);
+            let serialized = merged.to_string();
+            return Some(CachedMessage {
+               author_name: author_name(&merged),
+               snippet:     snippet(&merged),
+               json:        (serialized.len() <= MAX_JSON_BYTES).then_some(serialized),
+            });
+         }
+      }
+      let next_author = if msg.get("author").is_some() || msg.get("member").is_some() {
+         author_name(msg)
+      } else {
+         existing.author_name.clone()
+      };
+      let next_snippet = if msg.get("content").is_some() {
+         snippet(msg)
+      } else {
+         existing.snippet.clone()
+      };
+      Some(CachedMessage {
+         author_name: next_author,
+         snippet:     next_snippet,
+         json:        existing.json.clone(),
+      })
+   }
+
    /// Learns `msg`, and the message it answers when that came along.
    pub fn learn(&mut self, msg: &Value, json: Option<&str>) {
       let Some(id) = id_of(msg) else {
@@ -181,6 +226,10 @@ impl ReplyCache {
       let original = msg.get("referenced_message").filter(|m| m.is_object());
       if let Some(original) = original {
          self.learn(original, None);
+      }
+      if let Some(merged) = self.merge_existing(id, msg) {
+         self.messages.insert(id, merged);
+         return;
       }
       let json = match json {
          Some(json) if original.is_none() => Some(json.to_owned()),
@@ -199,12 +248,29 @@ impl ReplyCache {
       });
    }
 
+   /// Notes an unloaded reply that Discord already rendered before the plugin
+   /// was enabled so `on_ui` can replace its placeholder.
+   pub fn remember_missing(&mut self, msg: &Value) {
+      let Some(id) = id_of(msg) else {
+         return;
+      };
+      match broken_ref(msg) {
+         Some(broken) => self.missing_refs.insert(id, broken),
+         None if msg.get("referenced_message").is_some() => {
+            self.missing_refs.remove(&id);
+         },
+         None => {},
+      }
+   }
+
    /// The original for a reply that came without it, or a note that it is
    /// missing.
    pub fn original_for(&mut self, msg: &Value) -> Option<Value> {
       let id = id_of(msg)?;
       let Some(broken) = broken_ref(msg) else {
-         self.missing_refs.remove(&id);
+         if msg.get("referenced_message").is_some() {
+            self.missing_refs.remove(&id);
+         }
          return None;
       };
       let known = broken
@@ -221,9 +287,15 @@ impl ReplyCache {
       known
    }
 
-   pub fn remove_message(&mut self, id: u64) {
+   /// Returns `true` if any reply referencing `id` was pruned from
+   /// `missing_refs`.
+   pub fn remove_message(&mut self, id: u64) -> bool {
       self.messages.remove(&id);
       self.missing_refs.remove(&id);
+      let target = id.to_string();
+      self
+         .missing_refs
+         .retain(|_, broken| broken.target_message_id != target)
    }
 }
 

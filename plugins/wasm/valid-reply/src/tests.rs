@@ -18,6 +18,7 @@ use phencord_sdk::{
    UiNodeSnapshot,
    UiOp,
    Verdict,
+   helpers::READ_BEFORE,
    testing::TestHarnessV2,
 };
 use serde_json::{
@@ -319,4 +320,122 @@ fn enforces_in_flight_cap_and_bounded_caches() {
       read(&mut harness, &msg);
    }
    assert_eq!(harness.plugin().cache().messages.len(), MAX_CACHED_MESSAGES);
+}
+
+fn read_replayed(harness: &mut TestHarnessV2<ValidReply>, msg: &Value) -> Verdict {
+   let raw = msg.to_string();
+   let marked = format!("{READ_BEFORE}{}", &raw[1..]);
+   harness.dispatch_incoming(&marked)
+}
+
+#[test]
+fn replayed_reply_keeps_missing_ref_and_quotes_cached_original() {
+   let mut harness = TestHarnessV2::<ValidReply>::new();
+   harness.enable().expect("enable");
+
+   assert_eq!(read_replayed(&mut harness, &original()), Verdict::Pass);
+   assert_eq!(
+      read_replayed(&mut harness, &reply(REPLY_MSG, TARGET_MSG)),
+      Verdict::Pass
+   );
+
+   let ops = harness.dispatch_ui(&line_above(REPLY_MSG, 3));
+   assert_eq!(new_quote(&ops), ["Alice", "hello @Carol from :wave: 1 < 2"]);
+   assert!(harness.host().rest_requests.is_empty());
+
+   // A live reply later gets clean cached JSON without the host replay marker.
+   let Verdict::Modified(changed) = read(&mut harness, &reply("200000000000000002", TARGET_MSG))
+   else {
+      panic!("expected cached original for live reply");
+   };
+   let changed: Value = serde_json::from_str(&changed).unwrap();
+   assert!(
+      changed["referenced_message"]
+         .get("phencord_read_before")
+         .is_none()
+   );
+   assert_eq!(changed["referenced_message"], original());
+}
+
+#[test]
+fn deleting_the_original_stops_fetching_and_clears_waiting_replies() {
+   let mut harness = TestHarnessV2::<ValidReply>::new();
+   harness.host_mut().v1.now_ms = 5_000;
+   harness.enable().expect("enable");
+
+   assert_eq!(
+      read(&mut harness, &reply(REPLY_MSG, TARGET_MSG)),
+      Verdict::Pass
+   );
+   assert!(harness.dispatch_ui(&line_above(REPLY_MSG, 3)).is_empty());
+   assert_eq!(harness.host().rest_requests.len(), 1);
+   harness.dispatch_rest_response(
+      1,
+      Ok(&RestResponse {
+         status_code: 404,
+         body_json:   "{}".to_owned(),
+      }),
+   );
+
+   let refreshed_before = harness.host().v1.refresh_requests;
+   harness.dispatch_gateway(&GatewayEvent {
+      name:            "MESSAGE_DELETE".to_owned(),
+      payload_json:    json!({ "id": TARGET_MSG }).to_string(),
+      current_user_id: None,
+   });
+   assert_eq!(harness.host().v1.refresh_requests, refreshed_before + 1);
+
+   harness.host_mut().v1.now_ms = 5_000 + NEGATIVE_TTL_MS + 1;
+   assert!(harness.dispatch_ui(&line_above(REPLY_MSG, 3)).is_empty());
+   assert_eq!(harness.host().rest_requests.len(), 1);
+}
+
+#[test]
+fn partial_message_update_keeps_original_fields_and_missing_reply() {
+   let mut harness = TestHarnessV2::<ValidReply>::new();
+   harness.enable().expect("enable");
+
+   let mut orig = original();
+   orig["attachments"] = json!([{ "id": "500000000000000001", "filename": "pic.png" }]);
+   assert_eq!(read(&mut harness, &orig), Verdict::Pass);
+
+   // Link preview update arrives with author and embeds, omitting content and
+   // attachments.
+   let preview = json!({
+      "id": TARGET_MSG,
+      "channel_id": CH,
+      "author": { "id": "2", "username": "alice", "global_name": "Alice" },
+      "embeds": [{ "title": "Example" }],
+   });
+   assert_eq!(read(&mut harness, &preview), Verdict::Pass);
+
+   let Verdict::Modified(changed) = read(&mut harness, &reply("200000000000000005", TARGET_MSG))
+   else {
+      panic!("expected merged original for reply");
+   };
+   let changed: Value = serde_json::from_str(&changed).unwrap();
+   assert_eq!(changed["referenced_message"]["content"], orig["content"]);
+   assert_eq!(
+      changed["referenced_message"]["attachments"][0]["filename"],
+      "pic.png"
+   );
+   assert_eq!(
+      changed["referenced_message"]["embeds"][0]["title"],
+      "Example"
+   );
+
+   // A partial update on an unloaded reply must not drop it from missing_refs.
+   let other_target = "300000000000000099";
+   assert_eq!(
+      read(&mut harness, &reply(REPLY_MSG, other_target)),
+      Verdict::Pass
+   );
+   let reply_preview = json!({
+      "id": REPLY_MSG,
+      "channel_id": CH,
+      "embeds": [{ "title": "Reply link preview" }],
+   });
+   assert_eq!(read(&mut harness, &reply_preview), Verdict::Pass);
+   assert!(harness.dispatch_ui(&line_above(REPLY_MSG, 3)).is_empty());
+   assert_eq!(harness.host().rest_requests.len(), 1);
 }

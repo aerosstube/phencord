@@ -214,7 +214,7 @@ fn plain_days_match_baseline_and_decode_nothing() {
 }
 
 /// Test 2: holiday dates follow the local calendar from Dec 15 00:00 through
-/// Jan 14 23:59 in UTC, east of UTC, and west of UTC, plus test env override.
+/// Jan 25 23:59 in UTC, east of UTC, and west of UTC, plus test env override.
 #[test]
 fn holiday_dates_follow_local_calendar_across_timezones() {
    let utc = LocalZone::fixed(0);
@@ -230,8 +230,10 @@ fn holiday_dates_follow_local_calendar_across_timezones() {
 
    let dec31_end = dec15_utc + 17 * 86_400 - 1;
    let jan1_start = dec15_utc + 17 * 86_400;
-   let jan14_end = dec15_utc + 31 * 86_400 - 1;
-   let jan15_start = dec15_utc + 31 * 86_400;
+   let jan25_end = dec15_utc + 42 * 86_400 - 1;
+   let jan26_start = dec15_utc + 42 * 86_400;
+   assert_eq!(utc.date_at(jan25_end), (2027, 1, 25));
+   assert_eq!(utc.date_at(jan26_start), (2027, 1, 26));
 
    for zone in [&utc, &riga, &sydney, &new_york, &los_angeles] {
       let shift = zone.utc_offset_at(dec15_utc);
@@ -240,8 +242,8 @@ fn holiday_dates_follow_local_calendar_across_timezones() {
       assert!(is_holiday_at(zone, local(dec15_utc)), "Dec 15 00:00");
       assert!(is_holiday_at(zone, local(dec31_end)), "Dec 31 23:59");
       assert!(is_holiday_at(zone, local(jan1_start)), "Jan 1 00:00");
-      assert!(is_holiday_at(zone, local(jan14_end)), "Jan 14 23:59");
-      assert!(!is_holiday_at(zone, local(jan15_start)), "Jan 15 00:00");
+      assert!(is_holiday_at(zone, local(jan25_end)), "Jan 25 23:59");
+      assert!(!is_holiday_at(zone, local(jan26_start)), "Jan 26 00:00");
    }
 
    // Cross-midnight boundary where east of UTC is already on Dec 15 while UTC
@@ -252,14 +254,14 @@ fn holiday_dates_follow_local_calendar_across_timezones() {
    assert!(is_holiday_at(&riga, dec14_2330_utc));
    assert!(is_holiday_at(&sydney, dec14_2330_utc));
 
-   // 2027-01-15 01:00:00 UTC: already Jan 15 in UTC/Riga/Sydney, still Jan 14
+   // 2027-01-26 01:00:00 UTC: already Jan 26 in UTC/Riga/Sydney, still Jan 25
    // in New York/Los Angeles.
-   let jan15_0100_utc = jan15_start + 3600;
-   assert!(!is_holiday_at(&utc, jan15_0100_utc));
-   assert!(!is_holiday_at(&riga, jan15_0100_utc));
-   assert!(!is_holiday_at(&sydney, jan15_0100_utc));
-   assert!(is_holiday_at(&new_york, jan15_0100_utc));
-   assert!(is_holiday_at(&los_angeles, jan15_0100_utc));
+   let jan26_0100_utc = jan26_start + 3600;
+   assert!(!is_holiday_at(&utc, jan26_0100_utc));
+   assert!(!is_holiday_at(&riga, jan26_0100_utc));
+   assert!(!is_holiday_at(&sydney, jan26_0100_utc));
+   assert!(is_holiday_at(&new_york, jan26_0100_utc));
+   assert!(is_holiday_at(&los_angeles, jan26_0100_utc));
 
    // Test-only PHENCORD_NEW_YEAR override.
    let _alone = GUARD

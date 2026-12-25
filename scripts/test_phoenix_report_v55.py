@@ -83,6 +83,78 @@ class SchemaV55Tests(unittest.TestCase):
                 bad["settings"]["Ok"]["host_state_drop_rva"] = bad_rva
                 self.assertTrue(self._validate(bad, target), f"{target} bad={bad_rva!r}")
 
+    def test_v55_requires_mouse_move_and_exit_offsets(self) -> None:
+        v54 = make_report("macho", "arm64", schema=54)
+        del v54["gpui"]["Ok"]["ui_tap"]["mouse_move_vec_off"]
+        del v54["gpui"]["Ok"]["ui_tap"]["mouse_exit_vec_off"]
+        self.assertEqual(self._validate(v54, "osx-arm64"), [])
+
+        for target, fmt, arch in (
+            ("osx-arm64", "macho", "arm64"),
+            ("win-x64", "pe", "x64"),
+            ("linux-x64", "elf", "x64"),
+        ):
+            rep = make_report(fmt, arch, schema=55)
+            for field in ("mouse_move_vec_off", "mouse_exit_vec_off"):
+                zero_ok = copy.deepcopy(rep)
+                zero_ok["gpui"]["Ok"]["ui_tap"][field] = 0
+                self.assertEqual(self._validate(zero_ok, target), [], f"{target} {field}=0")
+
+                missing = copy.deepcopy(rep)
+                del missing["gpui"]["Ok"]["ui_tap"][field]
+                self.assertTrue(self._validate(missing, target), f"{target} missing {field}")
+
+                for bad_val in (None, -1, True, "0x1e0"):
+                    bad = copy.deepcopy(rep)
+                    bad["gpui"]["Ok"]["ui_tap"][field] = bad_val
+                    self.assertTrue(self._validate(bad, target), f"{target} {field}={bad_val!r}")
+
+    def test_v55_requires_valid_img_object_fit(self) -> None:
+        v54 = make_report("macho", "arm64", schema=54)
+        del v54["gpui"]["Ok"]["img_object_fit"]
+        self.assertEqual(self._validate(v54, "osx-arm64"), [])
+
+        for target, fmt, arch in (
+            ("osx-arm64", "macho", "arm64"),
+            ("win-x64", "pe", "x64"),
+            ("linux-x64", "elf", "x64"),
+            ("linux-arm64", "elf", "arm64"),
+        ):
+            rep = make_report(fmt, arch, schema=55)
+            self.assertEqual(self._validate(rep, target), [], f"base v55 {target}")
+
+            missing = copy.deepcopy(rep)
+            del missing["gpui"]["Ok"]["img_object_fit"]
+            self.assertTrue(self._validate(missing, target), f"{target} missing img_object_fit")
+
+            for bad_fit in (
+                None,
+                [],
+                {"handle_off": 0, "fill": 3, "contain": 0, "cover": 1},
+                {"handle_off": -1, "fill": 3, "contain": 0, "cover": 1},
+                {"handle_off": True, "fill": 3, "contain": 0, "cover": 1},
+                {"handle_off": 134, "fill": None, "contain": 0, "cover": 1},
+                {"handle_off": 134, "fill": -1, "contain": 0, "cover": 1},
+                {"handle_off": 134, "fill": 3, "contain": True, "cover": 1},
+                {"handle_off": 134, "fill": 3, "contain": 0, "cover": "1"},
+                {"handle_off": 134, "fill": 1, "contain": 0, "cover": 1},
+                {"handle_off": 134, "fill": 0, "contain": 0, "cover": 1},
+            ):
+                bad = copy.deepcopy(rep)
+                bad["gpui"]["Ok"]["img_object_fit"] = bad_fit
+                self.assertTrue(self._validate(bad, target), f"{target} bad_fit={bad_fit!r}")
+
+    def test_v55_handles_empty_gpui_and_ui_tap_cleanly(self) -> None:
+        err_gpui = make_report("pe", "arm64", schema=55)
+        err_gpui["gpui"] = {"Err": "Switch::description offset not decoded"}
+        errs = self._validate(err_gpui, "win-arm64")
+        self.assertEqual(errs, ["section gpui failed: Switch::description offset not decoded"])
+
+        no_ui_tap = make_report("macho", "x64", schema=55)
+        no_ui_tap["gpui"]["Ok"]["ui_tap"] = None
+        errs_macx = self._validate(no_ui_tap, "osx-x64")
+        self.assertEqual(errs_macx, ["gpui.ui_tap is missing or not an object"])
+
 
 if __name__ == "__main__":
     unittest.main()

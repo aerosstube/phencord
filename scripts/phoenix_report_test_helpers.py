@@ -23,11 +23,14 @@ def make_report(cpr: Any, fmt: str = "macho", arch: str = "arm64", schema: int =
     gpui: dict[str, Any] = fill(cpr.GPUI_REQUIRED_INTS, 1000)
     gpui["style"] = {"bytes": 648, "display": 631, "flex_direction": 632, "align_self": 634}
     ui_tap = fill(cpr.UI_TAP_FIELDS, 2000)
+    ui_tap["mouse_move_vec_off"] = 2014
+    ui_tap["mouse_exit_vec_off"] = 2015
     ui_tap["style_alloc_size"] = 640
     ui_tap["hover_style_off"] = 1176
     ui_tap["keep_boxes_patch"] = patch(2050)
     gpui["ui_tap"] = ui_tap
     gpui["img_file_kind"] = 1
+    gpui["img_object_fit"] = {"handle_off": 134, "fill": 3, "contain": 0, "cover": 1}
     rstyle = fill(cpr.THEME_P2_RESOLVED_STYLE_FIELDS, 16)
     rstyle["size_bytes"] = 632
     node = fill(cpr.THEME_P2_NODE_FIELDS, 3000)

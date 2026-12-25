@@ -65,6 +65,7 @@ use super::{
       FrameSnap,
    },
 };
+use crate::theme_paint::backdrop;
 
 pub(super) static ORIG_DIV_LAYOUT: AtomicUsize = AtomicUsize::new(0);
 pub(super) static ORIG_TEXT_MODEL: AtomicUsize = AtomicUsize::new(0);
@@ -259,6 +260,10 @@ unsafe fn before_div_with(
          crate::native_input::ensure_ui_thread_hook();
       }
       super::refresh::saw_main_window(window as usize);
+   }
+   if let Some(id) = id.filter(|_| backdrop::is_shown_in(window as usize)) {
+      // SAFETY: `inter` is the live `Interactivity` of `div`, not yet laid out.
+      unsafe { super::under_panel::cut_list(id.name, inter, syms) };
    }
    let table = table();
    let has_wasm_ui = crate::wasm_v2_io::has_any_ui_hook();

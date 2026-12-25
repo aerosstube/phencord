@@ -579,7 +579,7 @@ unsafe fn see_through(
    catch_unwind(AssertUnwindSafe(|| {
       // SAFETY: forwarded contract; a byte array has no alignment.
       let painted = unsafe { &*quad_ptr.cast::<[u8; quad::PAINT_QUAD_SIZE]>() };
-      backdrop::let_through(painted, backdrop::opacity(), || {
+      backdrop::let_through(painted, backdrop::opacity(), backdrop::panel(), || {
          // SAFETY: forwarded contract, `window_id_stack_off` is verified by
          // sigscan.
          current_syms().map_or(backdrop::Place::Above, |s| unsafe {

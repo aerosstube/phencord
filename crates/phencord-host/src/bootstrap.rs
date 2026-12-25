@@ -85,6 +85,7 @@ fn sync_backdrop_theme_state(refresh_ui: bool) {
       };
       health::set_subsystem("backdrop", state, detail);
       crate::window_backdrop::sync(active_transparent);
+      crate::ui_tap::sync_backdrop(active_transparent);
    }
    if refresh_ui {
       native_input::schedule_ui_refresh();

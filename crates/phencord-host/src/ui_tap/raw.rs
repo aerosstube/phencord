@@ -386,6 +386,62 @@ pub(super) unsafe fn hide(inter: *mut u8, style_off: usize, display_off: usize) 
    true
 }
 
+/// Tag of a length in points, the number follows at `+4`.
+const POINTS_TAG: u32 = 0;
+
+/// The width of an element, `None` when its base style does not give it in
+/// points.
+///
+/// # Safety
+/// As for [`hide`], with `size_off` as the sigscan offset of `size`.
+pub(super) unsafe fn width(inter: *const u8, style_off: usize, size_off: usize) -> Option<f32> {
+   // SAFETY: per the contract `inter + style_off` holds `Box<StyleRefinement>`,
+   // and `size` starts with the `Option<Length>` of the width.
+   unsafe {
+      let style = inter.add(style_off).cast::<*const u8>().read_unaligned();
+      if style.is_null() {
+         return None;
+      }
+      let tag = style.add(size_off).cast::<u32>();
+      (tag.read_unaligned() == POINTS_TAG).then(|| tag.add(1).cast::<f32>().read_unaligned())
+   }
+}
+
+/// Adds `by` points to the bottom padding of an element. Returns what it was
+/// before, zero for none; `None` when it is not given in points and stays.
+///
+/// # Safety
+/// As for [`hide`], with `padding_off` as the sigscan offset of the four edges
+/// of `padding`.
+pub(super) unsafe fn add_bottom_padding(
+   inter: *mut u8,
+   style_off: usize,
+   padding_off: usize,
+   by: f32,
+) -> Option<f32> {
+   /// `None` of an `Option<DefiniteLength>`.
+   const NONE: u32 = u32::MAX;
+   const BOTTOM: usize = 2 * size_of::<(u32, f32)>();
+   // SAFETY: per the contract `inter + style_off` holds `Box<StyleRefinement>`,
+   // and top, right, bottom and left lie one after another in it.
+   unsafe {
+      let style = inter.add(style_off).cast::<*mut u8>().read_unaligned();
+      if style.is_null() {
+         return None;
+      }
+      let tag = style.add(padding_off + BOTTOM).cast::<u32>();
+      let points = tag.add(1).cast::<f32>();
+      let before = match tag.read_unaligned() {
+         POINTS_TAG => points.read_unaligned(),
+         NONE => 0.0,
+         _ => return None,
+      };
+      tag.write_unaligned(POINTS_TAG);
+      points.write_unaligned(before + by);
+      Some(before)
+   }
+}
+
 /// Reads a solid background fill (`Option<Fill>` tag `0` at `background_off +
 /// 4`, `Hsla` at `background_off + 8`) from `Interactivity::base_style` as
 /// `0x00RRGGBB`.

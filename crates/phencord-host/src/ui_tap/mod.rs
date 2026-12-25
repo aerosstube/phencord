@@ -33,6 +33,7 @@ mod table;
 mod text;
 #[cfg(test)] mod text_fixture;
 mod theme_rules;
+mod under_panel;
 
 #[cfg(test)]
 pub(crate) use alloc::test_hooks::Guard as AllocTestGuard;
@@ -152,10 +153,12 @@ static THEME_RULES: RwLock<Option<Arc<ElementRules>>> = RwLock::new(None);
 /// Bumped whenever [`THEME_RULES`] changes (reload, param change, or mode
 /// flip).
 static THEME_GENERATION: AtomicU64 = AtomicU64::new(0);
-/// The latest `wanted` of [`sync`] (UI plugins) and [`sync_theme`] (theme
-/// element rules). Hooks attach only when at least one is `true`.
+/// The latest `wanted` of [`sync`] (UI plugins), [`sync_theme`] (theme element
+/// rules) and [`sync_backdrop`] (wallpaper). Hooks attach only when at least
+/// one is `true`.
 static WANTED_PLUGINS: AtomicBool = AtomicBool::new(false);
 static WANTED_THEME: AtomicBool = AtomicBool::new(false);
+static WANTED_BACKDROP: AtomicBool = AtomicBool::new(false);
 /// Patching waits for the UI thread: a message for [`on_ui_thread`] is posted,
 /// or is posted once the UI thread has a window to take it
 /// ([`host_window_changed`]).
@@ -406,6 +409,15 @@ pub fn sync(wanted: bool) {
    apply_wanted_locked(false);
 }
 
+/// Keeps the hooks attached while a wallpaper shows, so that the lists end
+/// above the panel with the user's name (`under_panel`).
+pub(crate) fn sync_backdrop(wanted: bool) {
+   let _guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+   if WANTED_BACKDROP.swap(wanted, Ordering::AcqRel) != wanted {
+      apply_wanted_locked(false);
+   }
+}
+
 /// Syncs compiled Sunbird element rules from `ThemeEngine` into `theme_paint`,
 /// `theme_node`, and the UI tap. Attaches zero `div_layout`/`text_model` hooks
 /// when the active mode has no container/hover/`node`/`::before`/`::after`
@@ -512,7 +524,8 @@ fn apply_wanted_locked(theme_changed: bool) {
    let wanted_plugins = WANTED_PLUGINS.load(Ordering::Acquire);
    let wanted_wasm_ui = crate::wasm_v2_io::has_any_ui_hook();
    let wanted_theme = WANTED_THEME.load(Ordering::Acquire) && !element_rules_poisoned();
-   let wanted = wanted_plugins || wanted_theme || wanted_wasm_ui;
+   let wanted_backdrop = WANTED_BACKDROP.load(Ordering::Acquire);
+   let wanted = wanted_plugins || wanted_theme || wanted_wasm_ui || wanted_backdrop;
    let was_live = ACTIVE.load(Ordering::Acquire);
    let live = wanted
       && if attach_waits_for_ui_thread() {

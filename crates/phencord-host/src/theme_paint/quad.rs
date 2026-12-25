@@ -67,6 +67,7 @@ const BG_SOLID_ALPHA_OFF: usize = 0x18;
 // post-child border calls and `outline` always emit `FILL_SOLID_TAG` (`0`).
 const BG_GRAD_STOP0_ALPHA_OFF: usize = 0x2C;
 const BG_GRAD_STOP1_ALPHA_OFF: usize = 0x40;
+const BOUNDS_ORIGIN_OFF: usize = 0x4C;
 const BOUNDS_SIZE_OFF: usize = 0x54;
 const CORNER_RADII_OFF: usize = 0x5C;
 const BORDER_WIDTHS_OFF: usize = 0x6C;
@@ -252,6 +253,22 @@ pub(super) fn size(quad: &[u8; PAINT_QUAD_SIZE]) -> [f32; 2] {
       read_f32(quad, BOUNDS_SIZE_OFF),
       read_f32(quad, BOUNDS_SIZE_OFF + 4),
    ]
+}
+
+/// Whether this is only a border, with a line down its left side that starts
+/// `x` points from the left edge of the window.
+pub(super) fn is_line_at(quad: &[u8; PAINT_QUAD_SIZE], x: f32) -> bool {
+   let [_, right, bottom, left] = read_f32x4(quad, BORDER_WIDTHS_OFF);
+   fill(quad) == Fill::Solid(0.0)
+      && left > 0.0
+      && [right, bottom] == [0.0; 2]
+      && (read_f32(quad, BOUNDS_ORIGIN_OFF) - x).abs() < 0.5
+}
+
+/// Takes `points` off the lower end.
+pub(super) fn cut_bottom(quad: &mut [u8; PAINT_QUAD_SIZE], points: f32) {
+   let [_, height] = size(quad);
+   write_f32(quad, BOUNDS_SIZE_OFF + 4, (height - points).max(0.0));
 }
 
 /// Returns `true` when `PaintQuad::background` is transparent (or non-finite)

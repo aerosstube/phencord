@@ -15,6 +15,8 @@ pub(crate) use callers::find_callers_near;
 pub(crate) use saved_args::{
    arm64_stp,
    arm64_writes_reg,
+   is_callee_saved,
+   is_stack_probe_call,
    keeps_args,
    keeps_saved_args,
 };

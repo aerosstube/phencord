@@ -109,6 +109,15 @@ pub(crate) fn keeps_saved_args(
    })
 }
 
+/// Whether a function has to leave `reg` as it was.
+pub(crate) fn is_callee_saved(img: &BinaryImage<'_>, reg: u8) -> bool {
+   match (img.arch, img.format) {
+      (Arch::Arm64, _) => (19..=29).contains(&reg),
+      (Arch::X64, BinaryFormat::Pe) => matches!(reg, 3 | 5 | 6 | 7 | 12..=15),
+      (Arch::X64, _) => matches!(reg, 3 | 5 | 12..=15),
+   }
+}
+
 struct SaveState<'a> {
    reg_args:            &'a [u8],
    saved:               HashSet<u8>,
@@ -362,7 +371,7 @@ fn arm64_unscaled_store(img: &BinaryImage<'_>, va: u64) -> Option<(u8, u8)> {
 /// ARM64, `eax` on Win64), `___chkstk_darwin` (`x9` on macOS ARM64, `eax` on
 /// macOS x64), and `__rust_probestack` (`eax` on Linux x64, `x9` on Linux
 /// ARM64).
-fn is_stack_probe_call(img: &BinaryImage<'_>, steps: &[Step], idx: usize) -> bool {
+pub(crate) fn is_stack_probe_call(img: &BinaryImage<'_>, steps: &[Step], idx: usize) -> bool {
    if idx == 0 {
       return false;
    }

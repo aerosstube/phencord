@@ -20,6 +20,7 @@ use crate::{
       arm64_writes_reg,
       change_of,
       decode_func,
+      is_callee_saved,
       is_stack_reg,
       keeps_args,
       keeps_saved_args,
@@ -142,14 +143,6 @@ pub(super) fn saves_sret(img: &BinaryImage<'_>, steps: &[Step]) -> bool {
 }
 
 const NONE_QUERY_LOOKBACK: usize = 32;
-
-fn is_callee_saved(img: &BinaryImage<'_>, reg: u8) -> bool {
-   match (img.arch, img.format) {
-      (Arch::Arm64, _) => (19..=29).contains(&reg),
-      (Arch::X64, BinaryFormat::Pe) => matches!(reg, 3 | 5 | 6 | 7 | 12..=15),
-      (Arch::X64, _) => matches!(reg, 3 | 5 | 12..=15),
-   }
-}
 
 /// Checks whether the call site in `GifView::new` stores
 /// `Option::<Query>::None` (`-1`) into the `arg1` slot passed to `gif_load`.

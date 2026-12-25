@@ -156,3 +156,117 @@ fn an_unclear_painter_is_not_found() {
       }
    }
 }
+
+#[test]
+fn decode_no_dot_accepts_zeroed_register_stores_and_rejects_clobbered_zero_reg() {
+   // Zero a register once, propagate via `mov`, then clear `mobile` (2 B) and
+   // `mobile + 2` (1 B) via register stores instead of immediates.
+   const NO_DOT_ZERO_REG: [Op; 3] = [
+      // ldrb w8, [x0, #0x17b]; strb w8, [x0, #0x17a];
+      // mov w9, #0; mov x10, x9; strb w10, [x0, #0x16e]; strh w9, [x0, #0x16c]
+      Op::Arm(&[
+         0x3945_EC08,
+         0x3905_E808,
+         0x5280_0009,
+         0xAA09_03EA,
+         0x3905_B80A,
+         0x7902_D809,
+      ]),
+      // cmp byte [rdx+17Bh], 0Dh; mov byte [rdx+17Ah], 0FFh;
+      // xor eax, eax; mov r8d, eax; mov byte [rdx+16Eh], r8b; mov word
+      // [rdx+16Ch], ax
+      Op::Pe(&[
+         0x80, 0xBA, 0x7B, 0x01, 0x00, 0x00, 0x0D, 0xC6, 0x82, 0x7A, 0x01, 0x00, 0x00, 0xFF, 0x31,
+         0xC0, 0x41, 0x89, 0xC0, 0x44, 0x88, 0x82, 0x6E, 0x01, 0x00, 0x00, 0x66, 0x89, 0x82, 0x6C,
+         0x01, 0x00, 0x00,
+      ]),
+      // Same with `rsi` as `props`.
+      Op::Elf(&[
+         0x80, 0xBE, 0x7B, 0x01, 0x00, 0x00, 0x0D, 0xC6, 0x86, 0x7A, 0x01, 0x00, 0x00, 0xFF, 0x31,
+         0xC0, 0x41, 0x89, 0xC0, 0x44, 0x88, 0x86, 0x6E, 0x01, 0x00, 0x00, 0x66, 0x89, 0x86, 0x6C,
+         0x01, 0x00, 0x00,
+      ]),
+   ];
+
+   // Decoy 1: zeroed register clobbered by `StepOp::Other` (`inc eax` /
+   // `sub w9, w9, #1`) before storing into `props`.
+   const NO_DOT_CLOBBERED_ZERO: [Op; 3] = [
+      Op::Arm(&[
+         0x3945_EC08,
+         0x3905_E808,
+         0x5280_0009,
+         0x5100_0529, // sub w9, w9, #1
+         0x3905_B809,
+         0x7902_D809,
+      ]),
+      Op::Pe(&[
+         0x80, 0xBA, 0x7B, 0x01, 0x00, 0x00, 0x0D, 0xC6, 0x82, 0x7A, 0x01, 0x00, 0x00, 0xFF, 0x31,
+         0xC0, 0xFF, 0xC0, 0x88, 0x82, 0x6E, 0x01, 0x00, 0x00, 0x66, 0x89, 0x82, 0x6C, 0x01, 0x00,
+         0x00,
+      ]),
+      Op::Elf(&[
+         0x80, 0xBE, 0x7B, 0x01, 0x00, 0x00, 0x0D, 0xC6, 0x86, 0x7A, 0x01, 0x00, 0x00, 0xFF, 0x31,
+         0xC0, 0xFF, 0xC0, 0x88, 0x86, 0x6E, 0x01, 0x00, 0x00, 0x66, 0x89, 0x86, 0x6C, 0x01, 0x00,
+         0x00,
+      ]),
+   ];
+
+   // Decoy 2: `props` is preserved in a callee-saved register across a call,
+   // but the caller-saved zeroed register (`w9` / `eax`) is clobbered by the
+   // call before the flag-clearing stores.
+   let no_dot_call_clobber: Vec<Op> = vec![
+      Op::Arm(&[0xAA00_03F3, 0x3945_EC08, 0x3905_E808, 0x5280_0009]),
+      Op::Pe(&[
+         0x49, 0x89, 0xD6, 0x80, 0xBA, 0x7B, 0x01, 0x00, 0x00, 0x0D, 0xC6, 0x82, 0x7A, 0x01, 0x00,
+         0x00, 0xFF, 0x31, 0xC0,
+      ]),
+      Op::Elf(&[
+         0x49, 0x89, 0xF6, 0x80, 0xBE, 0x7B, 0x01, 0x00, 0x00, 0x0D, 0xC6, 0x86, 0x7A, 0x01, 0x00,
+         0x00, 0xFF, 0x31, 0xC0,
+      ]),
+      Op::Call("other"),
+      Op::Arm(&[0x3905_BA69, 0x7902_DA69]),
+      Op::Pe(&[
+         0x41, 0x88, 0x86, 0x6E, 0x01, 0x00, 0x00, 0x66, 0x41, 0x89, 0x86, 0x6C, 0x01, 0x00, 0x00,
+      ]),
+      Op::Elf(&[
+         0x41, 0x88, 0x86, 0x6E, 0x01, 0x00, 0x00, 0x66, 0x41, 0x89, 0x86, 0x6C, 0x01, 0x00, 0x00,
+      ]),
+   ];
+
+   for target in targets() {
+      let (sigs, names) = scan(target, &avatar(&NO_DOT_ZERO_REG, &COLOR));
+      assert_eq!(sigs.avatar_render_rva, names.at("render"), "{target:?}");
+      assert_eq!(sigs.avatar_status_off, Some(0x17A), "{target:?}");
+      assert_eq!(sigs.avatar_mobile_off, Some(0x16C), "{target:?}");
+      assert_eq!(sigs.avatar_color_off, Some(0x68), "{target:?}");
+
+      let (sigs, _) = scan(target, &avatar(&NO_DOT_CLOBBERED_ZERO, &COLOR));
+      assert_eq!(
+         sigs.avatar_render_rva, None,
+         "{target:?}: clobbered zero reg must be rejected"
+      );
+
+      let (sigs, _) = scan(target, &avatar(&no_dot_call_clobber, &COLOR));
+      assert_eq!(
+         sigs.avatar_render_rva, None,
+         "{target:?}: call-clobbered zero reg must be rejected"
+      );
+
+      // Prologue stack probe (`__chkstk` / `___chkstk_darwin` /
+      // `__rust_probestack`) before reading `props` must NOT clear `props_arg`.
+      let mut probe_head = vec![
+         Op::Arm(&[0xD288_0009]),
+         Op::Pe(&[0xB8, 0x98, 0x10, 0x00, 0x00]),
+         Op::Elf(&[0xB8, 0x98, 0x10, 0x00, 0x00]),
+         Op::Call("other"),
+      ];
+      probe_head.extend_from_slice(&NO_DOT_ZERO_REG);
+      let (sigs, names) = scan(target, &avatar(&probe_head, &COLOR));
+      assert_eq!(
+         sigs.avatar_render_rva,
+         names.at("render"),
+         "{target:?}: stack probe in prologue must keep props"
+      );
+   }
+}

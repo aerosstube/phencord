@@ -27,11 +27,16 @@ use super::{
 };
 use crate::{
    func_decode::{
+      Change,
       Step,
       StepOp,
       arg0_reg,
       arg1_reg,
+      arm64_writes_reg,
+      change_of,
       decode_func,
+      is_callee_saved,
+      is_stack_probe_call,
       is_stack_reg,
    },
    image::{
@@ -98,32 +103,39 @@ fn decode_no_dot(img: &BinaryImage<'_>, head: &[Step]) -> Option<(i64, i64)> {
       Arch::X64 => arg1_reg(img),
    };
    let mut props_regs = HashSet::from([props_arg]);
+   let mut zero_regs = HashSet::new();
    let mut bytes = BTreeSet::new();
    let mut zero_bytes = BTreeSet::new();
    let mut halves = BTreeSet::new();
    let mut sizes = BTreeSet::new();
-   for step in head {
+   let is_zero = |reg: Option<u8>, imm: Option<u64>, zero_regs: &HashSet<u8>| {
+      imm == Some(0)
+         || reg.is_some_and(|r| !(img.arch == Arch::Arm64 && r == 31) && zero_regs.contains(&r))
+   };
+   for (idx, step) in head.iter().enumerate() {
       match step.op {
          StepOp::Store {
+            reg,
             base,
             offset,
             size: 1,
             imm,
-            ..
          } if props_regs.contains(&base) => {
             bytes.insert(offset);
-            if imm == Some(0) {
+            if is_zero(reg, imm, &zero_regs) {
                zero_bytes.insert(offset);
             }
          },
          StepOp::Store {
+            reg,
             base,
             offset,
             size: 2,
-            imm: Some(0),
-            ..
+            imm,
          } if props_regs.contains(&base) => {
-            halves.insert(offset);
+            if is_zero(reg, imm, &zero_regs) {
+               halves.insert(offset);
+            }
          },
          StepOp::Load {
             reg,
@@ -134,20 +146,71 @@ fn decode_no_dot(img: &BinaryImage<'_>, head: &[Step]) -> Option<(i64, i64)> {
             if props_regs.contains(&base) {
                sizes.insert(offset);
             }
-            props_regs.remove(&reg);
+            if !(img.arch == Arch::Arm64 && reg == 31) {
+               props_regs.remove(&reg);
+               zero_regs.remove(&reg);
+            }
          },
          StepOp::MovReg { rd, rm } => {
+            if img.arch == Arch::Arm64 && rd == 31 {
+               continue;
+            }
+            if img.arch == Arch::Arm64 && rm == 31 {
+               props_regs.remove(&rd);
+               zero_regs.insert(rd);
+               continue;
+            }
             if props_regs.contains(&rm) {
                props_regs.insert(rd);
             } else {
                props_regs.remove(&rd);
             }
+            if zero_regs.contains(&rm) {
+               zero_regs.insert(rd);
+            } else {
+               zero_regs.remove(&rd);
+            }
          },
-         StepOp::MovImm { reg, .. }
-         | StepOp::Load { reg, .. }
-         | StepOp::Addr { reg, .. }
-         | StepOp::AddImm { rd: reg, .. } => {
-            props_regs.remove(&reg);
+         StepOp::MovImm { reg, value } => {
+            if !(img.arch == Arch::Arm64 && reg == 31) {
+               props_regs.remove(&reg);
+               if value == 0 {
+                  zero_regs.insert(reg);
+               } else {
+                  zero_regs.remove(&reg);
+               }
+            }
+         },
+         StepOp::Load { reg, .. } | StepOp::Addr { reg, .. } | StepOp::AddImm { rd: reg, .. } => {
+            if !(img.arch == Arch::Arm64 && reg == 31) {
+               props_regs.remove(&reg);
+               zero_regs.remove(&reg);
+            }
+         },
+         StepOp::PreIdxLoad { base, .. } => {
+            props_regs.remove(&base);
+            zero_regs.remove(&base);
+            if img.arch == Arch::Arm64 {
+               if let Some(w) = img.read_u32(step.va) {
+                  props_regs.retain(|&r| !arm64_writes_reg(w, r));
+                  zero_regs.retain(|&r| !arm64_writes_reg(w, r));
+               }
+            }
+         },
+         StepOp::Call { .. } if is_stack_probe_call(img, head, idx) => {},
+         StepOp::Call { .. } | StepOp::IndirectBranch => {
+            props_regs.retain(|&r| is_callee_saved(img, r));
+            zero_regs.retain(|&r| is_callee_saved(img, r));
+         },
+         StepOp::Other if img.arch == Arch::X64 => {
+            props_regs.retain(|&r| change_of(img, step, r) == Change::No);
+            zero_regs.retain(|&r| change_of(img, step, r) == Change::No);
+         },
+         StepOp::Other if img.arch == Arch::Arm64 => {
+            if let Some(w) = img.read_u32(step.va) {
+               props_regs.retain(|&r| !arm64_writes_reg(w, r));
+               zero_regs.retain(|&r| !arm64_writes_reg(w, r));
+            }
          },
          _ => {},
       }

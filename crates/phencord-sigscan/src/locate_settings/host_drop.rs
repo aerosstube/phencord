@@ -18,6 +18,7 @@ use crate::{
    func_decode,
    image::{
       Arch,
+      BinaryFormat,
       BinaryImage,
    },
 };
@@ -367,6 +368,7 @@ fn find_unique_any_vtable_drop(
                   && img.find_function(drop_va).is_some_and(|r| {
                      r.start == drop_va && r.end.saturating_sub(r.start) >= MIN_DROP_FN_SIZE
                   })
+                  && is_tid_fn_start(img, tid_fn_va)
                   && fn_returns_type_id(img, tid_fn_va, tid_candidates)
                {
                   matches.insert(drop_va);
@@ -378,6 +380,69 @@ fn find_unique_any_vtable_drop(
    }
 
    (matches.len() == 1).then(|| *matches.iter().next().unwrap())
+}
+
+fn is_tid_fn_start(img: &BinaryImage<'_>, va: u64) -> bool {
+   if img.find_function(va).is_some_and(|r| r.start == va) {
+      return true;
+   }
+   // Windows PE `.pdata` omits leaf functions; `Any::type_id` stubs sit
+   // back-to-back in `.pdata` gaps after `ret` or padding boundaries.
+   if img.format != BinaryFormat::Pe {
+      return false;
+   }
+   if va == img.text.va {
+      return true;
+   }
+   match img.arch {
+      Arch::X64 => {
+         img.read_va(va.saturating_sub(1), 1)
+            .is_some_and(|b| matches!(b[0], 0xCC | 0x90 | 0xC3))
+      },
+      Arch::Arm64 => {
+         va.is_multiple_of(4)
+            && img.read_va(va.saturating_sub(4), 4).is_some_and(|b| {
+               matches!(
+                  u32::from_le_bytes(b.try_into().unwrap()),
+                  0xD65F_03C0 | 0x0000_0000 | 0xD503_201F | 0xD420_0000
+               )
+            })
+      },
+   }
+}
+
+fn is_arm64_branch_call_or_pad(w: u32) -> bool {
+   (w & 0x7C00_0000) == 0x1400_0000
+      || (w & 0xFF00_0010) == 0x5400_0000
+      || (w & 0x7E00_0000) == 0x3400_0000
+      || (w & 0x7E00_0000) == 0x3600_0000
+      || (w & 0xFEDF_F000) == 0xD61F_0000
+      || w == 0
+}
+
+/// Checks whether `target` is a tiny pure-leaf outlined epilogue (<= 4
+/// instructions ending in `ret`, e.g. Linux arm64 `ldr q0, [x9]; str q0, [x8];
+/// ret`).
+fn arm64_is_tiny_leaf_epilogue(img: &BinaryImage<'_>, target: u64) -> bool {
+   let len = usize::try_from(img.text.end_va().saturating_sub(target))
+      .unwrap_or(0)
+      .min(16);
+   let Some(bytes) = (img.text.contains_va(target) && target.is_multiple_of(4))
+      .then(|| img.read_va(target, len))
+      .flatten()
+   else {
+      return false;
+   };
+   for chunk in bytes.as_chunks::<4>().0 {
+      let w = u32::from_le_bytes(*chunk);
+      if w == 0xD65F_03C0 {
+         return true;
+      }
+      if is_arm64_branch_call_or_pad(w) {
+         return false;
+      }
+   }
+   false
 }
 
 fn fn_returns_type_id(img: &BinaryImage<'_>, fn_va: u64, tid_candidates: &[[u8; 16]]) -> bool {
@@ -398,26 +463,40 @@ fn arm64_fn_returns_type_id(
    let Some(bytes) = img.read_va(fn_va, max_len) else {
       return false;
    };
-   let mut pages = [None; 31];
-   let mut addrs = [None; 31];
-   let mut rodata_hits = Vec::new();
-   let mut vals = [0u64; 31];
-   let mut masks = [0u8; 31];
-   let mut imm64s = Vec::new();
+   let (mut pages, mut addrs, mut rodata_hits) = ([None; 31], [None; 31], Vec::new());
+   let (mut vals, mut masks, mut imm64s) = ([0u64; 31], [0u8; 31], Vec::new());
+   let mut saw_ret = false;
 
    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
       let va = fn_va + (i as u64) * 4;
       let w = u32::from_le_bytes(*chunk);
+      if w == 0xD65F_03C0 {
+         saw_ret = true;
+         break;
+      }
+      // Allow a single tail `b` only into a tiny leaf epilogue (`ldr q0; str
+      // q0; ret` on Linux arm64); reject all other calls, branches, or padding.
+      if (w & 0xFC00_0000) == 0x1400_0000 {
+         let target =
+            (va as i64).wrapping_add(sign_extend((w & 0x03FF_FFFF) as u64, 26) << 2) as u64;
+         if !arm64_is_tiny_leaf_epilogue(img, target) {
+            return false;
+         }
+         saw_ret = true;
+         break;
+      }
+      if is_arm64_branch_call_or_pad(w) {
+         return false;
+      }
       if !arm64_step_imm64(w, &mut vals, &mut masks, &mut imm64s) {
          arm64_step_rodata_16(img, va, w, &mut pages, &mut addrs, &mut rodata_hits);
       }
-      if rodata_hits.iter().any(|h| tid_candidates.contains(h)) {
-         return true;
-      }
-      // Stop at `ret`, unconditional tail `b`, or `udf #0` padding.
-      if w == 0xD65F_03C0 || (w & 0xFC00_0000) == 0x1400_0000 || w == 0 {
-         break;
-      }
+   }
+   if !saw_ret {
+      return false;
+   }
+   if rodata_hits.iter().any(|h| tid_candidates.contains(h)) {
+      return true;
    }
    for r in 0..31 {
       flush_arm64_imm64(vals[r], masks[r], &mut imm64s);
@@ -431,8 +510,8 @@ fn x64_fn_returns_type_id(img: &BinaryImage<'_>, fn_va: u64, tid_candidates: &[[
    use iced_x86::{
       Decoder,
       DecoderOptions,
-      Mnemonic,
-      OpKind,
+      Mnemonic as M,
+      OpKind as K,
    };
 
    let max_len = usize::try_from(img.text.end_va().saturating_sub(fn_va))
@@ -442,36 +521,44 @@ fn x64_fn_returns_type_id(img: &BinaryImage<'_>, fn_va: u64, tid_candidates: &[[
       return false;
    };
    let mut dec = Decoder::with_ip(64, bytes, fn_va, DecoderOptions::NONE);
-   let mut imm64s = Vec::new();
+   let (mut imm64s, mut rodata_matched, mut saw_ret) = (Vec::new(), false, false);
 
    while dec.can_decode() {
       let insn = dec.decode();
+      if insn.is_invalid() {
+         return false;
+      }
+      if insn.mnemonic() == M::Ret {
+         saw_ret = true;
+         break;
+      }
+      if matches!(
+         insn.op0_kind(),
+         K::NearBranch16 | K::NearBranch32 | K::NearBranch64 | K::FarBranch16 | K::FarBranch32
+      ) || matches!(
+         insn.mnemonic(),
+         M::Call | M::Jmp | M::Int3 | M::Int | M::Ud2 | M::Ud0 | M::Ud1 | M::Syscall | M::Hlt
+      ) {
+         return false;
+      }
       if insn.is_ip_rel_memory_operand() {
-         let addr = insn.ip_rel_memory_address();
-         if let Some(tid) = img.read_va(addr, 16) {
-            let arr: [u8; 16] = tid.try_into().unwrap();
-            if tid_candidates.contains(&arr) {
-               return true;
-            }
+         if let Some(tid) = img.read_va(insn.ip_rel_memory_address(), 16) {
+            rodata_matched |= tid_candidates.contains(&tid.try_into().unwrap());
          }
-      } else if insn.mnemonic() == Mnemonic::Mov
+      } else if insn.mnemonic() == M::Mov
          && insn.op_count() == 2
-         && insn.op1_kind() == OpKind::Immediate64
+         && insn.op1_kind() == K::Immediate64
       {
          let v = insn.immediate64();
          if !imm64s.contains(&v) {
             imm64s.push(v);
          }
       }
-      if matches!(
-         insn.mnemonic(),
-         Mnemonic::Ret | Mnemonic::Int3 | Mnemonic::Jmp
-      ) {
-         break;
-      }
    }
-   arm64_pair_candidates(&imm64s)
-      .is_some_and(|cands| cands.iter().any(|c| tid_candidates.contains(c)))
+   saw_ret
+      && (rodata_matched
+         || arm64_pair_candidates(&imm64s)
+            .is_some_and(|cands| cands.iter().any(|c| tid_candidates.contains(c))))
 }
 
 #[cfg(not(any(target_arch = "x86_64", feature = "all-targets")))]
@@ -624,6 +711,7 @@ mod tests {
 
       let starts = vec![
          text_va + sidebar_off as u64,
+         text_va + helper_off as u64,
          text_va + caller_off as u64,
          text_va + helper_off as u64,
          text_va + tid_fn_off as u64,
@@ -835,5 +923,518 @@ mod tests {
             "stub at {tid_stub_off:#x} should resolve HostState drop"
          );
       }
+   }
+
+   #[test]
+   fn arm64_ignores_decoy_vtable_whose_slot_is_not_a_leaf_type_id_getter() {
+      let base = 0x1_0000_0000u64;
+      let text_va = base + 0x1000;
+      let rodata_va = base + 0x4000;
+      let data_va = base + 0x6000;
+      let tid_lo: u64 = 0x7E66_2611_725F_66B5;
+      let tid_hi: u64 = 0xFD02_213B_7944_C490;
+
+      let sidebar_off = 0x00usize;
+      let helper_off = 0x10usize;
+      let caller_off = 0x40usize;
+      let tid_fn_off = 0xA0usize;
+      let decoy_call_off = 0xC0usize;
+      let decoy_branch_off = 0xE0usize;
+      let decoy_long_off = 0x100usize;
+      let decoy_mid_host_off = 0x160usize;
+      let decoy_mid_slot_off = 0x164usize; // mid-function, not in function_starts
+      let decoy_tail_bad_off = 0x180usize;
+      let bad_epilogue_off = 0x1A0usize;
+      let outlined_tid_off = 0x1C0usize;
+      let good_epilogue_off = 0x1E0usize;
+      let drop_off = 0x200usize;
+      let decoy_drop_off = 0x300usize;
+
+      let mut text = vec![0u8; 0x400];
+      write_arm64(&mut text, sidebar_off, &[0xD65F_03C0]);
+      write_arm64(&mut text, helper_off, &[0xD65F_03C0]);
+      let bl_sidebar = arm64_bl(
+         text_va + caller_off as u64 + 32,
+         text_va + sidebar_off as u64,
+      );
+      write_arm64(&mut text, caller_off, &[
+         arm64_movz(10, (tid_lo & 0xFFFF) as u16, 0),
+         arm64_movk(10, ((tid_lo >> 16) & 0xFFFF) as u16, 1),
+         arm64_movk(10, ((tid_lo >> 32) & 0xFFFF) as u16, 2),
+         arm64_movk(10, ((tid_lo >> 48) & 0xFFFF) as u16, 3),
+         arm64_movz(11, (tid_hi & 0xFFFF) as u16, 0),
+         arm64_movk(11, ((tid_hi >> 16) & 0xFFFF) as u16, 1),
+         arm64_movk(11, ((tid_hi >> 32) & 0xFFFF) as u16, 2),
+         arm64_movk(11, ((tid_hi >> 48) & 0xFFFF) as u16, 3),
+         bl_sidebar,
+         0xD65F_03C0,
+      ]);
+      // Real leaf Any::type_id<HostState>
+      write_arm64(&mut text, tid_fn_off, &[
+         arm64_adrp(9, text_va + tid_fn_off as u64, rodata_va + 0x10),
+         arm64_add_imm(9, 9, 0x10),
+         0xD65F_03C0,
+      ]);
+      // Decoy 1: loads HostState TypeId, then calls helper before ret
+      let bl_helper = arm64_bl(
+         text_va + decoy_call_off as u64 + 8,
+         text_va + helper_off as u64,
+      );
+      write_arm64(&mut text, decoy_call_off, &[
+         arm64_adrp(9, text_va + decoy_call_off as u64, rodata_va + 0x10),
+         arm64_add_imm(9, 9, 0x10),
+         bl_helper,
+         0xD65F_03C0,
+      ]);
+      // Decoy 2: loads HostState TypeId, then conditional branch `b.ne +4`
+      // before ret
+      write_arm64(&mut text, decoy_branch_off, &[
+         arm64_adrp(9, text_va + decoy_branch_off as u64, rodata_va + 0x10),
+         arm64_add_imm(9, 9, 0x10),
+         0x5400_0021, // b.ne +1 insn
+         0xD65F_03C0,
+      ]);
+      // Decoy 3: loads HostState TypeId, then continues past 48 bytes before
+      // ret
+      let mut long_insns = vec![
+         arm64_adrp(9, text_va + decoy_long_off as u64, rodata_va + 0x10),
+         arm64_add_imm(9, 9, 0x10),
+      ];
+      long_insns.extend(std::iter::repeat_n(0xD503_201F, 12)); // 12 NOPs -> ret at +56
+      long_insns.push(0xD65F_03C0);
+      write_arm64(&mut text, decoy_long_off, &long_insns);
+      // Decoy 4: valid leaf sequence starting 4 bytes inside another function
+      write_arm64(&mut text, decoy_mid_host_off, &[
+         0xAA00_03E1, // mov x1, x0
+         arm64_adrp(9, text_va + decoy_mid_slot_off as u64, rodata_va + 0x10),
+         arm64_add_imm(9, 9, 0x10),
+         0xD65F_03C0,
+      ]);
+      // Decoy 5: tail-jumps to a non-leaf function that calls a helper
+      let b_bad = 0x1400_0000
+         | ((((bad_epilogue_off as i64 - (decoy_tail_bad_off as i64 + 8)) >> 2) as u32)
+            & 0x03FF_FFFF);
+      write_arm64(&mut text, decoy_tail_bad_off, &[
+         arm64_adrp(9, text_va + decoy_tail_bad_off as u64, rodata_va + 0x10),
+         arm64_add_imm(9, 9, 0x10),
+         b_bad,
+      ]);
+      write_arm64(&mut text, bad_epilogue_off, &[
+         arm64_bl(
+            text_va + bad_epilogue_off as u64,
+            text_va + helper_off as u64,
+         ),
+         0xD65F_03C0,
+      ]);
+      // Valid Linux arm64 outlined tail epilogue (`adrp; add; b tiny_leaf`)
+      let b_good = 0x1400_0000
+         | ((((good_epilogue_off as i64 - (outlined_tid_off as i64 + 8)) >> 2) as u32)
+            & 0x03FF_FFFF);
+      write_arm64(&mut text, outlined_tid_off, &[
+         arm64_adrp(9, text_va + outlined_tid_off as u64, rodata_va + 0x10),
+         arm64_add_imm(9, 9, 0x10),
+         b_good,
+      ]);
+      write_arm64(&mut text, good_epilogue_off, &[
+         0x3DC0_0120, // ldr q0, [x9]
+         0x3D80_0100, // str q0, [x8]
+         0xD65F_03C0, // ret
+      ]);
+      write_arm64(&mut text, drop_off, &[0xD65F_03C0]);
+      write_arm64(&mut text, decoy_drop_off, &[0xD65F_03C0]);
+
+      let mut rodata = vec![0u8; 0x40];
+      rodata[0x10..0x18].copy_from_slice(&tid_lo.to_le_bytes());
+      rodata[0x18..0x20].copy_from_slice(&tid_hi.to_le_bytes());
+
+      let starts = vec![
+         text_va + sidebar_off as u64,
+         text_va + helper_off as u64,
+         text_va + caller_off as u64,
+         text_va + tid_fn_off as u64,
+         text_va + decoy_call_off as u64,
+         text_va + decoy_branch_off as u64,
+         text_va + decoy_long_off as u64,
+         text_va + decoy_mid_host_off as u64,
+         text_va + decoy_tail_bad_off as u64,
+         text_va + bad_epilogue_off as u64,
+         text_va + outlined_tid_off as u64,
+         text_va + good_epilogue_off as u64,
+         text_va + drop_off as u64,
+         text_va + decoy_drop_off as u64,
+      ];
+
+      for decoy_slot in [
+         decoy_call_off,
+         decoy_branch_off,
+         decoy_long_off,
+         decoy_mid_slot_off,
+         decoy_tail_bad_off,
+      ] {
+         // Decoy alongside real vtable must be ignored (no ambiguity).
+         let mut data_both = vec![0u8; 0x40];
+         write_vtable(
+            &mut data_both,
+            0x00,
+            text_va + decoy_drop_off as u64,
+            0x668,
+            8,
+            text_va + decoy_slot as u64,
+         );
+         write_vtable(
+            &mut data_both,
+            0x20,
+            text_va + drop_off as u64,
+            0x668,
+            8,
+            text_va + tid_fn_off as u64,
+         );
+         let img_both = BinaryImage {
+            format:          BinaryFormat::MachO,
+            arch:            Arch::Arm64,
+            base_va:         base,
+            slide:           0,
+            text:            Section {
+               name:       "__text".to_owned(),
+               va:         text_va,
+               bytes:      &text,
+               executable: true,
+            },
+            rodata:          vec![Section {
+               name:       "__const".to_owned(),
+               va:         rodata_va,
+               bytes:      &rodata,
+               executable: false,
+            }],
+            data:            vec![Section {
+               name:       "__data".to_owned(),
+               va:         data_va,
+               bytes:      &data_both,
+               executable: false,
+            }],
+            function_starts: starts.clone(),
+            pointer_mode:    PointerMode::Direct,
+            relocs:          Vec::new(),
+            build_id:        None,
+         };
+         assert_eq!(
+            locate_host_state_drop(&img_both, text_va + sidebar_off as u64, 0x3E8),
+            Some(0x1000 + drop_off as u64),
+            "arm64 decoy slot at {decoy_slot:#x} should be ignored alongside real vtable"
+         );
+
+         // Decoy alone must return None (no false hit).
+         let mut data_only = vec![0u8; 0x20];
+         write_vtable(
+            &mut data_only,
+            0x00,
+            text_va + decoy_drop_off as u64,
+            0x668,
+            8,
+            text_va + decoy_slot as u64,
+         );
+         let img_only = BinaryImage {
+            data: vec![Section {
+               name:       "__data".to_owned(),
+               va:         data_va,
+               bytes:      &data_only,
+               executable: false,
+            }],
+            ..img_both
+         };
+         assert_eq!(
+            locate_host_state_drop(&img_only, text_va + sidebar_off as u64, 0x3E8),
+            None,
+            "arm64 decoy slot at {decoy_slot:#x} alone must not match"
+         );
+      }
+
+      // Valid Linux arm64 outlined tail-epilogue `Any::type_id` resolves.
+      let mut data_outlined = vec![0u8; 0x20];
+      write_vtable(
+         &mut data_outlined,
+         0x00,
+         text_va + drop_off as u64,
+         0x5C0,
+         8,
+         text_va + outlined_tid_off as u64,
+      );
+      let img_outlined = BinaryImage {
+         format:          BinaryFormat::Elf,
+         arch:            Arch::Arm64,
+         base_va:         base,
+         slide:           0,
+         text:            Section {
+            name:       ".text".to_owned(),
+            va:         text_va,
+            bytes:      &text,
+            executable: true,
+         },
+         rodata:          vec![Section {
+            name:       ".rodata".to_owned(),
+            va:         rodata_va,
+            bytes:      &rodata,
+            executable: false,
+         }],
+         data:            vec![Section {
+            name:       ".data.rel.ro".to_owned(),
+            va:         data_va,
+            bytes:      &data_outlined,
+            executable: false,
+         }],
+         function_starts: starts.clone(),
+         pointer_mode:    PointerMode::Direct,
+         relocs:          Vec::new(),
+         build_id:        None,
+      };
+      assert_eq!(
+         locate_host_state_drop(&img_outlined, text_va + sidebar_off as u64, 0x3E8),
+         Some(0x1000 + drop_off as u64),
+         "arm64 outlined tail-epilogue Any::type_id should resolve"
+      );
+
+      // Windows PE ARM64 omits leaf `Any::type_id` from `.pdata`
+      // (`function_starts`).
+      let mut pe_starts = starts;
+      pe_starts.retain(|&s| s != text_va + tid_fn_off as u64);
+      let mut data_pe = vec![0u8; 0x20];
+      write_vtable(
+         &mut data_pe,
+         0x00,
+         text_va + drop_off as u64,
+         0x668,
+         8,
+         text_va + tid_fn_off as u64,
+      );
+      let img_pe = BinaryImage {
+         format: BinaryFormat::Pe,
+         data: vec![Section {
+            name:       ".rdata".to_owned(),
+            va:         data_va,
+            bytes:      &data_pe,
+            executable: false,
+         }],
+         function_starts: pe_starts,
+         ..img_outlined
+      };
+      assert_eq!(
+         locate_host_state_drop(&img_pe, text_va + sidebar_off as u64, 0x3E8),
+         Some(0x1000 + drop_off as u64),
+         "PE ARM64 pdata-less leaf Any::type_id after udf #0 padding should resolve"
+      );
+   }
+
+   #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+   #[test]
+   fn x64_ignores_decoy_vtable_whose_slot_is_not_a_leaf_type_id_getter() {
+      let base = 0x1_4000_0000u64;
+      let text_va = base + 0x1000;
+      let rodata_va = base + 0x4000;
+      let tid_lo: u64 = 0x7E66_2611_725F_66B5;
+      let tid_hi: u64 = 0xFD02_213B_7944_C490;
+      let tid_va = rodata_va + 0x20;
+
+      let sidebar_off = 0x00usize;
+      let helper_off = 0x10usize;
+      let caller_off = 0x40usize;
+      let tid_fn_off = 0xA0usize;
+      let decoy_call_off = 0xC0usize;
+      let decoy_jcc_off = 0xE0usize;
+      let decoy_long_off = 0x100usize;
+      let decoy_mid_host_off = 0x180usize;
+      let decoy_mid_slot_off = 0x181usize; // 1 byte past function start
+      let drop_off = 0x200usize;
+      let decoy_drop_off = 0x280usize;
+
+      let mut text = vec![0x90u8; 0x300];
+      text[sidebar_off] = 0xC3;
+      text[helper_off] = 0xC3;
+
+      let pcmpeqb_va = text_va + caller_off as u64;
+      let disp_pcmpeqb = (tid_va as i64 - (pcmpeqb_va + 8) as i64) as i32;
+      text[caller_off..caller_off + 4].copy_from_slice(&[0x66, 0x0F, 0x74, 0x05]);
+      text[caller_off + 4..caller_off + 8].copy_from_slice(&disp_pcmpeqb.to_le_bytes());
+      let call_va = pcmpeqb_va + 8;
+      let rel_call = ((text_va + sidebar_off as u64) as i64 - (call_va + 5) as i64) as i32;
+      text[caller_off + 8] = 0xE8;
+      text[caller_off + 9..caller_off + 13].copy_from_slice(&rel_call.to_le_bytes());
+      text[caller_off + 13] = 0xC3;
+
+      let write_movups = |buf: &mut [u8], off: usize| {
+         let va = text_va + off as u64;
+         let disp = (tid_va as i64 - (va + 7) as i64) as i32;
+         buf[off..off + 3].copy_from_slice(&[0x0F, 0x10, 0x05]);
+         buf[off + 3..off + 7].copy_from_slice(&disp.to_le_bytes());
+      };
+
+      // Real leaf getter
+      write_movups(&mut text, tid_fn_off);
+      text[tid_fn_off + 7] = 0xC3;
+
+      // Decoy 1: loads TypeId then calls helper before ret
+      write_movups(&mut text, decoy_call_off);
+      let dcall_va = text_va + decoy_call_off as u64 + 7;
+      let drel = ((text_va + helper_off as u64) as i64 - (dcall_va + 5) as i64) as i32;
+      text[decoy_call_off + 7] = 0xE8;
+      text[decoy_call_off + 8..decoy_call_off + 12].copy_from_slice(&drel.to_le_bytes());
+      text[decoy_call_off + 12] = 0xC3;
+
+      // Decoy 2: loads TypeId then conditional branch `jne +0` before ret
+      write_movups(&mut text, decoy_jcc_off);
+      text[decoy_jcc_off + 7..decoy_jcc_off + 10].copy_from_slice(&[0x75, 0x00, 0xC3]);
+
+      // Decoy 3: loads TypeId then NOPs past 48 bytes before ret
+      write_movups(&mut text, decoy_long_off);
+      text[decoy_long_off + 56] = 0xC3;
+
+      // Decoy 4: valid leaf getter starting 1 byte inside another function
+      // (`push rbp` precedes it, not `int3`/`nop`/`ret` padding).
+      text[decoy_mid_host_off] = 0x55;
+      write_movups(&mut text, decoy_mid_slot_off);
+      text[decoy_mid_slot_off + 7] = 0xC3;
+
+      text[drop_off] = 0xC3;
+      text[decoy_drop_off] = 0xC3;
+
+      let starts = vec![
+         text_va + sidebar_off as u64,
+         text_va + helper_off as u64,
+         text_va + caller_off as u64,
+         text_va + tid_fn_off as u64,
+         text_va + decoy_call_off as u64,
+         text_va + decoy_jcc_off as u64,
+         text_va + decoy_long_off as u64,
+         text_va + decoy_mid_host_off as u64,
+         text_va + drop_off as u64,
+         text_va + decoy_drop_off as u64,
+      ];
+
+      for decoy_slot in [
+         decoy_call_off,
+         decoy_jcc_off,
+         decoy_long_off,
+         decoy_mid_slot_off,
+      ] {
+         let mut ro_both = vec![0u8; 0x80];
+         ro_both[0x20..0x28].copy_from_slice(&tid_lo.to_le_bytes());
+         ro_both[0x28..0x30].copy_from_slice(&tid_hi.to_le_bytes());
+         write_vtable(
+            &mut ro_both,
+            0x40,
+            text_va + decoy_drop_off as u64,
+            0x668,
+            8,
+            text_va + decoy_slot as u64,
+         );
+         write_vtable(
+            &mut ro_both,
+            0x60,
+            text_va + drop_off as u64,
+            0x668,
+            8,
+            text_va + tid_fn_off as u64,
+         );
+         let img_both = BinaryImage {
+            format:          BinaryFormat::Pe,
+            arch:            Arch::X64,
+            base_va:         base,
+            slide:           0,
+            text:            Section {
+               name:       ".text".to_owned(),
+               va:         text_va,
+               bytes:      &text,
+               executable: true,
+            },
+            rodata:          vec![Section {
+               name:       ".rdata".to_owned(),
+               va:         rodata_va,
+               bytes:      &ro_both,
+               executable: false,
+            }],
+            data:            Vec::new(),
+            function_starts: starts.clone(),
+            pointer_mode:    PointerMode::Direct,
+            relocs:          Vec::new(),
+            build_id:        None,
+         };
+         assert_eq!(
+            locate_host_state_drop(&img_both, text_va + sidebar_off as u64, 0x3E8),
+            Some(0x1000 + drop_off as u64),
+            "x64 decoy slot at {decoy_slot:#x} should be ignored alongside real vtable"
+         );
+
+         let mut ro_only = vec![0u8; 0x60];
+         ro_only[0x20..0x28].copy_from_slice(&tid_lo.to_le_bytes());
+         ro_only[0x28..0x30].copy_from_slice(&tid_hi.to_le_bytes());
+         write_vtable(
+            &mut ro_only,
+            0x40,
+            text_va + decoy_drop_off as u64,
+            0x668,
+            8,
+            text_va + decoy_slot as u64,
+         );
+         let img_only = BinaryImage {
+            rodata: vec![Section {
+               name:       ".rdata".to_owned(),
+               va:         rodata_va,
+               bytes:      &ro_only,
+               executable: false,
+            }],
+            ..img_both
+         };
+         assert_eq!(
+            locate_host_state_drop(&img_only, text_va + sidebar_off as u64, 0x3E8),
+            None,
+            "x64 decoy slot at {decoy_slot:#x} alone must not match"
+         );
+      }
+
+      // Windows PE x64 omits back-to-back leaf `Any::type_id` stubs in `.pdata`
+      // gaps; a stub preceded by `0xCC` (`int3`) resolves without a `.pdata`
+      // entry.
+      let mut pe_text = text.clone();
+      pe_text[tid_fn_off - 1] = 0xCC;
+      let mut pe_starts = starts;
+      pe_starts.retain(|&s| s != text_va + tid_fn_off as u64);
+      let mut ro_pe = vec![0u8; 0x60];
+      ro_pe[0x20..0x28].copy_from_slice(&tid_lo.to_le_bytes());
+      ro_pe[0x28..0x30].copy_from_slice(&tid_hi.to_le_bytes());
+      write_vtable(
+         &mut ro_pe,
+         0x40,
+         text_va + drop_off as u64,
+         0x668,
+         8,
+         text_va + tid_fn_off as u64,
+      );
+      let img_pe = BinaryImage {
+         format:          BinaryFormat::Pe,
+         arch:            Arch::X64,
+         base_va:         base,
+         slide:           0,
+         text:            Section {
+            name:       ".text".to_owned(),
+            va:         text_va,
+            bytes:      &pe_text,
+            executable: true,
+         },
+         rodata:          vec![Section {
+            name:       ".rdata".to_owned(),
+            va:         rodata_va,
+            bytes:      &ro_pe,
+            executable: false,
+         }],
+         data:            Vec::new(),
+         function_starts: pe_starts,
+         pointer_mode:    PointerMode::Direct,
+         relocs:          Vec::new(),
+         build_id:        None,
+      };
+      assert_eq!(
+         locate_host_state_drop(&img_pe, text_va + sidebar_off as u64, 0x3E8),
+         Some(0x1000 + drop_off as u64),
+         "PE x64 pdata-less leaf Any::type_id after int3 padding should resolve"
+      );
    }
 }

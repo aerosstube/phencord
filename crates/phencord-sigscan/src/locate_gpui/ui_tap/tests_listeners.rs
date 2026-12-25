@@ -235,6 +235,65 @@ mod x64 {
    }
 
    #[test]
+   fn rejects_split_register_ten_drain_sequences_across_bases() {
+      let emit_takes_r15 = |t: &mut Text| {
+         // movq 0x448(%r15), %rax
+         t.x64(&[0x49, 0x8B, 0x87]).x64(&0x448u32.to_le_bytes());
+         for k in 0..3u32 {
+            let y = 0x2D0 + k * 0x18;
+            for (d, val) in [(y, 0u32), (y + 8, 8u32), (y + 0x10, 0u32)] {
+               // movq $val, d(%r15)
+               t.x64(&[0x49, 0xC7, 0x87])
+                  .x64(&d.to_le_bytes())
+                  .x64(&val.to_le_bytes());
+            }
+         }
+         t.x64(&[0xC3]);
+      };
+
+      // Case 1: drain 0 (`0x198`) on `r12`, drains 1..10 (`0x1b0..=0x270`) on
+      // `r15` with `known_mouse_down_off = None` must not match `0x1b0` in
+      // `by_base[r15]`.
+      let mut t1 = Text::default();
+      let f1 = t1.func();
+      t1.x64(&[0x49, 0x8D, 0x9C, 0x24])
+         .x64(&0x198u32.to_le_bytes());
+      for k in 1..10u32 {
+         let off = 0x198 + k * 0x18;
+         t1.x64(&[0x49, 0x8D, 0x9F]).x64(&off.to_le_bytes());
+      }
+      emit_takes_r15(&mut t1);
+      let img1 = t1.image(Arch::X64, BinaryFormat::Elf);
+      let steps1 = func_decode::decode_func_at(&img1, f1);
+      assert_eq!(
+         extract_listener_offsets(Arch::X64, &steps1, 0x448, 0x3C0, None),
+         None
+      );
+
+      // Case 2: drains 0..9 (`0x198..=0x258`) on `r15`, 10th drain (`0x270`) on
+      // `r12` must be rejected even with `known_mouse_down_off = Some(0x198)`.
+      let mut t2 = Text::default();
+      let f2 = t2.func();
+      for k in 0..9u32 {
+         let off = 0x198 + k * 0x18;
+         t2.x64(&[0x49, 0x8D, 0x9F]).x64(&off.to_le_bytes());
+      }
+      let tenth: u32 = 0x198 + 9 * 0x18;
+      t2.x64(&[0x49, 0x8D, 0x9C, 0x24]).x64(&tenth.to_le_bytes());
+      emit_takes_r15(&mut t2);
+      let img2 = t2.image(Arch::X64, BinaryFormat::Elf);
+      let steps2 = func_decode::decode_func_at(&img2, f2);
+      assert_eq!(
+         extract_listener_offsets(Arch::X64, &steps2, 0x448, 0x3C0, Some(0x198)),
+         None
+      );
+      assert_eq!(
+         extract_listener_offsets(Arch::X64, &steps2, 0x448, 0x3C0, None),
+         None
+      );
+   }
+
+   #[test]
    fn extracts_x64_app_propagate_off_with_spills_and_rejects_ambiguous() {
       let mut t = Text::default();
       let good = dispatch_mouse_event(&mut t, 0x5F0, 2, true);

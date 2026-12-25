@@ -143,6 +143,7 @@ fn find_nine_mouse_drains(
       }
    }
 
+   let all_offs: Vec<i64> = all_adds.iter().map(|&(_, off)| off).collect();
    let mut match_hit: Option<(u8, i64)> = None;
    for (base, offs) in by_base {
       let mut tried = HashSet::new();
@@ -153,9 +154,15 @@ fn find_nine_mouse_drains(
          {
             continue;
          }
-         if !offs[..start_idx].contains(&(md - VEC_STRIDE))
+         let Some(first_all) = all_adds
+            .iter()
+            .position(|&(rn, off)| rn == base && off == md)
+         else {
+            continue;
+         };
+         if !all_offs[..first_all].contains(&(md - VEC_STRIDE))
             && has_ordered_progression(&offs[start_idx..], md, MOUSE_VEC_COUNT, VEC_STRIDE)
-            && !has_ordered_progression(&offs[start_idx..], md, MOUSE_VEC_COUNT + 1, VEC_STRIDE)
+            && !has_ordered_progression(&all_offs[first_all..], md, MOUSE_VEC_COUNT + 1, VEC_STRIDE)
          {
             match match_hit {
                None => match_hit = Some((base, md)),

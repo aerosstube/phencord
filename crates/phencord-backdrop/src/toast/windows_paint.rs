@@ -28,10 +28,11 @@ use crate::windows::win32::{
    SRCCOPY,
    SelectObject,
    create_dib_from_bgra,
-   window_dpi,
 };
 
-/// Paints the whole card in memory and shows it in one go.
+/// Paints the whole card in memory and shows it in one go, for the `dpi` that
+/// the card was measured with. The mouse is asked by the same, and the window
+/// may lie on a monitor with another one by now.
 ///
 /// # Safety
 /// Must be called during `WM_PAINT` with a valid `hwnd` and paint `hdc`.
@@ -39,6 +40,7 @@ pub(super) unsafe fn paint_toast_buffered(
    hwnd: *mut c_void,
    hdc: *mut c_void,
    mode: &WinRenderMode,
+   dpi: u32,
 ) {
    let mut client = Rect::default();
    // SAFETY: `hwnd` is live, `client` is one `RECT`.
@@ -54,8 +56,7 @@ pub(super) unsafe fn paint_toast_buffered(
    if width == 0 || height == 0 {
       return;
    }
-   // SAFETY: as above.
-   let scale = f64::from(unsafe { window_dpi(hwnd) }) / 96.0;
+   let scale = f64::from(dpi) / 96.0;
    let skin = skin::worn();
    let mut pixels = vec![0u8; width * height * 4];
    let texts = win_card::draw(

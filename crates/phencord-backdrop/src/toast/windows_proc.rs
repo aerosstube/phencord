@@ -354,14 +354,14 @@ pub(super) unsafe extern "system" fn wnd_proc(
                .lock()
                .unwrap_or_else(PoisonError::into_inner)
                .as_ref()
-               .map(WinSession::snapshot);
+               .map(|sess| (sess.snapshot(), sess.dpi));
             // SAFETY: Paired `BeginPaint`/`EndPaint` on `WM_PAINT`.
             unsafe {
                let mut ps: PaintStruct = std::mem::zeroed();
                let hdc = BeginPaint(hwnd, &mut ps);
                if !hdc.is_null() {
-                  if let Some(mode) = snap {
-                     paint_toast_buffered(hwnd, hdc, &mode);
+                  if let Some((mode, dpi)) = snap {
+                     paint_toast_buffered(hwnd, hdc, &mode, dpi);
                   }
                   EndPaint(hwnd, &ps);
                }

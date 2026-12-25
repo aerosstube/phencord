@@ -738,3 +738,40 @@ fn a_long_translation_keeps_its_lines() {
    }
    assert_eq!(h.plugin().cached_translation(MID), Some("one\ntwo"));
 }
+
+#[test]
+fn in_flight_draft_caches_under_its_original_language_and_service() {
+   let mut h = TestHarnessV2::<Translate>::new();
+   h.enable().unwrap();
+   h.set_setting("autoTranslate", SettingValue::Bool(true));
+   h.set_setting("service", SettingValue::String("google".to_owned()));
+   h.set_setting("sentInput", SettingValue::String("auto".to_owned()));
+   h.set_setting("sentOutput", SettingValue::String("es".to_owned()));
+
+   click_with(&mut h, "good morning");
+   assert_eq!(h.host().http_requests.len(), 1);
+
+   // User switches language and service before the response returns.
+   h.set_setting("sentOutput", SettingValue::String("fr".to_owned()));
+   h.set_setting("sentInput", SettingValue::String("en".to_owned()));
+   h.set_setting("service", SettingValue::String("deepl".to_owned()));
+   answer(&mut h, "buenos dias", "en");
+
+   let outgoing = json!({ "content": "good morning" }).to_string();
+   // Must not poison the new language/service cache entry.
+   assert_eq!(h.dispatch_outgoing(&outgoing), Verdict::Pass);
+
+   // Changing only service back still misses until src and dst match too.
+   h.set_setting("service", SettingValue::String("google".to_owned()));
+   assert_eq!(h.dispatch_outgoing(&outgoing), Verdict::Pass);
+   h.set_setting("sentInput", SettingValue::String("auto".to_owned()));
+   assert_eq!(h.dispatch_outgoing(&outgoing), Verdict::Pass);
+
+   // Original (google, auto -> es) hits the cached Spanish translation.
+   h.set_setting("sentOutput", SettingValue::String("es".to_owned()));
+   let Verdict::Modified(rewritten) = h.dispatch_outgoing(&outgoing) else {
+      panic!("expected cached Spanish translation for original settings");
+   };
+   let parsed: Value = serde_json::from_str(&rewritten).unwrap();
+   assert_eq!(parsed["content"], "buenos dias");
+}

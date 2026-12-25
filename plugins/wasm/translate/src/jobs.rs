@@ -39,8 +39,8 @@ pub enum JobKind {
 pub struct Job {
    pub kind:    JobKind,
    pub service: TranslateService,
-   src:         String,
-   dst:         String,
+   pub src:     String,
+   pub dst:     String,
    parts:       VecDeque<String>,
    done:        String,
    detected:    Option<String>,

@@ -196,18 +196,32 @@ impl Translate {
       self.jobs.has_message(msg_id) || self.pending_rest.values().any(|id| id == msg_id)
    }
 
-   fn draft_cache_key(settings: &TranslateSettings, text: &str) -> Option<String> {
+   fn draft_cache_key_for(
+      service: TranslateService,
+      src: &str,
+      dst: &str,
+      text: &str,
+   ) -> Option<String> {
       let trimmed = text.trim();
       if trimmed.is_empty() || trimmed.len() > MAX_DRAFT_CACHE_KEY_BYTES {
          return None;
       }
       Some(format!(
          "{}:{}:{}:{}",
-         TranslateService::from_setting(&settings.service).as_str(),
-         settings.sent_input.trim(),
-         settings.sent_output.trim(),
+         service.as_str(),
+         src.trim(),
+         dst.trim(),
          trimmed
       ))
+   }
+
+   fn draft_cache_key(settings: &TranslateSettings, text: &str) -> Option<String> {
+      Self::draft_cache_key_for(
+         TranslateService::from_setting(&settings.service),
+         &settings.sent_input,
+         &settings.sent_output,
+         text,
+      )
    }
 }
 
@@ -520,6 +534,8 @@ impl PluginV2 for Translate {
       };
       if let Some(job) = self.jobs.answer(parsed) {
          let kind = job.kind.clone();
+         let src = job.src.clone();
+         let dst = job.dst.clone();
          let result = job.result();
          match kind {
             JobKind::Message(msg_id) => {
@@ -530,7 +546,7 @@ impl PluginV2 for Translate {
                });
             },
             JobKind::Draft(draft) => {
-               if let Some(key) = Self::draft_cache_key(cx.settings(), &draft) {
+               if let Some(key) = Self::draft_cache_key_for(service, &src, &dst, &draft) {
                   self.draft_cache.insert(key, result.text.clone());
                }
                // It may be another message by now.

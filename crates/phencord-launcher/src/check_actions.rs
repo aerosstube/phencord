@@ -64,8 +64,19 @@ pub(crate) fn format_actions_report(
          let core_ok = a.core_resolved_count();
          let total_ok = a.resolved_count();
          let total = ActionSigs::TOTAL_FIELDS;
-         let effective_ok =
-            total_ok + usize::from(inlined_opts_ok) + usize::from(optional_inner_ok);
+         let legacy_mark_guilds_ok = a.ops.mark_guilds_read_spawn_rva.is_some()
+            && a.ops.mark_guilds_read_detach_rva.is_some()
+            && a.ops.mark_guilds_read_fut_size.is_some();
+         let skip_mark_guilds_fn = a.ops.mark_guilds_read_fn_rva.is_none() && legacy_mark_guilds_ok;
+         let skip_mark_guilds_legacy = a.ops.mark_guilds_read_fn_rva.is_some()
+            && a.ops.mark_guilds_read_spawn_rva.is_none()
+            && a.ops.mark_guilds_read_detach_rva.is_none()
+            && a.ops.mark_guilds_read_fut_size.is_none();
+         let effective_ok = total_ok
+            + usize::from(inlined_opts_ok)
+            + usize::from(optional_inner_ok)
+            + usize::from(skip_mark_guilds_fn)
+            + if skip_mark_guilds_legacy { 3 } else { 0 };
          let status = if core_ok == ActionSigs::CORE_FIELDS && effective_ok == total {
             "[OK]  "
          } else {
@@ -86,6 +97,25 @@ pub(crate) fn format_actions_report(
                },
                None if name == "rest.inner_attempt_poll_rva" && optional_inner_ok => {
                   let _ = writeln!(out, "       [SKIP] {name:<34} = optional (not resolved)");
+               },
+               None if name == "ops.mark_guilds_read_fn_rva" && skip_mark_guilds_fn => {
+                  let _ = writeln!(
+                     out,
+                     "       [SKIP] {name:<34} = unused (legacy op resolved)"
+                  );
+               },
+               None
+                  if matches!(
+                     name,
+                     "ops.mark_guilds_read_spawn_rva"
+                        | "ops.mark_guilds_read_detach_rva"
+                        | "ops.mark_guilds_read_fut_size"
+                  ) && skip_mark_guilds_legacy =>
+               {
+                  let _ = writeln!(
+                     out,
+                     "       [SKIP] {name:<34} = unused (direct fn resolved)"
+                  );
                },
                None => {
                   let _ = writeln!(out, "       [FAIL] {name:<34} = NONE");
@@ -438,17 +468,61 @@ mod tests {
             mark_guilds_read_spawn_rva:   Some(75),
             mark_guilds_read_detach_rva:  Some(76),
             mark_guilds_read_fut_size:    Some(77),
-            mark_guilds_read_fn_rva:      Some(80),
+            mark_guilds_read_fn_rva:      None,
             pick_status_rva:              Some(78),
             status_label_rva:             Some(79),
          },
          ..ActionSigs::default()
       };
-      let text = format_actions_report(BinaryFormat::MachO, &Ok(sigs));
-      assert!(text.starts_with("[OK]   actions      -> (25/25 core, 83/84 total)\n"));
+      // Legacy layout: spawn/detach/fut_size resolved, fn_rva skipped.
+      let legacy_text = format_actions_report(BinaryFormat::MachO, &Ok(sigs.clone()));
+      assert!(legacy_text.starts_with("[OK]   actions      -> (25/25 core, 82/84 total)\n"));
       assert!(
-         text.contains("[SKIP] rest.inner_attempt_poll_rva        = optional (not resolved)\n")
+         legacy_text
+            .contains("[SKIP] rest.inner_attempt_poll_rva        = optional (not resolved)\n")
       );
+      assert!(
+         legacy_text
+            .contains("[SKIP] ops.mark_guilds_read_fn_rva        = unused (legacy op resolved)\n")
+      );
+      assert!(!legacy_text.contains("[FAIL]"));
+
+      // Direct fn layout: fn_rva resolved, legacy trio skipped.
+      let mut direct = sigs.clone();
+      direct.ops.mark_guilds_read_spawn_rva = None;
+      direct.ops.mark_guilds_read_detach_rva = None;
+      direct.ops.mark_guilds_read_fut_size = None;
+      direct.ops.mark_guilds_read_fn_rva = Some(80);
+      let direct_text = format_actions_report(BinaryFormat::MachO, &Ok(direct));
+      assert!(direct_text.starts_with("[OK]   actions      -> (25/25 core, 80/84 total)\n"));
+      assert!(
+         direct_text
+            .contains("[SKIP] ops.mark_guilds_read_spawn_rva     = unused (direct fn resolved)\n")
+      );
+      assert!(
+         direct_text
+            .contains("[SKIP] ops.mark_guilds_read_detach_rva    = unused (direct fn resolved)\n")
+      );
+      assert!(
+         direct_text
+            .contains("[SKIP] ops.mark_guilds_read_fut_size      = unused (direct fn resolved)\n")
+      );
+      assert!(!direct_text.contains("[FAIL]"));
+
+      // Neither variant resolved -> FAIL.
+      let mut neither = sigs.clone();
+      neither.ops.mark_guilds_read_spawn_rva = None;
+      neither.ops.mark_guilds_read_detach_rva = None;
+      neither.ops.mark_guilds_read_fut_size = None;
+      let neither_text = format_actions_report(BinaryFormat::MachO, &Ok(neither));
+      assert!(neither_text.starts_with("[FAIL] actions      -> (25/25 core, 79/84 total)\n"));
+
+      // Partial legacy trio without fn_rva -> FAIL.
+      let mut partial = sigs;
+      partial.ops.mark_guilds_read_detach_rva = None;
+      let partial_text = format_actions_report(BinaryFormat::MachO, &Ok(partial));
+      assert!(partial_text.starts_with("[FAIL] actions      -> (25/25 core, 81/84 total)\n"));
+      assert!(partial_text.contains("[FAIL] ops.mark_guilds_read_fn_rva        = NONE\n"));
    }
 
    #[test]

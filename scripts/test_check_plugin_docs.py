@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -91,19 +92,30 @@ class PluginDocsTests(unittest.TestCase):
         two = MARKED.replace("| A cat |", "| A cat. It runs 2.5 times a day. *Sleeps a lot. Eats.* |")
         said = {"ClearURLs": "Cleans links", "FakeNitro": "Sends pictures", "oneko": "A cat. It runs 2.5 times a day."}
         self.assertEqual(cpd.other_words(two, said), [])
-        self.assertEqual(cpd.other_words(MARKED.replace("| A cat |", "| Runs 2.5 times a day. |"), said | {"oneko": "Runs 2.5 times a day"}), [])
+        self.assertEqual(cpd.other_words(MARKED.replace("| A cat |", "| Purrs! It sleeps. *A lot.* |"), said | {"oneko": "Purrs! It sleeps."}), [])
+
+    def test_a_single_sentence_has_a_period_only_in_front_of_small_print(self):
+        said = {"ClearURLs": "Cleans links", "FakeNitro": "Sends pictures", "oneko": "Shows *a* cat 2.5 times a day"}
+        for cell, wrong_cards in (("day", 0), ("day. *Not on | Linux.*", 0), ("day.", 1), ("day.. *Not on Linux.*", 1)):
+            rows = MARKED.replace("| A cat |", f"| Shows *a* cat 2.5 times a {cell} |")
+            self.assertEqual(len(cpd.other_words(rows, said)), wrong_cards, cell)
 
     def test_what_a_card_says_comes_out_of_the_code(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             sources = {
-                "plugins/wasm/oneko/src/lib.rs": '#[phencord_sdk::plugin_v2(\n    name = "oneko",\n    description = "Says \\"meow\\" once",\n)]\nstruct A;\n#[setting(description = "Other")]',
+                "plugins/wasm/oneko/src/lib.rs": '#[phencord_sdk::plugin_v2(\n    name = "oneko",\n    // description = "Old",\n    description = "Says \\"meow\\" \\\n        once",\n)]\nstruct A;\n    #[setting(\n        description = "Other"\n    )]',
                 cpd.NATIVE_SPEC: 'description: "Not this one"\nconst A: PluginSpec = PluginSpec {\n   id: "fakeNitro",\n   name:             "FakeNitro",\n   description:      "Sends pictures",\n};',
             }
             for path, text in sources.items():
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text, encoding="utf-8")
             self.assertEqual(cpd.descriptions(root), {"oneko": 'Says "meow" once', "FakeNitro": "Sends pictures"})
+            for path, text in sources.items():
+                (root / path).write_text(re.sub(r'\n +description\b[^,]*,', "", text), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "no description"):
+                    cpd.descriptions(root)
+                (root / path).write_text(text, encoding="utf-8")
 
     def test_the_headline_counts_all_plugins(self):
         self.assertEqual(wrong(readme=README.replace("### 3", "### 2")), ["README.md: says ['2'] plugins with the names, there are 3"])

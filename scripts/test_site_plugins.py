@@ -262,6 +262,16 @@ class RepositoryTests(unittest.TestCase):
         window = (docs.ROOT / sp.NATIVE_WINDOW).read_text(encoding="utf-8")
         self.assertEqual({field for *_, field in sp.NATIVE_SETTING.findall(window)}, set(fields) - {"enabled"})
 
+    def test_the_window_of_fakenitro_may_quote(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = small_repository(folder)
+            window = (root / sp.NATIVE_WINDOW).read_text(encoding="utf-8")
+            plain = '"Show emoji sent this way like real ones, only on your screen"'
+            self.assertIn(plain, window)
+            write(root / sp.NATIVE_WINDOW, window.replace(plain, '"Show \\"fake\\" emoji \\\n            like real ones"'))
+            native = sp.read_plugins(root)[1]
+        self.assertEqual({setting.label: setting.about for setting in native.settings}["Transform Emojis"], 'Show "fake" emoji like real ones.')
+
     def test_what_a_setting_does_is_said_in_plain_words(self):
         for plugin in PLUGINS.values():
             for setting in plugin.settings:

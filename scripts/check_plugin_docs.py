@@ -25,10 +25,12 @@ NATIVE_SPEC = "crates/phencord-host/src/plugins/registry.rs"
 
 ATTRIBUTE_NAME = re.compile(r'#\[(?:phencord_sdk::)?plugin(?:_v\d+)?\([^#]*?\bname\s*=\s*"([^"]+)"')
 NATIVE_NAME = re.compile(rf'\bPluginSpec \{{[^}}]*?\bname:\s*"{NATIVE}"')
-DESCRIPTION = re.compile(r'\bdescription\s*[=:]\s*"((?:[^"\\]|\\.)*)"')
+# A field stands on a line of its own, so one behind // is none. The attribute or the spec around it ends with a bracket.
+DESCRIPTION = re.compile(r'^\s*description\s*[=:]\s*("(?:[^"\\]|\\.)*")', re.MULTILINE | re.DOTALL)
+END = re.compile(r"^\s*[)}](?:\]|;)", re.MULTILINE)
 ROW = re.compile(r"^\| \*\*(.+?)\*\* \|", re.MULTILINE)
-# The name of a plugin and what it does, without the small print in italics.
-CARD = re.compile(r"^\| \*\*(.+?)\*\* \| (.+?)(?: \*[^|]*\*)? \| (?:✓|part|-) \|", re.MULTILINE)
+# What a plugin does, with the small print in italics behind it.
+CELL = re.compile(r"(.+?)(?: \*([^*]+)\*)?")
 COUNT = re.compile(r"\b(\d+) built-in plugins\b")
 MARKS = re.compile(r"^\| \*\*.+?\*\* \| .* \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \|$", re.MULTILINE)
 TOTALS = re.compile(r"^\| Plugins that do something\b[^|]*\| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$", re.MULTILINE)
@@ -74,18 +76,42 @@ def too_good(plugins, asked):
     ]
 
 
+def text_of(literal):
+    """The text of a Rust string literal. A backslash at the end of a line joins it with the next one."""
+    return re.sub(r"\\(?:\n\s*|(.))", lambda escape: escape[1] or "", literal[1:-1])
+
+
+def description_of(name, code, start):
+    """What the attribute or the spec at `start` says that the plugin does."""
+    end = END.search(code, start)
+    said = end and DESCRIPTION.search(code, start, end.start())
+    if not said:
+        sys.exit(f"{name}: no description in its attribute")
+    return text_of(said[1])
+
+
 def descriptions(root):
     """What the card of every plugin says, by its name."""
     sources = [path.read_text(encoding="utf-8") for path in (root / "plugins" / "wasm").glob("*/src/**/*.rs")]
-    found = {name[1]: DESCRIPTION.search(text, name.start()) for text in sources if (name := ATTRIBUTE_NAME.search(text))}
+    found = {name[1]: description_of(name[1], text, name.start()) for text in sources if (name := ATTRIBUTE_NAME.search(text))}
     spec = (root / NATIVE_SPEC).read_text(encoding="utf-8")
-    found[NATIVE] = DESCRIPTION.search(spec, NATIVE_NAME.search(spec).start())
-    return {name: said[1].replace(r"\"", '"') for name, said in found.items()}
+    return found | {NATIVE: description_of(NATIVE, spec, NATIVE_NAME.search(spec).start())}
+
+
+def cell_of(line):
+    """What the row of a plugin says it does, and its small print."""
+    return CELL.fullmatch(line[ROW.match(line).end() : MARKS.match(line).start(1)].strip(" |")).groups()
+
+
+def card_of(line):
+    """The words of a row for the settings. A single sentence has a period only in front of small print."""
+    does, small_print = cell_of(line)
+    return does.removesuffix(".") if small_print and not re.search(r"[.!?] ", does) else does
 
 
 def other_words(plugins, said):
-    """Cards that say something else than `plugins`, the text of the list. A single sentence has no period there."""
-    cards = {name: does if ". " in does else does.rstrip(".") for name, does in CARD.findall(plugins)}
+    """Cards that say something else than `plugins`, the text of the list."""
+    cards = {ROW.match(line)[1]: card_of(line) for line in plugins.splitlines() if MARKS.match(line)}
     return [f"{LIST}: {name} {card!r}, in the settings {said.get(name)!r}" for name, card in cards.items() if said.get(name) != card]
 
 

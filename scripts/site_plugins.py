@@ -103,12 +103,12 @@ ASKED_AT_START = "no-telemetry"
 UNITS = {"min": " minutes", "s": " seconds"}
 
 HEADING = re.compile(r"^## (.+)$")
-CELL = re.compile(r"(.+?)(?: \*(.+)\*)?")
 WORDS = re.compile(r"(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]{2})")
 TOKEN = re.compile(r'//[^\n]*|"(?:[^"\\]|\\.)*"|-?\d[\w.]*|\w+(?:::\w+)*!?|\S', re.DOTALL)
 ATTRIBUTE = re.compile(r"#\[(?:phencord_sdk::)?(plugin(?:_v\d+)?\()")
 SETTINGS_TYPE = re.compile(r"\btype Settings = (\w+);")
-NATIVE_SETTING = re.compile(r'b\.(?:switch_row|card_title)\((?:\s*"[^"]*",)?\s*"([^"]+)".*?"([^"]+)".*?\bfn_cfg\.(\w+)', re.DOTALL)
+STRING = r'("(?:[^"\\]|\\.)*")'
+NATIVE_SETTING = re.compile(rf'b\.(?:switch_row|card_title)\((?:\s*"[^"]*",)?\s*{STRING}.*?{STRING}.*?\bfn_cfg\.(\w+)', re.DOTALL)
 EXAMPLE_IDS = re.compile(r"\d{15,}(?:,\d{15,})*")
 WEBSITE = re.compile(r"[\w-]+(?:\.[\w-]+)+")
 
@@ -146,11 +146,6 @@ def tokens_of(code):
     return deque(token for token in TOKEN.findall(code) if not token.startswith("//"))
 
 
-def text_of(literal):
-    """The text of a Rust string literal. A backslash at the end of a line joins it with the next one."""
-    return re.sub(r"\\(?:\n\s*|(.))", lambda escape: escape[1] or "", literal[1:-1])
-
-
 def group_of(tokens, end, code, names):
     """Everything up to the closing bracket, as a list and as the `name = value` or `name: value` pairs."""
     values, pairs = [], {}
@@ -186,7 +181,7 @@ def value_of(tokens, code, names=None):
     if token in "([":
         value = group_of(tokens, {"(": ")", "[": "]"}[token], code, names)[0]
     elif token[0] == '"':
-        value = text_of(token)
+        value = docs.text_of(token)
     elif re.match(r"-?\d", token):
         value = float(re.match(r"-?[\d_.]+", token)[0].replace("_", ""))
     elif token in ("true", "false"):
@@ -334,7 +329,8 @@ def native_plugin(root):
     defaults = value_of(tokens_of(defaults), code)
     sizes = tuple(spoken_number(size, "px") for size in constant("MEDIA_SIZES", code))
     settings = []
-    for label, about, field in NATIVE_SETTING.findall((root / NATIVE_WINDOW).read_text(encoding="utf-8")):
+    for *words, field in NATIVE_SETTING.findall((root / NATIVE_WINDOW).read_text(encoding="utf-8")):
+        label, about = map(docs.text_of, words)
         unit = "px" if field.endswith("_size") else ""
         plain = setting_of({"label": label, "description": about, "default": defaults[field], "unit": unit})
         settings.append(Setting(label, plain.default, sizes if unit else (), plain.about))
@@ -355,7 +351,7 @@ def native_code(root):
 
 
 def read_rows(root):
-    """The rows of docs/PLUGINS.md as (heading, name, text of the plugin, marks)."""
+    """The rows of docs/PLUGINS.md as (heading, name, what it does, small print, marks)."""
     group, rows = "", []
     for line in (root / docs.LIST).read_text(encoding="utf-8").splitlines():
         if heading := HEADING.match(line):
@@ -364,7 +360,7 @@ def read_rows(root):
             marks = docs.MARKS.match(line)
             if not marks:
                 raise ValueError(f"{docs.LIST} does not say where {row[1]} works")
-            rows.append((group, row[1], line[row.end() : marks.start(1)].strip(" |"), marks.groups()))
+            rows.append((group, row[1], *docs.cell_of(line), marks.groups()))
     return rows
 
 
@@ -382,8 +378,7 @@ def read_plugins(root):
     """All plugins, in the order of docs/PLUGINS.md."""
     code = {docs.NATIVE: native_plugin(root), **wasm_plugins(root)}
     plugins = []
-    for group, name, text, marks in read_rows(root):
-        does, limits = CELL.fullmatch(text).groups()
+    for group, name, does, limits, marks in read_rows(root):
         systems = {system: MARKS[mark] for system, mark in zip(SYSTEMS, marks)}
         texts = {"group": group, "does": does.rstrip(".") + ".", "limits": limits or ""}
         plugins.append(Plugin(name, in_words(name), slug_of(name), marks=systems, **texts, **code[name]))

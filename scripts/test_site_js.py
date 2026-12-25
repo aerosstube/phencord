@@ -218,5 +218,44 @@ class CompareTests(unittest.TestCase):
         self.assertEqual((answer["seen"], answer["glides"]), ([66, 20, 80], []))
 
 
+SNOW_LOADER = """
+const [script, iso, search, ownSrc, existing] = process.argv.slice(1);
+const appended = [];
+const FixedDate = class extends Date { constructor(...a) { super(...(a.length ? a : [iso])); } };
+const head = { appendChild: (node) => appended.push({ src: node.src, async: node.async }) };
+const document = {
+  head,
+  currentScript: ownSrc ? { getAttribute: () => ownSrc } : null,
+  querySelector: (sel) => (existing === 'yes' && sel.includes('snow.js') ? {} : null),
+  querySelectorAll: () => [],
+  createElement: () => ({}),
+};
+new Function('document', 'navigator', 'location', 'Date', script)(document, { userAgent: '' }, { search }, FixedDate);
+console.log(JSON.stringify(appended));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "site.js needs Node.js to run")
+class HolidaySnowLoaderTests(unittest.TestCase):
+    def loaded(self, iso, search="", own_src="site.js", existing="no"):
+        done = subprocess.run(["node", "-e", SNOW_LOADER, SITE_JS.read_text(encoding="utf-8"), iso, search, own_src, existing], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_snow_is_not_fetched_outside_the_holidays(self):
+        for iso in ("2026-12-14T12:00:00", "2027-01-15T12:00:00", "2027-07-01T12:00:00"):
+            self.assertEqual(self.loaded(iso), [], iso)
+
+    def test_snow_loads_async_during_the_holidays_and_resolves_relative_paths(self):
+        for iso in ("2026-12-15T12:00:00", "2026-12-25T12:00:00", "2027-01-14T12:00:00"):
+            self.assertEqual(self.loaded(iso, "", "../../site.js"), [{"src": "../../snow.js", "async": True}], iso)
+        self.assertEqual(self.loaded("2026-12-25T12:00:00", "", "/some/path/site.js"), [{"src": "/some/path/snow.js", "async": True}])
+
+    def test_query_flag_overrides_the_date_and_avoids_duplicates(self):
+        self.assertEqual(self.loaded("2027-07-01T12:00:00", "?newyear=1"), [{"src": "snow.js", "async": True}])
+        self.assertEqual(self.loaded("2026-12-25T12:00:00", "?newyear=0"), [])
+        self.assertEqual(self.loaded("2026-12-25T12:00:00", "", "site.js", "yes"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

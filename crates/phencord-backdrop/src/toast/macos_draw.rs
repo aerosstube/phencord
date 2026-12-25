@@ -119,7 +119,12 @@ pub(super) unsafe fn draw_card_shell(bounds: CGRect, skin: &Skin) {
 
 /// Fills the card with `picture`, round corners included.
 unsafe fn draw_picture(card: CGRect, picture: &Picture) {
-   let row = picture.width * 4;
+   let Some(row) = picture.width.checked_mul(4) else {
+      return;
+   };
+   if row == 0 || picture.pixels.is_empty() || !picture.pixels.len().is_multiple_of(row) {
+      return;
+   }
    // SAFETY: AppKit copies `picture`, which has that many rows of `row` bytes,
    // before `initWithBitmapDataPlanes` is asked to draw it, and the graphics
    // state is saved and restored around the clip.

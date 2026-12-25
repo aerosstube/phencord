@@ -159,7 +159,7 @@ pub(crate) fn cmd_check(app_arg: Option<PathBuf>, json_out: bool) -> Result<()> 
    match &report.settings {
       Ok(s) => {
          println!(
-            "[OK]   settings     -> guards={:?}, page_vis={:?} (p{}), section={:?} (page_off={:?}), sidebar={:?}, overlay={:?} (vec_push={:?}, grow={:?}, defer={:?}, layer_prio={:?}, mark_modal={:?}), win_dirty={:?} (inv={:?}, ref={:?}), push={:?} (grow={:?}, entries={:?}, entry_sz={:?}), row={:?} (click_vt={:?}+{:?}), heading={:?}, exp={:?}, sep={:?}, selected={:?}@{:?}, setter={:?}, changed={:?}, select={:?}, notify={:?}, title={:?}/{:?}, icons={}",
+            "[OK]   settings     -> guards={:?}, page_vis={:?} (p{}), section={:?} (page_off={:?}), sidebar={:?}, host_drop={:?}, overlay={:?} (vec_push={:?}, grow={:?}, defer={:?}, layer_prio={:?}, mark_modal={:?}), win_dirty={:?} (inv={:?}, ref={:?}), push={:?} (grow={:?}, entries={:?}, entry_sz={:?}), row={:?} (click_vt={:?}+{:?}), heading={:?}, exp={:?}, sep={:?}, selected={:?}@{:?}, setter={:?}, changed={:?}, select={:?}, notify={:?}, title={:?}/{:?}, icons={}",
             s.visibility_guards
                .iter()
                .map(|g| format!("{:#x}", g.cmp_rva))
@@ -169,6 +169,7 @@ pub(crate) fn cmd_check(app_arg: Option<PathBuf>, json_out: bool) -> Result<()> 
             s.section_rva.map(|r| format!("{r:#x}")),
             s.page_offset.map(|o| format!("{o:#x}")),
             s.sidebar_rva.map(|r| format!("{r:#x}")),
+            s.host_state_drop_rva.map(|r| format!("{r:#x}")),
             s.overlay_render_rva.map(|r| format!("{r:#x}")),
             s.overlay_vec_push_rva.map(|r| format!("{r:#x}")),
             s.overlay_grow_one_rva.map(|r| format!("{r:#x}")),

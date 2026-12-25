@@ -73,6 +73,25 @@ fn a_fast_mouse_leaves_no_gaps() {
 }
 
 #[test]
+fn no_dots_come_back_where_the_mouse_was() {
+   for step in [5.0, 9.0, 14.0, 23.0] {
+      let mut pile = Pile::full(1);
+      let mut x = 100.0;
+      while x < 300.0 {
+         pile.sweep([[x, -2.0], [x + step, -2.0]], FRAME, SIZE);
+         x += step;
+      }
+      // It goes on snowing, and every place is as bare as the next one.
+      for _ in 0..40 {
+         pile.grow(0.25);
+         let swept = pile.stretches(SIZE[0]);
+         let dots = swept.iter().filter(|s| s.from > 110.0 && s.to < 290.0);
+         assert_eq!(dots.count(), 0, "{step}: {swept:?}");
+      }
+   }
+}
+
+#[test]
 fn it_stays_when_the_mouse_is_somewhere_else() {
    let mut pile = Pile::full(1);
    let away = [
@@ -175,4 +194,72 @@ fn it_fits_a_panel_that_got_another_width() {
          .iter()
          .any(|stretch| (stretch.from..stretch.to).contains(&400.0))
    );
+}
+
+#[test]
+fn non_finite_and_non_positive_inputs_never_corrupt_or_panic() {
+   let mut pile = Pile::full(9);
+   assert!(pile.stretches(0.0).is_empty());
+   assert!(pile.stretches(-50.0).is_empty());
+   assert!(pile.stretches(f32::NAN).is_empty());
+   assert!(pile.stretches(f32::INFINITY).is_empty());
+
+   for bad_size in [
+      [0.0, 12.0],
+      [-10.0, 12.0],
+      [f32::NAN, 12.0],
+      [f32::INFINITY, 12.0],
+      [400.0, 0.0],
+      [400.0, -5.0],
+      [400.0, f32::NAN],
+      [400.0, f32::INFINITY],
+   ] {
+      assert!(
+         !pile.sweep([[10.0, -4.0], [100.0, -4.0]], FRAME, bad_size),
+         "sweep must ignore {bad_size:?}"
+      );
+      assert!(
+         !pile.drop_all(50.0, bad_size),
+         "drop_all must ignore {bad_size:?}"
+      );
+   }
+   assert!(pile.grains().is_empty());
+   assert_eq!(pile.stretches(SIZE[0]), [Stretch {
+      from:  0.0,
+      to:    SIZE[0],
+      depth: 1.0,
+   }]);
+
+   // NaN push in drop_all clamps to 0.0 instead of spawning NaN-velocity
+   // grains, and NaN / negative fall delta preserves live grains intact.
+   assert!(pile.drop_all(f32::NAN, [40.0, 10.0]));
+   let before_grains = pile.grains().to_vec();
+   assert!(!before_grains.is_empty());
+   pile.fall(f32::NAN);
+   pile.fall(-1.0);
+   pile.fall(0.0);
+   assert_eq!(pile.grains(), before_grains.as_slice());
+   pile.fall(FRAME);
+   assert!(
+      pile
+         .grains()
+         .iter()
+         .all(|g| g.x.is_finite() && g.y.is_finite() && g.alpha.is_finite())
+   );
+
+   // Partial growth on a newly created swept pile grows both swept and unswept
+   // stretches smoothly and clears `lack` once full.
+   let mut young = Pile::new(4);
+   assert!(wipe(&mut young, 160.0, 240.0, -1.0));
+   assert_eq!(depth(&young, 200.0), 0.0);
+   let unswept_before = depth(&young, 20.0);
+   young.grow(TIME_TO_GROW * 0.25);
+   assert!(depth(&young, 200.0) > 0.2);
+   assert!(depth(&young, 20.0) > unswept_before + 0.2);
+   young.grow(TIME_TO_GROW * 2.0);
+   assert_eq!(young.stretches(SIZE[0]), [Stretch {
+      from:  0.0,
+      to:    SIZE[0],
+      depth: 1.0,
+   }]);
 }

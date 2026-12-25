@@ -296,10 +296,7 @@ pub(super) fn record_session_dismissal(target: &DismissTarget) {
 
 /// Called by `native_input` when the computer wakes up
 /// (`NSWorkspaceDidWakeNotification` on macOS, `WM_POWERBROADCAST` on Windows).
-#[cfg_attr(
-   not(any(target_os = "macos", target_os = "windows", test)),
-   allow(dead_code)
-)]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn on_system_wake() {
    let mut g = GLOBAL_UPDATER
       .lock()

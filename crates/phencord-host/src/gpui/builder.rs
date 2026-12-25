@@ -11,7 +11,6 @@ use super::{
    callbacks::{
       ACTION_MD_VTBL,
       BACKDROP_MD_VTBL,
-      RESTART_MD_VTBL,
    },
    raw_div::{
       RawAnyElement,
@@ -190,10 +189,6 @@ impl Builder {
       self.on_mouse_down_vtable(d, &BACKDROP_MD_VTBL)
    }
 
-   pub(super) fn on_mouse_down_restart(&self, d: RawDiv) -> RawDiv {
-      self.on_mouse_down_vtable(d, &RESTART_MD_VTBL)
-   }
-
    /// Validates URL/symbols and constructs the native `RawImg` handle strictly
    /// before allocating a `RawDiv` so failure never leaks Discord-heap state.
    fn prepare_img(
@@ -270,14 +265,32 @@ impl Builder {
 
    /// Prepares a local-file `RawImg` for a theme `::before` / `::after`
    /// `content: url(...)` rule before allocating its outer `RawDiv`.
-   ///
-   /// Applies `object-fit` (defaulting to CSS `fill`) strictly when sigscan
-   /// proved the handle field offset and discriminants on this Discord build;
-   /// otherwise silently leaves Discord's default fit untouched.
    pub(super) fn prepare_pseudo_file_img(
       &self,
       path: &str,
       style: &phencord_themes::ElementStyle,
+   ) -> Option<(DivChildImgFn, RawImg)> {
+      self.prepare_pseudo_file_img_with(path, style, |img_style| {
+         img_style.size(gpui_frac(1.0), gpui_frac(1.0));
+         if !style.corner_radii.is_empty() {
+            img_style.write_corner_radii(&style.corner_radii);
+         }
+         img_style.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+      })
+   }
+
+   /// Prepares a local-file `RawImg` for a theme `::before` / `::after` rule
+   /// with custom inline `StyleRefinement` configuration (used by lying snow
+   /// stretches).
+   ///
+   /// Applies `object-fit` (defaulting to CSS `fill`) strictly when sigscan
+   /// proved the handle field offset and discriminants on this Discord build;
+   /// otherwise silently leaves Discord's default fit untouched.
+   pub(super) fn prepare_pseudo_file_img_with(
+      &self,
+      path: &str,
+      style: &phencord_themes::ElementStyle,
+      configure_img: impl FnOnce(&mut StyleMut<'_>),
    ) -> Option<(DivChildImgFn, RawImg)> {
       if path.is_empty() {
          return None;
@@ -325,11 +338,7 @@ impl Builder {
             THEME_PSEUDO_IMG_ID.len(),
          );
          let mut img_style = StyleMut::new(raw_img.as_mut_ptr(), st);
-         img_style.size(gpui_frac(1.0), gpui_frac(1.0));
-         if !style.corner_radii.is_empty() {
-            img_style.write_corner_radii(&style.corner_radii);
-         }
-         img_style.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+         configure_img(&mut img_style);
       }
       Some((child_img, raw_img))
    }
@@ -337,6 +346,21 @@ impl Builder {
    /// A picture from a file on this computer, `None` when this build of Discord
    /// has no way to show one.
    pub(super) fn file_img(&self, id: &'static str, path: &str, size: [f32; 2]) -> Option<RawDiv> {
+      self.file_img_of(id, path, size.map(gpui_px), false)
+   }
+
+   /// The same as wide as its place, the picture is stretched to it.
+   pub(super) fn wide_file_img(&self, id: &'static str, path: &str, height: f32) -> Option<RawDiv> {
+      self.file_img_of(id, path, [gpui_frac(1.0), gpui_px(height)], true)
+   }
+
+   fn file_img_of(
+      &self,
+      id: &'static str,
+      path: &str,
+      size: [u64; 2],
+      stretch: bool,
+   ) -> Option<RawDiv> {
       let (Some(from_url), Some(into_elem), Some(child_img), Some(st), Some(kind)) = (
          self.sym.img_from_url,
          self.sym.img_into_element,
@@ -354,14 +378,22 @@ impl Builder {
       if handle.is_null() || !unsafe { super::file_img::address_to_file(handle, path, kind) } {
          return None;
       }
+      if let Some(fit) = self.sym.img_object_fit.filter(|_| stretch) {
+         // SAFETY: `address_to_file` has seen that the handle is ours alone,
+         // and the scanner has proved where it keeps its fit.
+         unsafe { *handle.cast::<u8>().add(fit.handle_off) = fit.fill };
+      }
       let mut raw_img = RawImg::zeroed();
       let mut parent = self.raw_div();
+      if stretch {
+         parent = self.style_div(parent, |s| s.width(gpui_frac(1.0)));
+      }
       let mut out = RawDiv::zeroed();
-      // SAFETY: the same calls as in `prepare_img`, with sizes in points.
+      // SAFETY: the same calls as in `prepare_img`.
       unsafe {
          into_elem(&raw mut raw_img, handle, id.as_ptr(), id.len());
          let mut style = StyleMut::new(raw_img.as_mut_ptr(), st);
-         style.size(gpui_px(size[0]), gpui_px(size[1]));
+         style.size(size[0], size[1]);
          child_img(&raw mut out, &raw mut parent, &raw mut raw_img);
       }
       Some(out)

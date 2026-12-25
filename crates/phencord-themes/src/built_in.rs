@@ -78,6 +78,8 @@ pub static BUILT_IN: [BuiltInTheme; 12] = [
       "snow-icon-a-light.webp",
       "snow-icon-b.webp",
       "snow-icon-b-light.webp",
+      "snow-icon-c.webp",
+      "snow-icon-c-light.webp",
       "snow-avatar.webp",
       "snow-avatar-light.webp",
    ]),
@@ -147,7 +149,14 @@ mod tests {
             let rules = &sheet.for_mode(mode).elements.rules;
             for picture in rules
                .iter()
-               .filter_map(|rule| rule.style.content_image.as_deref())
+               .flat_map(|rule| {
+                  rule
+                     .style
+                     .content_image
+                     .as_deref()
+                     .into_iter()
+                     .chain(rule.style.content_picks.iter().map(String::as_str))
+               })
                .chain(wallpaper)
             {
                assert!(brings.contains(&picture), "{} {picture}", theme.file);

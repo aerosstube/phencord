@@ -4,6 +4,7 @@
 //!
 //! The cards are drawn once in the background and kept in `cache/theme-cards`.
 
+pub(crate) mod board;
 mod from_picture;
 mod look;
 #[cfg(test)] mod tests;
@@ -50,6 +51,7 @@ use phencord_themes::{
    built_in::{
       BUILT_IN,
       BuiltInTheme,
+      NEW_YEAR,
       built_in,
    },
    css::{
@@ -124,28 +126,29 @@ pub(crate) fn forget() {
 /// Everything on the page. Never waits for the disk: a thread looks at the
 /// folders and calls `refresh` when there is something new.
 pub(crate) fn entries(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) -> Arc<Vec<Entry>> {
+   let supports_wallpaper = phencord_backdrop::supports_wallpaper();
    let listed = LISTED_FOR
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .replace(mode);
    if listed != Some(mode) {
-      look_again(paths, mode, refresh);
+      look_again(paths, mode, supports_wallpaper, refresh);
    }
    LIST
       .read()
       .unwrap_or_else(PoisonError::into_inner)
       .clone()
-      .unwrap_or_else(|| Arc::new(own_themes()))
+      .unwrap_or_else(|| Arc::new(own_themes(supports_wallpaper, crate::holiday::is_now())))
 }
 
-fn own_themes() -> Vec<Entry> {
-   BUILT_IN
+fn own_themes(supports_wallpaper: bool, holidays: bool) -> Vec<Entry> {
+   let mut themes: Vec<Entry> = BUILT_IN
       .iter()
       .map(|theme| {
          Entry {
             file:  theme.file.to_owned(),
             name:  title(theme.file, &parse_theme_header(theme.css).0),
-            group: if theme.wallpaper.is_some() {
+            group: if supports_wallpaper && theme.wallpaper.is_some() {
                Group::Wallpapers
             } else {
                Group::Colors
@@ -153,11 +156,16 @@ fn own_themes() -> Vec<Entry> {
             kind:  Kind::Theme,
          }
       })
-      .collect()
+      .collect();
+   // Around New Year everybody looks for this one.
+   if holidays {
+      themes.sort_by_key(|theme| theme.file != NEW_YEAR);
+   }
+   themes
 }
 
-fn list(paths: &PhencordPaths) -> Vec<Entry> {
-   let mut list = own_themes();
+pub(crate) fn list_for(paths: &PhencordPaths, supports_wallpaper: bool) -> Vec<Entry> {
+   let mut list = own_themes(supports_wallpaper, crate::holiday::is_now());
    let mut used: HashSet<String> = BUILT_IN
       .iter()
       .flat_map(|theme| {
@@ -193,19 +201,21 @@ fn list(paths: &PhencordPaths) -> Vec<Entry> {
          });
       }
    }
-   list.extend(
-      files_in(&paths.backgrounds_dir, from_picture::is_picture)
-         .into_iter()
-         .filter(|file| !used.contains(&format!("backgrounds/{file}")))
-         .map(|file| {
-            Entry {
-               name: from_picture::name_of(&file),
-               file,
-               group: Group::Yours,
-               kind: Kind::Picture,
-            }
-         }),
-   );
+   if supports_wallpaper {
+      list.extend(
+         files_in(&paths.backgrounds_dir, from_picture::is_picture)
+            .into_iter()
+            .filter(|file| !used.contains(&format!("backgrounds/{file}")))
+            .map(|file| {
+               Entry {
+                  name: from_picture::name_of(&file),
+                  file,
+                  group: Group::Yours,
+                  kind: Kind::Picture,
+               }
+            }),
+      );
+   }
    list
 }
 
@@ -215,6 +225,20 @@ fn title(file: &str, meta: &ThemeMeta) -> String {
    } else {
       meta.name.clone()
    }
+}
+
+/// What the Themes page calls the theme in `file`. Does not look at the disk.
+pub(crate) fn name_of_theme(file: &str) -> String {
+   let list = LIST.read().unwrap_or_else(PoisonError::into_inner);
+   let listed = list
+      .iter()
+      .flat_map(|list| list.iter())
+      .find(|entry| entry.kind == Kind::Theme && entry.file == file);
+   if let Some(entry) = listed {
+      return entry.name.clone();
+   }
+   let meta = built_in(file).map(|theme| parse_theme_header(theme.css).0);
+   title(file, &meta.unwrap_or_default())
 }
 
 fn files_in(folder: &Path, wanted: impl Fn(&str) -> bool) -> Vec<String> {
@@ -244,7 +268,7 @@ fn read_theme(paths: &PhencordPaths, file: &str) -> Option<String> {
 
 /// Lists the folders and draws the cards that are missing, on a thread of its
 /// own.
-fn look_again(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) {
+fn look_again(paths: &PhencordPaths, mode: ThemeMode, supports_wallpaper: bool, refresh: fn()) {
    let turn = DRAWING.fetch_add(1, Ordering::AcqRel) + 1;
    let paths = paths.clone();
    let work = move || {
@@ -253,7 +277,7 @@ fn look_again(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) {
       if !is_current() {
          return;
       }
-      let new = Arc::new(list(&paths));
+      let new = Arc::new(list_for(&paths, supports_wallpaper));
       if !is_current() {
          return;
       }
@@ -264,7 +288,7 @@ fn look_again(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) {
       if old.is_none_or(|old| old != new) {
          refresh();
       }
-      if let Err(e) = draw_all(&paths, &new, mode, &is_current, refresh) {
+      if let Err(e) = draw_all_for(&paths, &new, mode, supports_wallpaper, &is_current, refresh) {
          log::warn!("theme cards: {e:#}");
       }
    };
@@ -276,10 +300,11 @@ fn look_again(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) {
    }
 }
 
-fn draw_all(
+fn draw_all_for(
    paths: &PhencordPaths,
    entries: &[Entry],
    mode: ThemeMode,
+   supports_wallpaper: bool,
    is_current: &dyn Fn() -> bool,
    refresh: fn(),
 ) -> Result<()> {
@@ -290,14 +315,17 @@ fn draw_all(
       .contained_cache_path(CARDS_FOLDER)
       .context("the cache folder is somewhere else")?;
    fs::create_dir_all(&folder)?;
-   let free_nail = folder.join(format!("free-nail-{CARD_VERSION}-{mode:?}.png"));
-   if fs::metadata(&free_nail).is_err() {
-      let png = phencord_backdrop::card::draw_free_nail(look::of_picture(mode).muted)?;
-      write_private_atomic(&free_nail, &png)?;
+   let free_nail =
+      supports_wallpaper.then(|| folder.join(format!("free-nail-{CARD_VERSION}-{mode:?}.png")));
+   if let Some(ref nail_path) = free_nail {
+      if fs::metadata(nail_path).is_err() {
+         let png = phencord_backdrop::card::draw_free_nail(look::of_picture(mode).muted)?;
+         write_private_atomic(nail_path, &png)?;
+      }
    }
    let planned: Vec<_> = entries
       .iter()
-      .filter_map(|entry| Some((entry, plan(paths, entry, mode)?)))
+      .filter_map(|entry| Some((entry, plan_for(paths, entry, mode, supports_wallpaper)?)))
       .map(|(entry, plan)| (entry, folder.join(format!("{:016x}.png", plan.key)), plan))
       .collect();
    let ready = |path: &Path| fs::metadata(path).is_ok_and(|meta| meta.len() > 0);
@@ -305,7 +333,11 @@ fn draw_all(
       .iter()
       .filter(|(_, path, _)| ready(path))
       .map(|(entry, path, _)| (entry.file.clone(), path.clone()))
-      .chain([(FREE_NAIL.to_owned(), free_nail.clone())])
+      .chain(
+         free_nail
+            .as_ref()
+            .map(|path| (FREE_NAIL.to_owned(), path.clone())),
+      )
       .collect();
    {
       if !is_current() {
@@ -343,7 +375,7 @@ fn draw_all(
    let keep: HashSet<_> = planned
       .iter()
       .map(|(_, path, _)| path.as_path())
-      .chain([free_nail.as_path()])
+      .chain(free_nail.as_deref())
       .collect();
    for old in fs::read_dir(&folder)?.flatten().map(|entry| entry.path()) {
       if is_current() && !keep.contains(old.as_path()) {
@@ -377,9 +409,14 @@ impl Plan {
    }
 }
 
-fn plan(paths: &PhencordPaths, entry: &Entry, mode: ThemeMode) -> Option<Plan> {
+fn plan_for(
+   paths: &PhencordPaths,
+   entry: &Entry,
+   mode: ThemeMode,
+   supports_wallpaper: bool,
+) -> Option<Plan> {
    let mut key = DefaultHasher::new();
-   (CARD_VERSION, mode == ThemeMode::Light).hash(&mut key);
+   (CARD_VERSION, mode == ThemeMode::Light, supports_wallpaper).hash(&mut key);
    let (look, wallpaper) = match entry.kind {
       Kind::Theme => {
          let css = read_theme(paths, &entry.file)?;
@@ -387,12 +424,19 @@ fn plan(paths: &PhencordPaths, entry: &Entry, mode: ThemeMode) -> Option<Plan> {
          let sheet = parse_theme_sheet(&css, &entry.file, None, &Default::default());
          let sheet = sheet.for_mode(mode);
          let image = sheet.backdrop.image.as_deref().map(str::trim);
-         let wallpaper = image
-            .filter(|image| !image.is_empty())
-            .and_then(|image| wallpaper(paths, built_in(&entry.file), image));
+         let wallpaper = if supports_wallpaper {
+            image
+               .filter(|image| !image.is_empty())
+               .and_then(|image| wallpaper(paths, built_in(&entry.file), image))
+         } else {
+            None
+         };
          (look::of_sheet(sheet, mode), wallpaper)
       },
       Kind::Picture => {
+         if !supports_wallpaper {
+            return None;
+         }
          let path = paths.resolve_contained(&format!("backgrounds/{}", entry.file))?;
          (look::of_picture(mode), Some(Wallpaper::File(path)))
       },

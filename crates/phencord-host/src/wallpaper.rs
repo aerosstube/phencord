@@ -30,6 +30,7 @@ use crate::{
 
 static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static HAS_ACTIVE_THEME: AtomicBool = AtomicBool::new(false);
 static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
 /// The user's changes to the wallpaper of the theme that is on.
 static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
@@ -39,6 +40,7 @@ static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
    blur:            None,
    fit:             None,
    snow:            None,
+   lying_snow:      None,
 });
 static LAST_BACKDROP_STATE: Mutex<Option<(PhencordPaths, BackdropConfig, Option<BackdropConfig>)>> =
    Mutex::new(None);
@@ -90,14 +92,30 @@ pub(crate) fn on_drawn_changed(_drawn: bool) {
 
 /// Shows the wallpaper that `config` asks for, or none.
 pub(crate) fn apply_config(paths: &PhencordPaths, config: &PhencordConfig) {
-   apply_config_with(paths, config, phencord_backdrop::apply);
+   apply_config_with_motion(
+      paths,
+      config,
+      phencord_backdrop::prefers_less_motion(),
+      phencord_backdrop::apply,
+   );
 }
 
+#[cfg(test)]
 fn apply_config_with(
    paths: &PhencordPaths,
    config: &PhencordConfig,
    apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
 ) {
+   apply_config_with_motion(paths, config, false, apply_backend);
+}
+
+fn apply_config_with_motion(
+   paths: &PhencordPaths,
+   config: &PhencordConfig,
+   less_motion: bool,
+   apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
+) {
+   HAS_ACTIVE_THEME.store(config.active_theme.is_some(), Ordering::Release);
    *BACKDROP_TWEAK
       .lock()
       .unwrap_or_else(PoisonError::into_inner) = config
@@ -106,7 +124,29 @@ fn apply_config_with(
       .and_then(|theme| config.theme_backdrops.get(theme))
       .copied()
       .unwrap_or_default();
-   apply_for_active_mode_with(paths, &config.backdrop, false, true, apply_backend);
+   apply_for_active_mode_with(
+      paths,
+      &config.backdrop,
+      false,
+      true,
+      less_motion,
+      apply_backend,
+   );
+}
+
+/// Effective `lying_snow` toggle for the active theme (defaults to `true`) or
+/// plain Discord without a theme.
+pub(crate) fn effective_lying_snow(config: &PhencordConfig) -> bool {
+   match config.active_theme.as_deref() {
+      Some(theme) => {
+         config
+            .theme_backdrops
+            .get(theme)
+            .and_then(|tweak| tweak.lying_snow)
+            .unwrap_or(true)
+      },
+      None => config.backdrop.lying_snow,
+   }
 }
 
 /// The colors that Discord wears now, for our own window over it.
@@ -171,6 +211,7 @@ fn apply_for_active_mode(
       base_bg,
       refresh_ui,
       force_apply,
+      phencord_backdrop::prefers_less_motion(),
       phencord_backdrop::apply,
    );
 }
@@ -180,11 +221,15 @@ fn apply_for_active_mode_with(
    base_bg: &BackdropConfig,
    refresh_ui: bool,
    force_apply: bool,
+   less_motion: bool,
    apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
 ) {
    // Merge active-mode `--phencord-bg-*` overrides with explicit `config.json`
    // backdrop settings.
    let mut effective_bg = base_bg.clone();
+   if HAS_ACTIVE_THEME.load(Ordering::Acquire) {
+      effective_bg.lying_snow = true;
+   }
    if let Some(bg) = ThemeEngine::global().active_backdrop() {
       if effective_bg.image.is_none() {
          if let Some(ref img) = bg.image {
@@ -214,13 +259,14 @@ fn apply_for_active_mode_with(
          effective_bg.fit = fit;
       }
       if let Some(snow) = bg.snow {
-         effective_bg.snow = snow && !phencord_backdrop::prefers_less_motion();
+         effective_bg.snow = snow && !less_motion;
       }
    }
-   BACKDROP_TWEAK
+   let tweak = *BACKDROP_TWEAK
       .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .apply(&mut effective_bg);
+      .unwrap_or_else(PoisonError::into_inner);
+   tweak.apply(&mut effective_bg);
+   crate::lying_snow::sync_settings(effective_bg.lying_snow, effective_bg.snow);
 
    {
       let mut state = LAST_BACKDROP_STATE
@@ -418,5 +464,65 @@ mod tests {
       });
       assert_eq!(applied.take().unwrap().image, None);
       assert_eq!(shown(), None);
+   }
+
+   #[test]
+   fn reduce_motion_disables_theme_snow_unless_user_enables_it_explicitly() {
+      let env = WallpaperTestGuard::acquire("less-motion");
+      fs::write(
+         env.paths.themes_dir.join("snowy.theme.css"),
+         ":root {\n  --phencord-bg-image: \"backgrounds/snowy.png\";\n  --phencord-bg-snow: 1;\n}\n",
+      )
+      .unwrap();
+
+      let mut cfg = PhencordConfig {
+         active_theme: Some("snowy.theme.css".to_owned()),
+         ..PhencordConfig::default()
+      };
+      ThemeEngine::global()
+         .reload_from_config(&env.paths, &cfg)
+         .unwrap();
+
+      let apply = |cfg: &PhencordConfig, less_motion: bool| {
+         let mut got = None;
+         apply_config_with_motion(&env.paths, cfg, less_motion, |_, bg| {
+            got = Some(bg.clone());
+            Ok(())
+         });
+         got.unwrap()
+      };
+
+      assert!(apply(&cfg, false).snow, "snow enabled normally");
+      assert!(!apply(&cfg, true).snow, "reduce motion disables theme snow");
+
+      // Explicit user switch overrides both ways.
+      cfg.change_backdrop(BackdropChange::Snow(true));
+      assert!(
+         apply(&cfg, true).snow,
+         "explicit Snow(true) overrides reduce motion"
+      );
+      cfg.change_backdrop(BackdropChange::Snow(false));
+      assert!(
+         !apply(&cfg, false).snow,
+         "explicit Snow(false) turns off theme snow"
+      );
+   }
+
+   #[test]
+   fn card_look_reads_live_palette_and_falls_back_to_defaults() {
+      let _env = WallpaperTestGuard::acquire("card-look");
+      let look = card_look();
+      let pal = theme_hook::live_palette();
+      let expected = |hsla: theme_hook::Hsla| {
+         let rgb = theme_hook::hsla_to_rgb_u32([hsla[0], hsla[1], hsla[2], 1.0]).unwrap();
+         let [_, r, g, b] = rgb.to_be_bytes();
+         [r, g, b]
+      };
+      assert_eq!(look.card, expected(pal.modal_bg));
+      assert_eq!(look.strong, expected(pal.text_strong));
+      assert_eq!(look.text, expected(pal.text_primary));
+      assert_eq!(look.muted, expected(pal.text_muted));
+      assert_eq!(look.accent, expected(pal.accent));
+      assert_eq!(look.on_accent, expected(pal.on_accent));
    }
 }

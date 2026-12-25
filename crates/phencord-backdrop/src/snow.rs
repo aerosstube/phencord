@@ -133,9 +133,16 @@ pub(crate) struct Fall {
 
 /// Every flake over an area of `width` by `height`.
 pub(crate) fn snowfall(width: f32, height: f32) -> impl Iterator<Item = Fall> {
+   let valid = width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite();
    KINDS.iter().enumerate().flat_map(move |(place, kind)| {
-      let count = (kind.crowd * width * height / 1.0e6).round();
-      (0..count.min(MOST_OF_A_KIND) as u64).map(move |number| {
+      let count = if valid {
+         (kind.crowd * width * height / 1.0e6)
+            .round()
+            .min(MOST_OF_A_KIND) as u64
+      } else {
+         0
+      };
+      (0..count).map(move |number| {
          let name = (place as u64) << 32 | number;
          let near = dice(name, 1);
          let radius = between(kind.radius, near);
@@ -270,10 +277,12 @@ mod painted {
    /// The flakes that are in the picture now, with what lies under them.
    #[derive(Default)]
    pub(crate) struct Painted {
-      lying: Vec<Lying>,
-      under: Vec<u8>,
+      lying:  Vec<Lying>,
+      under:  Vec<u8>,
       /// What to show again, for one step.
-      dirty: Vec<Area>,
+      dirty:  Vec<Area>,
+      width:  usize,
+      height: usize,
    }
 
    struct Lying {
@@ -286,6 +295,8 @@ mod painted {
       pub(crate) fn forget(&mut self) {
          self.lying.clear();
          self.under.clear();
+         self.width = 0;
+         self.height = 0;
       }
 
       /// Moves the flakes in the BGRA `picture` that is `width` pixels wide, to
@@ -303,6 +314,14 @@ mod painted {
          let before = std::mem::take(&mut self.lying);
          self.under.clear();
          self.dirty.clear();
+         if width == 0 || height == 0 || !scale.is_finite() || scale <= 0.0 || !time.is_finite() {
+            self.width = 0;
+            self.height = 0;
+            self.dirty.extend(before.into_iter().map(|l| l.area));
+            return &self.dirty;
+         }
+         self.width = width;
+         self.height = height;
          let (across, down) = (width as f32 / scale, height as f32 / scale);
          for (number, fall) in snowfall(across, down).enumerate() {
             let mut flake = fall.after(time);
@@ -353,6 +372,12 @@ mod painted {
 
       /// Puts back what lies under the flakes, the last one first.
       pub(crate) fn clear(&self, picture: &mut [u8], width: usize) {
+         if self.lying.is_empty()
+            || width != self.width
+            || picture.len() / 4 / width.max(1) < self.height
+         {
+            return;
+         }
          let mut end = self.under.len();
          for lying in self.lying.iter().rev() {
             let area = lying.area;

@@ -159,6 +159,11 @@ pub fn show_through(hwnd: *mut c_void, switch: &mut dyn FnMut(bool)) -> Placemen
    }
 }
 
+/// Whether this system can draw a wallpaper behind Discord.
+pub const fn supports_wallpaper() -> bool {
+   cfg!(any(target_os = "macos", target_os = "windows"))
+}
+
 /// Whether the user told the system to do without animations.
 pub fn prefers_less_motion() -> bool {
    #[cfg(target_os = "macos")]
@@ -172,6 +177,23 @@ pub fn prefers_less_motion() -> bool {
    #[cfg(all(unix, not(target_os = "macos")))]
    {
       false
+   }
+}
+
+/// Whether Discord is currently the foreground application. Must be called on
+/// the UI thread on macOS.
+pub fn is_discord_in_front() -> bool {
+   #[cfg(target_os = "macos")]
+   {
+      macos::is_discord_in_front()
+   }
+   #[cfg(target_os = "windows")]
+   {
+      windows::is_discord_in_front()
+   }
+   #[cfg(all(unix, not(target_os = "macos")))]
+   {
+      true
    }
 }
 

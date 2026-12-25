@@ -75,6 +75,25 @@ fn noise_decoded(width: u32, height: u32) -> DecodedImage {
 }
 
 #[test]
+fn new_year_hangs_first_only_in_the_holidays() {
+   let files = |holidays| -> Vec<String> {
+      own_themes(true, holidays)
+         .into_iter()
+         .map(|theme| theme.file)
+         .collect()
+   };
+   let (usual, in_holidays) = (files(false), files(true));
+   assert!(usual.iter().eq(BUILT_IN.iter().map(|theme| theme.file)));
+   assert_eq!(in_holidays[0], NEW_YEAR);
+   assert_ne!(usual[0], NEW_YEAR);
+   assert!(
+      in_holidays[1..]
+         .iter()
+         .eq(usual.iter().filter(|file| *file != NEW_YEAR))
+   );
+}
+
+#[test]
 fn a_name_that_is_taken_gets_a_number() {
    let folder = Folder::new("free-name");
    assert_eq!(free_name(&folder.0, "sea.theme.css"), "sea.theme.css");
@@ -125,7 +144,7 @@ fn list_groups_builtin_user_themes_and_unused_pictures_and_caps_at_60() {
    fs::write(paths.backgrounds_dir.join(".hidden.png"), &img).unwrap();
    fs::write(paths.backgrounds_dir.join("readme.txt"), "not a picture").unwrap();
 
-   let entries = list(&paths);
+   let entries = list_for(&paths, true);
 
    // Every built-in appears once in its proper group.
    let builtin_wall = BUILT_IN.iter().filter(|t| t.wallpaper.is_some()).count();
@@ -177,7 +196,7 @@ fn list_groups_builtin_user_themes_and_unused_pictures_and_caps_at_60() {
       ".theme-light { --phencord-bg-image: \"backgrounds/unused_photo.PNG\"; }\n",
    )
    .unwrap();
-   let after_claim = list(&paths);
+   let after_claim = list_for(&paths, true);
    assert!(
       !after_claim
          .iter()
@@ -195,7 +214,7 @@ fn list_groups_builtin_user_themes_and_unused_pictures_and_caps_at_60() {
       .unwrap();
       fs::write(big_paths.backgrounds_dir.join(format!("p{i:02}.png")), &img).unwrap();
    }
-   let capped = list(&big_paths);
+   let capped = list_for(&big_paths, true);
    let user_themes: Vec<&Entry> = capped
       .iter()
       .filter(|e| e.group == Group::Yours && e.kind == Kind::Theme)
@@ -281,7 +300,7 @@ fn unpack_writes_theme_decorations_preserves_edits_and_list_hides_theme_subdirs(
    let img = png_bytes(8, 8, [40, 120, 200]);
    fs::write(&dec_file, &img).unwrap();
    fs::write(paths.backgrounds_dir.join("top-pic.png"), &img).unwrap();
-   let entries = list(&paths);
+   let entries = list_for(&paths, true);
    let pics: Vec<&str> = entries
       .iter()
       .filter(|e| e.group == Group::Yours && e.kind == Kind::Picture)
@@ -411,20 +430,22 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
       kind:  Kind::Theme,
    };
 
-   let k_dark = plan(&paths, &entry, ThemeMode::Dark).unwrap().key;
-   let k_light = plan(&paths, &entry, ThemeMode::Light).unwrap().key;
+   let k_dark = plan_for(&paths, &entry, ThemeMode::Dark, true).unwrap().key;
+   let k_light = plan_for(&paths, &entry, ThemeMode::Light, true)
+      .unwrap()
+      .key;
    assert_ne!(k_dark, k_light, "card key must change with Dark/Light mode");
 
    // Changing theme CSS changes the key.
    let css2 =
       ":root { --phencord-bg-image: \"backgrounds/w.png\"; }\n.theme-dark { --accent: #445566; }\n";
    fs::write(paths.themes_dir.join("my.theme.css"), css2).unwrap();
-   let k_css_changed = plan(&paths, &entry, ThemeMode::Dark).unwrap().key;
+   let k_css_changed = plan_for(&paths, &entry, ThemeMode::Dark, true).unwrap().key;
    assert_ne!(k_dark, k_css_changed, "card key must change with theme CSS");
 
    // Changing the wallpaper picture changes the key.
    fs::write(paths.backgrounds_dir.join("w.png"), &img2).unwrap();
-   let k_pic_changed = plan(&paths, &entry, ThemeMode::Dark).unwrap().key;
+   let k_pic_changed = plan_for(&paths, &entry, ThemeMode::Dark, true).unwrap().key;
    assert_ne!(
       k_css_changed, k_pic_changed,
       "card key must change with wallpaper picture"
@@ -447,10 +468,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
       .unwrap_or_else(PoisonError::into_inner)
       .clear();
 
-   draw_all(
+   draw_all_for(
       &paths,
       std::slice::from_ref(&entry),
       ThemeMode::Dark,
+      true,
       &|| true,
       bump_refresh,
    )
@@ -462,10 +484,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
    assert!(REFRESHES.load(Ordering::Relaxed) >= 1);
 
    // Switching to Light draws a new card and removes the old Dark card file.
-   draw_all(
+   draw_all_for(
       &paths,
       std::slice::from_ref(&entry),
       ThemeMode::Light,
+      true,
       &|| true,
       bump_refresh,
    )
@@ -479,10 +502,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
    // newer `CARDS` map or delete the newer card file!
    let before_cards = CARDS.read().unwrap_or_else(PoisonError::into_inner).clone();
    let refreshes_before = REFRESHES.load(Ordering::Relaxed);
-   draw_all(
+   draw_all_for(
       &paths,
       std::slice::from_ref(&entry),
       ThemeMode::Dark,
+      true,
       &|| false,
       bump_refresh,
    )
@@ -513,10 +537,11 @@ fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on
       // to pass, then interrupt before post-draw insert (3).
       n < 3
    };
-   draw_all(
+   draw_all_for(
       &paths,
       &[entry2],
       ThemeMode::Dark,
+      true,
       &interrupted_mid,
       bump_refresh,
    )
@@ -716,4 +741,62 @@ fn look_reads_theme_colors_and_falls_back_to_discord_defaults() {
    assert_eq!(pic_light.window, light_def.window);
    assert_eq!(pic_dark.cover, 0.42);
    assert_eq!(pic_dark.dim, 0.05);
+}
+
+#[test]
+fn without_wallpaper_support_gallery_hides_pictures_and_draws_colors_only_cards() {
+   let folder = Folder::new("gallery-no-wallpaper");
+   let paths = folder.paths();
+   let img = png_bytes(16, 16, [220, 40, 40]);
+   fs::write(paths.backgrounds_dir.join("unused.png"), &img).unwrap();
+   fs::write(
+      paths.themes_dir.join("user.theme.css"),
+      ":root { --phencord-bg-image: \"backgrounds/unused.png\"; --accent: #ff5500; }\n",
+   )
+   .unwrap();
+   fs::write(paths.backgrounds_dir.join("extra.png"), &img).unwrap();
+
+   // Without wallpaper support: every built-in theme moves into `Colors`,
+   // zero `Wallpapers` entries, zero `Kind::Picture` entries, user `.theme.css`
+   // stays in `Yours`.
+   let entries = list_for(&paths, false);
+   assert!(
+      entries.iter().all(|e| e.group != Group::Wallpapers),
+      "no Wallpapers group when backdrop is unsupported"
+   );
+   assert!(
+      entries.iter().all(|e| e.kind == Kind::Theme),
+      "no Kind::Picture entries when backdrop is unsupported"
+   );
+   assert_eq!(
+      entries.iter().filter(|e| e.group == Group::Colors).count(),
+      BUILT_IN.len()
+   );
+   assert!(
+      entries
+         .iter()
+         .any(|e| e.file == "user.theme.css" && e.group == Group::Yours)
+   );
+
+   // A wallpaper theme card draws colors only (`wallpaper == None`), with a
+   // different cache key and different rendered pixels than with wallpaper.
+   let ny = entries
+      .iter()
+      .find(|e| e.file == "new-year.theme.css")
+      .unwrap();
+   let no_wp = plan_for(&paths, ny, ThemeMode::Dark, false).unwrap();
+   let with_wp = plan_for(&paths, ny, ThemeMode::Dark, true).unwrap();
+   assert!(no_wp.wallpaper.is_none());
+   assert!(with_wp.wallpaper.is_some());
+   assert_ne!(no_wp.key, with_wp.key);
+   assert_ne!(no_wp.draw().unwrap(), with_wp.draw().unwrap());
+
+   // Picture entries return None from `plan_for(..., false)`.
+   let pic_entry = Entry {
+      file:  "extra.png".to_owned(),
+      name:  "Extra".to_owned(),
+      group: Group::Yours,
+      kind:  Kind::Picture,
+   };
+   assert!(plan_for(&paths, &pic_entry, ThemeMode::Dark, false).is_none());
 }

@@ -19,24 +19,29 @@ mod file_img;
 #[forbid(unsafe_code)] mod modal_plugin_settings;
 #[forbid(unsafe_code)] mod modal_plugin_wasm;
 #[forbid(unsafe_code)] mod modal_theme;
+#[forbid(unsafe_code)] mod modal_window;
 #[forbid(unsafe_code)] mod net_backup;
 #[cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 mod os_dialogs;
 #[forbid(unsafe_code)] mod page_backup;
+#[forbid(unsafe_code)] mod page_board;
 #[forbid(unsafe_code)] mod page_gallery;
 #[forbid(unsafe_code)] mod page_general;
 #[forbid(unsafe_code)] mod page_plugins;
 #[forbid(unsafe_code)] mod page_themes;
 #[forbid(unsafe_code)] mod page_updater;
+mod pseudo_snow;
 mod raw_div;
 #[forbid(unsafe_code)] mod state;
 mod style;
 mod symbols;
 #[cfg(test)] mod tests;
+#[cfg(test)] mod tests_snow;
 #[cfg(test)] mod tests_wasm;
 mod ui_kit;
 
 use builder::Builder;
+use builder_page::SECTION_GAP;
 use cache::cached_config;
 #[allow(unused_imports)]
 pub(crate) use cache::{
@@ -81,6 +86,7 @@ pub use raw_div::{
    noop_drop,
 };
 use state::active_notice_for;
+#[cfg(test)] pub(crate) use state::open_modal_for_tests;
 #[allow(unused_imports)]
 pub use state::{
    Tab,
@@ -133,22 +139,18 @@ pub fn render_phencord_page(sret: *mut RawAnyElement) -> bool {
 
    let mut root = b.flex_col(b.flex(b.raw_div()));
    root = b.style_div(root, |s| {
-      s.gap(14.0, 14.0);
-      // Expand symmetrically inside Phoenix's centered 627pt settings column to
-      // match Vencord's ~697pt content width (two 340pt plugin cards + 16pt
-      // gap).
-      s.margin(0.0, -35.0, 0.0, -35.0);
+      s.gap(SECTION_GAP, SECTION_GAP);
       // Breathing room at bottom of scrollable settings pane.
       s.padding(0.0, 0.0, 44.0, 0.0);
    });
 
    let tab = selected_tab();
    if let Some(note) = active_notice_for(tab) {
-      root = b.push_div(root, b.notice_card(&note));
+      root = b.push_div(root, b.near_the_next(b.notice_card(&note)));
    }
 
    root = match tab {
-      Tab::General => render_general_page(&b, root, &cfg),
+      Tab::General => render_general_page(&b, root, &paths, &cfg),
       Tab::Plugins => render_plugins_page(&b, root, &cfg),
       Tab::Themes => render_themes_page(&b, root, &paths, &cfg),
       Tab::Updater => render_updater_page(&b, root, &cfg),

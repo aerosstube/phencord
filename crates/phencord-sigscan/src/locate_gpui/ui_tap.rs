@@ -93,6 +93,12 @@ pub struct UiTapSigs {
    /// `Interactivity::mouse_up_listeners` (`Vec<Box<dyn Fn(...)>>`).
    #[serde(default)]
    pub mouse_up_vec_off:      Option<usize>,
+   /// `Interactivity::mouse_move_listeners` (`Vec<Box<dyn Fn(...)>>`).
+   #[serde(default)]
+   pub mouse_move_vec_off:    Option<usize>,
+   /// `Interactivity::mouse_exit_listeners` (`Vec<Box<dyn Fn(...)>>`).
+   #[serde(default)]
+   pub mouse_exit_vec_off:    Option<usize>,
    /// `Interactivity::click_listeners` (`Vec<Rc<dyn Fn(...)>>`).
    #[serde(default)]
    pub click_vec_off:         Option<usize>,
@@ -191,6 +197,8 @@ pub(super) fn locate_ui_tap(img: &BinaryImage<'_>, at: &UiTapAnchors<'_>) -> Opt
       automation_id_off,
       mouse_down_vec_off: listener_offs.map(|l| l.mouse_down),
       mouse_up_vec_off: listener_offs.map(|l| l.mouse_up),
+      mouse_move_vec_off: listener_offs.map(|l| l.mouse_move),
+      mouse_exit_vec_off: listener_offs.map(|l| l.mouse_exit),
       click_vec_off: listener_offs.map(|l| l.click),
       aux_click_vec_off: listener_offs.map(|l| l.aux_click),
       app_propagate_off,

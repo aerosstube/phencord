@@ -44,8 +44,8 @@ pub enum Start {
 /// them.
 pub fn holidays_of(year: i32, month: u32, day: u32) -> Option<i32> {
    match (month, day) {
-      (12, 15..) => Some(year + 1),
-      (1, ..=14) => Some(year),
+      (12, 15..=31) => year.checked_add(1),
+      (1, 1..=14) => Some(year),
       _ => None,
    }
 }
@@ -68,13 +68,12 @@ impl PhencordConfig {
       if self.active_theme.as_deref() == Some(theme) {
          return Start::Nothing;
       }
+      // A picture or blur chosen for all themes would lie over the theme's own
+      // one; everything is kept in `before` until the user answers.
       self.holiday.before = Some(Before {
          theme:    self.active_theme.replace(theme.to_owned()),
-         backdrop: self.backdrop.clone(),
+         backdrop: std::mem::take(&mut self.backdrop),
       });
-      // A picture chosen for all themes would lie over the theme's own one.
-      self.backdrop.enabled = false;
-      self.backdrop.image = None;
       Start::PutOn
    }
 
@@ -161,6 +160,15 @@ mod tests {
          assert_eq!(config.start_in_holidays(holidays, THEME), Start::Nothing);
          assert_eq!(config, kept);
       }
+      // Switching to another theme later in the same winter does not re-apply
+      // the holiday theme until the next winter.
+      let mut switched = config.clone();
+      switched.active_theme = Some("midnight.theme.css".to_owned());
+      assert_eq!(
+         switched.start_in_holidays(Some(2027), THEME),
+         Start::Nothing
+      );
+      assert_eq!(switched.active_theme.as_deref(), Some("midnight.theme.css"));
       // The next winter it comes back, if another look is on by then.
       assert_eq!(
          config.clone().start_in_holidays(Some(2028), THEME),
@@ -208,10 +216,16 @@ mod tests {
    #[test]
    fn the_old_look_survives_the_file_and_is_checked() {
       let mut config = own_look();
+      config.backdrop.lying_snow = false;
       config.start_in_holidays(Some(2027), THEME);
       let text = serde_json::to_string(&config).unwrap();
-      let read: PhencordConfig = serde_json::from_str(&text).unwrap();
+      let mut read: PhencordConfig = serde_json::from_str(&text).unwrap();
       assert_eq!(read, config);
+      read.take_holiday_off();
+      assert!(
+         !read.backdrop.lying_snow,
+         "holiday restore must preserve prior lying_snow setting"
+      );
 
       let before = config.holiday.before.as_mut().unwrap();
       before.theme = Some("../../evil.css".to_owned());
@@ -232,5 +246,115 @@ mod tests {
       );
       let plain = serde_json::to_string(&PhencordConfig::default()).unwrap();
       assert!(!plain.contains("holiday"));
+   }
+
+   #[test]
+   fn invalid_dates_and_year_overflow_return_none() {
+      for (year, month, day) in [
+         (2026, 12, 0),
+         (2026, 12, 32),
+         (2027, 1, 0),
+         (2027, 0, 1),
+         (2027, 13, 15),
+         (i32::MAX, 12, 25),
+      ] {
+         assert_eq!(holidays_of(year, month, day), None, "{year}-{month}-{day}");
+      }
+      assert_eq!(holidays_of(i32::MAX, 1, 14), Some(i32::MAX));
+   }
+
+   #[test]
+   fn year_rollover_and_custom_backdrop_fields_are_preserved() {
+      use crate::config::{
+         BackdropFit,
+         BackdropTweak,
+      };
+
+      let mut config = PhencordConfig {
+         active_theme: Some("mine.theme.css".to_owned()),
+         backdrop: BackdropConfig {
+            enabled:         true,
+            image:           Some("backgrounds/cat.jpg".to_owned()),
+            dim:             0.55,
+            surface_opacity: 0.85,
+            blur:            18.0,
+            fit:             BackdropFit::Contain,
+            snow:            true,
+            lying_snow:      false,
+         },
+         ..PhencordConfig::default()
+      };
+      config
+         .theme_backdrops
+         .insert("mine.theme.css".to_owned(), BackdropTweak {
+            hidden: false,
+            dim: Some(0.3),
+            ..BackdropTweak::default()
+         });
+      let original = config.clone();
+
+      // Dec 31 -> PutOn for holiday year 2027, resetting global blur/snow so
+      // they do not bleed into the New Year theme.
+      let dec31 = holidays_of(2026, 12, 31);
+      let jan1 = holidays_of(2027, 1, 1);
+      assert_eq!(dec31, Some(2027));
+      assert_eq!(jan1, Some(2027));
+
+      assert_eq!(config.start_in_holidays(dec31, THEME), Start::PutOn);
+      assert_eq!(config.backdrop, BackdropConfig::default());
+      assert_eq!(config.theme_backdrops, original.theme_backdrops);
+
+      // Answering keep on Dec 31 means Jan 1 does not ask again.
+      let mut kept = config.clone();
+      kept.keep_look();
+      assert_eq!(kept.start_in_holidays(jan1, THEME), Start::Nothing);
+
+      // Exiting without an answer restores every backdrop field (including
+      // blur, fit, snow) and theme_backdrops on Jan 1, and does not ask again.
+      assert_eq!(config.start_in_holidays(jan1, THEME), Start::TookOff);
+      assert_eq!(config.active_theme, original.active_theme);
+      assert_eq!(config.backdrop, original.backdrop);
+      assert_eq!(config.theme_backdrops, original.theme_backdrops);
+      assert_eq!(
+         config.start_in_holidays(holidays_of(2027, 1, 14), THEME),
+         Start::Nothing
+      );
+   }
+
+   #[test]
+   fn timezones_shift_the_holiday_window_at_midnight() {
+      use crate::local_time::LocalZone;
+
+      // 2026-12-14 23:30:00 UTC: Dec 15 in Riga (UTC+2), Dec 14 in New York
+      // (UTC-5).
+      let dec14_late = LocalZone::fixed(0).local_to_utc(1_797_291_000);
+      let date_holidays = |zone: &LocalZone, unix: i64| {
+         let (y, m, d) = zone.date_at(unix);
+         holidays_of(y as i32, m, d)
+      };
+      let riga = LocalZone::fixed(2 * 3600);
+      let ny = LocalZone::fixed(-5 * 3600);
+      assert_eq!(riga.date_at(dec14_late), (2026, 12, 15));
+      assert_eq!(ny.date_at(dec14_late), (2026, 12, 14));
+      assert_eq!(date_holidays(&riga, dec14_late), Some(2027));
+      assert_eq!(date_holidays(&ny, dec14_late), None);
+
+      // 2027-01-15 01:00:00 UTC: Jan 15 in Riga (over), Jan 14 in New York
+      // (last day).
+      let jan15_early = dec14_late + 31 * 86_400 + 5_400;
+      assert_eq!(riga.date_at(jan15_early), (2027, 1, 15));
+      assert_eq!(ny.date_at(jan15_early), (2027, 1, 14));
+      assert_eq!(date_holidays(&riga, jan15_early), None);
+      assert_eq!(date_holidays(&ny, jan15_early), Some(2027));
+
+      // Southern hemisphere DST (Sydney UTC+11 in Dec/Jan) across Dec 31 ->
+      // Jan 1.
+      let sydney = LocalZone::from_posix_tz("AEST-10AEDT,M10.1.0,M4.1.0/3").unwrap();
+      let dec31_1230_utc = dec14_late + 16 * 86_400 + 13 * 3600;
+      let dec31_1330_utc = dec31_1230_utc + 3600;
+      assert_eq!(sydney.date_at(dec31_1230_utc), (2026, 12, 31));
+      assert_eq!(sydney.date_at(dec31_1330_utc), (2027, 1, 1));
+      assert_eq!(date_holidays(&sydney, dec31_1230_utc), Some(2027));
+      assert_eq!(date_holidays(&sydney, dec31_1330_utc), Some(2027));
    }
 }

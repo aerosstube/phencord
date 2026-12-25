@@ -21,6 +21,7 @@ use std::collections::{
 use decode::{
    CachedMessageMeta,
    clamp_utf8,
+   message_id_fallback,
    message_row,
    parse_click_payload,
    parse_incoming_meta,
@@ -372,7 +373,13 @@ impl PluginV2 for MessageClickActions {
       if !self.enabled || !cx.settings().any_active() {
          return Vec::new();
       }
-      let Some((channel_id, msg_id)) = message_row(node) else {
+      let Some((channel_id, msg_id)) = message_row(node).or_else(|| {
+         let msg_id = message_id_fallback(node)?;
+         let channel_id = self.cache.get(&msg_id).map(|m| m.channel_id).or_else(|| {
+            parse_snowflake(cx.messages().active_channel_id().ok().flatten().as_deref())
+         })?;
+         Some((channel_id, msg_id))
+      }) else {
          return Vec::new();
       };
       vec![UiOp::AttachClick(UiMouseBinding {

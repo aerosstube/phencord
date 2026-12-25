@@ -354,6 +354,15 @@ fn updates_are_looked_for_every_hour_unless_the_user_says_otherwise() {
    }
    updates.auto_check = false;
    assert_eq!(hours(&updates), None);
+
+   // `sanitize()` clamps out-of-range check_every_hours so UI and disk stay in
+   // sync with `check_every()`.
+   for (raw, clamped) in [(0, 1), (1, 1), (12, 12), (168, 168), (9999, 168)] {
+      let mut cfg = PhencordConfig::default();
+      cfg.updates.check_every_hours = raw;
+      cfg.sanitize();
+      assert_eq!(cfg.updates.check_every_hours, clamped, "{raw}");
+   }
 }
 
 #[test]
@@ -394,6 +403,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       blur:            Some(6.0),
       fit:             Some(BackdropFit::Stretch),
       snow:            Some(true),
+      lying_snow:      None,
    });
 
    // Tweaking theme B leaves theme A's tweak untouched.
@@ -407,6 +417,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       blur:            None,
       fit:             None,
       snow:            None,
+      lying_snow:      None,
    });
 
    // `BackdropTweak::apply` overrides only specified fields and hides when set.
@@ -418,6 +429,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       blur:            2.0,
       fit:             BackdropFit::Cover,
       snow:            false,
+      lying_snow:      true,
    };
    blue.apply(&mut applied);
    assert!(!applied.enabled);
@@ -426,6 +438,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
    assert_eq!(applied.blur, 6.0);
    assert_eq!(applied.fit, BackdropFit::Stretch);
    assert!(applied.snow);
+   assert!(applied.lying_snow);
 
    // Partial tweak leaves unspecified fields as the theme set them.
    let mut partial = BackdropConfig {
@@ -436,6 +449,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
       blur:            4.0,
       fit:             BackdropFit::Contain,
       snow:            true,
+      lying_snow:      true,
    };
    cfg.theme_backdrops["last-light.theme.css"].apply(&mut partial);
    assert!(partial.enabled);
@@ -477,6 +491,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          blur:            Some(f32::NEG_INFINITY),
          fit:             None,
          snow:            None,
+         lying_snow:      None,
       });
    // Unsafe filenames are dropped.
    for bad in [
@@ -503,6 +518,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          blur:            Some(999.0),
          fit:             Some(BackdropFit::Contain),
          snow:            None,
+         lying_snow:      None,
       });
    cfg.theme_backdrops
       .insert("clamped-hi.theme.css".to_owned(), BackdropTweak {
@@ -512,6 +528,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          blur:            Some(-10.0),
          fit:             None,
          snow:            None,
+         lying_snow:      None,
       });
    cfg.theme_backdrops
       .insert("mixed-nan.theme.css".to_owned(), BackdropTweak {
@@ -521,6 +538,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
          blur:            Some(f32::INFINITY),
          fit:             None,
          snow:            None,
+         lying_snow:      None,
       });
 
    cfg.sanitize();
@@ -533,6 +551,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       blur:            Some(64.0),
       fit:             Some(BackdropFit::Contain),
       snow:            None,
+      lying_snow:      None,
    });
    assert_eq!(cfg.theme_backdrops["clamped-hi.theme.css"], BackdropTweak {
       hidden:          true,
@@ -541,6 +560,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       blur:            Some(0.0),
       fit:             None,
       snow:            None,
+      lying_snow:      None,
    });
    assert_eq!(cfg.theme_backdrops["mixed-nan.theme.css"], BackdropTweak {
       hidden:          true,
@@ -549,6 +569,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       blur:            None,
       fit:             None,
       snow:            None,
+      lying_snow:      None,
    });
 
    // Cap at MAX_THEME_PARAM_THEMES (64); unsafe/empty entries sorting earlier
@@ -575,4 +596,50 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
    assert_eq!(capped.theme_backdrops.len(), 64);
    assert!(capped.theme_backdrops.contains_key("theme-63.theme.css"));
    assert!(!capped.theme_backdrops.contains_key("theme-64.theme.css"));
+}
+
+#[test]
+fn lying_snow_defaults_true_on_legacy_config_omits_default_and_tweaks_per_theme() {
+   // Legacy config.json without `lying_snow` reads as `true`.
+   let legacy_empty: PhencordConfig = serde_json::from_str("{}").unwrap();
+   assert!(legacy_empty.backdrop.lying_snow);
+   let legacy_bd: PhencordConfig =
+      serde_json::from_str(r#"{ "backdrop": { "enabled": true, "snow": true } }"#).unwrap();
+   assert!(legacy_bd.backdrop.lying_snow);
+
+   // Default `lying_snow: true` is omitted when serializing `config.json`.
+   let plain_json = serde_json::to_string(&PhencordConfig::default()).unwrap();
+   assert!(
+      !plain_json.contains("lying_snow"),
+      "default lying_snow=true must not clutter config.json: {plain_json}"
+   );
+
+   // Without active theme, `BackdropChange::LyingSnow` edits global `backdrop`
+   // and serializes `false`.
+   let mut cfg = PhencordConfig::default();
+   cfg.change_backdrop(BackdropChange::LyingSnow(false));
+   assert!(!cfg.backdrop.lying_snow);
+   assert!(cfg.theme_backdrops.is_empty());
+   let json = serde_json::to_string(&cfg).unwrap();
+   assert!(json.contains("\"lying_snow\":false"));
+   let back: PhencordConfig = serde_json::from_str(&json).unwrap();
+   assert!(!back.backdrop.lying_snow);
+
+   // With active theme, `BackdropChange::LyingSnow` edits only that theme's
+   // tweak without altering global `backdrop.lying_snow`.
+   let mut themed = PhencordConfig {
+      active_theme: Some("new-year.theme.css".to_owned()),
+      ..PhencordConfig::default()
+   };
+   themed.change_backdrop(BackdropChange::LyingSnow(false));
+   assert!(themed.backdrop.lying_snow);
+   assert_eq!(
+      themed.theme_backdrops["new-year.theme.css"].lying_snow,
+      Some(false)
+   );
+   themed.sanitize();
+   assert!(themed.theme_backdrops.contains_key("new-year.theme.css"));
+   let mut eff = BackdropConfig::default();
+   themed.theme_backdrops["new-year.theme.css"].apply(&mut eff);
+   assert!(!eff.lying_snow);
 }

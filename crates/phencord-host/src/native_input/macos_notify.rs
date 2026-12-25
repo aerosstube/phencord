@@ -42,6 +42,14 @@ static RESIGN_ACTIVE_BLOCK: NotifyBlock = NotifyBlock {
    descriptor: &BLOCK_DESC,
 };
 
+static BECOME_ACTIVE_BLOCK: NotifyBlock = NotifyBlock {
+   isa:        unsafe { &_NSConcreteGlobalBlock as *const c_void },
+   flags:      BLOCK_IS_GLOBAL,
+   reserved:   0,
+   invoke:     become_active_invoke,
+   descriptor: &BLOCK_DESC,
+};
+
 static SYSTEM_WAKE_BLOCK: NotifyBlock = NotifyBlock {
    isa:        unsafe { &_NSConcreteGlobalBlock as *const c_void },
    flags:      BLOCK_IS_GLOBAL,
@@ -51,7 +59,16 @@ static SYSTEM_WAKE_BLOCK: NotifyBlock = NotifyBlock {
 };
 
 unsafe extern "C" fn resign_active_invoke(_block: *const c_void, _note: *mut c_void) {
-   let _ = std::panic::catch_unwind(keybinds::clear_all_held_keys);
+   let _ = std::panic::catch_unwind(|| {
+      keybinds::clear_all_held_keys();
+      crate::lying_snow::on_foreground_changed(false);
+   });
+}
+
+unsafe extern "C" fn become_active_invoke(_block: *const c_void, _note: *mut c_void) {
+   let _ = std::panic::catch_unwind(|| {
+      crate::lying_snow::on_foreground_changed(true);
+   });
 }
 
 unsafe extern "C" fn system_wake_invoke(_block: *const c_void, _note: *mut c_void) {
@@ -122,6 +139,12 @@ pub(super) unsafe fn observe_all() {
          c"defaultCenter",
          "NSApplicationDidResignActiveNotification",
          &RESIGN_ACTIVE_BLOCK,
+      );
+      observe(
+         c"NSNotificationCenter",
+         c"defaultCenter",
+         "NSApplicationDidBecomeActiveNotification",
+         &BECOME_ACTIVE_BLOCK,
       );
       observe(
          c"NSWorkspace",

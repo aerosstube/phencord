@@ -5,6 +5,7 @@ use phencord_backdrop::card::{
    CARD_HEIGHT,
    CARD_WIDTH,
    FRAME,
+   Frame,
 };
 use phencord_common::{
    PhencordConfig,
@@ -19,6 +20,7 @@ use phencord_themes::ThemeEngine;
 use super::{
    actions::Action,
    builder::Builder,
+   builder_page::ROW_GAP,
    raw_div::RawDiv,
    state::OpenSelect,
    style::{
@@ -26,7 +28,6 @@ use super::{
       BtnSize,
       BtnVariant,
       CURSOR_POINTER,
-      FG_ICON_MUTED,
       FLEX_WRAP,
       JUSTIFY_CENTER,
       POSITION_ABSOLUTE,
@@ -43,6 +44,19 @@ use crate::{
       Kind,
    },
    native_input,
+};
+
+/// Three cards stand beside each other on a page as wide as Discord's own.
+const SHOWN: f32 = 11.0 / 12.0;
+const WIDTH: f32 = CARD_WIDTH * SHOWN;
+const HEIGHT: f32 = CARD_HEIGHT * SHOWN;
+/// The framed picture on a card.
+const PICTURE: Frame = Frame {
+   x:      FRAME.x * SHOWN,
+   y:      FRAME.y * SHOWN,
+   width:  FRAME.width * SHOWN,
+   height: FRAME.height * SHOWN,
+   radius: FRAME.radius * SHOWN,
 };
 
 /// Ring around the picture that is on, the same as Discord's own Appearance
@@ -65,6 +79,71 @@ const GROUPS: [(Group, &str, &str); 3] = [
    ),
 ];
 
+pub(super) struct GallerySection<'a> {
+   pub(super) title:         &'static str,
+   pub(super) note:          &'static str,
+   pub(super) entries:       Vec<&'a Entry>,
+   pub(super) show_add_card: bool,
+}
+
+pub(super) struct GalleryPlan<'a> {
+   pub(super) sections:       Vec<GallerySection<'a>>,
+   pub(super) show_wallpaper: bool,
+}
+
+pub(super) fn gallery_plan<'a>(
+   entries: &'a [Entry],
+   supports_wallpaper: bool,
+   has_shown_wallpaper: bool,
+) -> GalleryPlan<'a> {
+   if !supports_wallpaper {
+      let mut sections = vec![GallerySection {
+         title:         "Colors only",
+         note:          "",
+         entries:       entries
+            .iter()
+            .filter(|e| matches!(e.group, Group::Wallpapers | Group::Colors))
+            .collect(),
+         show_add_card: false,
+      }];
+      let yours: Vec<&'a Entry> = entries
+         .iter()
+         .filter(|e| e.group == Group::Yours && e.kind == Kind::Theme)
+         .collect();
+      if !yours.is_empty() {
+         sections.push(GallerySection {
+            title:         "Yours",
+            note:          "",
+            entries:       yours,
+            show_add_card: false,
+         });
+      }
+      return GalleryPlan {
+         sections,
+         show_wallpaper: false,
+      };
+   }
+
+   let sections = GROUPS
+      .into_iter()
+      .map(|(group, title, note)| {
+         GallerySection {
+            title,
+            note,
+            entries: entries
+               .iter()
+               .filter(|entry| entry.group == group)
+               .collect(),
+            show_add_card: group == Group::Yours,
+         }
+      })
+      .collect();
+   GalleryPlan {
+      sections,
+      show_wallpaper: has_shown_wallpaper,
+   }
+}
+
 pub(super) fn render_gallery(
    b: &Builder,
    mut root: RawDiv,
@@ -73,27 +152,46 @@ pub(super) fn render_gallery(
 ) -> RawDiv {
    let mode = ThemeEngine::global().active_mode();
    let entries = gallery::entries(paths, mode, native_input::schedule_ui_refresh);
-   for (group, title, note) in GROUPS {
+   let supports_wallpaper = phencord_backdrop::supports_wallpaper();
+   let shown = crate::wallpaper::shown().filter(|_| supports_wallpaper);
+   let own_backdrop = ThemeEngine::global().active_backdrop();
+   let theme_snows = own_backdrop.is_some_and(|own| own.snow == Some(true));
+   let falling = shown.as_ref().filter(|_| theme_snows);
+   let lying = should_show_lying_snow_row().then(|| crate::wallpaper::effective_lying_snow(cfg));
+   if let Some(snow) = snow(b, falling.map(|backdrop| backdrop.snow), lying) {
+      root = b.push_div(root, snow);
+   }
+   let plan = gallery_plan(&entries, supports_wallpaper, shown.is_some());
+   for section in plan.sections {
       let mut wall = b.style_div(b.flex(b.raw_div()), |s| {
          s.flex_wrap(FLEX_WRAP);
          s.gap(4.0, 12.0);
          // The frames line up with the text, the shadows stick out.
-         s.margin(0.0, 0.0, 0.0, -FRAME.x);
+         s.margin(0.0, 0.0, 0.0, -PICTURE.x);
       });
-      for entry in entries.iter().filter(|entry| entry.group == group) {
+      for entry in section.entries {
          let is_on =
             entry.kind == Kind::Theme && cfg.active_theme.as_deref() == Some(entry.file.as_str());
          wall = b.push_div(wall, picture(b, entry, is_on));
       }
-      if group == Group::Yours {
+      if section.show_add_card {
          wall = b.push_div(wall, free_nail(b));
       }
-      root = b.push_div(root, b.page_section(title, note, wall));
+      root = b.push_div(root, b.page_section(section.title, section.note, wall));
    }
-   if let Some(backdrop) = crate::wallpaper::shown() {
-      root = b.push_div(root, wallpaper(b, &backdrop));
+   if plan.show_wallpaper {
+      if let Some(backdrop) = shown {
+         root = b.push_div(root, wallpaper(b, &backdrop, theme_snows));
+      }
    }
    b.push_div(root, files(b))
+}
+
+/// Whether the theme in use lays snow on parts of the window.
+pub(super) fn should_show_lying_snow_row() -> bool {
+   ThemeEngine::global()
+      .active_element_rules()
+      .is_some_and(|rules| rules.has_snow_effect())
 }
 
 fn picture(b: &Builder, entry: &Entry, is_on: bool) -> RawDiv {
@@ -127,7 +225,7 @@ fn picture(b: &Builder, entry: &Entry, is_on: bool) -> RawDiv {
          "Theme info",
          22.0,
          None,
-         Some(FG_ICON_MUTED),
+         Some(b.icon_colors()),
          Action::OpenThemeInfo(entry.file.clone()),
       );
       label = b.push_button(label, b.with_custom_icon_size(info, 18.0));
@@ -151,7 +249,7 @@ fn free_nail(b: &Builder) -> RawDiv {
 
 fn under_the_nail(b: &Builder, frame: RawDiv, label: RawDiv) -> RawDiv {
    let mut column = b.style_div(b.flex_col(b.flex(b.raw_div())), |s| {
-      s.width(gpui_px(CARD_WIDTH));
+      s.width(gpui_px(WIDTH));
       s.flex_shrink(0.0);
    });
    column = b.push_div(column, frame);
@@ -163,11 +261,11 @@ fn under_the_nail(b: &Builder, frame: RawDiv, label: RawDiv) -> RawDiv {
 fn hanging(b: &Builder, card: &str, action: Action) -> RawDiv {
    let mut frame = b.style_div(b.raw_div(), |s| {
       s.position(POSITION_RELATIVE);
-      s.size(gpui_px(CARD_WIDTH), gpui_px(CARD_HEIGHT));
+      s.size(gpui_px(WIDTH), gpui_px(HEIGHT));
       s.cursor(CURSOR_POINTER);
    });
    if let Some(path) = gallery::card(card) {
-      let size = [CARD_WIDTH, CARD_HEIGHT];
+      let size = [WIDTH, HEIGHT];
       match b.file_img("phencord-theme-card", &path.to_string_lossy(), size) {
          Some(img) => frame = b.push_div(frame, img),
          None => frame = b.push_div(frame, plain_frame(b)),
@@ -187,14 +285,14 @@ fn plain_frame(b: &Builder) -> RawDiv {
 
 /// A box over the picture that is `around` points larger on every side.
 fn over_the_frame(b: &Builder, around: f32) -> RawDiv {
-   let radius = FRAME.radius + around;
+   let radius = PICTURE.radius + around;
    b.style_div(b.raw_div(), |s| {
       s.position(POSITION_ABSOLUTE);
       s.inset(
-         FRAME.y - around,
-         CARD_WIDTH - FRAME.x - FRAME.width - around,
-         CARD_HEIGHT - FRAME.y - FRAME.height - around,
-         FRAME.x - around,
+         PICTURE.y - around,
+         WIDTH - PICTURE.x - PICTURE.width - around,
+         HEIGHT - PICTURE.y - PICTURE.height - around,
+         PICTURE.x - around,
       );
       s.corner_radii(radius, radius, radius, radius);
    })
@@ -212,10 +310,10 @@ fn check(b: &Builder) -> RawDiv {
    let badge = b.style_div(b.flex(b.raw_div()), |s| {
       s.position(POSITION_ABSOLUTE);
       s.inset(
-         FRAME.y - half + 2.0,
-         CARD_WIDTH - FRAME.x - FRAME.width - half + 5.0,
-         CARD_HEIGHT - FRAME.y - half - 2.0,
-         FRAME.x + FRAME.width - half - 5.0,
+         PICTURE.y - half + 2.0,
+         WIDTH - PICTURE.x - PICTURE.width - half + 5.0,
+         HEIGHT - PICTURE.y - half - 2.0,
+         PICTURE.x + PICTURE.width - half - 5.0,
       );
       s.corner_radii(half, half, half, half);
       s.bg(b.pal.accent);
@@ -227,8 +325,45 @@ fn check(b: &Builder) -> RawDiv {
    b.push_div(badge, mark)
 }
 
+/// The snow of a theme that brings some, above all pictures: whoever was given
+/// the New Year's look finds it at once. `falling` and `lying` are whether it
+/// falls and lies, `None` where it cannot.
+fn snow(b: &Builder, falling: Option<bool>, lying: Option<bool>) -> Option<RawDiv> {
+   if falling.is_none() && lying.is_none() {
+      return None;
+   }
+   let mut body = b.v_stack(ROW_GAP);
+   if let Some(is_on) = falling {
+      body = b.push_div(body, falling_snow(b, is_on));
+   }
+   if let Some(is_on) = lying {
+      body = b.push_div(body, lying_snow(b, is_on));
+   }
+   Some(b.page_section("Snow", "", body))
+}
+
+fn falling_snow(b: &Builder, is_on: bool) -> RawDiv {
+   b.switch_row(
+      "pc-th-snow",
+      "Falling snow",
+      "It falls behind the messages while Discord is in front",
+      is_on,
+      Action::ToggleSnow,
+   )
+}
+
+fn lying_snow(b: &Builder, is_on: bool) -> RawDiv {
+   b.switch_row(
+      "pc-th-lying-snow",
+      "Lying snow",
+      "It piles up on the edges until you sweep it off with the mouse",
+      is_on,
+      Action::ToggleLyingSnow,
+   )
+}
+
 /// Settings of the wallpaper that is on.
-fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
+fn wallpaper(b: &Builder, backdrop: &BackdropConfig, theme_snows: bool) -> RawDiv {
    let mut body = b.v_stack(16.0);
    body = b.push_div(
       body,
@@ -240,16 +375,9 @@ fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
          Action::ToggleBackdrop,
       ),
    );
-   body = b.push_div(
-      body,
-      b.switch_row(
-         "pc-th-snow",
-         "Falling snow",
-         "It falls behind the messages while Discord is in front",
-         backdrop.snow,
-         Action::ToggleSnow,
-      ),
-   );
+   if !theme_snows {
+      body = b.push_div(body, falling_snow(b, backdrop.snow));
+   }
    let percent = |share: f32| (share * 100.0).round() as u16;
    let numbers = [
       Number {
@@ -430,4 +558,80 @@ fn files(b: &Builder) -> RawDiv {
       "Put a .theme.css file into the themes folder and it shows up under Yours.",
       body,
    )
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   fn sample_entries(include_user_theme: bool) -> Vec<Entry> {
+      let mut entries = vec![
+         Entry {
+            file:  "new-year.theme.css".to_owned(),
+            name:  "New Year".to_owned(),
+            group: Group::Wallpapers,
+            kind:  Kind::Theme,
+         },
+         Entry {
+            file:  "midnight.theme.css".to_owned(),
+            name:  "Midnight".to_owned(),
+            group: Group::Colors,
+            kind:  Kind::Theme,
+         },
+         Entry {
+            file:  "sunset.png".to_owned(),
+            name:  "Sunset".to_owned(),
+            group: Group::Yours,
+            kind:  Kind::Picture,
+         },
+      ];
+      if include_user_theme {
+         entries.push(Entry {
+            file:  "custom.theme.css".to_owned(),
+            name:  "Custom".to_owned(),
+            group: Group::Yours,
+            kind:  Kind::Theme,
+         });
+      }
+      entries
+   }
+
+   #[test]
+   fn gallery_plan_hides_wallpaper_sections_and_add_picture_when_unsupported() {
+      let no_user = sample_entries(false);
+      let plan = gallery_plan(&no_user, false, true);
+      assert!(!plan.show_wallpaper);
+      assert_eq!(plan.sections.len(), 1);
+      assert_eq!(plan.sections[0].title, "Colors only");
+      assert_eq!(plan.sections[0].note, "");
+      assert!(!plan.sections[0].show_add_card);
+      assert_eq!(plan.sections[0].entries.len(), 2);
+      assert!(
+         plan
+            .sections
+            .iter()
+            .all(|s| !s.title.contains("wallpaper") && !s.note.contains("picture"))
+      );
+
+      // With a user `.theme.css`, Yours appears without picture copy or Add a
+      // picture, and Kind::Picture is still excluded.
+      let with_user = sample_entries(true);
+      let plan_u = gallery_plan(&with_user, false, true);
+      assert!(!plan_u.show_wallpaper);
+      assert_eq!(plan_u.sections.len(), 2);
+      assert_eq!(plan_u.sections[1].title, "Yours");
+      assert_eq!(plan_u.sections[1].note, "");
+      assert!(!plan_u.sections[1].show_add_card);
+      assert_eq!(plan_u.sections[1].entries.len(), 1);
+      assert_eq!(plan_u.sections[1].entries[0].file, "custom.theme.css");
+
+      // When wallpapers ARE supported, all 3 sections, Add a picture, and
+      // Wallpaper section work normally.
+      let supported = gallery_plan(&with_user, true, true);
+      assert!(supported.show_wallpaper);
+      assert_eq!(supported.sections.len(), 3);
+      assert_eq!(supported.sections[0].title, "With a wallpaper");
+      assert!(supported.sections[2].show_add_card);
+      assert!(!gallery_plan(&with_user, true, false).show_wallpaper);
+   }
 }

@@ -520,3 +520,144 @@ fn same_display_name_in_another_server_does_not_invert_the_switch() {
    rh.host_mut().v1.active_guild_id = Some("10".to_owned());
    assert_eq!(lay_out(&mut rh, "Mention ON").as_deref(), Some("OFF"));
 }
+
+#[test]
+fn flips_switch_via_reply_bar_ids_without_screen_reader_labels() {
+   use phencord_sdk::UiAncestorInfo;
+
+   let off = json!({ "parse": ["users", "roles", "everyone"], "replied_user": false });
+   let mut h = TestHarnessV2::<NoReplyMention>::new();
+   h.enable().expect("enable");
+   seen_mia(&mut h);
+
+   let read_path = |h: &mut TestHarnessV2<NoReplyMention>, path: &[&str], text: &str| {
+      h.dispatch_ui_text(&UiTextSnapshot {
+         matched_scope_idx: 0,
+         text:              text.to_owned(),
+         context:           TextContext::Unknown,
+         has_plain_color:   false,
+         id_path:           path.iter().map(|&s| s.to_owned()).collect(),
+         ancestor_divs:     6,
+         runs:              Vec::new(),
+      })
+   };
+   let icon_node = |labeled_parent: bool| {
+      UiNodeSnapshot {
+         node_handle:        0,
+         matched_target_idx: TARGET_MENTION_ICON,
+         id_name:            Some(REPLY_MENTION_ICON.to_owned()),
+         id_number:          None,
+         automation_id:      None,
+         label:              None,
+         child_count:        1,
+         background_rgba:    None,
+         view_id:            None,
+         nearest_id:         None,
+         ancestors:          if labeled_parent {
+            vec![UiAncestorInfo {
+               id_name:       Some("el".to_owned()),
+               id_number:     None,
+               automation_id: None,
+               label:         Some("Mention ON".to_owned()),
+            }]
+         } else {
+            vec![UiAncestorInfo {
+               id_name:       Some(REPLY_MENTION_WRAP.to_owned()),
+               id_number:     None,
+               automation_id: Some("reply-bar:mention".to_owned()),
+               label:         None,
+            }]
+         },
+      }
+   };
+   let icon_color = |ops: &[UiOp]| {
+      match ops {
+         [UiOp::RemoveChild(0), UiOp::PushElement(UiElement::Row(row))] => {
+            match &row.children[0] {
+               UiLeafElement::Icon(ic) => ic.color.clone(),
+               other => panic!("{other:?}"),
+            }
+         },
+         other => panic!("expected icon replacement, got {other:?}"),
+      }
+   };
+
+   // Reply bar without `Toolbar` or `"Mention ON"` label identifies Mia via
+   // `reply-name`, flips `"ON"` -> `"OFF"` (muted), and swaps the `@` icon to
+   // muted.
+   assert!(
+      read_path(
+         &mut h,
+         &["composer-area", "reply-bar", "reply-label", "reply-name"],
+         "Mia"
+      )
+      .is_empty()
+   );
+   assert_eq!(
+      icon_color(&h.dispatch_ui(&icon_node(false))),
+      Some(UiColor::SemanticToken("muted".to_owned()))
+   );
+   assert_eq!(
+      read_path(
+         &mut h,
+         &["composer-area", "reply-bar", "reply-mention-wrap"],
+         "ON"
+      ),
+      vec![
+         UiTextOp::SetText("OFF".to_owned()),
+         UiTextOp::SetColor(UiColor::SemanticToken("muted".to_owned())),
+      ]
+   );
+   assert_eq!(read(&mut h, 1, HINTS[0]), vec![UiTextOp::SetText(
+      HINTS[1].to_owned()
+   )]);
+
+   // Clicking toggles Discord to `"OFF"`, which plugin flips to `"ON"` (link),
+   // triggers a refresh, recolors `@` to link, and restores the ping on send.
+   let refreshes_before = h.host().v1.refresh_requests;
+   assert_eq!(
+      read_path(
+         &mut h,
+         &["composer-area", "reply-bar", "reply-mention-wrap"],
+         "OFF"
+      ),
+      vec![
+         UiTextOp::SetText("ON".to_owned()),
+         UiTextOp::SetColor(UiColor::SemanticToken("link".to_owned())),
+      ]
+   );
+   assert!(h.host().v1.refresh_requests > refreshes_before);
+   assert_eq!(
+      icon_color(&h.dispatch_ui(&icon_node(false))),
+      Some(UiColor::SemanticToken("link".to_owned()))
+   );
+   let Verdict::Modified(sent) = h.dispatch_outgoing(&reply(Some(off))) else {
+      panic!("expected manual @ ON click to restore ping");
+   };
+   let sent: Value = serde_json::from_str(&sent).unwrap();
+   assert!(sent.get("allowed_mentions").is_none());
+
+   // Screen-reader parent already labeled `"Mention ON"` skips the icon
+   // fallback.
+   assert!(h.dispatch_ui(&icon_node(true)).is_empty());
+
+   // Whitelisted user stays untouched without screen reader too.
+   h.set_setting("userList", SettingValue::String("42".to_owned()));
+   assert!(
+      read_path(
+         &mut h,
+         &["composer-area", "reply-bar", "reply-label", "reply-name"],
+         "Mia"
+      )
+      .is_empty()
+   );
+   assert!(h.dispatch_ui(&icon_node(false)).is_empty());
+   assert!(
+      read_path(
+         &mut h,
+         &["composer-area", "reply-bar", "reply-mention-wrap"],
+         "ON"
+      )
+      .is_empty()
+   );
+}

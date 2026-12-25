@@ -29,7 +29,6 @@ use super::{
    callbacks::{
       ACTION_MD_VTBL,
       BACKDROP_MD_VTBL,
-      RESTART_MD_VTBL,
    },
    net_backup::{
       MAX_QUICKCSS_BYTES,
@@ -57,7 +56,6 @@ use crate::plugins::api::Ui;
 #[test]
 fn mouse_down_box_vtables_have_zero_size_to_skip_discord_dealloc() {
    assert_eq!(BACKDROP_MD_VTBL.size, 0);
-   assert_eq!(RESTART_MD_VTBL.size, 0);
    assert_eq!(ACTION_MD_VTBL.size, 0);
 }
 
@@ -1470,6 +1468,7 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
       blur:            None,
       fit:             Some(BackdropFit::Contain),
       snow:            None,
+      lying_snow:      None,
    });
 
    // 2. Second click (`WearTheme` while already on) takes the theme off while

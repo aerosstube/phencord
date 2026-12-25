@@ -9,7 +9,7 @@ fn engine_with_css(css: &str) -> ThemeEngine {
 }
 
 #[test]
-fn surfaces_stay_solid_and_only_tints_keep_alpha_over_a_wallpaper() {
+fn surfaces_stay_solid_and_only_tints_keep_their_alpha() {
    let eng = engine_with_css(
       ":root { --background-primary: rgba(18, 20, 28, 0.5); --background-floating: rgba(20, 22, \
        32, 0.5); --background-mod-strong: rgba(255, 255, 255, 0.1); }",
@@ -17,7 +17,7 @@ fn surfaces_stay_solid_and_only_tints_keep_alpha_over_a_wallpaper() {
    let alphas = |token: &str| eng.effective_palette()[token].a;
    assert_eq!(alphas("background-base-low"), 255);
    assert_eq!(alphas("background-surface-highest"), 255);
-   assert_eq!(alphas("background-mod-strong"), 255);
+   assert_eq!(alphas("background-mod-strong"), 26);
 
    eng.set_backdrop_drawn(true);
    assert_eq!(alphas("background-base-low"), 255);

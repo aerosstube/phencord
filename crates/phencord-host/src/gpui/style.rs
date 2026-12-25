@@ -34,19 +34,6 @@ pub(super) enum BtnSize {
    Md = 2,
 }
 
-// ---------------------------------------------------------------------------
-// GPUI HSLA Palette (live Discord ManaTheme + accent constants)
-// ---------------------------------------------------------------------------
-
-pub(super) const AMBER_BTN_BG: Hsla = [0.108, 0.88, 0.69, 1.0];
-pub(super) const AMBER_BTN_TEXT: Hsla = [0.0, 0.0, 0.08, 1.0];
-pub(super) const FOCUS_RING_BLUE: Hsla = [0.653, 0.86, 0.65, 1.0];
-pub(super) const SELECT_HIGHLIGHT_BG: Hsla = [0.653, 0.86, 0.58, 0.28];
-
-pub(super) const NOTICE_BG: Hsla = [0.653, 0.86, 0.58, 0.12];
-pub(super) const NOTICE_BORDER: Hsla = [0.653, 0.86, 0.65, 0.45];
-pub(super) const TAB_ACTIVE_LINE: Hsla = [0.653, 0.86, 0.65, 1.0];
-
 pub(super) const ALIGN_CENTER: u8 = 4;
 pub(super) const DISPLAY_FLEX: u8 = 1;
 pub(super) const FLEX_DIR_ROW: u8 = 0;
@@ -54,7 +41,7 @@ pub(super) const JUSTIFY_END: u8 = 3;
 pub(super) const JUSTIFY_CENTER: u8 = 4;
 pub(super) const JUSTIFY_SPACE_BETWEEN: u8 = 6;
 pub(super) const ICON_SIZE_CUSTOM_TAG: u32 = 6;
-pub(super) const CARD_ICON_PX: f32 = 27.0;
+pub(super) const CARD_ICON_PX: f32 = 20.0;
 pub(super) const FLEX_WRAP: u8 = 1;
 pub(super) const POSITION_RELATIVE: u8 = 0;
 pub(super) const POSITION_ABSOLUTE: u8 = 1;
@@ -66,13 +53,7 @@ pub(super) const CURSOR_POINTER: u8 = 5;
 // Packed 0xRRGGBBAA `(rest, hover)` foreground color pairs for native
 // `Mana::IconButton`. Verified in `Button::render`: `+0x38` sets
 // rest/hover/active fg, `+0x40` overrides hover fg.
-pub(super) const FG_FAV_INACTIVE: (u32, u32) = (0xDCDDDEFF, 0xFEE75CFF);
-pub(super) const FG_FAV_ACTIVE: (u32, u32) = (0xF0B232FF, 0xFEE75CFF);
-pub(super) const FG_MODAL_PILL: (u32, u32) = (0xE3E5E8FF, 0xFFFFFFFF);
 pub(super) const FG_ICON_MUTED: (u32, u32) = (0x949BA4FF, 0xFFFFFFFF);
-pub(super) const BG_PILL_NEUTRAL: [u32; 3] = [0x09090BFF, 0x1E1F24FF, 0x2B2D34FF];
-pub(super) const BG_PILL_FAV: [u32; 3] = [0x09090BFF, 0x242014FF, 0x332B16FF];
-pub(super) const BG_QUICK_ACTION: [u32; 3] = [0x1A1B1EFF, 0x24262BFF, 0x2D2F36FF];
 
 #[inline]
 pub(crate) const fn gpui_px(px: f32) -> u64 {

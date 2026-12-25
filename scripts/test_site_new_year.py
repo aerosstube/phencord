@@ -54,6 +54,12 @@ class DressTests(unittest.TestCase):
         for selector in selectors:
             self.assertRegex(selector, r"^\[data-(new-year|no-snow)\]")
 
+    def test_what_hangs_over_the_page_lets_the_mouse_through(self):
+        """The bird has its strings and its colors under the hat and the scarf."""
+        for over in ("body::after", ".bird::after", ".hero + .compare::before"):
+            rule = re.search(rf"\[data-new-year\] {re.escape(over)} \{{([^}}]*content:[^}}]*)\}}", STYLE)[1]
+            self.assertIn("pointer-events: none", rule, over)
+
     def test_every_picture_is_used_and_exists(self):
         script = (SITE / "new-year.js").read_text(encoding="utf-8")
         named = set(re.findall(r"media/new-year/[\w-]+\.webp", STYLE + script))

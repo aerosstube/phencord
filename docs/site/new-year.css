@@ -35,7 +35,7 @@
 [data-new-year] .window > img { border-radius: 0 0 0.65rem 0.65rem; }
 
 /* ---- The bird gets its hat and its scarf after the last cord has been laid. They are held by its eye, --head is its way ---- */
-[data-new-year] .bird::after { content: ""; position: absolute; left: 47.791%; top: 10.645%; width: 7.326%; aspect-ratio: 63 / 183; background: url(media/new-year/outfit.webp) 0 0 / 100% 100%; transform-origin: 66.8% 38.6%; transform: var(--head, none); }
+[data-new-year] .bird::after { content: ""; position: absolute; left: 47.791%; top: 10.645%; width: 7.326%; aspect-ratio: 63 / 183; background: url(media/new-year/outfit.webp) 0 0 / 100% 100%; transform-origin: 66.8% 38.6%; transform: var(--head, none); pointer-events: none; }
 [data-new-year] .bird[data-gone]::after { display: none; }
 
 /* ---- The foot is the hem of the sweater, sewn on where the line has always been ----

@@ -497,9 +497,25 @@ fn draw(h: &mut Harness, frame: u64) -> Vec<UiOp> {
    h.dispatch_ui(&node(1, frame, "Image", row))
 }
 
+fn message_node(msg_id: &str) -> UiNodeSnapshot {
+   UiNodeSnapshot {
+      node_handle:        1,
+      matched_target_idx: 0,
+      id_name:            Some("msg".to_owned()),
+      id_number:          msg_id.parse().ok(),
+      automation_id:      Some(format!("chat-messages-{CH}-{msg_id}")),
+      label:              None,
+      child_count:        3,
+      background_rgba:    None,
+      view_id:            None,
+      nearest_id:         None,
+      ancestors:          vec![ancestor("chat", 0, None)],
+   }
+}
+
 /// The button goes down, first the message hears it and then the picture.
 fn press(h: &mut Harness, button: MouseButton, frame: Option<u64>) {
-   let row = h.dispatch_ui(&node(0, 0, "", ancestor("chat", 0, None)));
+   let row = h.dispatch_ui(&message_node(MSG));
    let picture = frame.map(|frame| draw(h, frame)).unwrap_or_default();
    for op in row.into_iter().chain(picture) {
       let UiOp::AttachMouseDown(b) = op else {
@@ -657,4 +673,123 @@ fn a_message_that_is_read_again_keeps_its_pictures_apart() {
    hear(&mut h, &trip());
    press(&mut h, MouseButton::Right, Some(73));
    assert_eq!(searched(&mut h, &msg_target(MSG)).as_deref(), Some("c.png"));
+}
+
+#[test]
+fn plain_text_messages_receive_no_mouse_bindings_while_image_messages_do() {
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   let plain = "300000000000000099";
+   hear(
+      &mut h,
+      &format!(r#"{{"id":"{plain}","content":"just text"}}"#),
+   );
+   assert!(h.dispatch_ui(&message_node(plain)).is_empty());
+
+   hear(&mut h, &trip());
+   assert_eq!(h.dispatch_ui(&message_node(MSG)).len(), 2);
+
+   // A msg row identified only by id_number still binds when it has images.
+   let mut by_number = message_node(MSG);
+   by_number.automation_id = None;
+   assert_eq!(h.dispatch_ui(&by_number).len(), 2);
+
+   // After deletion, the row no longer spends per-frame UI ops.
+   h.dispatch_gateway(&gw_event("MESSAGE_DELETE", &format!(r#"{{"id":"{MSG}"}}"#)));
+   assert!(h.dispatch_ui(&message_node(MSG)).is_empty());
+}
+
+#[test]
+fn partial_message_update_keeps_cached_attachments_and_embeds() {
+   let mut h = Harness::new();
+   h.enable().unwrap();
+   let mid = "700000000000000088";
+   hear(
+      &mut h,
+      &format!(
+         r#"{{
+            "id": "{mid}",
+            "attachments": [
+               {{"url": "https://cdn.discordapp.com/1/photo.png", "content_type": "image/png"}},
+               {{"url": "https://cdn.discordapp.com/1/clip.mp4", "content_type": "video/mp4"}}
+            ]
+         }}"#
+      ),
+   );
+
+   // Link preview unfurl omits "attachments": cached photo and viewer entries
+   // survive.
+   hear(
+      &mut h,
+      &format!(
+         r#"{{"id": "{mid}", "embeds": [{{"type": "link", "url": "https://example.com"}}]}}"#
+      ),
+   );
+   assert_eq!(
+      h.plugin().cached_image_urls(mid),
+      Some(&["https://cdn.discordapp.com/1/photo.png".to_owned()][..])
+   );
+   let row = ancestor("msg", 0, Some(&format!("chat-messages-{CH}-{mid}")));
+   let pic_ops = h.dispatch_ui(&node(1, 91, "Image", row));
+   for op in pic_ops {
+      if let UiOp::AttachMouseDown(b) = op {
+         if b.button == MouseButton::Left {
+            h.dispatch_ui_mouse_action(&UiMouseEvent {
+               action_id:    b.action_id,
+               target_id:    b.target_id,
+               button:       b.button,
+               phase:        b.phase,
+               shift:        false,
+               ctrl:         false,
+               alt:          false,
+               meta:         false,
+               payload_json: b.payload_json,
+               clicks:       1,
+            });
+         }
+      }
+   }
+   draw_viewer(&mut h, 9, &["Item 1 of 2 (current)", "Item 2 of 2"]);
+   assert_eq!(
+      searched(&mut h, &image_target(MenuKind::MediaViewer, None)).as_deref(),
+      Some("photo.png")
+   );
+
+   // Text-only edit omits both "attachments" and "embeds".
+   hear(
+      &mut h,
+      &format!(r#"{{"id": "{mid}", "content": "edited"}}"#),
+   );
+   assert_eq!(
+      h.plugin().cached_image_urls(mid),
+      Some(&["https://cdn.discordapp.com/1/photo.png".to_owned()][..])
+   );
+
+   // Embed image unfurl adds the embed image without dropping the cached
+   // attachment.
+   hear(
+      &mut h,
+      &format!(
+         r#"{{"id": "{mid}", "embeds": [{{"type": "rich", "image": {{"url": "https://media.discordapp.net/2/embed.webp"}}}}]}}"#
+      ),
+   );
+   assert_eq!(
+      h.plugin().cached_image_urls(mid),
+      Some(
+         &[
+            "https://cdn.discordapp.com/1/photo.png".to_owned(),
+            "https://media.discordapp.net/2/embed.webp".to_owned(),
+         ][..]
+      )
+   );
+
+   // Removing attachments keeps the cached embed image until embeds are cleared
+   // too.
+   hear(&mut h, &format!(r#"{{"id": "{mid}", "attachments": []}}"#));
+   assert_eq!(
+      h.plugin().cached_image_urls(mid),
+      Some(&["https://media.discordapp.net/2/embed.webp".to_owned()][..])
+   );
+   hear(&mut h, &format!(r#"{{"id": "{mid}", "embeds": []}}"#));
+   assert!(h.plugin().cached_image_urls(mid).is_none());
 }

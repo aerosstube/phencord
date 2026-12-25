@@ -220,10 +220,12 @@ fn extract_embed_urls(embeds: &[EmbedField]) -> Vec<String> {
 
 #[derive(Debug, Default)]
 struct CachedMessageImages {
-   viewer:   Vec<Option<String>>,
-   combined: Vec<String>,
+   attachments: Vec<String>,
+   embeds:      Vec<String>,
+   viewer:      Vec<Option<String>>,
+   combined:    Vec<String>,
    /// The elements around the pictures, in the order they are drawn.
-   frames:   Vec<u64>,
+   frames:      Vec<u64>,
 }
 
 /// Fixed-capacity FIFO cache mapping `message_id` to validated attachment/embed
@@ -239,17 +241,34 @@ impl ImageCache {
       let Some(id) = msg.id.as_deref().and_then(validate_snowflake) else {
          return;
       };
-      let attached = msg.attachments.as_deref().unwrap_or_default();
-      let mut combined = extract_attachment_urls(attached);
-      for url in extract_embed_urls(msg.embeds.as_deref().unwrap_or_default()) {
-         push_unique_url(&mut combined, &url);
+      if msg.attachments.is_none() && msg.embeds.is_none() {
+         return;
+      }
+      let known = self.map.get(id);
+      let (attachments, viewer) = match msg.attachments.as_deref() {
+         Some(attached) => (extract_attachment_urls(attached), viewer_urls(attached)),
+         None => {
+            known
+               .map(|e| (e.attachments.clone(), e.viewer.clone()))
+               .unwrap_or_default()
+         },
+      };
+      let embeds = match msg.embeds.as_deref() {
+         Some(raw_embeds) => extract_embed_urls(raw_embeds),
+         None => known.map(|e| e.embeds.clone()).unwrap_or_default(),
+      };
+      let mut combined = attachments.clone();
+      for url in &embeds {
+         push_unique_url(&mut combined, url);
       }
       if combined.is_empty() {
          self.remove(id);
          return;
       }
-      let known = self.map.get(id);
-      let frames = known.map(|e| e.frames.clone()).unwrap_or_default();
+      let frames = known
+         .filter(|e| e.combined == combined)
+         .map(|e| e.frames.clone())
+         .unwrap_or_default();
       if !self.map.contains_key(id) {
          while self.order.len() >= MAX_CACHED_MESSAGES {
             let Some(oldest) = self.order.pop_front() else {
@@ -260,7 +279,9 @@ impl ImageCache {
          self.order.push_back(id.to_owned());
       }
       self.map.insert(id.to_owned(), CachedMessageImages {
-         viewer: viewer_urls(attached),
+         attachments,
+         embeds,
+         viewer,
          combined,
          frames,
       });

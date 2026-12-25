@@ -207,12 +207,9 @@ impl PluginV2 for ReverseImageSearch {
       if !self.enabled {
          return Vec::new();
       }
-      let cache = &mut self.cache;
-      self.viewer.on_ui(
-         node,
-         || cx.time().now_ms().unwrap_or(0),
-         |picture| cache.record_frame(picture),
-      )
+      self
+         .viewer
+         .on_ui(node, || cx.time().now_ms().unwrap_or(0), &mut self.cache)
    }
 
    fn on_ui_mouse_action(

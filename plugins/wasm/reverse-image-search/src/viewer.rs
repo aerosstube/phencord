@@ -15,7 +15,10 @@ use phencord_sdk::{
    UiTarget,
 };
 
-use crate::url::validate_snowflake;
+use crate::{
+   cache::ImageCache,
+   url::validate_snowflake,
+};
 
 const TARGET_MESSAGE: u16 = 0;
 const TARGET_PICTURE: u16 = 1;
@@ -70,6 +73,23 @@ pub(crate) struct Viewer {
    thumb_labels: Vec<String>,
 }
 
+/// The message ID of a `msg` row (`chat-messages-<channel>-<message>` or
+/// `id_number`).
+fn message_id_of(node: &UiNodeSnapshot) -> Option<String> {
+   if let Some((_, message)) = node
+      .automation_id
+      .as_deref()
+      .and_then(|s| s.strip_prefix("chat-messages-"))
+      .and_then(|s| s.split_once('-'))
+   {
+      if let Some(valid) = validate_snowflake(message) {
+         return Some(valid.to_owned());
+      }
+   }
+   let num = node.id_number?.to_string();
+   validate_snowflake(&num).map(str::to_owned)
+}
+
 /// The picture that `node` is the frame of. The message around it is named
 /// `chat-messages-<channel>-<message>`.
 fn picture_in(node: &UiNodeSnapshot) -> Option<Picture> {
@@ -103,18 +123,23 @@ fn listen(picture: Option<&Picture>) -> Vec<UiOp> {
 }
 
 impl Viewer {
-   /// What to listen to on `node`. A picture is told to `on_picture`.
+   /// What to listen to on `node`. Plain-text messages without cached images
+   /// receive no bindings so they do not spend the shared per-frame UI op cap.
    pub(crate) fn on_ui(
       &mut self,
       node: &UiNodeSnapshot,
       now_ms: impl FnOnce() -> u64,
-      mut on_picture: impl FnMut(&Picture),
+      cache: &mut ImageCache,
    ) -> Vec<UiOp> {
       match node.matched_target_idx {
-         TARGET_MESSAGE => return listen(None),
+         TARGET_MESSAGE => {
+            if message_id_of(node).is_some_and(|id| cache.get(&id).is_some()) {
+               return listen(None);
+            }
+         },
          TARGET_PICTURE => {
             if let Some(picture) = picture_in(node) {
-               on_picture(&picture);
+               cache.record_frame(&picture);
                return listen(Some(&picture));
             }
          },

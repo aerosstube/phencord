@@ -15,6 +15,7 @@ use std::{
       HashMap,
       HashSet,
    },
+   marker::PhantomData,
    ops::Range,
    panic,
    sync::Arc,
@@ -102,8 +103,8 @@ impl TargetTable {
 }
 
 pub(crate) struct ScanIndex {
-   /// Pointer address of the borrowed `BinaryImage` this index was built for;
-   /// unique while `locate_all(img)` holds `&BinaryImage`.
+   /// Address of the `BinaryImage` this index was built for. [`IndexGuard`]
+   /// keeps it borrowed, so no other image can take its place meanwhile.
    img_addr:         usize,
    calls:            Option<TargetTable>,
    x64_refs:         Option<TargetTable>,
@@ -117,18 +118,12 @@ thread_local! {
    static ACTIVE_INDEX: RefCell<Option<Arc<ScanIndex>>> = const { RefCell::new(None) };
 }
 
-pub(crate) struct IndexGuard {
+pub(crate) struct IndexGuard<'a> {
    prev: Option<Arc<ScanIndex>>,
+   img:  PhantomData<&'a ()>,
 }
 
-impl IndexGuard {
-   fn install(index: Arc<ScanIndex>) -> Self {
-      let prev = ACTIVE_INDEX.with(|cell| cell.borrow_mut().replace(index));
-      Self { prev }
-   }
-}
-
-impl Drop for IndexGuard {
+impl Drop for IndexGuard<'_> {
    fn drop(&mut self) {
       let prev = self.prev.take();
       let _ = ACTIVE_INDEX.try_with(|cell| {
@@ -137,8 +132,12 @@ impl Drop for IndexGuard {
    }
 }
 
-pub(crate) fn enter(img: &BinaryImage<'_>) -> IndexGuard {
-   IndexGuard::install(Arc::new(ScanIndex::build(img)))
+pub(crate) fn enter<'a>(img: &'a BinaryImage<'_>) -> IndexGuard<'a> {
+   let index = Arc::new(ScanIndex::build(img));
+   IndexGuard {
+      prev: ACTIVE_INDEX.with(|cell| cell.borrow_mut().replace(index)),
+      img:  PhantomData,
+   }
 }
 
 #[cfg(test)]

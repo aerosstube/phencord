@@ -241,6 +241,9 @@ fn look_again(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) {
          return;
       }
       let new = Arc::new(list(&paths));
+      if !is_current() {
+         return;
+      }
       let old = LIST
          .write()
          .unwrap_or_else(PoisonError::into_inner)
@@ -267,6 +270,9 @@ fn draw_all(
    is_current: &dyn Fn() -> bool,
    refresh: fn(),
 ) -> Result<()> {
+   if !is_current() {
+      return Ok(());
+   }
    let folder = paths
       .contained_cache_path(CARDS_FOLDER)
       .context("the cache folder is somewhere else")?;
@@ -289,6 +295,9 @@ fn draw_all(
       .chain([(FREE_NAIL.to_owned(), free_nail.clone())])
       .collect();
    {
+      if !is_current() {
+         return Ok(());
+      }
       let mut cards = CARDS.write().unwrap_or_else(PoisonError::into_inner);
       if *cards != drawn {
          *cards = drawn;
@@ -305,6 +314,9 @@ fn draw_all(
       }
       match plan.draw().and_then(|png| write_private_atomic(path, &png)) {
          Ok(()) => {
+            if !is_current() {
+               return Ok(());
+            }
             CARDS
                .write()
                .unwrap_or_else(PoisonError::into_inner)

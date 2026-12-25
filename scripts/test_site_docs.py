@@ -1,3 +1,4 @@
+import re
 import unittest
 
 import build_site as site
@@ -13,9 +14,11 @@ class SiteDocsTests(unittest.TestCase):
             page_text = " ".join("".join(PAGES[f"themes/{theme.slug}/index.html"].text).split())
             self.assertIn("built right into Phencord", page_text, theme.slug)
             self.assertIn("No download needed", page_text, theme.slug)
-        for text in (" ".join("".join(PAGES["index.html"].text).split()), (site.ROOT / "README.md").read_text(encoding="utf-8")):
+        footer = re.search(r"<footer\b.*?</footer>", HTML["index.html"], re.S).group(0)
+        readme_credits = site.section((site.ROOT / "README.md").read_text(encoding="utf-8"), "Credits and license")
+        for where, text in (("footer", footer), ("README credits", readme_credits)):
             for credit in ("Catppuccin", "Tokyo Night", "Gruvbox", "Midnight", "MIT"):
-                self.assertIn(credit, text)
+                self.assertIn(credit, text, where)
 
     def test_root_site_build_links_without_subpath(self):
         files = site.build("https://phencord.com/")

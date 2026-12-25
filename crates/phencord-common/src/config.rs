@@ -104,6 +104,50 @@ impl Default for BackdropConfig {
    }
 }
 
+/// What the user changed about the wallpaper of one theme. It wins over what
+/// the theme says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackdropTweak {
+   /// Colors only, without the picture.
+   pub hidden:          bool,
+   pub dim:             Option<f32>,
+   pub surface_opacity: Option<f32>,
+   pub blur:            Option<f32>,
+   pub fit:             Option<BackdropFit>,
+}
+
+impl BackdropTweak {
+   pub fn apply(&self, backdrop: &mut BackdropConfig) {
+      backdrop.enabled &= !self.hidden;
+      backdrop.dim = self.dim.unwrap_or(backdrop.dim);
+      backdrop.surface_opacity = self.surface_opacity.unwrap_or(backdrop.surface_opacity);
+      backdrop.blur = self.blur.unwrap_or(backdrop.blur);
+      backdrop.fit = self.fit.unwrap_or(backdrop.fit);
+   }
+
+   fn sanitize(&mut self) {
+      let within = |value: Option<f32>, low, high| {
+         value
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(low, high))
+      };
+      self.dim = within(self.dim, 0.0, 1.0);
+      self.surface_opacity = within(self.surface_opacity, 0.1, 1.0);
+      self.blur = within(self.blur, 0.0, 64.0);
+   }
+}
+
+/// One setting of the wallpaper.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BackdropChange {
+   Shown(bool),
+   Dim(f32),
+   SurfaceOpacity(f32),
+   Blur(f32),
+   Fit(BackdropFit),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelConfig {
@@ -235,6 +279,9 @@ pub struct PhencordConfig {
    /// Direct URLs to online `.theme.css` files.
    pub online_themes:        Vec<String>,
    pub backdrop:             BackdropConfig,
+   /// The user's changes to the wallpapers of themes, by theme file.
+   #[serde(default)]
+   pub theme_backdrops:      BTreeMap<String, BackdropTweak>,
    /// Built-in native FakeNitro plugin configuration.
    pub fake_nitro:           FakeNitroConfig,
    /// Plugin ID -> enabled state.
@@ -266,6 +313,7 @@ impl Default for PhencordConfig {
          theme_params: BTreeMap::new(),
          online_themes: Vec::new(),
          backdrop: BackdropConfig::default(),
+         theme_backdrops: BTreeMap::new(),
          fake_nitro: FakeNitroConfig::default(),
          plugins,
          plugin_settings: BTreeMap::new(),
@@ -279,6 +327,30 @@ impl Default for PhencordConfig {
 }
 
 impl PhencordConfig {
+   /// Changes the wallpaper of the theme that is on, or the wallpaper of plain
+   /// Discord without one.
+   pub fn change_backdrop(&mut self, change: BackdropChange) {
+      let Some(theme) = &self.active_theme else {
+         let backdrop = &mut self.backdrop;
+         match change {
+            BackdropChange::Shown(shown) => backdrop.enabled = shown,
+            BackdropChange::Dim(dim) => backdrop.dim = dim,
+            BackdropChange::SurfaceOpacity(opacity) => backdrop.surface_opacity = opacity,
+            BackdropChange::Blur(blur) => backdrop.blur = blur,
+            BackdropChange::Fit(fit) => backdrop.fit = fit,
+         }
+         return;
+      };
+      let tweak = self.theme_backdrops.entry(theme.clone()).or_default();
+      match change {
+         BackdropChange::Shown(shown) => tweak.hidden = !shown,
+         BackdropChange::Dim(dim) => tweak.dim = Some(dim),
+         BackdropChange::SurfaceOpacity(opacity) => tweak.surface_opacity = Some(opacity),
+         BackdropChange::Blur(blur) => tweak.blur = Some(blur),
+         BackdropChange::Fit(fit) => tweak.fit = Some(fit),
+      }
+   }
+
    /// Sanitizes non-finite float values to defaults and clamps numeric settings
    /// to safe ranges.
    pub fn sanitize(&mut self) {
@@ -314,6 +386,15 @@ impl PhencordConfig {
       {
          self.active_theme = None;
       }
+      let mut kept_backdrops = 0usize;
+      self.theme_backdrops.retain(|theme, tweak| {
+         tweak.sanitize();
+         let keep = kept_backdrops < MAX_THEME_PARAM_THEMES
+            && is_safe_plain_filename(theme)
+            && *tweak != BackdropTweak::default();
+         kept_backdrops += usize::from(keep);
+         keep
+      });
       let mut kept_themes = 0usize;
       self.theme_params.retain(|theme, params| {
          if kept_themes >= MAX_THEME_PARAM_THEMES || !is_safe_plain_filename(theme) {

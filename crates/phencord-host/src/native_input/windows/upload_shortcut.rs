@@ -6,6 +6,7 @@
 //! are, for this one message, and the message after it takes that back.
 
 use std::{
+   cell::Cell,
    ffi::c_void,
    sync::atomic::Ordering,
 };
@@ -14,6 +15,8 @@ use super::{
    ATTACHED_HWND,
    PostMessageW,
    WM_KEYDOWN,
+   current_win_modifiers,
+   keybinds,
 };
 
 pub(super) const WM_PHENCORD_KEYS_UP: u32 = 0x8000 + 0x041B; // WM_APP + 0x41B
@@ -23,6 +26,11 @@ const ONE_PRESS: isize = 0x0016_0001;
 /// Shift and Ctrl, and the left one of each.
 const MODIFIERS: [u8; 4] = [0x10, 0x11, 0xA0, 0xA2];
 const DOWN: u8 = 0x80;
+
+thread_local! {
+   /// The modifiers are down, and nobody has taken that back yet.
+   static PRESSED: Cell<bool> = const { Cell::new(false) };
+}
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -39,6 +47,7 @@ pub fn press() -> bool {
    if hwnd.is_null() || !set_modifiers(|_| true) {
       return false;
    }
+   PRESSED.set(true);
    // SAFETY: Posting to a window that is gone fails harmlessly. The subclass on
    // `hwnd` handles `WM_PHENCORD_KEYS_UP`.
    let sent = unsafe {
@@ -51,10 +60,18 @@ pub fn press() -> bool {
    sent
 }
 
-/// Goes back to what the keyboard says.
+/// Goes back to what the keyboard says, unless that has happened already.
+/// Whoever takes the subclass off the window has to call it too, the message
+/// that would do it is lost with it.
 pub(super) fn let_go() {
+   if !PRESSED.replace(false) {
+      return;
+   }
    // SAFETY: Only asks for the state of a key.
    set_modifiers(|key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0);
+   // Phencord has seen the key with its modifiers and takes them for held.
+   // SAFETY: Only asks for the state of the keys of this thread.
+   keybinds::handle_os_flags_changed(unsafe { current_win_modifiers(0, false) });
 }
 
 /// Changes the modifiers for this thread alone.

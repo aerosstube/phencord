@@ -257,6 +257,7 @@ unsafe extern "system" fn subclass_proc(
       let cur = hwnd as usize;
       let _ = ATTACHED_HWND.compare_exchange(cur, 0, Ordering::AcqRel, Ordering::Acquire);
       PENDING_HIGH_SURROGATE.with(|c| c.set(0));
+      upload_shortcut::let_go();
       keybinds::clear_all_held_keys();
       blur();
       crate::ui_tap::input_window_destroyed();
@@ -468,6 +469,7 @@ pub fn ensure_attached_on_ui_thread() {
             }
             let _ = RemoveWindowSubclass(prev as *mut c_void, subclass_proc, SUBCLASS_ID);
          }
+         upload_shortcut::let_go();
          keybinds::clear_all_held_keys();
       }
       if SetWindowSubclass(hwnd, subclass_proc, SUBCLASS_ID, 0) != 0 {

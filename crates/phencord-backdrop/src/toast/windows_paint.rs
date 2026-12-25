@@ -96,3 +96,7 @@ pub(super) unsafe fn paint_toast_buffered(
       DeleteObject(bitmap);
    }
 }
+
+#[cfg(test)]
+#[path = "windows_paint_tests.rs"]
+mod tests;

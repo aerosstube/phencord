@@ -80,7 +80,7 @@ pub(super) fn parse_content_url_list(val: &str) -> Result<Vec<String>, String> {
    }
    let mut out = Vec::with_capacity(parts.len());
    for part in parts {
-      if part.len() < 4 || !part[..4].eq_ignore_ascii_case("url(") {
+      if !is_url(part) {
          return Err(format!(
             "-phencord-pick entry must be url(...), got '{part}'"
          ));
@@ -92,10 +92,17 @@ pub(super) fn parse_content_url_list(val: &str) -> Result<Vec<String>, String> {
 
 pub(super) fn parse_content_value(val: &str) -> Result<ParsedContent, String> {
    let trimmed = val.trim();
-   if trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("url(") {
+   if is_url(trimmed) {
       return parse_content_url(trimmed).map(ParsedContent::Image);
    }
    parse_content_string(trimmed).map(ParsedContent::Text)
+}
+
+/// Whether a value starts with `url(`. Any letter may lie across its fourth
+/// byte, so the text is never cut there unasked.
+fn is_url(val: &str) -> bool {
+   val.get(..4)
+      .is_some_and(|head| head.eq_ignore_ascii_case("url("))
 }
 
 fn parse_content_url(val: &str) -> Result<String, String> {

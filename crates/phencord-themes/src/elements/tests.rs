@@ -1659,6 +1659,28 @@ fn parses_phencord_pick_resolves_paths_and_picks_by_instance_key() {
    let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn content_takes_words_of_every_language() {
+   for text in [
+      "🎄",
+      " • ",
+      "Привет",
+      "a🎄",
+      "ab🎄",
+      "é🎄",
+      "日本",
+      "url(ж",
+   ] {
+      let rules = parse_dark(&format!("#x::before {{ content: \"{text}\"; }}"));
+      assert!(rules.problems.is_empty(), "{text}: {:?}", rules.problems);
+      assert_eq!(rules.rules[0].style.content.as_deref(), Some(text));
+      let rules = parse_dark(&format!(
+         "#x::after {{ content: url(\"backgrounds/a.png\"); -phencord-pick: \"{text}\"; }}"
+      ));
+      assert_eq!(rules.problems.len(), 1, "{text}: {:?}", rules.problems);
+   }
+}
+
 fn minimal_valid_png() -> Vec<u8> {
    fn crc32(data: &[u8]) -> u32 {
       let mut crc = 0xFFFF_FFFFu32;

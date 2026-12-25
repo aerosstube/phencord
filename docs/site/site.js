@@ -43,16 +43,96 @@ if (hint) {
   const dyes = JSON.parse(hint.dataset.dyes);
   const stops = document.querySelectorAll('#dye stop');
   let current = 0;
-  const change = () => {
-    current = (current + 1) % dyes.length;
+  let living;
+  const paint = (which) => {
+    current = which % dyes.length;
     stops.forEach((stop, i) => (stop.style.stopColor = dyes[current][i]));
     hint.parentElement.style.setProperty('--tail', dyes[current].at(-1));
   };
+  // The living bird takes its next color itself and tells which one it is.
+  const change = () => (living ? living.nextDye() : paint(current + 1));
+  const stage = document.querySelector('.bird');
+  stage.addEventListener('bird:dye', ({ detail }) => paint(detail.palette));
   if (isPhone) hint.textContent = 'Tap the bird for other colors';
   hint.hidden = false;
   hint.parentElement.classList.add('dyes');
   hint.addEventListener('click', change);
   document.querySelector('.hero .touch').addEventListener('click', change);
+
+  // What the living bird does on the first page. bird.js has painted it into its canvas and says so with `bird:ready`. Before that,
+  // without WebAssembly and for people who want less motion, the drawing stays, and a click on it changes the colors as always.
+  stage.addEventListener('bird:ready', async ({ detail: { bird } }) => {
+    const hero = stage.closest('.hero');
+    const card = hero.querySelector('.card');
+    const rest = (seconds) => new Promise((ok) => setTimeout(ok, seconds * 1000));
+    // The drawing lays its cord first. Then the bird takes its place, in the colors that somebody may have chosen meanwhile.
+    bird.setPreset('plugged', { instant: true });
+    bird.setPalette(current);
+    await Promise.allSettled(hero.getAnimations({ subtree: true }).filter((move) => move.animationName === 'lay').map((move) => move.finished));
+    await rest(0.2);
+    hero.classList.add('alive');
+    living = bird;
+    // One wave runs from the beak to the tail and says that these are strings.
+    await rest(0.4);
+    bird.playChord(2.6, 1.1, false);
+    let touched = false;
+    setTimeout(() => touched || bird.playChord(1.6, 1.3, true), 9000);
+
+    // The cord of the card is tied to the tail, so the card plays from there.
+    let played = 0;
+    card.addEventListener('pointerenter', (event) => {
+      if (event.pointerType !== 'mouse' || performance.now() - played < 1200) return;
+      played = performance.now();
+      bird.playChord(1.8, 0.6, true);
+    });
+
+    // Whoever shakes the strings for long makes a pin spring out, up to three. They fly back when the hand rests.
+    let [way, lost, before, calm] = [0, 0, null, 0];
+    const shake = (event) => {
+      touched = true;
+      if (event.pointerType !== 'mouse' || small.matches || flying) return;
+      if (before) way = Math.max(0, way - (event.timeStamp - before.t) * 0.9) + Math.hypot(event.clientX - before.x, event.clientY - before.y) / (stage.offsetWidth / 860);
+      before = { x: event.clientX, y: event.clientY, t: event.timeStamp };
+      if (way > 2600 && lost < 3) {
+        way = 0;
+        bird.setLostPins(++lost);
+      }
+      clearTimeout(calm);
+      calm = setTimeout(() => {
+        [way, before] = [0, null];
+        if (lost) bird.setLostPins((lost = 0));
+      }, 2500);
+    };
+    const small = matchMedia('(max-width: 60rem)');
+    let flying = false;
+    stage.addEventListener('pointermove', shake);
+    stage.addEventListener('pointerdown', () => (touched = true));
+
+    // The download has begun, and the bird flies there too. When it is gone, `land` strings a new one on the same pins.
+    card.addEventListener('click', () => {
+      if (flying || !card.href.includes('/download/')) return;
+      flying = true;
+      bird.setLostPins((lost = 0));
+      bird.fly();
+    });
+    stage.addEventListener('bird:air', async ({ detail: { head, up, flown } }) => {
+      const [x, y, size] = head;
+      stage.style.setProperty('--head', `translate(${((x - 453.1) / 860) * stage.offsetWidth}px, ${((y - 136.6) / 860) * stage.offsetWidth}px) scale(${size})`);
+      if (up || !flown) return;
+      stage.toggleAttribute('data-gone', true);
+      await rest(1.2);
+      bird.land();
+      let laid = 0;
+      while (laid < 1) {
+        await rest(0.25);
+        ({ laid } = await bird.getState());
+      }
+      await rest(0.4);
+      stage.style.removeProperty('--head');
+      stage.removeAttribute('data-gone');
+      flying = false;
+    });
+  });
 }
 
 // How long something moves, in milliseconds. People who asked for less motion get it at once.

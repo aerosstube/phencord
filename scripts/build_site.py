@@ -43,6 +43,7 @@ FILES = {
     "assets/phencord-128.png": "media/phencord-128.png",
     "assets/phencord-logo.svg": "media/phencord-logo.svg",
 }
+LIVING_BIRD = '<script type="module" src="/bird.js"></script>\n'
 ICON = "assets/phencord.ico"
 SYSTEMS = {"windows": "Windows", "apple": "Apple Silicon Mac", "intel": "Intel Mac", "linux": "Linux"}
 STATES = {"yes": "Works", "part": "Partly works", "no": "Does not work"}
@@ -657,6 +658,9 @@ def build(url, proofs=(), release=None, bird_wasm=None):
     for page in made:
         parts = {"title": escape(page.title), "description": escape(page.description), "head": head(page, url, proofs), "materials": materials, "github": GITHUB, "body": page.body}
         html = fill(layout, parts).replace(f'<a href="/{page.path}">', f'<a href="/{page.path}" aria-current="page">')
+        if bird_wasm is None:
+            # Without its program the bird stays a drawing, and nobody has to ask for it.
+            html = html.replace(LIVING_BIRD, "")
         files[page.path if page.path.endswith(".html") else f"{page.path}index.html"] = relative(html, page, url)
     # Only the pictures that a page or style.css names.
     used = set(re.findall(r"media/([\w-]+\.(?:webp|jpg))", "".join(text for text in files.values() if isinstance(text, str)) + (ROOT / SITE / "style.css").read_text(encoding="utf-8")))

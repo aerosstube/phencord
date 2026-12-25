@@ -106,7 +106,7 @@
   "usrbg": {"words": "A line on the profile says that Max has a banner on USRBG", "spot": [162, 201, 42, 10]},
   "valid-reply": {"words": "The quote is back above a reply that Discord could not load", "spot": [277, 79, 236, 16]},
   "valid-user": {"words": "Discord wrote unknown-user here, and now the name is back", "spot": [163, 40, 106, 15], "tail": ["up right", 20]},
-  "vencord-toolbox": {"words": "A wrench by the search box opens four Phencord shortcuts", "spot": [172, 52, 87, 23]},
+  "vencord-toolbox": {"words": "A wrench by the search box opens four Phencord shortcuts", "spot": [441, 52, 67, 23]},
   "view-icons": {"words": "The menu opens an avatar or a banner in your browser", "spot": [327, 308, 54, 34]},
   "view-raw": {"words": "This button copies everything Discord knows about a message", "spot": [504, 135, 13, 12]},
   "voice-messages": {"words": "The plus menu can record a voice message on your computer", "spot": [115, 273, 95, 17]}

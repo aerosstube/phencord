@@ -84,6 +84,8 @@ for (const input of document.querySelectorAll('.compare input')) {
     begins = 'hand';
     mayScroll = event.pointerType !== 'mouse';
   });
+  // Nothing else tells that a hand is gone again when it has changed nothing.
+  input.addEventListener('keydown', () => (begins = 'keys'));
   input.addEventListener('input', () => {
     if (!mayScroll) move();
     mayScroll = false;

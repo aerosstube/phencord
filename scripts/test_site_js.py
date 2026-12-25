@@ -179,6 +179,11 @@ class CompareTests(unittest.TestCase):
     def test_every_key_makes_it_glide(self):
         self.assertEqual(self.see("pull:67 change wait:250 pull:68 change wait:250 pull:78 change")["glides"], [[-1, 0, 250], [-1, 0, 250], [-10, 0, 250]])
 
+    def test_a_key_makes_it_glide_after_a_hand_that_changed_nothing(self):
+        for hand in ("mouse", "mouse pull:90 pull:66 wait:250", "touch pointercancel", "touch pull:24.6 pointercancel"):
+            answer = self.see(f"{hand} keydown pull:67 change")
+            self.assertEqual((answer["places"][-1], answer["glides"][-1]), (67, [-1, 0, 250]), hand)
+
     def test_the_next_click_makes_it_glide_even_when_the_last_one_changed_nothing(self):
         self.assertEqual(self.see("mouse pull:50 wait:250 pull:66 mouse pull:40")["glides"], [[16, 0, 250], [26, 0, 250]])
 

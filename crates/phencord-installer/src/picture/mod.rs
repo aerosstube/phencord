@@ -11,6 +11,7 @@ pub mod layers;
 mod lines;
 mod logo;
 pub mod motion;
+#[cfg(feature = "festive")] pub mod outfit;
 pub mod paint;
 pub mod paper;
 pub mod scene;

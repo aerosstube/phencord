@@ -94,6 +94,12 @@ pub fn character_counter_targets() -> Vec<UiTarget> {
 /// Discord leaves out the GIF and sticker buttons when the message box is
 /// narrow. More buttons than these mean that there is room.
 const BUTTONS_WHEN_NARROW: u32 = 3;
+/// Minimum interval between composer reads while rapid unchanged repaints are
+/// arriving (animations, scrolling).
+const IDLE_POLL_INTERVAL_MS: u64 = 150;
+/// Two unchanged replies closer than this mean the window is repainting while
+/// idle rather than on sparse events like a blinking cursor.
+const IDLE_BURST_WINDOW_MS: u64 = 250;
 
 /// Builds the native character-counter badge, or `None` when empty. A `short`
 /// one leaves out the limit.
@@ -137,16 +143,19 @@ pub fn character_counter_badge(
     tags = ["Utility"],
     default_enabled = false,
     requires_restart = false,
+    needs = [Time],
     needs_v2 = [UiTapLayout, ComposerRead],
     hooks = [UiLayout, AsyncCallbacks],
 )]
 #[derive(Debug, Default)]
 pub struct CharacterCounter {
-   enabled:         bool,
-   last_char_count: usize,
-   in_flight_req:   Option<u64>,
+   enabled:           bool,
+   last_char_count:   usize,
+   in_flight_req:     Option<u64>,
    /// The box was drawn again after the text was asked for.
-   asked_too_early: bool,
+   asked_too_early:   bool,
+   last_unchanged_ms: Option<u64>,
+   idle_throttled:    bool,
 }
 
 impl CharacterCounter {
@@ -160,6 +169,9 @@ impl CharacterCounter {
    ) -> Result<(), PluginError> {
       self.enabled = true;
       self.in_flight_req = None;
+      self.asked_too_early = false;
+      self.last_unchanged_ms = None;
+      self.idle_throttled = false;
       cx.ui_tap().set_ui_targets(&character_counter_targets())?;
       Ok(())
    }
@@ -169,17 +181,27 @@ impl CharacterCounter {
       self.last_char_count = 0;
       self.in_flight_req = None;
       self.asked_too_early = false;
+      self.last_unchanged_ms = None;
+      self.idle_throttled = false;
       let _ = cx.ui_tap().set_ui_targets(&[]);
    }
 
    /// Asks for the text in the message box. One question at a time, the answer
-   /// asks again when the text may have changed meanwhile.
+   /// asks again when the text may have changed meanwhile. Rapid unchanged
+   /// repaints slow down while idle.
    fn ask_for_text(&mut self, cx: &mut CxV2<'_, CharacterCounterSettings>) {
       if self.in_flight_req.is_some() {
          self.asked_too_early = true;
          return;
       }
       self.asked_too_early = false;
+      if self.idle_throttled {
+         if let (Ok(now_ms), Some(last_ms)) = (cx.time().now_ms(), self.last_unchanged_ms) {
+            if now_ms.saturating_sub(last_ms) < IDLE_POLL_INTERVAL_MS {
+               return;
+            }
+         }
+      }
       self.in_flight_req = cx.composer().request_composer_text().ok();
    }
 }
@@ -237,7 +259,14 @@ impl PluginV2 for CharacterCounter {
       let next_count = text.map_or(0, |s| s.chars().count());
       if self.last_char_count != next_count {
          self.last_char_count = next_count;
+         self.last_unchanged_ms = None;
+         self.idle_throttled = false;
          let _ = cx.ui().request_refresh();
+      } else if let Ok(now_ms) = cx.time().now_ms() {
+         self.idle_throttled = self
+            .last_unchanged_ms
+            .is_some_and(|prev| now_ms.saturating_sub(prev) < IDLE_BURST_WINDOW_MS);
+         self.last_unchanged_ms = Some(now_ms);
       }
       if self.asked_too_early {
          self.ask_for_text(cx);

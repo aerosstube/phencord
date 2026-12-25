@@ -4,6 +4,7 @@
 
 use phencord_sdk::{
    CxV2,
+   Grant,
    GrantV2,
    HostApi,
    HostApiV2,
@@ -196,7 +197,7 @@ fn renders_badge_tiers_and_tracks_live_composer_text() {
    let m = <CharacterCounter as PluginV2>::manifest_v2();
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "characterCounter");
-   assert!(m.base.needs.is_empty());
+   assert_eq!(m.base.needs, vec![Grant::Time]);
    assert_eq!(m.needs_v2, vec![
       GrantV2::UiTapLayout,
       GrantV2::ComposerRead
@@ -337,4 +338,70 @@ fn a_narrow_message_box_gets_the_number_alone() {
       index:   0,
       element: text_badge("3", UiColor::SemanticToken("muted".to_owned()), false),
    })]);
+}
+
+#[test]
+fn idle_repaints_slow_down_without_delaying_typing() {
+   let mut host = TestHostV2::new();
+   let mut plugin = CharacterCounter::default();
+   plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+
+   // 60 fps idle frames over 1 second (GIF or scrolling while not typing) must
+   // not trigger 60 composer reads.
+   for frame in 0..60u64 {
+      host.inner.now_ms = 1_000 + frame * 16;
+      let before = host.composer_reqs.len();
+      assert_eq!(shown(&mut plugin, &mut host), None);
+      if let Some(&req_id) = host.composer_reqs.get(before) {
+         plugin.on_composer_text(&mut CxV2::new(&mut host), req_id, Some(""));
+      }
+   }
+   assert!(
+      host.composer_reqs.len() <= 10,
+      "expected throttled idle reads, got {}",
+      host.composer_reqs.len()
+   );
+
+   // Once text changes on the next probe while repaints are still ongoing,
+   // typing resumes with zero lag on back-to-back keystrokes.
+   host.inner.now_ms = 1_980;
+   let req_start = host.composer_reqs.len();
+   shown(&mut plugin, &mut host);
+   assert_eq!(host.composer_reqs.len(), req_start + 1);
+   let r1 = *host.composer_reqs.last().unwrap();
+   plugin.on_composer_text(&mut CxV2::new(&mut host), r1, Some("a"));
+   assert_eq!(shown(&mut plugin, &mut host).as_deref(), Some("1 / 2000"));
+   let r_echo = *host.composer_reqs.last().unwrap();
+   host.inner.now_ms = 1_982;
+   plugin.on_composer_text(&mut CxV2::new(&mut host), r_echo, Some("a"));
+
+   // Next letter 20 ms later is read immediately.
+   host.inner.now_ms = 2_002;
+   let before_b = host.composer_reqs.len();
+   shown(&mut plugin, &mut host);
+   assert_eq!(host.composer_reqs.len(), before_b + 1);
+   let r2 = *host.composer_reqs.last().unwrap();
+   plugin.on_composer_text(&mut CxV2::new(&mut host), r2, Some("ab"));
+   assert_eq!(plugin.last_observed_char_count(), 2);
+
+   // Sparse idle repaints (cursor blinks 500 ms apart) never throttle the first
+   // keystroke right after a blink.
+   host.inner.now_ms = 3_000;
+   let before_blink1 = host.composer_reqs.len();
+   shown(&mut plugin, &mut host);
+   assert_eq!(host.composer_reqs.len(), before_blink1 + 1);
+   let rb1 = *host.composer_reqs.last().unwrap();
+   plugin.on_composer_text(&mut CxV2::new(&mut host), rb1, Some("ab"));
+
+   host.inner.now_ms = 3_500;
+   let before_blink2 = host.composer_reqs.len();
+   shown(&mut plugin, &mut host);
+   assert_eq!(host.composer_reqs.len(), before_blink2 + 1);
+   let rb2 = *host.composer_reqs.last().unwrap();
+   plugin.on_composer_text(&mut CxV2::new(&mut host), rb2, Some("ab"));
+
+   host.inner.now_ms = 3_510;
+   let before_key = host.composer_reqs.len();
+   shown(&mut plugin, &mut host);
+   assert_eq!(host.composer_reqs.len(), before_key + 1);
 }

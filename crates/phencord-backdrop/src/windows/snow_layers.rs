@@ -237,7 +237,8 @@ impl SnowLayers {
                for flake in &self.flakes {
                   flake.apply_running(&self.dcomp, elapsed)?;
                }
-               // SAFETY: Commits batched animation updates on the owning thread.
+               // SAFETY: Commits batched animation updates on the owning
+               // thread.
                unsafe { self.dcomp.Commit()? };
             }
          } else if let Some(elapsed) = self.clock.pause(Instant::now()) {
@@ -336,7 +337,7 @@ fn create_d3d_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
       };
       match (res, device, context) {
          (Ok(()), Some(dev), Some(ctx)) => return Ok((dev, ctx)),
-         (Err(err), _, _) => last_err = Some(err),
+         (Err(err), ..) => last_err = Some(err),
          _ => {},
       }
    }

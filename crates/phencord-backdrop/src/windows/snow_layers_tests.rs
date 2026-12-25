@@ -98,7 +98,8 @@ fn animation_coefficients_match_macos_formula_at_any_time() {
 
          for t in [0.0, 0.016, 1.3, 7.5, 35.2, 120.0, 1000.0] {
             let part = wrap_unit(f64::from(fall.start) + t / f64::from(fall.time));
-            // Skip the exact wrap instant where sawtooth jumps from bottom to top.
+            // Skip the exact wrap instant where sawtooth jumps from bottom to
+            // top.
             if !(1.0e-4..0.9999).contains(&part) {
                continue;
             }

@@ -42,6 +42,11 @@ const HINT_ID: &str = "{}-{}";
 /// A message, its number is the message.
 const MESSAGE_ID: &str = "msg";
 const MESSAGE_AUTHOR_PREFIX: &str = "message-author-";
+/// The list of channels, its number is the open server.
+const CHANNEL_LIST_ID: &str = "channel-list-box";
+/// What stands in its place when no server is open. Groups have a member list
+/// too.
+const DM_LIST_ID: &str = "dm-list-box";
 /// A person in the member list, its number is the person.
 const MEMBER_ID: &str = "member";
 const MEMBER_LIST_ID: &str = "member-list";
@@ -68,6 +73,15 @@ pub struct BetterRoleDotSettings {
    pub copy_role_color_in_profile_popout: bool,
 }
 
+/// Which place is open on the left, so member-list colors stay on their server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Open {
+   #[default]
+   Unknown,
+   Guild(u64),
+   Dms,
+}
+
 /// What has the color of a dot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Colored {
@@ -75,7 +89,8 @@ enum Colored {
    Dot(u64),
    /// The author of a message.
    Author(u64),
-   Member(u64),
+   /// A person in the member list of one server, or before the server is known.
+   Member(Option<u64>, u64),
 }
 
 /// The colors of the dots Discord has drawn last.
@@ -99,6 +114,15 @@ impl Colors {
       }
       old != Some(rgb)
    }
+
+   fn remove(&mut self, name: &Colored) -> bool {
+      if self.map.remove(name).is_some() {
+         self.order.retain(|existing| existing != name);
+         true
+      } else {
+         false
+      }
+   }
 }
 
 fn targets(settings: BetterRoleDotSettings) -> Vec<UiTarget> {
@@ -109,6 +133,11 @@ fn targets(settings: BetterRoleDotSettings) -> Vec<UiTarget> {
    ];
    if settings.copy_role_color_in_profile_popout {
       targets.push(UiTarget::Within(id(PROFILE_ID)));
+   }
+   if settings.both_styles {
+      targets.push(UiTarget::Leaf(id(CHANNEL_LIST_ID)));
+      targets.push(UiTarget::Leaf(id(DM_LIST_ID)));
+      targets.push(UiTarget::Leaf(id(MEMBER_ID)));
    }
    targets
 }
@@ -128,7 +157,15 @@ fn circle_color(node: &UiNodeSnapshot) -> Option<u32> {
    (rgba & 0xFF != 0).then_some(rgba >> 8)
 }
 
-fn name_next_to(node: &UiNodeSnapshot) -> Option<Colored> {
+fn member_colored(open: Open, user: u64) -> Option<Colored> {
+   match open {
+      Open::Guild(guild) => Some(Colored::Member(Some(guild), user)),
+      Open::Unknown => Some(Colored::Member(None, user)),
+      Open::Dms => None,
+   }
+}
+
+fn name_next_to(node: &UiNodeSnapshot, open: Open) -> Option<Colored> {
    // From the square the circle is in up to the row.
    let mut in_line = 0;
    for around in &node.ancestors {
@@ -138,7 +175,7 @@ fn name_next_to(node: &UiNodeSnapshot) -> Option<Colored> {
          (Some(MESSAGE_ID), Some(message)) if in_line == 3 => {
             return Some(Colored::Author(message));
          },
-         (Some(MEMBER_ID), Some(user)) => return Some(Colored::Member(user)),
+         (Some(MEMBER_ID), Some(user)) => return member_colored(open, user),
          (Some("el"), _) => in_line += 1,
          (None | Some(HINT_ID | "chat-visit-{}"), _) => {},
          _ => return None,
@@ -147,7 +184,7 @@ fn name_next_to(node: &UiNodeSnapshot) -> Option<Colored> {
    None
 }
 
-fn name_in_text(snap: &UiTextSnapshot) -> Option<Colored> {
+fn name_in_text(snap: &UiTextSnapshot, open: Open) -> Option<Colored> {
    let nearest = snap.id_path.last()?;
    if snap.context == TextContext::MessageAuthor {
       let message = nearest.strip_prefix(MESSAGE_AUTHOR_PREFIX)?;
@@ -155,7 +192,8 @@ fn name_in_text(snap: &UiTextSnapshot) -> Option<Colored> {
    }
    // `mh.0.kmember-list-rows.k<user>.kmb-<user>.1.0.0`
    let (_, user) = nearest.split_once(".kmb-")?;
-   user.split('.').next()?.parse().ok().map(Colored::Member)
+   let user = user.split('.').next()?.parse().ok()?;
+   member_colored(open, user)
 }
 
 #[phencord_sdk::plugin_v2(
@@ -172,8 +210,21 @@ fn name_in_text(snap: &UiTextSnapshot) -> Option<Colored> {
 )]
 #[derive(Debug, Default)]
 pub struct BetterRoleDot {
-   enabled: bool,
-   colors:  Colors,
+   enabled:        bool,
+   open:           Open,
+   /// Member row laid out without a RoleDot seen inside it yet.
+   pending_member: Option<Colored>,
+   colors:         Colors,
+}
+
+impl BetterRoleDot {
+   fn flush_pending_member(&mut self, cx: &mut CxV2<'_, BetterRoleDotSettings>) {
+      if let Some(member) = self.pending_member.take() {
+         if self.colors.remove(&member) {
+            let _ = cx.ui().request_refresh();
+         }
+      }
+   }
 }
 
 impl Plugin for BetterRoleDot {
@@ -215,6 +266,10 @@ impl PluginV2 for BetterRoleDot {
    ) {
       if self.enabled {
          let settings = *cx.settings();
+         if !settings.both_styles {
+            self.open = Open::Unknown;
+            self.pending_member = None;
+         }
          let _ = cx.ui_tap().set_ui_targets(&targets(settings));
          let _ = cx.ui_tap().set_ui_text_scopes(&text_scopes(settings));
          let _ = cx.ui().request_refresh();
@@ -231,8 +286,11 @@ impl PluginV2 for BetterRoleDot {
          let next_to = cx
             .settings()
             .both_styles
-            .then(|| name_next_to(node))
+            .then(|| name_next_to(node, self.open))
             .flatten();
+         if next_to.is_some() && next_to == self.pending_member {
+            self.pending_member = None;
+         }
          for colored in dot.map(Colored::Dot).into_iter().chain(next_to) {
             // Both were there before the circle.
             if self.colors.insert(colored, rgb) {
@@ -240,6 +298,28 @@ impl PluginV2 for BetterRoleDot {
             }
          }
          return Vec::new();
+      }
+      match (node.id_name.as_deref(), node.id_number) {
+         (Some(CHANNEL_LIST_ID), Some(guild)) => {
+            self.flush_pending_member(cx);
+            self.open = Open::Guild(guild);
+            return Vec::new();
+         },
+         (Some(DM_LIST_ID), _) => {
+            self.flush_pending_member(cx);
+            self.open = Open::Dms;
+            return Vec::new();
+         },
+         (Some(MEMBER_ID), Some(user)) => {
+            self.flush_pending_member(cx);
+            if let Some(member) = member_colored(self.open, user) {
+               if self.colors.map.contains_key(&member) {
+                  self.pending_member = Some(member);
+               }
+            }
+            return Vec::new();
+         },
+         _ => {},
       }
       // Discord does not tell the dot itself about clicks.
       node
@@ -263,7 +343,7 @@ impl PluginV2 for BetterRoleDot {
       _cx: &mut CxV2<'_, Self::Settings>,
       snap: &UiTextSnapshot,
    ) -> Vec<UiTextOp> {
-      name_in_text(snap)
+      name_in_text(snap, self.open)
          .and_then(|name| self.colors.map.get(&name))
          .map(|rgb| UiTextOp::SetColor(UiColor::Rgba((rgb << 8) | 0xFF)))
          .into_iter()

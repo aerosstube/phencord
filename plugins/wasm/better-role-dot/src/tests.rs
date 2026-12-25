@@ -256,3 +256,93 @@ fn a_new_color_is_drawn_at_once_and_a_known_one_is_left_alone() {
       drawn = now;
    }
 }
+
+fn layout_node(h: &mut TestHarnessV2<BetterRoleDot>, name: &str, number: Option<u64>) {
+   assert!(
+      h.dispatch_ui(&UiNodeSnapshot {
+         node_handle:        1,
+         matched_target_idx: 2,
+         id_name:            Some(name.to_owned()),
+         id_number:          number,
+         automation_id:      None,
+         label:              None,
+         child_count:        0,
+         background_rgba:    None,
+         view_id:            None,
+         nearest_id:         None,
+         ancestors:          Vec::new(),
+      })
+      .is_empty()
+   );
+}
+
+#[test]
+fn member_colors_stay_on_their_server_and_clear_when_a_role_is_removed() {
+   const SERVER_A: u64 = 200_000_000_000_000_001;
+   const SERVER_B: u64 = 200_000_000_000_000_002;
+   const OTHER: u64 = 110_000_000_000_000_003;
+   const PEACH: u32 = 0xFFB3_7AFF;
+
+   let mut h = TestHarnessV2::<BetterRoleDot>::new();
+   h.enable().unwrap();
+   h.set_setting("bothStyles", SettingValue::Bool(true));
+
+   let member = format!("mh.0.kmember-list-rows.k{PERSON}.kmb-{PERSON}.1.0.0");
+   let member_color = |h: &mut TestHarnessV2<BetterRoleDot>| {
+      text(h, TextContext::MemberList, &[
+         "member-list",
+         "member",
+         &member,
+      ])
+   };
+
+   // Server A: person has a teal role dot.
+   layout_node(&mut h, "channel-list-box", Some(SERVER_A));
+   layout_node(&mut h, "member", Some(PERSON));
+   dot(&mut h, TEAL, &IN_LIST);
+   layout_node(&mut h, "member", Some(OTHER));
+   assert_eq!(member_color(&mut h), Some(UiColor::Rgba(TEAL)));
+
+   // Steady state: person still has their dot, so no extra refresh happens.
+   let refreshes = h.host().v1.refresh_requests;
+   layout_node(&mut h, "member", Some(PERSON));
+   dot(&mut h, TEAL, &IN_LIST);
+   layout_node(&mut h, "member", Some(OTHER));
+   assert_eq!(h.host().v1.refresh_requests, refreshes);
+   assert_eq!(member_color(&mut h), Some(UiColor::Rgba(TEAL)));
+
+   // Server B: no dot on this server, so Server A's teal must not bleed over.
+   layout_node(&mut h, "channel-list-box", Some(SERVER_B));
+   assert_eq!(member_color(&mut h), None);
+
+   // Server B gives the same person a different color without overwriting
+   // Server A.
+   layout_node(&mut h, "member", Some(PERSON));
+   dot(&mut h, PEACH, &IN_LIST);
+   assert_eq!(member_color(&mut h), Some(UiColor::Rgba(PEACH)));
+
+   // Group DM: no server roles, so member names stay uncolored.
+   layout_node(&mut h, "dm-list-box", None);
+   assert_eq!(member_color(&mut h), None);
+
+   // Back on Server A, teal is still there until the role is removed.
+   layout_node(&mut h, "channel-list-box", Some(SERVER_A));
+   assert_eq!(member_color(&mut h), Some(UiColor::Rgba(TEAL)));
+
+   // Role removed on Server A: member row lays out without a RoleDot.
+   let before_remove = h.host().v1.refresh_requests;
+   layout_node(&mut h, "member", Some(PERSON));
+   layout_node(&mut h, "member", Some(OTHER));
+   assert!(h.host().v1.refresh_requests > before_remove);
+   assert_eq!(member_color(&mut h), None);
+
+   // Same for the last row in the list, flushed at the start of the next frame.
+   layout_node(&mut h, "member", Some(PERSON));
+   dot(&mut h, TEAL, &IN_LIST);
+   assert_eq!(member_color(&mut h), Some(UiColor::Rgba(TEAL)));
+   let before_next_frame = h.host().v1.refresh_requests;
+   layout_node(&mut h, "member", Some(PERSON));
+   layout_node(&mut h, "channel-list-box", Some(SERVER_A));
+   assert!(h.host().v1.refresh_requests > before_next_frame);
+   assert_eq!(member_color(&mut h), None);
+}

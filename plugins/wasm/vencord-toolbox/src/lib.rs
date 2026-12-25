@@ -10,7 +10,6 @@
 use phencord_sdk::{
    Cx,
    CxV2,
-   ParentTarget,
    Plugin,
    PluginError,
    PluginManifest,
@@ -21,7 +20,6 @@ use phencord_sdk::{
    UiActionEvent,
    UiElement,
    UiIconButtonSpec,
-   UiInsert,
    UiLeafElement,
    UiLeafTarget,
    UiNodeSnapshot,
@@ -63,18 +61,13 @@ pub struct VencordToolboxSettings {
    pub show_plugin_menu: bool,
 }
 
-/// The buttons above the chat, and the settings button that the host clicks to
-/// open Phencord's pages.
+/// The bar above the chat, and the settings button that the host clicks to open
+/// Phencord's pages. The buttons in the bar are grouped differently on servers
+/// and in direct messages, the bar itself is always one.
 pub fn toolbox_targets() -> Vec<UiTarget> {
-   vec![
-      UiTarget::ParentOf(ParentTarget {
-         child: UiLeafTarget::IdOrAutomation("tb-members".to_owned()),
-         depth: 1,
-      }),
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
-         "user-panel-settings".to_owned(),
-      )),
-   ]
+   ["channel-header", "user-panel-settings"]
+      .map(|name| UiTarget::Leaf(UiLeafTarget::IdOrAutomation(name.to_owned())))
+      .to_vec()
 }
 
 fn button(action_id: &str, icon: &str, tooltip: &str, active: bool) -> UiElement {
@@ -163,11 +156,7 @@ impl PluginV2 for VencordToolbox {
          "Phencord Toolbox",
          self.open,
       );
-      // The search box is the last child.
-      (node.child_count.saturating_sub(1)..)
-         .zip(shortcuts.chain([wrench]))
-         .map(|(index, element)| UiOp::InsertElement(UiInsert { index, element }))
-         .collect()
+      shortcuts.chain([wrench]).map(UiOp::PushElement).collect()
    }
 
    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {

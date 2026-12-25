@@ -11,8 +11,10 @@ use phencord_sdk::{
    UiActionEvent,
    UiElement,
    UiLeafElement,
+   UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
+   UiTarget,
    testing::TestHarnessV2,
 };
 
@@ -26,16 +28,16 @@ use crate::{
    toolbox_targets,
 };
 
-/// The row of buttons above the chat of Discord 2.0.102043.
+/// The bar above the chat of Discord 2.0.102043.
 fn header(target_idx: u16) -> UiNodeSnapshot {
    UiNodeSnapshot {
       node_handle:        7,
       matched_target_idx: target_idx,
-      id_name:            None,
+      id_name:            Some("channel-header".to_owned()),
       id_number:          None,
       automation_id:      None,
       label:              None,
-      child_count:        5,
+      child_count:        3,
       background_rgba:    None,
       view_id:            Some(1),
       nearest_id:         None,
@@ -43,19 +45,16 @@ fn header(target_idx: u16) -> UiNodeSnapshot {
    }
 }
 
-/// Place, action and whether it is lit of every button in the header.
-fn buttons(h: &mut TestHarnessV2<VencordToolbox>) -> Vec<(u32, String, bool)> {
+/// Action of every button at the end of the bar and whether it is lit.
+fn buttons(h: &mut TestHarnessV2<VencordToolbox>) -> Vec<(String, bool)> {
    h.dispatch_ui(&header(0))
       .into_iter()
       .map(|op| {
-         let UiOp::InsertElement(insert) = op else {
-            panic!("only new elements, got {op:?}");
-         };
-         let UiElement::Leaf(UiLeafElement::IconButton(button)) = insert.element else {
-            panic!("only icon buttons, got {:?}", insert.element);
+         let UiOp::PushElement(UiElement::Leaf(UiLeafElement::IconButton(button))) = op else {
+            panic!("only icon buttons at the end, got {op:?}");
          };
          assert!(button.tooltip.is_some_and(|t| !t.is_empty()));
-         (insert.index, button.action_id, button.active)
+         (button.action_id, button.active)
       })
       .collect()
 }
@@ -86,32 +85,37 @@ fn manifest_asks_only_for_buttons() {
 }
 
 #[test]
-fn wrench_stands_before_the_search_box_and_shows_the_shortcuts() {
+fn wrench_stands_at_the_end_of_the_bar_and_shows_the_shortcuts() {
    let mut h = TestHarnessV2::<VencordToolbox>::new();
    h.enable().expect("enable should succeed");
    assert_eq!(h.host().ui_targets, toolbox_targets());
+   let named = |name: &str| UiTarget::Leaf(UiLeafTarget::IdOrAutomation(name.to_owned()));
+   assert_eq!(
+      toolbox_targets(),
+      ["channel-header", "user-panel-settings"].map(named)
+   );
 
-   let wrench = |at, lit| (at, ACTION_TOGGLE_TOOLBOX.to_owned(), lit);
-   assert_eq!(buttons(&mut h), vec![wrench(4, false)]);
+   let wrench = |lit| (ACTION_TOGGLE_TOOLBOX.to_owned(), lit);
+   assert_eq!(buttons(&mut h), vec![wrench(false)]);
    // The settings button is only for the host.
    assert!(h.dispatch_ui(&header(1)).is_empty());
 
    click_wrench(&mut h);
    assert_eq!(h.host().v1.refresh_requests, 1);
    assert_eq!(buttons(&mut h), vec![
-      (4, ACTION_OPEN_PLUGINS.to_owned(), false),
-      (5, ACTION_OPEN_SETTINGS.to_owned(), false),
-      (6, ACTION_RELOAD_ASSETS.to_owned(), false),
-      (7, ACTION_COPY_DIAGNOSTICS.to_owned(), false),
-      wrench(8, true),
+      (ACTION_OPEN_PLUGINS.to_owned(), false),
+      (ACTION_OPEN_SETTINGS.to_owned(), false),
+      (ACTION_RELOAD_ASSETS.to_owned(), false),
+      (ACTION_COPY_DIAGNOSTICS.to_owned(), false),
+      wrench(true),
    ]);
 
    h.set_setting("showPluginMenu", SettingValue::Bool(false));
    assert_eq!(h.host().v1.refresh_requests, 2);
-   assert_eq!(buttons(&mut h)[0].1, ACTION_OPEN_SETTINGS);
+   assert_eq!(buttons(&mut h)[0].0, ACTION_OPEN_SETTINGS);
 
    click_wrench(&mut h);
-   assert_eq!(buttons(&mut h), vec![wrench(4, false)]);
+   assert_eq!(buttons(&mut h), vec![wrench(false)]);
 }
 
 #[test]

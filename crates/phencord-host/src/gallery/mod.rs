@@ -4,6 +4,7 @@
 //!
 //! The cards are drawn once in the background and kept in `cache/theme-cards`.
 
+pub(crate) mod board;
 mod from_picture;
 mod look;
 #[cfg(test)] mod tests;
@@ -215,6 +216,20 @@ fn title(file: &str, meta: &ThemeMeta) -> String {
    } else {
       meta.name.clone()
    }
+}
+
+/// What the Themes page calls the theme in `file`. Does not look at the disk.
+pub(crate) fn name_of_theme(file: &str) -> String {
+   let list = LIST.read().unwrap_or_else(PoisonError::into_inner);
+   let listed = list
+      .iter()
+      .flat_map(|list| list.iter())
+      .find(|entry| entry.kind == Kind::Theme && entry.file == file);
+   if let Some(entry) = listed {
+      return entry.name.clone();
+   }
+   let meta = built_in(file).map(|theme| parse_theme_header(theme.css).0);
+   title(file, &meta.unwrap_or_default())
 }
 
 fn files_in(folder: &Path, wanted: impl Fn(&str) -> bool) -> Vec<String> {

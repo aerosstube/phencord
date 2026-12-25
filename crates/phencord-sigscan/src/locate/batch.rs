@@ -176,6 +176,8 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
    }
    let gpui_svg_rs_slots = gpui_location_slots(img, &[b"src", b"elements", b"svg.rs"]);
    let gpui_img_rs_slots = gpui_location_slots(img, &[b"src", b"elements", b"img.rs"]);
+   let layout_image_rs_slots =
+      crate_location_slots(img, b"mana-gpui", &[b"src", b"media", b"layout_image.rs"]);
    let gpui_taffy_rs_slots = gpui_location_slots(img, &[b"src", b"taffy.rs"]);
    let gpui_text_system_rs_slots = gpui_location_slots(img, &[b"src", b"text_system.rs"]);
    let gpui_backend_rs_slots = gpui_backend_location_slots(img);
@@ -238,6 +240,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
    all_targets.extend(&gpui_invalidation_rs_slots);
    all_targets.extend(&gpui_svg_rs_slots);
    all_targets.extend(&gpui_img_rs_slots);
+   all_targets.extend(&layout_image_rs_slots);
    all_targets.extend(&gpui_taffy_rs_slots);
    all_targets.extend(&gpui_text_system_rs_slots);
    all_targets.extend(&gpui_backend_rs_slots);
@@ -407,6 +410,7 @@ pub fn locate_all(img: &BinaryImage<'_>) -> ScanReport {
    )
    .map(|mut gpui| {
       gpui.window_background = window_background_anchors.locate(img, &refs);
+      gpui.img_object_fit = locate_gpui::locate_img_object_fit(img, &layout_image_rs_slots, &refs);
       gpui
    });
 

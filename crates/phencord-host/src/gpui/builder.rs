@@ -32,7 +32,10 @@ use super::{
       gpui_frac,
       gpui_px,
    },
-   symbols::GpuiSymbols,
+   symbols::{
+      DivChildImgFn,
+      GpuiSymbols,
+   },
 };
 use crate::theme_hook::LivePalette;
 
@@ -44,6 +47,9 @@ pub(super) struct Builder {
 /// Static element ID literal passed to `img_into_element` (writes
 /// `SharedString::Static`, so it must never reference a transient buffer).
 pub(super) const UI_IMG_ELEMENT_ID: &str = "phencord-ui-img";
+/// Static element ID literal for theme `::before` / `::after` `content: url()`
+/// images (prefixed with `THEME_PSEUDO_ID_PREFIX`).
+pub(super) const THEME_PSEUDO_IMG_ID: &str = "phencord-theme-pseudo-img";
 
 /// Clamps image dimensions into `4.0..=256.0` (non-finite -> `16.0`) and corner
 /// radius into `0.0..=size * 0.5` (non-finite -> `0.0`).
@@ -260,6 +266,72 @@ impl Builder {
       let mut out = RawDiv::zeroed();
       unsafe { child_img(&raw mut out, &raw mut parent, &raw mut raw_img) };
       Some(out)
+   }
+
+   /// Prepares a local-file `RawImg` for a theme `::before` / `::after`
+   /// `content: url(...)` rule before allocating its outer `RawDiv`.
+   ///
+   /// Applies `object-fit` (defaulting to CSS `fill`) strictly when sigscan
+   /// proved the handle field offset and discriminants on this Discord build;
+   /// otherwise silently leaves Discord's default fit untouched.
+   pub(super) fn prepare_pseudo_file_img(
+      &self,
+      path: &str,
+      style: &phencord_themes::ElementStyle,
+   ) -> Option<(DivChildImgFn, RawImg)> {
+      if path.is_empty() {
+         return None;
+      }
+      let (Some(from_url), Some(into_elem), Some(child_img), Some(st), Some(kind)) = (
+         self.sym.img_from_url,
+         self.sym.img_into_element,
+         self.sym.div_child_img,
+         self.sym.style,
+         self.sym.img_file_kind,
+      ) else {
+         return None;
+      };
+      // SAFETY: `path` stays alive for the call; `img_from_url` copies it into
+      // a fresh counted handle.
+      let handle = unsafe { from_url(path.as_ptr(), path.len()) };
+      // SAFETY: `handle` is freshly allocated and exclusively owned;
+      // `address_to_file` validates strong==1, weak==1, alignment, and text
+      // before mutating it in place.
+      if handle.is_null() || !unsafe { super::file_img::address_to_file(handle, path, kind) } {
+         return None;
+      }
+      if let Some(fit) = self.sym.img_object_fit {
+         let byte = match style
+            .object_fit
+            .unwrap_or(phencord_themes::ObjectFitVal::Fill)
+         {
+            phencord_themes::ObjectFitVal::Fill => fit.fill,
+            phencord_themes::ObjectFitVal::Contain => fit.contain,
+            phencord_themes::ObjectFitVal::Cover => fit.cover,
+         };
+         // SAFETY: `address_to_file` verified unique ownership (`strong == 1 &&
+         // weak == 1`) of `handle`, and `fit.handle_off` was proved by sigscan
+         // against this Discord binary.
+         unsafe { *handle.cast::<u8>().add(fit.handle_off) = byte };
+      }
+      let mut raw_img = RawImg::zeroed();
+      // SAFETY: `raw_img` starts with `StyleRefinement` at offset 0 and
+      // `THEME_PSEUDO_IMG_ID` is `'static`.
+      unsafe {
+         into_elem(
+            &raw mut raw_img,
+            handle,
+            THEME_PSEUDO_IMG_ID.as_ptr(),
+            THEME_PSEUDO_IMG_ID.len(),
+         );
+         let mut img_style = StyleMut::new(raw_img.as_mut_ptr(), st);
+         img_style.size(gpui_frac(1.0), gpui_frac(1.0));
+         if !style.corner_radii.is_empty() {
+            img_style.write_corner_radii(&style.corner_radii);
+         }
+         img_style.overflow(OVERFLOW_HIDDEN, OVERFLOW_HIDDEN);
+      }
+      Some((child_img, raw_img))
    }
 
    /// A picture from a file on this computer, `None` when this build of Discord

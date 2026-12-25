@@ -39,6 +39,19 @@ A theme shows up under **Themes > Local Themes** when its `.theme.css` file is i
 
 - **The file has to hold the whole theme.** `@import` is skipped. If a file only imports another one, use the address from that line.
 - **Fonts never come from the web.** A theme can use one that is on your computer, named in `@font-face` with `src: local("Inter")`. On a Mac with Apple Silicon a TTF, OTF or TTC file in the `themes` folder works too, with `src: url("Inter.ttf")`.
+- **Element rules can place local pictures in `::before` and `::after`.** Set `content: url("...")` to a PNG, WebP or JPEG path inside the Phencord folder (checked up to 8192 px per side and 16 MiB when the theme loads), and choose `object-fit: fill` (default), `contain` or `cover`. Pictures do not catch clicks or scrolling, and follow the rule's size, corner radii, opacity and `display: none`.
+
+```css
+#user-panels-host::after {
+  content: url("backgrounds/new-year/panel.webp");
+  position: absolute;
+  left: 0;
+  top: -10px;
+  width: 100%;
+  height: 26px;
+  object-fit: cover;
+}
+```
 
 ## When something goes wrong
 

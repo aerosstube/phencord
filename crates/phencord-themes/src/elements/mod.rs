@@ -1,6 +1,7 @@
 //! Sunbird-compatible element rules compiler, limits enforcement, and runtime
 //! matcher.
 
+mod images;
 mod matcher;
 mod props;
 mod rule_index;
@@ -8,10 +9,17 @@ mod selector;
 #[cfg(test)] mod tests;
 
 use std::{
-   collections::BTreeMap,
+   collections::{
+      BTreeMap,
+      HashMap,
+   },
    fmt,
 };
 
+pub use images::{
+   resolve_pseudo_image_path,
+   validate_pseudo_image_rel,
+};
 pub use matcher::{
    MatchedDivStyles,
    PathNode,
@@ -25,6 +33,7 @@ use matcher::{
    match_part_style,
    match_text_color,
 };
+use phencord_common::PhencordPaths;
 use props::apply_declaration;
 pub use props::{
    AlignVal,
@@ -36,6 +45,7 @@ pub use props::{
    JustifyVal,
    LengthVal,
    MAX_CONTENT_BYTES,
+   ObjectFitVal,
    OverflowVal,
    PositionVal,
 };
@@ -140,6 +150,22 @@ pub struct ElementRules {
 }
 
 impl ElementRules {
+   /// Resolves and validates all `content: url(...)` paths in this rule set
+   /// once against `paths`, populating `content_image_path` and updating
+   /// `has_before_content` / `has_after_content`.
+   pub fn resolve_content_images(&mut self, paths: &PhencordPaths) {
+      let mut cache = HashMap::new();
+      images::resolve_rules_images(self, paths, &mut cache);
+   }
+
+   pub(crate) fn resolve_content_images_with_cache(
+      &mut self,
+      paths: &PhencordPaths,
+      cache: &mut HashMap<String, Option<String>>,
+   ) {
+      images::resolve_rules_images(self, paths, cache);
+   }
+
    /// Returns `true` when there are zero compiled rules in this mode.
    pub fn is_empty(&self) -> bool {
       self.rules.is_empty()
@@ -288,13 +314,13 @@ impl ElementRules {
          RuleTarget::Container => self.container_index.insert(idx, &rule.selector),
          RuleTarget::ContainerHover => self.hover_index.insert(idx, &rule.selector),
          RuleTarget::Before => {
-            if rule.style.content.is_some() {
+            if rule.style.has_renderable_content() {
                self.has_before_content = true;
             }
             self.before_index.insert(idx, &rule.selector);
          },
          RuleTarget::After => {
-            if rule.style.content.is_some() {
+            if rule.style.has_renderable_content() {
                self.has_after_content = true;
             }
             self.after_index.insert(idx, &rule.selector);

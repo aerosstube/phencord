@@ -160,8 +160,13 @@ fn list(paths: &PhencordPaths) -> Vec<Entry> {
    let mut list = own_themes();
    let mut used: HashSet<String> = BUILT_IN
       .iter()
-      .filter_map(|theme| theme.wallpaper)
-      .map(|wallpaper| wallpaper.path.to_owned())
+      .flat_map(|theme| {
+         theme
+            .wallpaper
+            .into_iter()
+            .chain(theme.decorations.iter().copied())
+      })
+      .map(|asset| asset.path.to_owned())
       .collect();
    for file in files_in(&paths.themes_dir, |name| name.ends_with(THEME_ENDING)) {
       let Some(css) = read_theme(paths, &file) else {
@@ -170,6 +175,14 @@ fn list(paths: &PhencordPaths) -> Vec<Entry> {
       let sheet = parse_theme_sheet(&css, &file, None, &Default::default());
       for mode in [ThemeMode::Dark, ThemeMode::Light] {
          used.extend(sheet.backdrop_for(mode).image.clone());
+         used.extend(
+            sheet
+               .for_mode(mode)
+               .elements
+               .rules
+               .iter()
+               .filter_map(|r| r.style.content_image.clone()),
+         );
       }
       if built_in(&file).is_none() {
          list.push(Entry {
@@ -241,6 +254,9 @@ fn look_again(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) {
          return;
       }
       let new = Arc::new(list(&paths));
+      if !is_current() {
+         return;
+      }
       let old = LIST
          .write()
          .unwrap_or_else(PoisonError::into_inner)
@@ -267,6 +283,9 @@ fn draw_all(
    is_current: &dyn Fn() -> bool,
    refresh: fn(),
 ) -> Result<()> {
+   if !is_current() {
+      return Ok(());
+   }
    let folder = paths
       .contained_cache_path(CARDS_FOLDER)
       .context("the cache folder is somewhere else")?;
@@ -289,6 +308,9 @@ fn draw_all(
       .chain([(FREE_NAIL.to_owned(), free_nail.clone())])
       .collect();
    {
+      if !is_current() {
+         return Ok(());
+      }
       let mut cards = CARDS.write().unwrap_or_else(PoisonError::into_inner);
       if *cards != drawn {
          *cards = drawn;
@@ -305,6 +327,9 @@ fn draw_all(
       }
       match plan.draw().and_then(|png| write_private_atomic(path, &png)) {
          Ok(()) => {
+            if !is_current() {
+               return Ok(());
+            }
             CARDS
                .write()
                .unwrap_or_else(PoisonError::into_inner)
@@ -420,11 +445,19 @@ pub(crate) fn unpack(paths: &PhencordPaths, file: &str) -> Result<()> {
    let Some(theme) = built_in(file) else {
       return Ok(());
    };
-   let files = [(format!("themes/{file}"), theme.css.as_bytes())];
+   unpack_theme(paths, theme)
+}
+
+fn unpack_theme(paths: &PhencordPaths, theme: &BuiltInTheme) -> Result<()> {
+   let files = [(format!("themes/{}", theme.file), theme.css.as_bytes())];
    let wallpaper = theme
       .wallpaper
       .map(|wallpaper| (wallpaper.path.to_owned(), wallpaper.bytes));
-   for (path, bytes) in files.into_iter().chain(wallpaper) {
+   let decorations = theme
+      .decorations
+      .iter()
+      .map(|asset| (asset.path.to_owned(), asset.bytes));
+   for (path, bytes) in files.into_iter().chain(wallpaper).chain(decorations) {
       let full = paths
          .resolve_contained(&path)
          .with_context(|| format!("{path} leads out of Phencord's folder"))?;

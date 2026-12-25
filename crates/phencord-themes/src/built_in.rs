@@ -5,32 +5,52 @@
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltInTheme {
    /// Name of its file in `themes/`.
-   pub file:      &'static str,
-   pub css:       &'static str,
-   pub wallpaper: Option<BuiltInWallpaper>,
+   pub file:        &'static str,
+   pub css:         &'static str,
+   pub wallpaper:   Option<BuiltInWallpaper>,
+   /// Theme decoration images from `themes/decorations/<theme>/`, unpacked to
+   /// `backgrounds/<theme>/`.
+   pub decorations: &'static [BuiltInAsset],
 }
 
-/// The picture behind a theme, `path` is counted from Phencord's folder.
+/// One bundled picture of a built-in theme, `path` is counted from Phencord's
+/// folder.
 #[derive(Clone, Copy, Debug)]
-pub struct BuiltInWallpaper {
+pub struct BuiltInAsset {
    pub path:  &'static str,
    pub bytes: &'static [u8],
 }
 
+pub type BuiltInWallpaper = BuiltInAsset;
+
 macro_rules! theme {
    ($name:literal) => {
       BuiltInTheme {
-         file:      concat!($name, ".theme.css"),
-         css:       include_str!(concat!("../../../themes/", $name, ".theme.css")),
-         wallpaper: None,
+         file:        concat!($name, ".theme.css"),
+         css:         include_str!(concat!("../../../themes/", $name, ".theme.css")),
+         wallpaper:   None,
+         decorations: &[],
       }
    };
-   ($name:literal, $wallpaper:literal) => {
+   ($name:literal, $wallpaper:literal $(, decorations: [$($dec:literal),* $(,)?])?) => {
       BuiltInTheme {
-         wallpaper: Some(BuiltInWallpaper {
+         wallpaper:   Some(BuiltInWallpaper {
             path:  concat!("backgrounds/", $wallpaper),
             bytes: include_bytes!(concat!("../../../themes/backgrounds/", $wallpaper)),
          }),
+         decorations: &[
+            $($(
+               BuiltInAsset {
+                  path:  concat!("backgrounds/", $name, "/", $dec),
+                  bytes: include_bytes!(concat!(
+                     "../../../themes/decorations/",
+                     $name,
+                     "/",
+                     $dec
+                  )),
+               },
+            )*)?
+         ],
          ..theme!($name)
       }
    };
@@ -44,7 +64,23 @@ pub static BUILT_IN: [BuiltInTheme; 12] = [
    theme!("last-light", "last-light.webp"),
    theme!("rainy-evening", "rainy-evening.webp"),
    theme!("above-the-clouds", "above-the-clouds.webp"),
-   theme!("new-year", "new-year.webp"),
+   theme!("new-year", "new-year.webp", decorations: [
+      "light.webp",
+      "garland.webp",
+      "garland-light.webp",
+      "hat.webp",
+      "snowman.webp",
+      "snow-card.webp",
+      "snow-card-light.webp",
+      "snow-bar.webp",
+      "snow-bar-light.webp",
+      "snow-icon-a.webp",
+      "snow-icon-a-light.webp",
+      "snow-icon-b.webp",
+      "snow-icon-b-light.webp",
+      "snow-avatar.webp",
+      "snow-avatar-light.webp",
+   ]),
    theme!("midnight"),
    theme!("catppuccin-mocha"),
    theme!("tokyo-night"),
@@ -75,6 +111,7 @@ mod tests {
          assert!(!sheet.meta.name.is_empty(), "{}", theme.file);
          assert!(sheet.meta.description.is_some(), "{}", theme.file);
          assert!(sheet.meta.author.is_some(), "{}", theme.file);
+         let mut used = std::collections::HashSet::new();
          for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let colors = &sheet.for_mode(mode).semantic_colors;
             for token in [
@@ -94,12 +131,35 @@ mod tests {
                   theme.file
                );
             }
-            let wanted = sheet.backdrop_for(mode).image.as_deref();
+            let brings: Vec<&str> = theme
+               .wallpaper
+               .iter()
+               .chain(theme.decorations)
+               .map(|picture| picture.path)
+               .collect();
+            let wallpaper = sheet.backdrop_for(mode).image.as_deref();
             assert_eq!(
-               wanted,
-               theme.wallpaper.map(|w| w.path),
+               wallpaper.is_some(),
+               theme.wallpaper.is_some(),
                "{} {mode:?}",
                theme.file
+            );
+            let rules = &sheet.for_mode(mode).elements.rules;
+            for picture in rules
+               .iter()
+               .filter_map(|rule| rule.style.content_image.as_deref())
+               .chain(wallpaper)
+            {
+               assert!(brings.contains(&picture), "{} {picture}", theme.file);
+               used.insert(picture.to_owned());
+            }
+         }
+         for picture in theme.decorations {
+            assert!(
+               used.contains(picture.path),
+               "{} never shows {}",
+               theme.file,
+               picture.path
             );
          }
       }

@@ -151,44 +151,61 @@ pub enum OverflowVal {
    Hidden  = 2,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ObjectFitVal {
+   Fill    = 0,
+   Contain = 1,
+   Cover   = 2,
+}
+
 /// Resolved style patch produced by one element rule (or merged across matched
 /// rules in file order).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ElementStyle {
-   pub background:      Option<Color>,
-   pub background_tint: Option<Color>,
-   pub color:           Option<Color>,
-   pub border_color:    Option<Color>,
-   pub border_widths:   EdgeLengths,
-   pub corner_radii:    CornerRadii,
-   pub padding:         EdgeLengths,
-   pub margin:          EdgeLengths,
-   pub inset:           EdgeLengths,
-   pub width:           Option<LengthVal>,
-   pub height:          Option<LengthVal>,
-   pub min_width:       Option<LengthVal>,
-   pub min_height:      Option<LengthVal>,
-   pub max_width:       Option<LengthVal>,
-   pub max_height:      Option<LengthVal>,
-   pub row_gap:         Option<LengthVal>,
-   pub column_gap:      Option<LengthVal>,
-   pub position:        Option<PositionVal>,
-   pub display_none:    bool,
-   pub flex_direction:  Option<FlexDir>,
-   pub align_items:     Option<AlignVal>,
-   pub align_self:      Option<AlignVal>,
-   pub justify_content: Option<JustifyVal>,
-   pub flex_wrap:       Option<FlexWrapVal>,
-   pub flex_grow:       Option<f32>,
-   pub flex_shrink:     Option<f32>,
-   pub opacity:         Option<f32>,
-   pub overflow_x:      Option<OverflowVal>,
-   pub overflow_y:      Option<OverflowVal>,
-   pub content:         Option<String>,
-   pub font_family:     Option<String>,
-   pub font_size:       Option<LengthVal>,
-   pub font_weight:     Option<f32>,
-   pub line_height:     Option<LengthVal>,
+   pub background:         Option<Color>,
+   pub background_tint:    Option<Color>,
+   pub color:              Option<Color>,
+   pub border_color:       Option<Color>,
+   pub border_widths:      EdgeLengths,
+   pub corner_radii:       CornerRadii,
+   pub padding:            EdgeLengths,
+   pub margin:             EdgeLengths,
+   pub inset:              EdgeLengths,
+   pub width:              Option<LengthVal>,
+   pub height:             Option<LengthVal>,
+   pub min_width:          Option<LengthVal>,
+   pub min_height:         Option<LengthVal>,
+   pub max_width:          Option<LengthVal>,
+   pub max_height:         Option<LengthVal>,
+   pub row_gap:            Option<LengthVal>,
+   pub column_gap:         Option<LengthVal>,
+   pub position:           Option<PositionVal>,
+   pub display_none:       bool,
+   pub flex_direction:     Option<FlexDir>,
+   pub align_items:        Option<AlignVal>,
+   pub align_self:         Option<AlignVal>,
+   pub justify_content:    Option<JustifyVal>,
+   pub flex_wrap:          Option<FlexWrapVal>,
+   pub flex_grow:          Option<f32>,
+   pub flex_shrink:        Option<f32>,
+   pub opacity:            Option<f32>,
+   pub overflow_x:         Option<OverflowVal>,
+   pub overflow_y:         Option<OverflowVal>,
+   pub content:            Option<String>,
+   /// Relative image path from `content: url(...)` on `::before` / `::after`.
+   #[serde(default)]
+   pub content_image:      Option<String>,
+   /// Validated absolute path resolved once on theme load (never during
+   /// layout).
+   #[serde(default)]
+   pub content_image_path: Option<String>,
+   #[serde(default)]
+   pub object_fit:         Option<ObjectFitVal>,
+   pub font_family:        Option<String>,
+   pub font_size:          Option<LengthVal>,
+   pub font_weight:        Option<f32>,
+   pub line_height:        Option<LengthVal>,
 }
 
 impl ElementStyle {
@@ -223,10 +240,19 @@ impl ElementStyle {
          && self.overflow_x.is_none()
          && self.overflow_y.is_none()
          && self.content.is_none()
+         && self.content_image.is_none()
+         && self.content_image_path.is_none()
+         && self.object_fit.is_none()
          && self.font_family.is_none()
          && self.font_size.is_none()
          && self.font_weight.is_none()
          && self.line_height.is_none()
+   }
+
+   /// Returns `true` when this pseudo-element style has either text content or
+   /// a load-time-validated absolute image path ready for layout.
+   pub fn has_renderable_content(&self) -> bool {
+      self.content.is_some() || self.content_image_path.is_some()
    }
 
    /// Merges `other` over `self` in file order (later rules win).
@@ -310,6 +336,17 @@ impl ElementStyle {
       }
       if other.content.is_some() {
          self.content.clone_from(&other.content);
+         self.content_image = None;
+         self.content_image_path = None;
+      } else if other.content_image.is_some() {
+         self.content = None;
+         self.content_image.clone_from(&other.content_image);
+         self
+            .content_image_path
+            .clone_from(&other.content_image_path);
+      }
+      if other.object_fit.is_some() {
+         self.object_fit = other.object_fit;
       }
       if other.font_family.is_some() {
          self.font_family.clone_from(&other.font_family);

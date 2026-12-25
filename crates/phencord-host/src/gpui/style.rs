@@ -259,15 +259,12 @@ impl<'a> StyleMut<'a> {
 
    #[inline]
    pub(super) fn width(&mut self, len: u64) {
-      // SAFETY: `self.base` is a valid `StyleRefinement` matching
-      // `self.st.size`.
-      unsafe {
-         self
-            .base
-            .add(self.st.size)
-            .cast::<u64>()
-            .write_unaligned(len);
-      }
+      self.write_u64(self.st.size, len);
+   }
+
+   #[inline]
+   pub(super) fn height(&mut self, len: u64) {
+      self.write_u64(self.st.size + 8, len);
    }
 
    #[inline]
@@ -475,7 +472,7 @@ impl<'a> StyleMut<'a> {
    }
 
    #[inline]
-   fn write_corner_radii(&mut self, radii: &CornerRadii) {
+   pub(super) fn write_corner_radii(&mut self, radii: &CornerRadii) {
       let off = self.st.corner_radii;
       if let Some(v) = radii.top_left {
          self.write_u64(off, encode_length(v));

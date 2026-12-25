@@ -236,22 +236,17 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
       Action::WearTheme(file) => {
          let is_on = cached_config(&paths).active_theme.as_deref() == Some(file.as_str());
          let p = paths.clone();
-         std::thread::spawn(move || {
-            wear(
-               &p,
-               (!is_on).then(|| crate::gallery::unpack(&p, &file).map(|()| file)),
-            );
-         });
+         std::thread::spawn(move || wear(&p, prepare_wear_theme(&p, &file, is_on)));
       },
       Action::WearPicture(file) => {
          let p = paths.clone();
-         std::thread::spawn(move || wear(&p, Some(crate::gallery::wear_picture(&p, &file))));
+         std::thread::spawn(move || wear(&p, prepare_wear_picture(&p, &file)));
       },
       Action::AddPicture => {
          let p = paths.clone();
          std::thread::spawn(move || {
             if let Some(from) = native_open_image_dialog() {
-               wear(&p, Some(crate::gallery::add_picture(&p, &from)));
+               wear(&p, prepare_add_picture(&p, &from));
             }
          });
       },
@@ -426,6 +421,48 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
    crate::settings::refresh_window(window);
 }
 
+pub(super) fn prepare_wear_theme(
+   paths: &PhencordPaths,
+   file: &str,
+   is_on: bool,
+) -> Option<anyhow::Result<String>> {
+   (!is_on).then(|| crate::gallery::unpack(paths, file).map(|()| file.to_owned()))
+}
+
+pub(super) fn prepare_wear_picture(
+   paths: &PhencordPaths,
+   file: &str,
+) -> Option<anyhow::Result<String>> {
+   Some(crate::gallery::wear_picture(paths, file))
+}
+
+pub(super) fn prepare_add_picture(
+   paths: &PhencordPaths,
+   from: &std::path::Path,
+) -> Option<anyhow::Result<String>> {
+   Some(crate::gallery::add_picture(paths, from))
+}
+
+/// Applies the result of `WearTheme`, `WearPicture`, or `AddPicture` onto
+/// `cfg`, preserving per-theme `theme_backdrops` tweaks while clearing a
+/// global wallpaper when putting on a theme that brings its own.
+pub(super) fn apply_wear_to_config(
+   paths: &PhencordPaths,
+   cfg: &mut phencord_common::PhencordConfig,
+   theme: Option<String>,
+) {
+   let has_wallpaper = theme
+      .as_deref()
+      .is_some_and(|file| crate::gallery::has_wallpaper(paths, file));
+   cfg.keep_look();
+   cfg.active_theme = theme;
+   if has_wallpaper {
+      // A picture chosen for all themes would lie over the theme's own one.
+      cfg.backdrop.enabled = false;
+      cfg.backdrop.image = None;
+   }
+}
+
 /// Puts a theme of the gallery on, `None` takes the one that is on off.
 fn wear(paths: &PhencordPaths, theme: Option<anyhow::Result<String>>) {
    let theme = match theme.transpose() {
@@ -437,18 +474,7 @@ fn wear(paths: &PhencordPaths, theme: Option<anyhow::Result<String>>) {
          return;
       },
    };
-   let has_wallpaper = theme
-      .as_deref()
-      .is_some_and(|file| crate::gallery::has_wallpaper(paths, file));
    crate::holiday::withdraw();
-   mutate_config_and_reload(|cfg| {
-      cfg.keep_look();
-      cfg.active_theme = theme;
-      if has_wallpaper {
-         // A picture chosen for all themes would lie over the theme's own one.
-         cfg.backdrop.enabled = false;
-         cfg.backdrop.image = None;
-      }
-   });
+   mutate_config_and_reload(|cfg| apply_wear_to_config(paths, cfg, theme));
    native_input::schedule_ui_refresh();
 }

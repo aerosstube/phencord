@@ -7,6 +7,7 @@ use std::{
 
 use phencord_sigscan::{
    GpuiSigs,
+   ImgObjectFitSigs,
    SettingsIcons,
    StyleOffsets,
 };
@@ -88,6 +89,7 @@ pub(super) struct GpuiSymbols {
    pub(super) img_into_element:          Option<ImgIntoElementFn>,
    pub(super) div_child_img:             Option<DivChildImgFn>,
    pub(super) img_file_kind:             Option<u64>,
+   pub(super) img_object_fit:            Option<ImgObjectFitSigs>,
    pub(super) select_new:                Option<SelectNewFn>,
    pub(super) select_options:            Option<SelectOptionsFn>,
    pub(super) select_options_takes_vec:  bool,
@@ -296,6 +298,9 @@ pub unsafe fn init(base_live: usize, sigs: &GpuiSigs, icons: Option<&SettingsIco
          img_into_element,
          div_child_img,
          img_file_kind: sigs.img_file_kind,
+         img_object_fit: sigs
+            .img_object_fit
+            .filter(|f| f.handle_off >= 0x10 && f.handle_off < 0x100),
          select_new,
          select_options,
          select_options_takes_vec: sigs.select_options_takes_vec,

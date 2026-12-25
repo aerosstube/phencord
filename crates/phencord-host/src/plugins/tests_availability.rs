@@ -816,6 +816,36 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
          |s| !s.gif_picker_new && s.gif_picker_send,
       ),
       (
+         "old gif picker",
+         |r| {
+            let wave3 = &mut r.plugin_hooks.as_mut().unwrap().wave3;
+            wave3.gif_view_new_rva = None;
+            wave3.gif_picker_new_rva = Some(0x940);
+            wave3.gif_picker_struct_len = Some(0x4F0);
+            wave3.gif_picker_ctx_off = Some(0x4D8);
+            wave3.gif_picker_view_off = Some(0x4E7);
+            wave3.gif_picker_flag_off = Some(0x4E8);
+         },
+         // The old picker has no hook on the other systems.
+         |s| {
+            s.gif_picker_new
+               == cfg!(any(
+                  all(target_os = "macos", target_arch = "aarch64"),
+                  all(target_os = "windows", target_arch = "x86_64"),
+                  all(target_os = "linux", target_arch = "x86_64"),
+               ))
+         },
+      ),
+      (
+         "old gif picker with an unknown layout",
+         |r| {
+            let wave3 = &mut r.plugin_hooks.as_mut().unwrap().wave3;
+            wave3.gif_view_new_rva = None;
+            wave3.gif_picker_new_rva = Some(0x940);
+         },
+         |s| !s.gif_picker_new,
+      ),
+      (
          "composer sticker_send",
          |r| {
             r.plugin_hooks
@@ -867,6 +897,39 @@ fn from_report_checks_every_field_and_multi_field_conjunction() {
       (
          "composer toggle_burst",
          |r| r.plugin_hooks.as_mut().unwrap().composer.toggle_burst_rva = None,
+         |s| !s.super_react_default,
+      ),
+      (
+         "composer chat_pane_picker_off",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .composer
+               .chat_pane_picker_off = None
+         },
+         |s| !s.super_react_default,
+      ),
+      (
+         "composer chat_pane_intention_off",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .composer
+               .chat_pane_intention_off = None
+         },
+         |s| !s.super_react_default,
+      ),
+      (
+         "composer chat_pane_burst_off",
+         |r| {
+            r.plugin_hooks
+               .as_mut()
+               .unwrap()
+               .composer
+               .chat_pane_burst_off = None
+         },
          |s| !s.super_react_default,
       ),
       (

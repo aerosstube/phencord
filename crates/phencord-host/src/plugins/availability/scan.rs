@@ -184,14 +184,18 @@ impl ScanAvailability {
          out.telemetry_beaker = ph.telemetry.beaker.is_some();
          out.telemetry_metrics = ph.telemetry.metrics.is_some();
          out.gif_picker_send = ph.composer.gif_picker_send.is_some();
-         out.gif_picker_new = ph.wave3.has_better_gif_picker();
+         out.gif_picker_new =
+            ph.wave3.has_gif_view() || crate::plugin_bus::has_gif_picker_hook(&ph.wave3);
          out.sticker_picker_send = ph.composer.sticker_picker_send.is_some();
          out.sticker_picked = ph.composer.sticker_picked_rva.is_some();
          out.masked_url_paste = ph.composer.masked_url_paste_rva.is_some();
          out.burst_playing_count = ph.composer.burst_playing_count_rva.is_some();
          out.super_react_default = ph.wave3.has_emoji_view()
             || (ph.composer.open_emoji_picker_rva.is_some()
-               && ph.composer.toggle_burst_rva.is_some());
+               && ph.composer.toggle_burst_rva.is_some()
+               && ph.composer.chat_pane_picker_off.is_some()
+               && ph.composer.chat_pane_intention_off.is_some()
+               && ph.composer.chat_pane_burst_off.is_some());
          out.quick_reactions_take = ph.composer.quick_reactions_take_rva.is_some();
          out.hover_bar_shift = ph.composer.hover_bar_shift_rva.is_some();
          out.jump_gate = ph.message_gates.has_jump_gate();

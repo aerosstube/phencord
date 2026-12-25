@@ -99,6 +99,7 @@ pub(crate) fn sync_mac_notifications() {
       || crate::wasm_bridge::voice_hooks::notification_volume_state().is_some();
    mac_notifications::sync_active(want_os_notif_sound);
 }
+pub(crate) use gif_picker_hook::has_gif_picker_hook;
 pub(crate) use hidden_channels::page_access;
 pub(crate) use hidden_channels_hooks::outside_listing;
 #[allow(unused_imports)]

@@ -348,9 +348,7 @@ impl HostApiV2 for MockHostV2 {
    }
    fn http_fetch(&mut self, req: &HttpRequest) -> Result<u64, HostError> {
       self.require_v2(GrantV2::HttpFetch, "http_fetch")?;
-      if let Some(left) = &mut self.http_left {
-         *left = left.checked_sub(1).ok_or(HostError::LimitExceeded)?;
-      }
+      super::take_one(&mut self.http_left)?;
       let id = self.alloc_req_id();
       self.http_requests.push((id, req.clone()));
       Ok(id)

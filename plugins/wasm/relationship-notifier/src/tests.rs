@@ -9,6 +9,7 @@ use phencord_sdk::{
    testing::{
       MockHost,
       TestHarness,
+      TestHarnessV2,
    },
 };
 use serde_json::{
@@ -235,7 +236,7 @@ fn a_card_says_again_what_the_one_it_replaces_said() {
       harness.dispatch_gateway(&gw_event("RELATIONSHIP_REMOVE", json!({ "id": name })));
       harness.host().toasts.last().map(|(_, body)| body.clone())
    };
-   let alone = loses("Kai", 0).unwrap();
+   let alone = loses("Kai", 60_000).unwrap();
    assert_eq!(alone, "Kai removed you as a friend.");
    let both = loses("Leo", 6_999).unwrap();
    assert_eq!(both, "Kai and Leo removed you as a friend.");
@@ -477,4 +478,87 @@ fn large_removal_burst_and_tight_last_name_build_a_card_promptly() {
       elapsed < std::time::Duration::from_millis(100),
       "removal_card took {elapsed:?} for 3000 removals"
    );
+}
+
+#[test]
+fn many_removals_at_once_end_in_one_card_and_in_the_store() {
+   let mut h = TestHarnessV2::<RelationshipNotifier>::new();
+   h.enable().unwrap();
+   let people = 1..=30;
+   let friends: Vec<Value> = people
+      .clone()
+      .map(
+         |id| json!({"id": id.to_string(), "type": 1, "user": {"username": format!("Friend{id}")}}),
+      )
+      .collect();
+   h.dispatch_gateway(&gw_event("READY", json!({"relationships": friends})));
+   assert!(h.host().active_timers.is_empty());
+
+   // As in Discord, five cards and some changes in the store pass at once.
+   h.host_mut().v1.toasts_left = Some(5);
+   h.host_mut().v1.store_changes_left = Some(20);
+   for id in people {
+      h.host_mut().v1.now_ms += 1;
+      h.dispatch_gateway(&gw_event(
+         "RELATIONSHIP_REMOVE",
+         json!({"id": id.to_string()}),
+      ));
+   }
+   let title = |h: &TestHarnessV2<RelationshipNotifier>| {
+      let (title, _) = h.host().v1.toasts.last().unwrap();
+      title.clone()
+   };
+   assert_eq!(title(&h), "5 Friends Removed");
+   let timer = |h: &TestHarnessV2<RelationshipNotifier>| {
+      let timers: Vec<_> = h.host().active_timers.clone().into_iter().collect();
+      let [(id, (2_500, false))] = timers[..] else {
+         panic!("one timer, not {timers:?}");
+      };
+      id
+   };
+   let ring = |h: &mut TestHarnessV2<RelationshipNotifier>| {
+      let id = timer(h);
+      h.host_mut().active_timers.remove(&id);
+      h.host_mut().v1.now_ms += 10_000;
+      h.dispatch_timer(id, 0);
+   };
+
+   // Nothing passes yet, the next try comes. What no card has said stays.
+   ring(&mut h);
+   assert_eq!(h.host().v1.toasts.len(), 5);
+   h.host_mut().v1.toasts_left = Some(1);
+   h.host_mut().v1.store_changes_left = None;
+   ring(&mut h);
+   assert_eq!(title(&h), "25 Friends Removed");
+   assert!(h.host().active_timers.is_empty());
+
+   // Nobody is reported again after a restart.
+   let host = h.host().clone();
+   let mut h = TestHarnessV2::<RelationshipNotifier>::with_host(host);
+   h.enable().unwrap();
+   h.dispatch_gateway(&gw_event("READY", json!({"relationships": []})));
+   assert_eq!(title(&h), "25 Friends Removed");
+}
+
+#[test]
+fn what_is_refused_for_ever_is_not_tried_for_ever() {
+   let mut h = TestHarnessV2::<RelationshipNotifier>::new();
+   h.enable().unwrap();
+   h.host_mut().v1.store_changes_left = Some(0);
+   let friends = json!({"relationships": [{"id": "7", "type": 1, "user": {"username": "Mia"}}]});
+   h.dispatch_gateway(&gw_event("READY", friends));
+   let mut tries = 0;
+   while let Some((&id, _)) = h.host().active_timers.iter().next() {
+      h.host_mut().active_timers.remove(&id);
+      h.dispatch_timer(id, 0);
+      tries += 1;
+      assert!(tries < 100);
+   }
+   assert_eq!(tries, 8);
+   // Something new is a reason to try again, and nothing goes on after it is
+   // off.
+   h.dispatch_gateway(&gw_event("RELATIONSHIP_REMOVE", json!({"id": "7"})));
+   assert_eq!(h.host().active_timers.len(), 1);
+   h.disable();
+   assert_eq!(h.host().cancelled_timers.len(), 1);
 }

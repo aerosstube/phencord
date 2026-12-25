@@ -35,10 +35,14 @@ use gateway::{
 };
 use phencord_sdk::{
    Cx,
+   CxV2,
    GatewayEvent,
+   HostError,
    Plugin,
    PluginError,
    PluginManifest,
+   PluginManifestV2,
+   PluginV2,
 };
 use store::{
    STORE_MAX_ACCOUNTS as MAX_ACCOUNTS,
@@ -51,8 +55,12 @@ const MAX_MANUAL_REMOVALS: usize = 4096;
 /// How long a card stays. The next one takes its place and says again what it
 /// said.
 const CARD_MS: u64 = 7_000;
+/// When to try again after Phencord let no more cards or data through.
+const RETRY_MS: u64 = 2_500;
+/// Data that is refused for another reason is not tried for ever.
+const MAX_RETRIES: u8 = 8;
 
-#[phencord_sdk::plugin(
+#[phencord_sdk::plugin_v2(
     id = "relationshipNotifier",
     name = "RelationshipNotifier",
     description = "Notifies you when a friend, group chat, or server removes you.",
@@ -61,6 +69,17 @@ const CARD_MS: u64 = 7_000;
     default_enabled = false,
     requires_restart = false,
     needs = [LocalStore, Notifications, Gateway, Time],
+    needs_v2 = [Timers],
+    gateway_events = [
+        "READY",
+        "RELATIONSHIP_ADD",
+        "RELATIONSHIP_REMOVE",
+        "GUILD_CREATE",
+        "GUILD_DELETE",
+        "CHANNEL_CREATE",
+        "CHANNEL_DELETE",
+    ],
+    hooks = [GatewayEvent, TimerCallback],
 )]
 #[derive(Debug, Default)]
 pub struct RelationshipNotifier {
@@ -70,6 +89,10 @@ pub struct RelationshipNotifier {
    manually_removed: BTreeMap<String, HashSet<String>>,
    /// What the card on the screen says, and since when.
    told:             Vec<(u64, RelationshipRemovalEvent)>,
+   /// How many of `told`, the last ones, no card has said yet.
+   unsaid:           usize,
+   retry_timer:      Option<u64>,
+   retries:          u8,
 }
 
 fn user_display_name(u: &UserPayload) -> Option<&str> {
@@ -192,16 +215,50 @@ impl RelationshipNotifier {
       if events.is_empty() {
          return;
       }
+      self
+         .told
+         .extend(events.iter().map(|event| (0, event.clone())));
+      self.unsaid += events.len();
+      self.show_card(cx);
+   }
+
+   /// Says on one card what the card on the screen says and what none has said.
+   fn show_card(&mut self, cx: &mut Cx<'_, RelationshipNotifierSettings>) {
       let now = cx.time().now_ms().unwrap_or(0);
-      self
-         .told
-         .retain(|(at, _)| now.saturating_sub(*at) < CARD_MS);
-      self
-         .told
-         .extend(events.iter().map(|event| (now, event.clone())));
+      let mut said = self.told.len() - self.unsaid;
+      self.told.retain(|(at, _)| {
+         let is_said = said > 0;
+         said = said.saturating_sub(1);
+         !is_said || now.saturating_sub(*at) < CARD_MS
+      });
       let told: Vec<_> = self.told.iter().map(|(_, event)| event).collect();
       let (title, body) = removal_card(&told);
-      let _ = cx.ui().show_toast(&title, &body);
+      if cx.ui().show_toast(&title, &body) != Err(HostError::LimitExceeded) {
+         let said = self.told.len() - self.unsaid;
+         for (at, _) in &mut self.told[said..] {
+            *at = now;
+         }
+         self.unsaid = 0;
+      }
+   }
+
+   /// Tells and stores what Phencord refused, many may go in one moment.
+   fn catch_up(&mut self, cx: &mut Cx<'_, RelationshipNotifierSettings>) {
+      if let Some(account) = self.store_book.dirty_accounts.first().cloned() {
+         let mut store = cx.store();
+         persist_snapshots(&mut store, &self.snapshots, &account, &mut self.store_book);
+      }
+      if self.unsaid > 0 {
+         self.show_card(cx);
+      }
+   }
+
+   fn try_again_later(&mut self, cx: &mut CxV2<'_, RelationshipNotifierSettings>) {
+      let is_done = self.unsaid == 0 && self.store_book.dirty_accounts.is_empty();
+      if !is_done && self.retry_timer.is_none() && self.retries < MAX_RETRIES {
+         self.retries += 1;
+         self.retry_timer = cx.system().set_timer(RETRY_MS, false).ok();
+      }
    }
 
    /// Replaces the snapshot for `account`, emits removal notifications, and
@@ -278,6 +335,7 @@ impl Plugin for RelationshipNotifier {
       self.store_book = store_book;
       self.manually_removed.clear();
       self.told.clear();
+      self.unsaid = 0;
       self.enabled = true;
       Ok(())
    }
@@ -288,6 +346,7 @@ impl Plugin for RelationshipNotifier {
       self.store_book.clear();
       self.manually_removed.clear();
       self.told.clear();
+      self.unsaid = 0;
    }
 
    fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {
@@ -465,6 +524,33 @@ impl Plugin for RelationshipNotifier {
             self.apply_incremental(cx, event, |cur| cur.groups.remove(&id).is_some());
          },
          _ => {},
+      }
+   }
+}
+
+impl PluginV2 for RelationshipNotifier {
+   fn manifest_v2() -> PluginManifestV2 {
+      RelationshipNotifier::manifest_v2()
+   }
+
+   fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
+      if let Some(timer) = self.retry_timer.take() {
+         let _ = cx.system().cancel_timer(timer);
+      }
+      cx.with_v1(|v1| self.disable(v1));
+   }
+
+   fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
+      cx.with_v1(|v1| self.on_gateway_event(v1, event));
+      self.retries = 0;
+      self.try_again_later(cx);
+   }
+
+   fn on_timer(&mut self, cx: &mut CxV2<'_, Self::Settings>, timer_id: u64, _now_ms: u64) {
+      if self.retry_timer == Some(timer_id) {
+         self.retry_timer = None;
+         cx.with_v1(|v1| self.catch_up(v1));
+         self.try_again_later(cx);
       }
    }
 }

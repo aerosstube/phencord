@@ -419,6 +419,158 @@ fn x64_proves_jump_table_and_prepaint_and_fails_closed_on_conflict() {
    assert_eq!(build_x64(0x86, 3, 0, 1, 2), None);
 }
 
+#[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+#[test]
+fn x64_allows_shared_contain_target_and_rejects_distinct_contain_arms() {
+   use iced_x86::code_asm::*;
+
+   let base = 0x1_4000_0000u64;
+   let text_va = base + 0x1000;
+   let ro_va = base + 0x10_0000;
+
+   let run = |distinct_second_contain: bool| -> Option<ImgObjectFitSigs> {
+      let mut a = CodeAssembler::new(64).unwrap();
+      let mut l_contain = a.create_label();
+      let mut l_contain_2 = a.create_label();
+      let mut l_cover = a.create_label();
+      let mut l_fill = a.create_label();
+      let mut l_fit_w = a.create_label();
+      let mut l_merge = a.create_label();
+      let mut l_cover_blend = a.create_label();
+
+      a.movzx(ecx, byte_ptr(rax + 0x86)).unwrap();
+      a.divss(xmm0, xmm1).unwrap();
+      a.mulss(xmm5, xmm3).unwrap();
+      a.add_instruction(
+         iced_x86::Instruction::with2(
+            iced_x86::Code::Lea_r64_m,
+            iced_x86::Register::RAX,
+            iced_x86::MemoryOperand::with_base_displ(iced_x86::Register::RIP, ro_va as i64),
+         )
+         .unwrap(),
+      )
+      .unwrap();
+      a.movsxd(rcx, dword_ptr(rax + rcx * 4)).unwrap();
+      a.add(rcx, rax).unwrap();
+      a.jmp(rcx).unwrap();
+
+      a.set_label(&mut l_contain).unwrap();
+      a.ucomiss(xmm0, xmm1).unwrap();
+      a.jbe(l_merge).unwrap();
+      a.movshdup(xmm3, xmm1).unwrap();
+      a.jmp(l_merge).unwrap();
+
+      a.set_label(&mut l_contain_2).unwrap();
+      a.ucomiss(xmm0, xmm1).unwrap();
+      a.jbe(l_merge).unwrap();
+      a.nop().unwrap();
+      a.jmp(l_merge).unwrap();
+
+      a.set_label(&mut l_cover).unwrap();
+      a.ucomiss(xmm0, xmm1).unwrap();
+      a.ja(l_cover_blend).unwrap();
+      a.movshdup(xmm3, xmm1).unwrap();
+      a.set_label(&mut l_cover_blend).unwrap();
+      a.cmpltss(xmm1, xmm0).unwrap();
+      a.jmp(l_merge).unwrap();
+
+      a.set_label(&mut l_fit_w).unwrap();
+      a.movshdup(xmm3, xmm1).unwrap();
+      a.set_label(&mut l_fill).unwrap();
+      a.movaps(xmm5, xmm4).unwrap();
+      a.jmp(l_merge).unwrap();
+
+      a.set_label(&mut l_merge).unwrap();
+      a.ret().unwrap();
+
+      let assembled = a
+         .assemble_options(
+            text_va,
+            iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS,
+         )
+         .unwrap();
+      let paint_end = text_va + assembled.inner.code_buffer.len() as u64;
+
+      let targets = [
+         assembled.label_ip(&l_contain).unwrap(),
+         assembled.label_ip(&l_cover).unwrap(),
+         if distinct_second_contain {
+            assembled.label_ip(&l_contain_2).unwrap()
+         } else {
+            assembled.label_ip(&l_contain).unwrap()
+         },
+         assembled.label_ip(&l_fill).unwrap(),
+         assembled.label_ip(&l_merge).unwrap(),
+         assembled.label_ip(&l_fit_w).unwrap(),
+      ];
+      let mut rodata = Vec::new();
+      for t in targets {
+         let rel = (t as i64 - ro_va as i64) as i32;
+         rodata.extend_from_slice(&rel.to_le_bytes());
+      }
+
+      let mut b = CodeAssembler::new(64).unwrap();
+      let mut l_slow = b.create_label();
+      b.cmp(byte_ptr(rdi + 0x86), 4).unwrap();
+      b.jae(l_slow).unwrap();
+      b.movzx(eax, byte_ptr(rdi + 0x86)).unwrap();
+      b.xor(ecx, ecx).unwrap();
+      b.cmp(al, 3).unwrap();
+      b.setne(cl).unwrap();
+      b.cmp(al, 1).unwrap();
+      b.mov(edx, 2).unwrap();
+      b.cmovne(edx, ecx).unwrap();
+      b.set_label(&mut l_slow).unwrap();
+      b.ret().unwrap();
+      let pre_bytes = b.assemble(paint_end).unwrap();
+
+      let mut text = assembled.inner.code_buffer;
+      text.extend_from_slice(&pre_bytes);
+      let end_va = text_va + text.len() as u64;
+
+      let img = BinaryImage {
+         format:          BinaryFormat::Pe,
+         arch:            Arch::X64,
+         base_va:         base,
+         slide:           0,
+         text:            Section {
+            name:       ".text".to_owned(),
+            va:         text_va,
+            bytes:      &text,
+            executable: true,
+         },
+         rodata:          vec![Section {
+            name:       ".rdata".to_owned(),
+            va:         ro_va,
+            bytes:      &rodata,
+            executable: false,
+         }],
+         data:            Vec::new(),
+         function_starts: vec![text_va, paint_end, end_va],
+         pointer_mode:    PointerMode::Direct,
+         relocs:          Vec::new(),
+         build_id:        None,
+      };
+      locate_img_object_fit_in_funcs(
+         &img,
+         &BTreeSet::from([(text_va, paint_end), (paint_end, end_va)]),
+      )
+   };
+
+   // Two jump-table entries sharing one merged Contain block still resolve.
+   assert_eq!(
+      run(false),
+      Some(ImgObjectFitSigs {
+         handle_off: 0x86,
+         fill:       3,
+         contain:    0,
+         cover:      1,
+      })
+   );
+   // Two distinct blocks that both classify as Contain must fail closed.
+   assert_eq!(run(true), None);
+}
+
 #[test]
 fn arm64_fails_closed_on_missing_gate_missing_math_or_ambiguous_hits() {
    let base = 0x1_0000_4000u64;

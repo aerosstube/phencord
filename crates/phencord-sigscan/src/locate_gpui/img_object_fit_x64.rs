@@ -384,7 +384,8 @@ pub(super) fn scan_x64_paint(
          continue;
       }
 
-      let mut contain: Option<u8> = None;
+      let mut contain: Option<(u8, u64)> = None;
+      let mut contain_ambiguous = false;
       let mut cover_hits = Vec::new();
       let mut fill_hits = Vec::new();
       for (idx, &dst) in targets.iter().enumerate() {
@@ -393,8 +394,12 @@ pub(super) fn scan_x64_paint(
          };
          match classify_x64_arm(&insns[pos..]) {
             ArmKind::Contain => {
-               if contain.is_none() {
-                  contain = Some(idx as u8);
+               if let Some((_, prev_dst)) = contain {
+                  if prev_dst != dst {
+                     contain_ambiguous = true;
+                  }
+               } else {
+                  contain = Some((idx as u8, dst));
                }
             },
             ArmKind::Cover => cover_hits.push(idx as u8),
@@ -403,7 +408,12 @@ pub(super) fn scan_x64_paint(
          }
       }
 
-      if let (Some(c), [cov], [fl]) = (contain, cover_hits.as_slice(), fill_hits.as_slice()) {
+      if let (false, Some((c, _)), [cov], [fl]) = (
+         contain_ambiguous,
+         contain,
+         cover_hits.as_slice(),
+         fill_hits.as_slice(),
+      ) {
          out.push(PaintProof {
             handle_off: off,
             fill:       *fl,

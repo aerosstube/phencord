@@ -74,6 +74,17 @@ pub(crate) fn message_row(node: &UiNodeSnapshot) -> Option<(u64, u64)> {
    ))
 }
 
+/// Message ID from `ElementId::NamedInteger("msg", id)` when Discord omits
+/// `automation_id` in normal mode without a screen reader. Rejects nodes that
+/// carry a non-matching `automation_id`.
+pub(crate) fn message_id_fallback(node: &UiNodeSnapshot) -> Option<u64> {
+   if node.automation_id.is_some() || node.id_name.as_deref() != Some("msg") {
+      return None;
+   }
+   let id = node.id_number?;
+   parse_snowflake(Some(&id.to_string()))
+}
+
 pub(crate) fn parse_incoming_meta(payload_json: &str) -> Option<CachedMessageMeta> {
    let raw: RawIncomingMessage = serde_json::from_str(payload_json).ok()?;
    let message_id = parse_snowflake(raw.id.as_deref())?;

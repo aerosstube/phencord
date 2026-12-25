@@ -750,3 +750,112 @@ fn sends_burst_accepts_arm64_scratch_x8_writes_and_rejects_non_writing_ops() {
       );
    }
 }
+
+#[test]
+fn copied_lens_accepts_tail_jump_and_wider_window_and_rejects_intra_jump() {
+   for target in targets() {
+      // 1. External tail-call jump `b copy` / `jmp copy` after `COPY_EMOJI`,
+      //    and 6 setup instructions between `COPY_GIF` and `call copy`.
+      let mut ok_prog = pickers(GIF, EMOJI);
+      let emoji_new = ok_prog.iter_mut().find(|(n, _)| *n == "emoji_new").unwrap();
+      emoji_new.1 = body(&[
+         &SAVE_SRET,
+         &[Op::Loc(EMOJI), Op::Pad(0x200)],
+         &COPY_EMOJI,
+         &[Op::Jump("copy")],
+      ]);
+      let gif_new = ok_prog.iter_mut().find(|(n, _)| *n == "gif_new").unwrap();
+      gif_new.1 = body(&[
+         &SAVE_SRET,
+         &[Op::Loc(GIF), Op::Pad(0x200)],
+         &HOME_PAGE,
+         &PASS_NONE_QUERY,
+         &[Op::Call("gif_load"), Op::Call("gif_search")],
+         &COPY_GIF,
+         &[
+            Op::Arm(&[0xD503_201F; 6]),
+            Op::Pe(&[0x90; 6]),
+            Op::Elf(&[0x90; 6]),
+            Op::Call("copy"),
+         ],
+      ]);
+      let (sigs, names) = scan(target, &ok_prog);
+      assert_eq!(
+         sigs.emoji_view_new_rva,
+         names.at("emoji_new"),
+         "{target:?}: tail-call jump"
+      );
+      assert_eq!(
+         sigs.gif_view_new_rva,
+         names.at("gif_new"),
+         "{target:?}: 6 setup steps before copy call"
+      );
+
+      // 2. Decoy: intra-function jump after `COPY_EMOJI` must not count as a
+      //    tail call and must stop scanning before the later `call copy`.
+      let mut intra_jump = pickers(GIF, EMOJI);
+      let emoji_new = intra_jump
+         .iter_mut()
+         .find(|(n, _)| *n == "emoji_new")
+         .unwrap();
+      emoji_new.1 = body(&[
+         &SAVE_SRET,
+         &[Op::Loc(EMOJI), Op::Pad(0x200)],
+         &COPY_EMOJI,
+         &[
+            Op::Arm(&[0x1400_0001]), // b +4 (intra-function!)
+            Op::Pe(&[0xEB, 0x01, 0x90]),
+            Op::Elf(&[0xEB, 0x01, 0x90]),
+            Op::Call("copy"),
+         ],
+      ]);
+      let (sigs, _) = scan(target, &intra_jump);
+      assert_eq!(
+         sigs.emoji_view_new_rva, None,
+         "{target:?}: intra-function jump must be rejected"
+      );
+
+      // 3. Decoy: overwriting `arg2` within the 8-step window before `call`.
+      let mut clobbered_len = pickers(GIF, EMOJI);
+      let emoji_new = clobbered_len
+         .iter_mut()
+         .find(|(n, _)| *n == "emoji_new")
+         .unwrap();
+      emoji_new.1 = body(&[
+         &SAVE_SRET,
+         &[Op::Loc(EMOJI), Op::Pad(0x200)],
+         &COPY_EMOJI,
+         &[
+            Op::Arm(&[0x5280_0002]), // mov w2, #0
+            Op::Pe(&[0x45, 0x31, 0xC0]),
+            Op::Elf(&[0x31, 0xD2]),
+            Op::Call("copy"),
+         ],
+      ]);
+      let (sigs, _) = scan(target, &clobbered_len);
+      assert_eq!(
+         sigs.emoji_view_new_rva, None,
+         "{target:?}: overwritten len_reg must be rejected"
+      );
+
+      // 4. Decoy: 9 setup steps exceed the 8-step lookahead window.
+      let mut too_far = pickers(GIF, EMOJI);
+      let emoji_new = too_far.iter_mut().find(|(n, _)| *n == "emoji_new").unwrap();
+      emoji_new.1 = body(&[
+         &SAVE_SRET,
+         &[Op::Loc(EMOJI), Op::Pad(0x200)],
+         &COPY_EMOJI,
+         &[
+            Op::Arm(&[0xD503_201F; 9]),
+            Op::Pe(&[0x90; 9]),
+            Op::Elf(&[0x90; 9]),
+            Op::Call("copy"),
+         ],
+      ]);
+      let (sigs, _) = scan(target, &too_far);
+      assert_eq!(
+         sigs.emoji_view_new_rva, None,
+         "{target:?}: call beyond 8 steps must be rejected"
+      );
+   }
+}

@@ -148,7 +148,7 @@ fn locate_gif_view(
       if !saves_sret(img, &steps) {
          continue;
       }
-      let lens = copied_lens(img, &steps);
+      let lens = copied_lens(img, f, &steps);
       for page in home_page_writes(&steps) {
          for &len in lens.iter().filter(|&&len| ends_with(len, page)) {
             found.insert((f, len as usize, page as usize));
@@ -224,7 +224,7 @@ fn locate_emoji_view(
       if !saves_sret(img, &steps) {
          continue;
       }
-      for len in copied_lens(img, &steps) {
+      for len in copied_lens(img, f, &steps) {
          if ends_with(len, tail.burst as u64) {
             found.insert((f, len as usize, tail));
          }
@@ -281,9 +281,11 @@ fn ends_with(len: u64, field: u64) -> bool {
    len > field && len - field <= VIEW_TAIL_MAX
 }
 
-/// Lengths given to `memcpy` as its third argument right before a direct or
-/// GOT call.
-fn copied_lens(img: &BinaryImage<'_>, steps: &[Step]) -> BTreeSet<u64> {
+const COPY_CALL_LOOKAHEAD: usize = 8;
+
+/// Lengths given to `memcpy` as its third argument right before a direct,
+/// indirect, or external tail-call jump.
+fn copied_lens(img: &BinaryImage<'_>, f: Func, steps: &[Step]) -> BTreeSet<u64> {
    let len_reg = arg2_reg(img);
    let mut lens = BTreeSet::new();
    for (idx, step) in steps.iter().enumerate() {
@@ -293,13 +295,19 @@ fn copied_lens(img: &BinaryImage<'_>, steps: &[Step]) -> BTreeSet<u64> {
       if reg != len_reg || !VIEW_LEN_RANGE.contains(&value) || !value.is_multiple_of(8) {
          continue;
       }
-      for next in steps[idx + 1..].iter().take(4) {
-         if matches!(next.op, StepOp::Call { .. } | StepOp::IndirectBranch) {
-            lens.insert(value);
-            break;
-         }
-         if matches!(next.op, StepOp::Jump { .. } | StepOp::Ret) || writes_reg(img, next, len_reg) {
-            break;
+      for next in steps[idx + 1..].iter().take(COPY_CALL_LOOKAHEAD) {
+         match next.op {
+            StepOp::Call { .. } | StepOp::IndirectBranch => {
+               lens.insert(value);
+               break;
+            },
+            StepOp::Jump { target } if !(f.0..f.1).contains(&target) => {
+               lens.insert(value);
+               break;
+            },
+            StepOp::Jump { .. } | StepOp::Ret => break,
+            _ if writes_reg(img, next, len_reg) => break,
+            _ => {},
          }
       }
    }

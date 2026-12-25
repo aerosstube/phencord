@@ -203,3 +203,155 @@ fn the_guard_is_found_behind_a_jump() {
       "stray thunk: {direct_wins:?}"
    );
 }
+
+#[test]
+fn the_guard_accepts_spills_early_branches_movzx_stp_and_outlined_stubs() {
+   let tail = [vec![Call("answer")], BRANCH.to_vec(), vec![
+      Call("answer"),
+      Pad(0x20),
+   ]]
+   .concat();
+
+   // 1. Fourth argument spilled directly to the stack instead of a register.
+   let stack_spill = [
+      vec![
+         // mov x22, x0; mov x21, x1; mov w20, w2; str x3, [sp, #0x10]
+         Arm(&[0xAA00_03F6, 0xAA01_03F5, 0x2A02_03F4, 0xF900_0BE3]),
+         // mov r14, rcx; mov rdi, rdx; mov ebx, r8d; mov [rbp-0x18], r9
+         Pe(&[
+            0x49, 0x89, 0xCE, 0x48, 0x89, 0xD7, 0x44, 0x89, 0xC3, 0x4C, 0x89, 0x4D, 0xE8,
+         ]),
+         // mov r15, rdi; mov r14, rsi; mov ebx, edx; mov [rbp-0x18], rcx
+         Elf(&[
+            0x49, 0x89, 0xFF, 0x49, 0x89, 0xF6, 0x89, 0xD3, 0x48, 0x89, 0x4D, 0xE8,
+         ]),
+      ],
+      tail.clone(),
+   ]
+   .concat();
+   assert!(
+      all(&found(&stack_spill, &[Call("global")]), Some("guard")),
+      "stack spill"
+   );
+
+   // 2. Early conditional branch before saving remaining arguments.
+   let early_branch = [
+      vec![
+         Arm(&[0xAA00_03F6, 0xAA01_03F5]),
+         Pe(&[0x49, 0x89, 0xCE, 0x48, 0x89, 0xD7]),
+         Elf(&[0x49, 0x89, 0xFF, 0x49, 0x89, 0xF6]),
+      ],
+      BRANCH.to_vec(),
+      vec![
+         // stp x2, x3, [sp, #0x10] (covers rt2 = x3 as well)
+         Arm(&[0xA901_0FE2]),
+         // movzx ebx, r8b; mov rsi, r9
+         Pe(&[0x41, 0x0F, 0xB6, 0xD8, 0x4C, 0x89, 0xCE]),
+         // movzx r13d, dl; mov rbx, rcx
+         Elf(&[0x44, 0x0F, 0xB6, 0xEA, 0x48, 0x89, 0xCB]),
+      ],
+      tail.clone(),
+   ]
+   .concat();
+   assert!(
+      all(&found(&early_branch, &[Call("global")]), Some("guard")),
+      "early branch + movzx + stp rt2"
+   );
+
+   // 3. ARM64 outlined leaf prologue stub saving all four arguments.
+   let outlined_prog = vec![
+      ("answer", vec![Pad(16)]),
+      ("outlined_save", vec![
+         Arm(&[0xAA00_03F6, 0xAA01_03F5, 0xA901_0FE2]),
+         Pe(&[
+            0x49, 0x89, 0xCE, 0x48, 0x89, 0xD7, 0x44, 0x89, 0xC3, 0x4C, 0x89, 0xCE,
+         ]),
+         Elf(&[
+            0x49, 0x89, 0xFF, 0x49, 0x89, 0xF6, 0x89, 0xD5, 0x48, 0x89, 0xCB,
+         ]),
+      ]),
+      (
+         "guard",
+         [
+            vec![
+               // On ARM64 save via outlined leaf stub; on x64 save directly.
+               Arm(&[]),
+               Pe(&[
+                  0x49, 0x89, 0xCE, 0x48, 0x89, 0xD7, 0x44, 0x89, 0xC3, 0x4C, 0x89, 0xCE,
+               ]),
+               Elf(&[
+                  0x49, 0x89, 0xFF, 0x49, 0x89, 0xF6, 0x89, 0xD5, 0x48, 0x89, 0xCB,
+               ]),
+               Call("outlined_save"),
+            ],
+            BRANCH.to_vec(),
+            vec![Call("answer"), Pad(0x20)],
+         ]
+         .concat(),
+      ),
+      ("join 1", vec![Pad(8), Call("guard"), Pad(0x140)]),
+      ("join 2", vec![Pad(8), Call("guard"), Pad(0x140)]),
+   ];
+   assert!(
+      all(&found_in(&outlined_prog), Some("guard")),
+      "outlined stub"
+   );
+
+   // 4. Indirect branch before saving arg3 must still be rejected.
+   let indirect_before_save = [
+      vec![
+         // mov x22, x0; mov x21, x1; mov w20, w2; blr x16; mov x19, x3
+         Arm(&[
+            0xAA00_03F6,
+            0xAA01_03F5,
+            0x2A02_03F4,
+            0xD63F_0200,
+            0xAA03_03F3,
+         ]),
+         // mov r14, rcx; mov rdi, rdx; mov ebx, r8d; call rax; mov rsi, r9
+         Pe(&[
+            0x49, 0x89, 0xCE, 0x48, 0x89, 0xD7, 0x44, 0x89, 0xC3, 0xFF, 0xD0, 0x4C, 0x89, 0xCE,
+         ]),
+         // mov r15, rdi; mov r14, rsi; mov ebp, edx; call rax; mov rbx, rcx
+         Elf(&[
+            0x49, 0x89, 0xFF, 0x49, 0x89, 0xF6, 0x89, 0xD5, 0xFF, 0xD0, 0x48, 0x89, 0xCB,
+         ]),
+      ],
+      tail.clone(),
+   ]
+   .concat();
+   assert!(
+      all(&found(&indirect_before_save, &[Call("global")]), None),
+      "indirect branch before save"
+   );
+
+   // 5. ARM64 pre-indexed load updating `x3` before `mov x19, x3` clobbers
+   //    `x3`.
+   let preidx_clobber = [
+      vec![
+         // ldr x9, [x3, #8]!; mov x22, x0; mov x21, x1; mov w20, w2; mov x19,
+         // x3
+         Arm(&[
+            0xF840_8C69,
+            0xAA00_03F6,
+            0xAA01_03F5,
+            0x2A02_03F4,
+            0xAA03_03F3,
+         ]),
+         // x64: clobber arg3 via `inc r9` / `inc ecx` (`StepOp::Other`)
+         Pe(&[
+            0x49, 0xFF, 0xC1, 0x49, 0x89, 0xCE, 0x48, 0x89, 0xD7, 0x44, 0x89, 0xC3, 0x4C, 0x89,
+            0xCE,
+         ]),
+         Elf(&[
+            0xFF, 0xC1, 0x49, 0x89, 0xFF, 0x49, 0x89, 0xF6, 0x89, 0xD5, 0x48, 0x89, 0xCB,
+         ]),
+      ],
+      tail,
+   ]
+   .concat();
+   assert!(
+      all(&found(&preidx_clobber, &[Call("global")]), None),
+      "preidx / other clobber before save"
+   );
+}

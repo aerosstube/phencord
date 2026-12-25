@@ -1399,5 +1399,75 @@ fn keeps_register_args_requires_unclobbered_six_args_across_abis() {
       let mut sysv_four = sysv_four.to_vec();
       sysv_four.push(0xC3);
       assert!(!check(Arch::X64, BinaryFormat::MachO, &sysv_four));
+
+      // SysV x64: spilling `rdx` and `r9` directly to `[rbp-0x30]`/`[rbp-0x38]`
+      // (as on Intel Mac `mark_guilds_read_fn`) must be accepted.
+      let sysv_spilled = vec![
+         0x4C, 0x89, 0x4D, 0xC8, // mov [rbp-0x38], r9
+         0x4D, 0x89, 0xC5, // mov r13, r8
+         0x48, 0x89, 0xCB, // mov rbx, rcx
+         0x48, 0x89, 0x55, 0xD0, // mov [rbp-0x30], rdx
+         0x49, 0x89, 0xF7, // mov r15, rsi
+         0x49, 0x89, 0xFC, // mov r12, rdi
+         0xC3,
+      ];
+      assert!(check(Arch::X64, BinaryFormat::MachO, &sysv_spilled));
+
+      // SysV x64: storing `r9` through a non-frame register `r10` is NOT a
+      // stack spill -> rejected.
+      let sysv_non_frame = vec![
+         0x4D, 0x89, 0x4A, 0x10, // mov [r10+0x10], r9
+         0x4D, 0x89, 0xC5, // mov r13, r8
+         0x48, 0x89, 0xCB, // mov rbx, rcx
+         0x48, 0x89, 0x55, 0xD0, // mov [rbp-0x30], rdx
+         0x49, 0x89, 0xF7, // mov r15, rsi
+         0x49, 0x89, 0xFC, // mov r12, rdi
+         0xC3,
+      ];
+      assert!(!check(Arch::X64, BinaryFormat::MachO, &sysv_non_frame));
+
+      // Win64 PE: spilling `r9` to `[rsp+0x20]` shadow space is accepted.
+      let pe_spilled = vec![
+         0x4C, 0x89, 0x4C, 0x24, 0x20, // mov [rsp+0x20], r9
+         0x4C, 0x89, 0xC3, // mov rbx, r8
+         0x49, 0x89, 0xD6, // mov r14, rdx
+         0x48, 0x89, 0xCE, // mov rsi, rcx
+         0x48, 0x8B, 0x7D, 0x60, // mov rdi, [rbp+0x60]
+         0x4C, 0x8B, 0x65, 0x68, // mov r12, [rbp+0x68]
+         0xC3,
+      ];
+      assert!(check(Arch::X64, BinaryFormat::Pe, &pe_spilled));
    }
+
+   // ARM64: spilling `x4` and `x5` via `stp x4, x5, [sp, #0x10]` (`rt2 = x5`)
+   // and via an outlined leaf prologue stub must be accepted.
+   let arm_stp = words(&[
+      0xA901_17E4, // stp x4, x5, [sp, #0x10]
+      0xAA03_03F8,
+      0xAA02_03F4,
+      0xAA01_03F5,
+      0xAA00_03F6,
+      0x9400_0002,
+      0xD65F_03C0,
+   ]);
+   assert!(check(Arch::Arm64, BinaryFormat::MachO, &arm_stp));
+
+   let arm_outlined = words(&[
+      0x9400_0002, // bl stub (+8)
+      0xD65F_03C0, // ret
+      0xA901_17E4, // stub: stp x4, x5, [sp, #0x10]
+      0xA902_0FE2, // stp x2, x3, [sp, #0x20]
+      0xA903_07E0, // stp x0, x1, [sp, #0x30]
+      0xD65F_03C0, // ret
+   ]);
+   let img_out = img_with(
+      Arch::Arm64,
+      BinaryFormat::MachO,
+      base,
+      &arm_outlined,
+      &[],
+      &[],
+      vec![base, base + 8, base + arm_outlined.len() as u64],
+   );
+   assert!(keeps_register_args(&img_out, (base, base + 8)));
 }

@@ -8,8 +8,6 @@ use std::collections::{
 use crate::{
    func_decode::{
       self,
-      Change,
-      Step,
       StepOp,
    },
    image::{
@@ -118,70 +116,7 @@ fn looks_like_voice_join_guard(img: &BinaryImage<'_>, start: u64, end: u64) -> b
       .iter()
       .any(|s| matches!(s.op, StepOp::CondBranch { .. }));
    let has_ret = steps.iter().any(|s| matches!(s.op, StepOp::Ret));
-   (2..=8).contains(&calls) && has_branch && has_ret && keeps_four_register_args(img, &steps)
-}
-
-/// All four arguments arrive in registers and stay live across the first call.
-fn keeps_four_register_args(img: &BinaryImage<'_>, steps: &[Step]) -> bool {
-   let args = [
-      func_decode::arg0_reg(img),
-      func_decode::arg1_reg(img),
-      func_decode::arg2_reg(img),
-      func_decode::arg3_reg(img),
-   ];
-   let mut saved = HashSet::new();
-   let mut clobbered = HashSet::new();
-   for step in steps {
-      if matches!(
-         step.op,
-         StepOp::Call { .. } | StepOp::CondBranch { .. } | StepOp::Jump { .. } | StepOp::Ret
-      ) {
-         break;
-      }
-      if let Some((rd, rm)) = reg_move(img, step) {
-         if !args.contains(&rd) && !clobbered.contains(&rm) {
-            saved.insert(rm);
-         }
-         clobbered.insert(rd);
-         continue;
-      }
-      match step.op {
-         StepOp::MovImm { reg, .. }
-         | StepOp::Load { reg, .. }
-         | StepOp::Addr { reg, .. }
-         | StepOp::AddImm { rd: reg, .. } => {
-            clobbered.insert(reg);
-         },
-         StepOp::Other if img.arch == Arch::X64 => {
-            for arg in args {
-               if func_decode::change_of(img, step, arg) != Change::No {
-                  clobbered.insert(arg);
-               }
-            }
-         },
-         _ => {},
-      }
-   }
-   args.iter().all(|arg| saved.contains(arg))
-}
-
-fn reg_move(img: &BinaryImage<'_>, step: &Step) -> Option<(u8, u8)> {
-   if let StepOp::MovReg { rd, rm } = step.op {
-      return Some((rd, rm));
-   }
-   // Windows arm64 moves the bool flag with 32-bit `mov w20, w2` (`orr w20,
-   // wzr, w2`).
-   if img.arch == Arch::Arm64 && step.op == StepOp::Other {
-      let word = img.read_u32(step.va)?;
-      if (word & 0xFFE0_FFE0) == 0x2A00_03E0 {
-         let rd = (word & 0x1F) as u8;
-         let rm = ((word >> 16) & 0x1F) as u8;
-         if rd != 31 && rm != 31 {
-            return Some((rd, rm));
-         }
-      }
-   }
-   None
+   (2..=8).contains(&calls) && has_branch && has_ret && func_decode::keeps_args(img, &steps, 4)
 }
 
 pub(super) fn locate_sound_cmd_send(

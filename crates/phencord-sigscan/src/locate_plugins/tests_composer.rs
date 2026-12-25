@@ -79,6 +79,12 @@ enum Op {
    ArmOutlinedSave0145,
    /// ARM64 remaining saves (`mov w24, w2; mov w25, w3; mov x19, x6`).
    ArmSave236,
+   /// Raw target-specific instruction bytes for ABI edge-case tests.
+   RawArm(&'static [u32]),
+   #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+   RawPe(&'static [u8]),
+   #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+   RawSysv(&'static [u8]),
    Pad(usize),
 }
 
@@ -178,6 +184,9 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
          words(&[0xAA00_03F5, 0xAA01_03F4, 0xAA04_03F7, 0xAA05_03F6])
       },
       (Arch::Arm64, Op::ArmSave236) => words(&[0x2A02_03F8, 0x2A03_03F9, 0xAA06_03F3]),
+      (Arch::Arm64, Op::RawArm(ws)) => words(ws),
+      #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+      (Arch::Arm64, Op::RawPe(_) | Op::RawSysv(_)) => Vec::new(),
       (Arch::Arm64, Op::Pad(n)) => words(&vec![0xD503_201F; n / 4]),
       (Arch::X64, Op::Call(_)) => [&[0xE8][..], &rel32(5)].concat(),
       (
@@ -266,7 +275,13 @@ fn encode(format: BinaryFormat, arch: Arch, op: Op, pc: u64, target: u64) -> Vec
       },
       // `je +0`
       (Arch::X64, Op::BranchCond) => vec![0x74, 0x00],
-      (Arch::X64, Op::ArmOutlinedSave0145 | Op::ArmSave236) => Vec::new(),
+      (Arch::X64, Op::ArmOutlinedSave0145 | Op::ArmSave236 | Op::RawArm(_)) => Vec::new(),
+      #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+      (Arch::X64, Op::RawPe(b)) if format == BinaryFormat::Pe => b.to_vec(),
+      #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+      (Arch::X64, Op::RawSysv(b)) if format != BinaryFormat::Pe => b.to_vec(),
+      #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+      (Arch::X64, Op::RawPe(_) | Op::RawSysv(_)) => Vec::new(),
       (Arch::X64, Op::Pad(n)) => vec![0x90; n],
    }
 }
@@ -747,4 +762,115 @@ fn picked_sticker_accepts_arm64_outlined_leaf_saves() {
    ];
    let (sigs, at) = scan_as(BinaryFormat::Elf, Arch::Arm64, &prog);
    assert_eq!(sigs.sticker_picked_rva, at("sticker_picked"));
+}
+
+#[test]
+fn picked_sticker_accepts_post_call_stack_args_movzx_and_stp_rt2_and_rejects_other_clobbers() {
+   use Op::*;
+   // 1. x86-64 (Win64 PE & SysV): register args saved via `movzx`, then an
+   // earlier `call` happens BEFORE caller stack args are loaded.
+   #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
+   for fmt in [BinaryFormat::Pe, BinaryFormat::Elf] {
+      let mut prog = sample_client(0);
+      prog.push(("early_helper", vec![Pad(0x40)]));
+      let picked = prog
+         .iter_mut()
+         .find(|(name, _)| *name == "sticker_picked")
+         .unwrap();
+      picked.1 = vec![
+         // PE: mov rdi, rcx; mov [rbp-0x18], rdx; movzx ebx, r8b; movzx r12d,
+         // r9b
+         RawPe(&[
+            0x48, 0x89, 0xCF, 0x48, 0x89, 0x55, 0xE8, 0x41, 0x0F, 0xB6, 0xD8, 0x45, 0x0F, 0xB6,
+            0xE1,
+         ]),
+         // SysV: mov r15, rdi; mov [rbp-0x30], rsi; movzx r13d, dl; movzx r12d,
+         // cl;       mov rbx, r8; mov [rbp-0x38], r9
+         RawSysv(&[
+            0x49, 0x89, 0xFF, 0x48, 0x89, 0x75, 0xD0, 0x44, 0x0F, 0xB6, 0xEA, 0x44, 0x0F, 0xB6,
+            0xE1, 0x4C, 0x89, 0xC3, 0x4C, 0x89, 0x4D, 0xC8,
+         ]),
+         Call("early_helper"),
+         // Caller stack args loaded AFTER `early_helper`.
+         RawPe(&[
+            0x4C, 0x8B, 0x7D, 0x60, 0x4C, 0x8B, 0x75, 0x68, 0x48, 0x8B, 0x75, 0x70,
+         ]),
+         RawSysv(&[0x4C, 0x8B, 0x75, 0x10]),
+         BranchCond,
+         Pad(0x70),
+         Call("sticker_send_now"),
+         Pad(0x80),
+      ];
+      let (sigs, at) = scan_as(fmt, Arch::X64, &prog);
+      assert_eq!(sigs.sticker_picked_rva, at("sticker_picked"), "{fmt:?}");
+
+      // Decoy: `inc r9` (PE) / `inc ecx` (SysV) clobbers an arg via
+      // `StepOp::Other`.
+      let mut clobbered = sample_client(0);
+      let picked = clobbered
+         .iter_mut()
+         .find(|(name, _)| *name == "sticker_picked")
+         .unwrap();
+      picked.1 = vec![
+         RawPe(&[0x49, 0xFF, 0xC1]),
+         RawSysv(&[0xFF, 0xC1]),
+         SaveSevenArgs,
+         BranchCond,
+         Pad(0x70),
+         Call("sticker_send_now"),
+         Pad(0x80),
+      ];
+      let (sigs, _) = scan_as(fmt, Arch::X64, &clobbered);
+      assert_eq!(
+         sigs.sticker_picked_rva, None,
+         "{fmt:?}: StepOp::Other clobber must be rejected"
+      );
+   }
+
+   // 2. ARM64: `stp x5, x6, [sp, #0x10]` (`rt2 = x6`) accepted; `mov wzr, w6`
+   // (`rd == 31`) rejected.
+   let mut stp_prog = sample_client(0);
+   let picked = stp_prog
+      .iter_mut()
+      .find(|(name, _)| *name == "sticker_picked")
+      .unwrap();
+   picked.1 = vec![
+      RawArm(&[
+         0xAA00_03F4,
+         0xF81E_83A1,
+         0x2A02_03F7,
+         0x2A03_03F8,
+         0xAA04_03F6,
+         0xA901_1BE5, // stp x5, x6, [sp, #0x10]
+      ]),
+      BranchCond,
+      Pad(0x70),
+      Call("sticker_send_now"),
+      Pad(0x80),
+   ];
+   let (sigs, at) = scan_as(BinaryFormat::MachO, Arch::Arm64, &stp_prog);
+   assert_eq!(sigs.sticker_picked_rva, at("sticker_picked"));
+
+   let mut wzr_prog = sample_client(0);
+   let picked = wzr_prog
+      .iter_mut()
+      .find(|(name, _)| *name == "sticker_picked")
+      .unwrap();
+   picked.1 = vec![
+      RawArm(&[
+         0xAA00_03F4,
+         0xF81E_83A1,
+         0x2A02_03F7,
+         0x2A03_03F8,
+         0xAA04_03F6,
+         0xAA05_03F5,
+         0x2A06_03FF, // mov wzr, w6 (rd == 31, discard!)
+      ]),
+      BranchCond,
+      Pad(0x70),
+      Call("sticker_send_now"),
+      Pad(0x80),
+   ];
+   let (sigs, _) = scan_as(BinaryFormat::MachO, Arch::Arm64, &wzr_prog);
+   assert_eq!(sigs.sticker_picked_rva, None);
 }

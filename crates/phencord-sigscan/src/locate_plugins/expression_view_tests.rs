@@ -514,3 +514,95 @@ fn byte_reads_checks_arch_base_register_and_index_clobber() {
       );
    }
 }
+
+#[test]
+fn expression_view_accepts_platform_probes_stp_rt2_and_outlined_stubs() {
+   // 1. Mach-O / ELF stack probes (`___chkstk_darwin` / `__rust_probestack`)
+   // before saving `sret` in `emoji_new` and before saving 3 args in
+   // `gif_load`.
+   for target in targets() {
+      let mut prog = pickers(GIF, EMOJI);
+      // Long non-leaf probe target (> 6 insns) so it cannot be mistaken for an
+      // outlined leaf stub.
+      prog.push(("stack_probe", vec![Op::Pad(0x40)]));
+      let probe_setup = [
+         Op::Arm(&[0xD288_0009]),                 // mov x9, #0x4000
+         Op::Pe(&[0xB8, 0x00, 0x30, 0x00, 0x00]), // mov eax, 0x3000
+         Op::Elf(&[0xB8, 0x00, 0x30, 0x00, 0x00]),
+      ];
+      let emoji_new = prog.iter_mut().find(|(n, _)| *n == "emoji_new").unwrap();
+      emoji_new.1 = body(&[
+         &probe_setup,
+         &[Op::Call("stack_probe")],
+         // Inline ARM64 stack probe `ldr xzr, [sp]` before `str x8, [sp,
+         // #0x10]`.
+         &[Op::Arm(&[0xF940_03FF, 0xF900_0BE8])],
+         &[Op::Pe(&[0x48, 0x89, 0xCB]), Op::Elf(&[0x49, 0x89, 0xFF])],
+         &[Op::Loc(EMOJI), Op::Pad(0x200)],
+         &COPY_EMOJI,
+         &[Op::Call("copy")],
+      ]);
+      let gif_load = prog.iter_mut().find(|(n, _)| *n == "gif_load").unwrap();
+      gif_load.1 = body(&[
+         &probe_setup,
+         &[Op::Call("stack_probe")],
+         &SAVE_THREE_ARGS,
+         &[Op::Loc(GIF), Op::Loc2(GIF), Op::Pad(0x100)],
+      ]);
+      let (sigs, names) = scan(target, &prog);
+      assert_eq!(sigs.emoji_view_new_rva, names.at("emoji_new"), "{target:?}");
+      assert_eq!(sigs.gif_view_load_rva, names.at("gif_load"), "{target:?}");
+
+      // Tiny constant `0x20` before a call is NOT a stack probe -> rejected.
+      let mut not_probe = prog.clone();
+      let small_const = [
+         Op::Arm(&[0x5280_0409]),                 // mov w9, #0x20
+         Op::Pe(&[0xB8, 0x20, 0x00, 0x00, 0x00]), // mov eax, 0x20
+         Op::Elf(&[0xB8, 0x20, 0x00, 0x00, 0x00]),
+      ];
+      let emoji_new = not_probe
+         .iter_mut()
+         .find(|(n, _)| *n == "emoji_new")
+         .unwrap();
+      emoji_new.1 = body(&[
+         &small_const,
+         &[Op::Call("stack_probe")],
+         &SAVE_SRET,
+         &[Op::Loc(EMOJI), Op::Pad(0x200)],
+         &COPY_EMOJI,
+         &[Op::Call("copy")],
+      ]);
+      let (sigs, _) = scan(target, &not_probe);
+      assert_eq!(
+         sigs.emoji_view_new_rva, None,
+         "{target:?}: small const is not a stack probe"
+      );
+   }
+
+   // 2. ARM64: `stp x0, x8, [sp, #0x10]` (`rt2` saving `sret`) and outlined
+   // leaf stub + `stp x1, x2, [sp, #0x10]` in `gif_load`.
+   let mut arm_prog = pickers(GIF, EMOJI);
+   arm_prog.push(("outlined_save_three", vec![Op::Arm(&[
+      0xAA00_03F3,
+      0xA901_0BE1, // stp x1, x2, [sp, #0x10]
+   ])]));
+   let emoji_new = arm_prog
+      .iter_mut()
+      .find(|(n, _)| *n == "emoji_new")
+      .unwrap();
+   emoji_new.1 = body(&[
+      &[Op::Arm(&[0xA901_23E0])], // stp x0, x8, [sp, #0x10]
+      &[Op::Loc(EMOJI), Op::Pad(0x200)],
+      &COPY_EMOJI,
+      &[Op::Call("copy")],
+   ]);
+   let gif_load = arm_prog.iter_mut().find(|(n, _)| *n == "gif_load").unwrap();
+   gif_load.1 = body(&[&[Op::Call("outlined_save_three")], &[
+      Op::Loc(GIF),
+      Op::Loc2(GIF),
+      Op::Pad(0x100),
+   ]]);
+   let (sigs, names) = scan((BinaryFormat::MachO, Arch::Arm64), &arm_prog);
+   assert_eq!(sigs.emoji_view_new_rva, names.at("emoji_new"));
+   assert_eq!(sigs.gif_view_load_rva, names.at("gif_load"));
+}

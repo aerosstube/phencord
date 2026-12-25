@@ -13,10 +13,11 @@ use crate::{
       StepOp,
       arg0_reg,
       arg1_reg,
-      arg2_reg,
       change_of,
       decode_func,
       is_stack_reg,
+      keeps_args,
+      keeps_saved_args,
       sret_reg,
    },
    image::{
@@ -129,73 +130,9 @@ pub(super) fn writes_reg(img: &BinaryImage<'_>, step: &Step, reg: u8) -> bool {
 }
 
 /// Verifies `sret_reg` is saved in the prologue before being overwritten or
-/// clobbered by a non-`__chkstk` call.
+/// clobbered by a non-probe call.
 pub(super) fn saves_sret(img: &BinaryImage<'_>, steps: &[Step]) -> bool {
-   let sret = sret_reg(img);
-   let mut frame_regs = initial_frame_regs(img.arch);
-   for (idx, step) in steps.iter().enumerate() {
-      match step.op {
-         StepOp::MovReg { rd, rm } => {
-            if rm == sret && rd != sret {
-               return true;
-            }
-            update_frame_regs(&mut frame_regs, rd, Some(rm));
-            if rd == sret {
-               return false;
-            }
-         },
-         StepOp::Store {
-            reg: Some(r), base, ..
-         } if r == sret && frame_regs.contains(&base) => {
-            return true;
-         },
-         StepOp::AddImm { rd, rn, .. } => {
-            update_frame_regs(&mut frame_regs, rd, Some(rn));
-            if rd == sret {
-               return false;
-            }
-         },
-         StepOp::Call { .. } => {
-            if is_pe_chkstk_call(img, steps, idx) {
-               continue;
-            }
-            return false;
-         },
-         StepOp::IndirectBranch | StepOp::Ret => return false,
-         _ => {
-            if writes_reg(img, step, sret) {
-               return false;
-            }
-         },
-      }
-   }
-   false
-}
-
-fn is_pe_chkstk_call(img: &BinaryImage<'_>, steps: &[Step], idx: usize) -> bool {
-   if img.format != BinaryFormat::Pe || idx == 0 {
-      return false;
-   }
-   let probe_reg = match img.arch {
-      Arch::Arm64 => 15,
-      Arch::X64 => 0,
-   };
-   matches!(steps[idx - 1].op, StepOp::MovImm { reg, .. } if reg == probe_reg)
-}
-
-fn initial_frame_regs(arch: Arch) -> HashSet<u8> {
-   match arch {
-      Arch::Arm64 => HashSet::from([29, 31]),
-      Arch::X64 => HashSet::from([4, 5]),
-   }
-}
-
-fn update_frame_regs(frame_regs: &mut HashSet<u8>, rd: u8, from: Option<u8>) {
-   if from.is_some_and(|src| frame_regs.contains(&src)) {
-      frame_regs.insert(rd);
-   } else {
-      frame_regs.remove(&rd);
-   }
+   keeps_saved_args(img, steps, &[sret_reg(img)], 0)
 }
 
 /// Checks whether the call site in `GifView::new` stores
@@ -268,43 +205,8 @@ pub(super) fn passes_none_query(img: &BinaryImage<'_>, preceding: &[Step]) -> bo
 /// Verifies `gif_load(&mut picker, Option<Query>, cx)` preserves all three
 /// register arguments before its first call.
 pub(super) fn keeps_three_args(img: &BinaryImage<'_>, f: Func) -> bool {
-   let args = [arg0_reg(img), arg1_reg(img), arg2_reg(img)];
-   let mut saved = HashSet::new();
-   let mut clobbered = HashSet::new();
-   let mut frame_regs = initial_frame_regs(img.arch);
-   for step in decode_func(img, f.0, f.1) {
-      match step.op {
-         StepOp::MovReg { rd, rm } => {
-            if args.contains(&rm) && !args.contains(&rd) && !clobbered.contains(&rm) {
-               saved.insert(rm);
-            }
-            update_frame_regs(&mut frame_regs, rd, Some(rm));
-            if args.contains(&rd) {
-               clobbered.insert(rd);
-            }
-         },
-         StepOp::Store {
-            reg: Some(r), base, ..
-         } if args.contains(&r) && !clobbered.contains(&r) && frame_regs.contains(&base) => {
-            saved.insert(r);
-         },
-         StepOp::AddImm { rd, rn, .. } => {
-            update_frame_regs(&mut frame_regs, rd, Some(rn));
-            if args.contains(&rd) {
-               clobbered.insert(rd);
-            }
-         },
-         StepOp::Call { .. } | StepOp::IndirectBranch => break,
-         _ => {
-            for &arg in &args {
-               if writes_reg(img, &step, arg) {
-                  clobbered.insert(arg);
-               }
-            }
-         },
-      }
-   }
-   args.iter().all(|arg| saved.contains(arg))
+   let steps = decode_func(img, f.0, f.1);
+   keeps_args(img, &steps, 3)
 }
 
 /// Rejects mutators (`Store` to `arg0`) and multi-argument methods reading

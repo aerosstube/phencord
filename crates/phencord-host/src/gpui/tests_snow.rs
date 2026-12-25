@@ -582,6 +582,11 @@ fn lying_snow_row_visibility_and_backup_export_import_preserve_setting() {
    )
    .unwrap();
    std::fs::write(
+      paths.themes_dir.join("decorated.theme.css"),
+      "#user-panels::after { content: url(\"backgrounds/cap.png\"); top: -10px; height: 20px; }\n",
+   )
+   .unwrap();
+   std::fs::write(
       paths.themes_dir.join("snowy.theme.css"),
       "#user-panels::after { content: url(\"backgrounds/cap.png\"); top: -10px; height: 20px; -phencord-effect: snow; }\n",
    )
@@ -590,12 +595,18 @@ fn lying_snow_row_visibility_and_backup_export_import_preserve_setting() {
    let eng = ThemeEngine::global();
    eng.set_active_mode(ThemeMode::Dark);
 
-   // Plain theme without `-phencord-effect: snow` hides the Lying snow row.
+   // Plain theme and theme with non-snow element rules both hide the Lying snow
+   // row.
    let mut cfg = PhencordConfig {
       active_theme: Some("plain.theme.css".to_owned()),
       ..PhencordConfig::default()
    };
    eng.reload_from_config(&paths, &cfg).unwrap();
+   assert!(!should_show_lying_snow_row());
+
+   cfg.active_theme = Some("decorated.theme.css".to_owned());
+   eng.reload_from_config(&paths, &cfg).unwrap();
+   assert!(eng.active_element_rules().is_some());
    assert!(!should_show_lying_snow_row());
 
    // Theme with `-phencord-effect: snow` shows the Lying snow row even with no

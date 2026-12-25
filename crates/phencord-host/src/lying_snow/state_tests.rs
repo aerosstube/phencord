@@ -286,9 +286,12 @@ fn growth_tracks_only_foreground_time_wakes_at_most_every_4s_and_stops_when_full
    let (_, timer1) = store.prepare_frame(42, None, 16.0, t0 + sec(1), BOTH_ON, true);
    assert_eq!(timer1, TimerAction::Keep);
 
-   // Background time must NOT accrue toward grow.
+   // Background time must NOT accrue toward grow, including across repeated
+   // frames rendered while Discord stays in the background without another
+   // foreground notification in between.
    let cancel = store.on_foreground_changed(t0 + sec(2), BOTH_ON, false);
    assert_eq!(cancel, TimerAction::Cancel);
+   let _ = store.prepare_frame(42, None, 16.0, t0 + sec(400), BOTH_ON, false);
    let (p_bg, t_bg) = store.prepare_frame(42, None, 16.0, t0 + sec(500), BOTH_ON, false);
    let d_bg = match p_bg.unwrap().stretches {
       SnowStretches::FullWidth { depth } => depth,

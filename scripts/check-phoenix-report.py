@@ -446,6 +446,13 @@ def validate_report(
         ui_tap = ok_sections["gpui"].get("ui_tap")
         if isinstance(ui_tap, dict) and not is_code_patch(ui_tap.get("keep_boxes_patch")):
             errors.append("gpui.ui_tap.keep_boxes_patch must be a valid CodePatch")
+        is_linux_arm64 = expect["format"] == "elf" and expect["arch"] == "arm64"
+        kind = ok_sections["gpui"].get("img_file_kind")
+        if is_linux_arm64:
+            if kind is not None and not is_nonneg_int(kind):
+                errors.append(f"gpui.img_file_kind must be null or a non-negative integer, got {kind!r}")
+        elif not is_nonneg_int(kind):
+            errors.append(f"gpui.img_file_kind must be a non-negative integer, got {kind!r}")
     fn_count = 0
     if "fake_nitro" in ok_sections:
         fn = ok_sections["fake_nitro"]

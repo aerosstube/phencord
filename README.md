@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <a href="https://aerosstube.github.io/phencord/">Website</a> ·
+  <a href="https://phencord.com/">Website</a> ·
   <a href="docs/PLUGINS.md">All plugins</a> ·
   <a href="#themes">Themes</a> ·
   <a href="#custom-wallpapers">Wallpapers</a> ·

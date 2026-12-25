@@ -3,6 +3,7 @@
 //! Phoenix `ManaTheme` / `SemanticColors` engine.
 
 #[forbid(unsafe_code)] pub mod aliases;
+#[forbid(unsafe_code)] pub mod built_in;
 #[forbid(unsafe_code)] pub mod color;
 #[forbid(unsafe_code)] pub mod css;
 #[forbid(unsafe_code)] pub mod elements;

@@ -1,0 +1,143 @@
+//! The themes that come with Phencord. They live inside of the library, their
+//! files get into the user's folders when somebody picks one.
+
+/// A theme of Phencord's own.
+#[derive(Clone, Copy, Debug)]
+pub struct BuiltInTheme {
+   /// Name of its file in `themes/`.
+   pub file:      &'static str,
+   pub css:       &'static str,
+   pub wallpaper: Option<BuiltInWallpaper>,
+}
+
+/// The picture behind a theme, `path` is counted from Phencord's folder.
+#[derive(Clone, Copy, Debug)]
+pub struct BuiltInWallpaper {
+   pub path:  &'static str,
+   pub bytes: &'static [u8],
+}
+
+macro_rules! theme {
+   ($name:literal) => {
+      BuiltInTheme {
+         file:      concat!($name, ".theme.css"),
+         css:       include_str!(concat!("../../../themes/", $name, ".theme.css")),
+         wallpaper: None,
+      }
+   };
+   ($name:literal, $wallpaper:literal) => {
+      BuiltInTheme {
+         wallpaper: Some(BuiltInWallpaper {
+            path:  concat!("backgrounds/", $wallpaper),
+            bytes: include_bytes!(concat!("../../../themes/backgrounds/", $wallpaper)),
+         }),
+         ..theme!($name)
+      }
+   };
+}
+
+/// In the order of the Themes page, the ones with a wallpaper come first.
+pub static BUILT_IN: [BuiltInTheme; 11] = [
+   theme!("cord-garden", "cord-garden.webp"),
+   theme!("blue-hour", "blue-hour.webp"),
+   theme!("northern-lights", "northern-lights.webp"),
+   theme!("last-light", "last-light.webp"),
+   theme!("rainy-evening", "rainy-evening.webp"),
+   theme!("above-the-clouds", "above-the-clouds.webp"),
+   theme!("midnight"),
+   theme!("catppuccin-mocha"),
+   theme!("tokyo-night"),
+   theme!("gruvbox-dark"),
+   theme!("catppuccin-latte"),
+];
+
+/// The built-in theme with this file name.
+pub fn built_in(file: &str) -> Option<&'static BuiltInTheme> {
+   BUILT_IN.iter().find(|theme| theme.file == file)
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+   use crate::css::{
+      ThemeMode,
+      parse_theme_sheet,
+   };
+
+   #[test]
+   fn every_built_in_theme_is_whole() {
+      for theme in &BUILT_IN {
+         let sheet = parse_theme_sheet(theme.css, theme.file, None, &Default::default());
+         assert!(!sheet.meta.name.is_empty(), "{}", theme.file);
+         assert!(sheet.meta.description.is_some(), "{}", theme.file);
+         assert!(sheet.meta.author.is_some(), "{}", theme.file);
+         for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let colors = &sheet.for_mode(mode).semantic_colors;
+            for token in [
+               "background-base-lowest",
+               "background-base-lower",
+               "chat-background-default",
+               "background-floating",
+               "text-strong",
+               "text-default",
+               "text-muted",
+               "text-link",
+               "background-brand",
+            ] {
+               assert!(
+                  colors.contains_key(token),
+                  "{} {mode:?} {token}",
+                  theme.file
+               );
+            }
+            let wanted = sheet.backdrop_for(mode).image.as_deref();
+            assert_eq!(
+               wanted,
+               theme.wallpaper.map(|w| w.path),
+               "{} {mode:?}",
+               theme.file
+            );
+         }
+      }
+   }
+
+   /// Text has to be readable, on the surfaces of the theme at least.
+   #[test]
+   fn text_of_the_built_in_themes_has_contrast() {
+      for theme in &BUILT_IN {
+         let sheet = parse_theme_sheet(theme.css, theme.file, None, &Default::default());
+         for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let colors = &sheet.for_mode(mode).semantic_colors;
+            for surface in [
+               "background-base-lowest",
+               "background-base-lower",
+               "chat-background-default",
+               "background-floating",
+            ] {
+               for (text, least) in [
+                  ("text-strong", 7.0),
+                  ("text-default", 7.0),
+                  ("text-muted", 4.5),
+                  ("text-link", 4.5),
+               ] {
+                  let ratio = colors[text].contrast_ratio(colors[surface]);
+                  assert!(
+                     ratio >= least,
+                     "{} {mode:?} {text} on {surface} has {ratio:.2}",
+                     theme.file
+                  );
+               }
+            }
+         }
+      }
+   }
+
+   #[test]
+   fn built_in_themes_are_found_by_their_file() {
+      assert_eq!(
+         built_in("blue-hour.theme.css").map(|t| t.file),
+         Some("blue-hour.theme.css")
+      );
+      assert!(built_in("blue-hour").is_none());
+   }
+}

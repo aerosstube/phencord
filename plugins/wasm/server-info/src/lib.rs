@@ -10,12 +10,14 @@ mod store;
 use std::collections::{
    BTreeMap,
    HashMap,
+   HashSet,
    VecDeque,
 };
 
 use model::{
    GatewayGuildPayload,
    GuildDeletePayload,
+   MAX_GUILDS,
    MAX_NAME_BYTES,
    ReadyGuildsPayload,
    StoreGuildJson,
@@ -85,6 +87,7 @@ enum PendingRead {
    },
    OwnerName {
       guild_id: String,
+      owner_id: String,
    },
 }
 
@@ -103,14 +106,15 @@ enum PendingRead {
 )]
 #[derive(Debug, Default)]
 pub struct ServerInfo {
-   active:          bool,
-   store:           ServerInfoStore,
-   pending:         HashMap<u64, PendingRead>,
-   pending_order:   VecDeque<u64>,
-   refresh_queue:   VecDeque<String>,
-   active_batch:    Option<(u64, PendingRead)>,
-   batch_in_flight: bool,
-   snapshot_dirty:  bool,
+   active:             bool,
+   store:              ServerInfoStore,
+   pending:            HashMap<u64, PendingRead>,
+   pending_order:      VecDeque<u64>,
+   refresh_queue:      VecDeque<String>,
+   active_batch:       Option<(u64, PendingRead)>,
+   batch_in_flight:    bool,
+   snapshot_dirty:     bool,
+   owner_lookup_tried: HashSet<(String, String)>,
 }
 
 impl ServerInfo {
@@ -201,10 +205,35 @@ impl ServerInfo {
       }
    }
 
+   fn has_pending_owner_lookup(&self, guild_id: &str) -> bool {
+      self.pending.values().any(|read| {
+         matches!(read, PendingRead::OwnerName { guild_id: pending, .. } if pending == guild_id)
+      })
+   }
+
+   fn maybe_read_owner_name(
+      &mut self,
+      cx: &mut CxV2<'_, NoSettings>,
+      guild_id: String,
+      owner_id: String,
+   ) {
+      if self.has_pending_owner_lookup(&guild_id)
+         || self
+            .owner_lookup_tried
+            .contains(&(guild_id.clone(), owner_id.clone()))
+      {
+         return;
+      }
+      if let Ok(owner_req) = cx.rest().store_read(&[StoreQuery::User(owner_id.clone())]) {
+         self.track_pending(cx, owner_req, PendingRead::OwnerName { guild_id, owner_id });
+      }
+   }
+
    /// Makes a server the chosen one and asks Discord about it. Returns whether
    /// there will be an answer.
    fn read_selected(&mut self, cx: &mut CxV2<'_, NoSettings>, gid: &str, toast: bool) -> bool {
       self.select_guild(gid);
+      self.owner_lookup_tried.retain(|(g, _)| g != gid);
       let queries = [
          StoreQuery::Guild(gid.to_owned()),
          StoreQuery::GuildRoles(gid.to_owned()),
@@ -255,6 +284,7 @@ impl ServerInfo {
       }
       self.pending.clear();
       self.refresh_queue.clear();
+      self.owner_lookup_tried.clear();
       self.batch_in_flight = false;
       self.snapshot_dirty = false;
       let _ = cx.ui_tap().unregister_menu_contributors();
@@ -305,6 +335,7 @@ impl ServerInfo {
                if let Some(id) = del.id {
                   self.store.remove(&id);
                   self.refresh_queue.retain(|gid| gid != &id);
+                  self.owner_lookup_tried.retain(|(g, _)| g != &id);
                   self.publish_snapshot(cx);
                }
             }
@@ -394,7 +425,10 @@ impl PluginV2 for ServerInfo {
                self.publish_snapshot(cx);
             }
          },
-         (ACTION_REFRESH, _) => self.request_guild_list(cx),
+         (ACTION_REFRESH, _) => {
+            self.owner_lookup_tried.clear();
+            self.request_guild_list(cx);
+         },
          _ => {},
       }
    }
@@ -454,11 +488,12 @@ impl PluginV2 for ServerInfo {
             }
             if changed || toast_guild_id.is_some() || self.snapshot_dirty {
                self.publish_snapshot(cx);
+               if changed {
+                  let _ = cx.ui().request_refresh();
+               }
             }
             if let Some((guild_id, owner_id)) = self.store.selected_without_owner_name() {
-               if let Ok(owner_req) = cx.rest().store_read(&[StoreQuery::User(owner_id)]) {
-                  self.track_pending(cx, owner_req, PendingRead::OwnerName { guild_id });
-               }
+               self.maybe_read_owner_name(cx, guild_id, owner_id);
             }
             if let Some(gid) = toast_guild_id {
                self.toast_cached_or_unavailable(cx, &gid);
@@ -466,29 +501,34 @@ impl PluginV2 for ServerInfo {
                self.pump_refresh_queue(cx);
             }
          },
-         PendingRead::OwnerName { guild_id } => {
-            if let Some(raw) = res
-               .ok()
-               .and_then(|e| e.first())
+         PendingRead::OwnerName { guild_id, owner_id } => {
+            let Ok(entries) = res else {
+               return;
+            };
+            let name = entries
+               .first()
                .filter(|e| e.found)
                .and_then(|e| e.snapshot_json.as_deref())
-            {
-               if let Ok(user) = serde_json::from_str::<StoreUserJson>(raw) {
-                  let name = user
+               .and_then(|raw| serde_json::from_str::<StoreUserJson>(raw).ok())
+               .and_then(|user| {
+                  user
                      .global_name
                      .filter(|s| !s.trim().is_empty())
                      .or(user.username)
                      .filter(|s| !s.trim().is_empty())
-                     .map(|s| truncate_utf8(&s, MAX_NAME_BYTES).to_owned());
-                  if let Some(extra) = self.store.extras.get_mut(&guild_id) {
-                     if extra.owner_name != name {
-                        extra.owner_name = name;
-                        self.publish_snapshot(cx);
-                        // The card may be on the screen already.
-                        let _ = cx.ui().request_refresh();
-                     }
+                     .map(|s| truncate_utf8(&s, MAX_NAME_BYTES).to_owned())
+               });
+            if let Some(name) = name {
+               if let Some(extra) = self.store.extras.get_mut(&guild_id) {
+                  if extra.owner_name.as_deref() != Some(name.as_str()) {
+                     extra.owner_name = Some(name);
+                     self.publish_snapshot(cx);
+                     // The card may be on the screen already.
+                     let _ = cx.ui().request_refresh();
                   }
                }
+            } else if self.owner_lookup_tried.len() < MAX_GUILDS {
+               self.owner_lookup_tried.insert((guild_id, owner_id));
             }
          },
       }

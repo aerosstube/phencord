@@ -402,12 +402,33 @@ fn what_cannot_be_a_search_is_not_followed() {
       include_nsfw: None,
       sort:         SearchSortMode::Oldest,
    };
-   for fill in [0x01, 0x10, 0x55, 0xFF] {
-      let mut query = [fill; 0x160];
+   let is_not_followed = |mut query: [u8; 0x160]| {
       query[SEARCH_SORT_OFF] = NEWEST;
       // SAFETY: `query` has `0x160` bytes.
       unsafe { apply_search_query_policy(query.as_mut_ptr(), policy) };
       assert_eq!(query[SEARCH_SORT_OFF], OLDEST);
+   };
+   for fill in [0x01, 0x10, 0x55, 0xFF] {
+      is_not_followed([fill; 0x160]);
+   }
+   // Where the lists are now: an address for the size of one, and addresses at
+   // which nothing is.
+   let text_nowhere = [5u64, 0x3333_0000_0000, 5];
+   let address = text_nowhere.as_ptr() as u64;
+   let id = 1_400_000_000_000_000_000;
+   for list in [
+      [address, address, 1],
+      [5, 1, 5],
+      [5, 8, 5],
+      [8, 0xFFF8, 5],
+      [1, id, 1],
+   ] {
+      let mut query = [0; 0x160];
+      let words = list.into_iter().cycle();
+      for (at, word) in query[0x20..].as_chunks_mut().0.iter_mut().zip(words) {
+         *at = u64::to_ne_bytes(word);
+      }
+      is_not_followed(query);
    }
 }
 

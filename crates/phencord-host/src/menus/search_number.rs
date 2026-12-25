@@ -1,10 +1,13 @@
 //! Tells one message search from another by what is searched for: the text and
 //! every filter with its values. Nothing of that is kept, only a hash.
 
-use std::hash::{
-   DefaultHasher,
-   Hash,
-   Hasher,
+use std::{
+   hash::{
+      DefaultHasher,
+      Hash,
+      Hasher,
+   },
+   ops::Range,
 };
 
 use super::extras::SEARCH_MENTION_EVERYONE_OFF;
@@ -26,6 +29,12 @@ const TEXT: usize = 0x128;
 /// Longer than the longest text Discord lets anybody search for, which the
 /// filters are typed into as well.
 const MAX_LEN: usize = 4_096;
+/// More than a list of [`MAX_LEN`] ever has room for. Where a later Discord
+/// keeps something else, an address read as this number is larger.
+const MAX_CAP: usize = 0x10_0000;
+/// Where a list can lie. An empty one has a small number here, and an id is far
+/// above all addresses.
+const ADDRESSES: Range<usize> = 0x1_0000..1 << 48;
 
 /// `Vec<T>` or `String` as Discord lays it out.
 #[repr(C)]
@@ -44,8 +53,8 @@ impl<T> RawVec<T> {
    /// If this is a list, it must be alive for `'a`.
    unsafe fn items<'a>(self) -> &'a [T] {
       let Self { cap, ptr, len } = self;
-      let is_list = isize::try_from(cap).is_ok() && len <= cap && len <= MAX_LEN;
-      if !is_list || len == 0 || ptr.is_null() || !ptr.is_aligned() {
+      let is_list = cap <= MAX_CAP && len <= cap && len <= MAX_LEN;
+      if !is_list || len == 0 || !ADDRESSES.contains(&ptr.addr()) || !ptr.is_aligned() {
          return &[];
       }
       // SAFETY: a live list has `len` values at `ptr`.

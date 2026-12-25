@@ -366,6 +366,20 @@ fn every_text_is_readable_on_adversarial_themes_and_pictures() {
          );
       }
    }
+   // Direct polarity regression around the L=0.18 crossover:
+   // dark card with L=0.176 text must darken white background (not bleach it),
+   // light card with L=0.181 text must lighten black background (not crush it).
+   let dark_bg = behind_text(WHITE, 0.176, true);
+   assert!(
+      luminance(dark_bg) < 0.05,
+      "dark card behind_text bleached white to {dark_bg:?}"
+   );
+   let light_bg = behind_text(BLACK, 0.181, false);
+   assert!(
+      luminance(light_bg) > 0.90,
+      "light card behind_text crushed black to {light_bg:?}"
+   );
+
    // Restore plain default skin.
    wear(&DISCORD, None, [752, 328]);
 }

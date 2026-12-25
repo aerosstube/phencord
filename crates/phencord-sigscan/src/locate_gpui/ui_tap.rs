@@ -6,6 +6,8 @@ mod alloc_fields;
 mod fonts;
 mod hover;
 mod id_stack;
+mod keep_boxes;
+#[cfg(test)] mod keep_boxes_tests;
 mod listeners;
 mod node;
 mod node_refine;
@@ -50,6 +52,7 @@ use crate::{
       BinaryImage,
       CodeRef,
    },
+   locate_plugins::CodePatch,
    locate_settings::resolve_real_call,
 };
 
@@ -64,7 +67,7 @@ const REQUEST_LAYOUT_SLOT: u64 = 0x20;
 const RET_REG: u8 = 0;
 
 /// Addresses and field offsets used by `phencord-loader/src/ui_tap`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiTapSigs {
    /// `(window, &image_cache, &closure) -> LayoutId`: every `Div` passes here
    /// before its children.
@@ -111,6 +114,10 @@ pub struct UiTapSigs {
    /// `Interactivity::hover_style` (`Option<Box<StyleRefinement>>`).
    #[serde(default)]
    pub hover_style_off:       Option<usize>,
+   /// Reversible patch keeping labeled (`automation_id`/label) boxes without a
+   /// screen reader (`leyline`/`mana-html` `gpui_backend.rs`).
+   #[serde(default)]
+   pub keep_boxes_patch:      Option<CodePatch>,
 }
 
 pub(super) struct UiTapAnchors<'a> {
@@ -124,6 +131,7 @@ pub(super) struct UiTapAnchors<'a> {
    pub(super) hitbox_is_hovered_rva:    Option<u64>,
    pub(super) div_rs_slots:             &'a HashSet<u64>,
    pub(super) invalidation_rs_slots:    &'a HashSet<u64>,
+   pub(super) gpui_backend_rs_slots:    &'a HashSet<u64>,
    pub(super) refs:                     &'a [CodeRef],
 }
 
@@ -171,6 +179,8 @@ pub(super) fn locate_ui_tap(img: &BinaryImage<'_>, at: &UiTapAnchors<'_>) -> Opt
       Some(default_inter),
       style,
    );
+   let keep_boxes_patch =
+      keep_boxes::locate_keep_boxes_patch(img, at.gpui_backend_rs_slots, at.refs);
    Some(UiTapSigs {
       div_layout_rva: img.va_to_rva(div_layout_va),
       text_model_rva: text_model_va.map(|va| img.va_to_rva(va)),
@@ -188,6 +198,7 @@ pub(super) fn locate_ui_tap(img: &BinaryImage<'_>, at: &UiTapAnchors<'_>) -> Opt
       window_id_stack_off,
       style_alloc_size: Some(style_alloc_size),
       hover_style_off,
+      keep_boxes_patch,
    })
 }
 

@@ -201,6 +201,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             window_id_stack_off:   Some(0x38E0),
             style_alloc_size:      Some(0x280),
             hover_style_off:       Some(0x498),
+            keep_boxes_patch:      None,
          }),
          ..GpuiSigs::default()
       }),

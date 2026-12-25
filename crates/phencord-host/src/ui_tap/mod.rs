@@ -193,7 +193,7 @@ pub(crate) fn has_allocator() -> bool {
 pub unsafe fn init(base_live: usize, sigs: &GpuiSigs) {
    // The loader boots on Discord's main thread, before its entry point.
    crate::native_input::remember_boot_thread();
-   let Some(t) = sigs.ui_tap else {
+   let Some(t) = sigs.ui_tap.as_ref() else {
       log::info!("ui_tap: not available in this Discord build, UI plugins stay inactive");
       return;
    };

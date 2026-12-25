@@ -25,6 +25,7 @@ def make_report(cpr: Any, fmt: str = "macho", arch: str = "arm64", schema: int =
     ui_tap = fill(cpr.UI_TAP_FIELDS, 2000)
     ui_tap["style_alloc_size"] = 640
     ui_tap["hover_style_off"] = 1176
+    ui_tap["keep_boxes_patch"] = patch(2050)
     gpui["ui_tap"] = ui_tap
     rstyle = fill(cpr.THEME_P2_RESOLVED_STYLE_FIELDS, 16)
     rstyle["size_bytes"] = 632

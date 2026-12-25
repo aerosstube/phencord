@@ -69,6 +69,7 @@ from phoenix_report_fields import (
     SCHEMA_V52,
     SCHEMA_V53,
     SCHEMA_V54,
+    SCHEMA_V55,
     SECTIONS,
     SETTINGS_REQUIRED_INTS,
     THEME_P2_FONT_FIELDS,
@@ -441,6 +442,10 @@ def validate_report(
     window_fields = WINDOW_BACKGROUND_V53_FIELDS.get((expect["format"], expect["arch"]))
     if schema_int >= SCHEMA_V53 and "gpui" in ok_sections and window_fields:
         require_subdict_fields(ok_sections["gpui"], "window_background", window_fields, "gpui", errors)
+    if schema_int >= SCHEMA_V55 and "gpui" in ok_sections:
+        ui_tap = ok_sections["gpui"].get("ui_tap")
+        if isinstance(ui_tap, dict) and not is_code_patch(ui_tap.get("keep_boxes_patch")):
+            errors.append("gpui.ui_tap.keep_boxes_patch must be a valid CodePatch")
     fn_count = 0
     if "fake_nitro" in ok_sections:
         fn = ok_sections["fake_nitro"]

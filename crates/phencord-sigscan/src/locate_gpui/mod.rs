@@ -322,6 +322,7 @@ pub fn locate_gpui_from_refs(
    add_game_select_vas: &HashSet<u64>,
    div_rs_slots: &HashSet<u64>,
    invalidation_rs_slots: &HashSet<u64>,
+   gpui_backend_rs_slots: &HashSet<u64>,
    theme_p2_anchors: &ThemeP2Anchors<'_>,
    refs: &[CodeRef],
 ) -> Result<GpuiSigs, String> {
@@ -402,6 +403,7 @@ pub fn locate_gpui_from_refs(
       hitbox_is_hovered_rva,
       div_rs_slots,
       invalidation_rs_slots,
+      gpui_backend_rs_slots,
       refs,
    });
 
@@ -423,9 +425,13 @@ pub fn locate_gpui_from_refs(
       taffy_rs_slots: theme_p2_anchors.taffy_rs_slots,
       refs,
       paint_svg_rva: paint.paint_svg_rva,
-      div_layout_va: ui_tap.map(|t| img.base_va.wrapping_add(t.div_layout_rva)),
-      style_off: ui_tap.map(|t| t.style_off),
-      dealloc_va: ui_tap.map(|t| img.base_va.wrapping_add(t.dealloc_rva)),
+      div_layout_va: ui_tap
+         .as_ref()
+         .map(|t| img.base_va.wrapping_add(t.div_layout_rva)),
+      style_off: ui_tap.as_ref().map(|t| t.style_off),
+      dealloc_va: ui_tap
+         .as_ref()
+         .map(|t| img.base_va.wrapping_add(t.dealloc_rva)),
       style_offsets: style.as_ref(),
    });
    let node_opt = node.any_found().then_some(node);

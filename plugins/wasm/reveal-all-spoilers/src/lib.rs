@@ -71,16 +71,29 @@ fn parse_nonzero_u64(raw: &str) -> Option<u64> {
    raw.parse::<u64>().ok().filter(|&n| n != 0)
 }
 
-/// Channel and message around a spoiler, Discord writes both into the name of
-/// the row, `chat-messages-<channel>-<message>`.
-pub fn message_of(node: &UiNodeSnapshot) -> Option<(u64, u64)> {
-   node.ancestors.iter().find_map(|a| {
+/// Channel and message around a spoiler. Discord writes both into the name of
+/// the row, `chat-messages-<channel>-<message>`, when a screen reader is
+/// active; otherwise the enclosing `msg#<id>` row carries the message id alone.
+pub fn message_of(node: &UiNodeSnapshot) -> Option<(Option<u64>, u64)> {
+   if let Some(pair) = node.ancestors.iter().find_map(|a| {
       let (channel, message) = a
          .automation_id
          .as_deref()?
          .strip_prefix("chat-messages-")?
          .split_once('-')?;
-      Some((parse_nonzero_u64(channel)?, parse_nonzero_u64(message)?))
+      Some((
+         Some(parse_nonzero_u64(channel)?),
+         parse_nonzero_u64(message)?,
+      ))
+   }) {
+      return Some(pair);
+   }
+   node.ancestors.iter().find_map(|a| {
+      if a.automation_id.is_some() || a.id_name.as_deref() != Some("msg") {
+         return None;
+      }
+      let message = a.id_number.filter(|&n| n != 0)?;
+      Some((None, message))
    })
 }
 
@@ -133,8 +146,9 @@ fn emit_reveal_payload(cx: &mut CxV2<'_, NoSettings>, json_payload: String) {
 #[derive(Debug, Default)]
 pub struct RevealAllSpoilersPlugin {
    active:   bool,
-   /// Channel and message of the spoilers drawn so far, the newest last.
-   covered:  VecDeque<(u64, u64)>,
+   /// Channel (when known) and message of the spoilers drawn so far, newest
+   /// last.
+   covered:  VecDeque<(Option<u64>, u64)>,
    /// Channels where every spoiler was asked for.
    revealed: VecDeque<u64>,
 }
@@ -144,7 +158,7 @@ impl RevealAllSpoilersPlugin {
       self.active
    }
 
-   fn note_covered(&mut self, channel: u64, message: u64) {
+   fn note_covered(&mut self, channel: Option<u64>, message: u64) {
       if self.covered.contains(&(channel, message)) {
          return;
       }
@@ -165,9 +179,22 @@ impl RevealAllSpoilersPlugin {
       }
       emit_reveal_payload(cx, format!(r#"{{"channel_id":"{channel}"}}"#));
       self.covered.retain(|&(at, message)| {
-         let here = at == channel;
+         let here = at == Some(channel);
          if here {
             reveal_message(cx, message);
+         }
+         !here
+      });
+   }
+
+   /// Uncovers the channel of `message` when `automation_id` did not carry the
+   /// channel ID (normal mode without screen reader).
+   fn reveal_channel_of_message(&mut self, cx: &mut CxV2<'_, NoSettings>, message: u64) {
+      emit_reveal_payload(cx, format!(r#"{{"channel_of_msg":"{message}"}}"#));
+      self.covered.retain(|&(at, covered_msg)| {
+         let here = at.is_none();
+         if here {
+            reveal_message(cx, covered_msg);
          }
          !here
       });
@@ -224,7 +251,7 @@ impl PluginV2 for RevealAllSpoilersPlugin {
       let Some((channel, message)) = message_of(node) else {
          return Vec::new();
       };
-      if self.revealed.contains(&channel) {
+      if channel.is_some_and(|ch| self.revealed.contains(&ch)) {
          reveal_message(cx, message);
          return Vec::new();
       }
@@ -234,7 +261,7 @@ impl PluginV2 for RevealAllSpoilersPlugin {
          button:       MouseButton::Left,
          phase:        DispatchPhase::Capture,
          target_id:    Some(message.to_string()),
-         payload_json: Some(channel.to_string()),
+         payload_json: channel.map(|ch| ch.to_string()),
       })]
    }
 
@@ -256,6 +283,8 @@ impl PluginV2 for RevealAllSpoilersPlugin {
             RevealScope::Chat => {
                if let Some(channel) = number(&ev.payload_json) {
                   self.reveal_channel(cx, channel);
+               } else if let Some(message) = number(&ev.target_id) {
+                  self.reveal_channel_of_message(cx, message);
                }
             },
          }

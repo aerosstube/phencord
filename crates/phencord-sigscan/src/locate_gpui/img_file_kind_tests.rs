@@ -263,6 +263,51 @@ fn arm64_rejects_missing_proof_and_ambiguity_traps() {
    );
 }
 
+#[test]
+fn arm64_tracks_simd_non_clobbers_and_ldp_rt2_clobbers() {
+   // 1. Intervening SIMD zero-init `movi v8.2d, #0` (`0x4F00_E408`) between
+   // `ldr x8` and `cmp x8` and `movi v23.2d, #0` (`0x4F00_E417`) inside the
+   // branch body must NOT falsely clobber GPR `x8` / `x23`.
+   let with_simd = vec![
+      arm64_ldr64(8, 19, 8),
+      0x4F00_E408, // movi v8.2d, #0 (writes v8, not x8)
+      arm64_cmp64_imm(8, 1),
+      arm64_b_cond(1, 8), // b.ne skip
+      arm64_ldur64(23, 19, 0x10),
+      0x4F00_E417, // movi v23.2d, #0 (writes v23, not x23)
+      arm64_ldr64(1, 19, 0x18),
+      arm64_add64_imm(0, 23, 0x10),
+      ARM64_MOV_W2_CAP,
+      arm64_bl(10),
+      ARM64_RET,
+      ARM64_RET,
+   ];
+   let bytes = arm64_words(&with_simd);
+   let img = make_image(BinaryFormat::MachO, Arch::Arm64, &bytes, vec![
+      TEXT_VA,
+      TEXT_VA + bytes.len() as u64,
+   ]);
+   assert_eq!(
+      locate_img_file_kind(&img, &slot_set(), &[code_ref(TEXT_VA)]),
+      Some(1)
+   );
+
+   // 2. `ldp x9, x8, [sp, #0x10]` (`0xA941_23E9`) overwrites `kind_reg = x8`
+   // in `rt2`, so tracking must stop and reject the stale `cmp x8, #1`.
+   let mut with_ldp_rt2 = with_simd;
+   with_ldp_rt2[1] = 0xA941_23E9; // ldp x9, x8, [sp, #0x10]
+   with_ldp_rt2[5] = ARM64_NOP;
+   let bytes2 = arm64_words(&with_ldp_rt2);
+   let img2 = make_image(BinaryFormat::MachO, Arch::Arm64, &bytes2, vec![
+      TEXT_VA,
+      TEXT_VA + bytes2.len() as u64,
+   ]);
+   assert_eq!(
+      locate_img_file_kind(&img2, &slot_set(), &[code_ref(TEXT_VA)]),
+      None
+   );
+}
+
 #[cfg(any(target_arch = "x86_64", feature = "all-targets"))]
 mod x64 {
    use super::*;

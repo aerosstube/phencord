@@ -26,10 +26,13 @@ use std::collections::{
    HashSet,
 };
 
-use crate::image::{
-   Arch,
-   BinaryImage,
-   CodeRef,
+use crate::{
+   func_decode::arm64_writes_reg,
+   image::{
+      Arch,
+      BinaryImage,
+      CodeRef,
+   },
 };
 
 const ARC_COUNTERS_OFF: u64 = 0x10;
@@ -207,37 +210,6 @@ fn decode_arm64_file_cap(word: u32) -> Option<u8> {
    .then_some(rd)
 }
 
-/// Conservative destination GPR (`0..=30`) written by common ARM64 instructions
-/// so we do not track clobbered registers across overwrites.
-fn arm64_written_gpr(word: u32) -> Option<u8> {
-   // Stores, branches, barriers, compares (`rd == 31`) do not write a GPR.
-   if (word & 0xFC00_0000) == 0x1400_0000
-      || (word & 0xFC00_0000) == 0x9400_0000
-      || (word & 0xFF00_0010) == 0x5400_0000
-      || (word & 0x7E00_0000) == 0x3400_0000
-      || (word & 0x7E00_0000) == 0x3600_0000
-      || is_arm64_ret(word)
-   {
-      return None;
-   }
-   // Stores (`str`/`strb`/`strh`/`stur`/`stp`) have bit 22 == 0 in load/store
-   // encodings (`op0` bits 27..25 == 0b100/0b101/0b110/0b111 with bit 22 == 0).
-   let op_group = (word >> 25) & 0xF;
-   if matches!(op_group, 0b0100 | 0b0110 | 0b1100 | 0b1110) {
-      let is_load = ((word >> 22) & 1) != 0;
-      if !is_load {
-         return None;
-      }
-      // SIMD/FP loads have bit 26 == 1 (`V = 1`).
-      if ((word >> 26) & 1) != 0 {
-         return None;
-      }
-   }
-   // Atomic `ldadd`/`ldaddl` writes `rt` (bits 4..0) unless `rt == 31`.
-   let rd = (word & 0x1F) as u8;
-   (rd < 31).then_some(rd)
-}
-
 fn scan_arm64_func(img: &BinaryImage<'_>, fn_start: u64, fn_end: u64) -> Vec<u64> {
    let len = fn_end.saturating_sub(fn_start) as usize;
    let Some(bytes) = img.read_va(fn_start, len) else {
@@ -321,13 +293,11 @@ fn scan_arm64_func(img: &BinaryImage<'_>, fn_start: u64, fn_end: u64) -> Vec<u64
             }
          }
 
-         if let Some(wr) = arm64_written_gpr(w) {
-            if wr == kind_reg || wr == base_reg {
-               break;
-            }
-            if alias_reg == Some(wr) {
-               alias_reg = None;
-            }
+         if arm64_writes_reg(w, kind_reg) || arm64_writes_reg(w, base_reg) {
+            break;
+         }
+         if alias_reg.is_some_and(|r| arm64_writes_reg(w, r)) {
+            alias_reg = None;
          }
       }
    }
@@ -411,16 +381,18 @@ fn arm64_branch_proves_file_read(
          saw_cap = true;
       }
 
-      if let Some(wr) = arm64_written_gpr(w) {
-         if wr == base_reg {
-            base_alive = false;
-         }
-         if alias_reg == Some(wr) {
-            alias_reg = None;
-         }
-         if ptr_reg == Some(wr) && !matched_ptr_load && !matched_ptr_add && !saw_ptr_plus_16 {
-            ptr_reg = None;
-         }
+      if arm64_writes_reg(w, base_reg) {
+         base_alive = false;
+      }
+      if alias_reg.is_some_and(|r| arm64_writes_reg(w, r)) {
+         alias_reg = None;
+      }
+      if !matched_ptr_load
+         && !matched_ptr_add
+         && !saw_ptr_plus_16
+         && ptr_reg.is_some_and(|r| arm64_writes_reg(w, r))
+      {
+         ptr_reg = None;
       }
       idx += 1;
    }

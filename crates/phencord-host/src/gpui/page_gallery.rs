@@ -243,6 +243,16 @@ fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
          Action::ToggleBackdrop,
       ),
    );
+   body = b.push_div(
+      body,
+      b.switch_row(
+         "pc-th-snow",
+         "Falling snow",
+         "It falls behind the messages while Discord is in front",
+         backdrop.snow,
+         Action::ToggleSnow,
+      ),
+   );
    let percent = |share: f32| (share * 100.0).round() as u16;
    let numbers = [
       Number {

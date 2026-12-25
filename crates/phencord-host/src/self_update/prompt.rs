@@ -414,7 +414,7 @@ pub(crate) fn present_banner_prompt(
    let dismiss_target = draft.dismiss_target;
    let action = draft.action;
 
-   show_update_prompt(UpdatePromptSpec {
+   let spec = UpdatePromptSpec {
       tone:               draft.tone,
       title:              draft.title,
       busy_title:         draft.busy_title,
@@ -443,5 +443,6 @@ pub(crate) fn present_banner_prompt(
       on_dismiss:         Arc::new(move |kind| {
          handle_prompt_dismiss(&p_dismiss, &dismiss_target, kind);
       }),
-   });
+   };
+   crate::holiday::after_the_question(move || show_update_prompt(spec));
 }

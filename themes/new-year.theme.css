@@ -1,7 +1,7 @@
 /**
  * @name New Year
  * @author aerosstube
- * @description A cabin in the winter woods, a fir with a garland and falling snow
+ * @description A knitted sweater with firs, deer and the Phencord bird, and falling snow
  * @version 1.0.0
  */
 :root {
@@ -12,27 +12,27 @@
 }
 
 .theme-dark {
-  --background-tertiary: #070d1a;
-  --background-secondary: #0b1424;
-  --background-primary: #121f35;
-  --background-floating: #15243c;
-  --background-modifier-hover: rgba(172, 200, 240, 0.09);
-  --background-modifier-selected: rgba(172, 200, 240, 0.17);
-  --ui-border-color: rgba(172, 200, 240, 0.14);
+  --background-tertiary: #05161b;
+  --background-secondary: #081f26;
+  --background-primary: #0e2e37;
+  --background-floating: #123842;
+  --background-modifier-hover: rgba(236, 226, 205, 0.09);
+  --background-modifier-selected: rgba(236, 226, 205, 0.17);
+  --ui-border-color: rgba(236, 226, 205, 0.15);
 
-  --text-1: #f6f8fd;
-  --text-2: #d5ddeb;
-  --text-3: #99a8c0;
-  --text-4: #5b6c88;
-  --interactive-normal: #bcc8db;
-  --interactive-hover: #f6f8fd;
+  --text-1: #fcf7ec;
+  --text-2: #e6e0d3;
+  --text-3: #a9b8b5;
+  --text-4: #64797b;
+  --interactive-normal: #cdd3cb;
+  --interactive-hover: #fcf7ec;
 
-  --accent: #ffcb6b;
-  --text-link: #9bd0ff;
-  --text-brand: #ffcb6b;
+  --accent: #f2b84b;
+  --text-link: #9edccf;
+  --text-brand: #f2b84b;
 
-  --phencord-bg-opacity: 0.66;
-  --phencord-bg-dim: 0.12;
+  --phencord-bg-opacity: 0.60;
+  --phencord-bg-dim: 0;
 }
 
 .theme-light {

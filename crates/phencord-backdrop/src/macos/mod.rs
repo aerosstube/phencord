@@ -9,6 +9,7 @@
 #[macro_use]
 pub(crate) mod objc;
 mod metal;
+mod snow;
 mod view;
 
 use std::{
@@ -26,6 +27,7 @@ use std::{
 
 use anyhow::Result;
 use phencord_common::BackdropConfig;
+pub(crate) use snow::prefers_less_motion;
 
 use self::{
    metal::{
@@ -113,6 +115,16 @@ pub fn disable() {
    crate::set_drawn(false);
 }
 
+pub(crate) fn shown_picture() -> Option<(Arc<DecodedImage>, BackdropConfig)> {
+   let shared = WORKER
+      .get()?
+      .mu
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let picture = shared.image.clone().filter(|_| shared.enabled)?;
+   Some((picture, shared.config.clone()))
+}
+
 pub(crate) fn show_through(switch: &mut dyn FnMut(bool)) -> Placement {
    let placement = view::show_through(switch);
    if let (Placement::OnItsWay, Some(st)) = (placement, WORKER.get()) {
@@ -177,6 +189,7 @@ fn render_worker(state: Arc<WorkerState>) {
       let mut probe = WindowProbe {
          device:    metal.device,
          enable:    enabled,
+         snow:      cfg.snow,
          layer:     ptr::null_mut(),
          window:    0,
          width_px:  0,

@@ -27,6 +27,8 @@ use serde::{
    Serialize,
 };
 
+use crate::holiday::Holiday;
+
 static CONFIG_SAVE_LOCK: Mutex<()> = Mutex::new(());
 static CONFIG_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -89,6 +91,9 @@ pub struct BackdropConfig {
    /// Blur radius in pixels (0 = sharp).
    pub blur:            f32,
    pub fit:             BackdropFit,
+   /// Snow falls in front of the picture.
+   #[serde(skip_serializing_if = "std::ops::Not::not")]
+   pub snow:            bool,
 }
 
 impl Default for BackdropConfig {
@@ -100,7 +105,24 @@ impl Default for BackdropConfig {
          surface_opacity: 0.72,
          blur:            0.0,
          fit:             BackdropFit::Cover,
+         snow:            false,
       }
+   }
+}
+
+impl BackdropConfig {
+   pub(crate) fn sanitize(&mut self) {
+      let usual = Self::default();
+      let within = |value: f32, usual: f32, low, high| {
+         if value.is_finite() {
+            value.clamp(low, high)
+         } else {
+            usual
+         }
+      };
+      self.dim = within(self.dim, usual.dim, 0.0, 1.0);
+      self.surface_opacity = within(self.surface_opacity, usual.surface_opacity, 0.1, 1.0);
+      self.blur = within(self.blur, usual.blur, 0.0, 64.0);
    }
 }
 
@@ -115,6 +137,7 @@ pub struct BackdropTweak {
    pub surface_opacity: Option<f32>,
    pub blur:            Option<f32>,
    pub fit:             Option<BackdropFit>,
+   pub snow:            Option<bool>,
 }
 
 impl BackdropTweak {
@@ -124,6 +147,7 @@ impl BackdropTweak {
       backdrop.surface_opacity = self.surface_opacity.unwrap_or(backdrop.surface_opacity);
       backdrop.blur = self.blur.unwrap_or(backdrop.blur);
       backdrop.fit = self.fit.unwrap_or(backdrop.fit);
+      backdrop.snow = self.snow.unwrap_or(backdrop.snow);
    }
 
    fn sanitize(&mut self) {
@@ -146,6 +170,7 @@ pub enum BackdropChange {
    SurfaceOpacity(f32),
    Blur(f32),
    Fit(BackdropFit),
+   Snow(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,6 +307,9 @@ pub struct PhencordConfig {
    /// The user's changes to the wallpapers of themes, by theme file.
    #[serde(default)]
    pub theme_backdrops:      BTreeMap<String, BackdropTweak>,
+   /// Whether the New Year's look was put on, and what was on before.
+   #[serde(skip_serializing_if = "Holiday::is_unused")]
+   pub holiday:              Holiday,
    /// Built-in native FakeNitro plugin configuration.
    pub fake_nitro:           FakeNitroConfig,
    /// Plugin ID -> enabled state.
@@ -314,6 +342,7 @@ impl Default for PhencordConfig {
          online_themes: Vec::new(),
          backdrop: BackdropConfig::default(),
          theme_backdrops: BTreeMap::new(),
+         holiday: Holiday::default(),
          fake_nitro: FakeNitroConfig::default(),
          plugins,
          plugin_settings: BTreeMap::new(),
@@ -338,6 +367,7 @@ impl PhencordConfig {
             BackdropChange::SurfaceOpacity(opacity) => backdrop.surface_opacity = opacity,
             BackdropChange::Blur(blur) => backdrop.blur = blur,
             BackdropChange::Fit(fit) => backdrop.fit = fit,
+            BackdropChange::Snow(snow) => backdrop.snow = snow,
          }
          return;
       };
@@ -348,28 +378,15 @@ impl PhencordConfig {
          BackdropChange::SurfaceOpacity(opacity) => tweak.surface_opacity = Some(opacity),
          BackdropChange::Blur(blur) => tweak.blur = Some(blur),
          BackdropChange::Fit(fit) => tweak.fit = Some(fit),
+         BackdropChange::Snow(snow) => tweak.snow = Some(snow),
       }
    }
 
    /// Sanitizes non-finite float values to defaults and clamps numeric settings
    /// to safe ranges.
    pub fn sanitize(&mut self) {
-      let def_backdrop = BackdropConfig::default();
-      self.backdrop.dim = if self.backdrop.dim.is_finite() {
-         self.backdrop.dim.clamp(0.0, 1.0)
-      } else {
-         def_backdrop.dim
-      };
-      self.backdrop.surface_opacity = if self.backdrop.surface_opacity.is_finite() {
-         self.backdrop.surface_opacity.clamp(0.1, 1.0)
-      } else {
-         def_backdrop.surface_opacity
-      };
-      self.backdrop.blur = if self.backdrop.blur.is_finite() {
-         self.backdrop.blur.clamp(0.0, 64.0)
-      } else {
-         def_backdrop.blur
-      };
+      self.backdrop.sanitize();
+      self.holiday.sanitize();
       self.fake_nitro.emoji_size = self.fake_nitro.emoji_size.clamp(16, 1024);
       self.fake_nitro.sticker_size = self.fake_nitro.sticker_size.clamp(16, 1024);
       self.updates.channel = self.updates.normalized_channel().to_owned();

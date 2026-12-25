@@ -48,6 +48,7 @@ use super::{
       sel,
    },
    macos_window::begin_exit_if_matching,
+   skin,
 };
 
 extern "C" fn toast_view_draw_rect(this: Id, _cmd: Sel, _dirty: CGRect) {
@@ -79,7 +80,7 @@ extern "C" fn toast_view_draw_rect(this: Id, _cmd: Sel, _dirty: CGRect) {
       unsafe {
          let _pool = AutoreleasePool::new();
          let bounds = msg_send_rect(this, sel(c"bounds"));
-         draw_toast_card(bounds, &mode);
+         draw_toast_card(bounds, &skin::worn(), &mode);
       }
    }));
 }

@@ -468,6 +468,10 @@ fn wear(paths: &PhencordPaths, theme: Option<anyhow::Result<String>>) {
          return;
       },
    };
-   mutate_config_and_reload(|cfg| apply_wear_to_config(paths, cfg, theme));
+   crate::holiday::withdraw();
+   mutate_config_and_reload(|cfg| {
+      cfg.keep_look();
+      apply_wear_to_config(paths, cfg, theme);
+   });
    native_input::schedule_ui_refresh();
 }

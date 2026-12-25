@@ -347,7 +347,7 @@ fn every_text_is_readable_on_adversarial_themes_and_pictures() {
             skin.palette.close,
          ]
          .map(|c| luminance([c.r, c.g, c.b]));
-         for px in rendered.pixels.chunks_exact(4) {
+         for px in rendered.pixels.as_chunks::<4>().0 {
             let l = luminance([px[0], px[1], px[2]]);
             min_body = min_body.min(contrast(l, body_l));
             for ol in others {

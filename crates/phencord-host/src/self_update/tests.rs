@@ -647,25 +647,27 @@ fn updated_all_good_primary_dismiss_persists_phoenix_sha() {
    paths.ensure_dirs().unwrap();
    PhencordConfig::default().save(&paths.config_file).unwrap();
 
-   let mut banner = UpdateBannerState::default();
-   banner.phoenix = evaluate_phoenix_compat(&PhoenixCompatInput {
-      current_phencord_version:  "0.3.8",
-      current_commit:            "1111111",
-      current_build_channel:     "beta",
-      built_for_phoenix_version: "2.0.102043",
-      channel:                   UpdateChannel::Beta,
-      release:                   None,
-      installed_phoenix_version: Some("2.0.102043"),
-      installed_phoenix_channel: Some("development"),
-      installed_phoenix_sha:     Some("sha-new-good"),
-      last_phoenix_sha:          Some("sha-prev"),
-      upstream_phoenix_version:  Some("2.0.102043"),
-      degraded_subsystems:       &[],
-      active_hooks:              7,
-      total_hooks:               7,
-      dismissed_phoenix_sha:     None,
-      dismissed_phoenix_version: None,
-   });
+   let banner = UpdateBannerState {
+      phoenix: evaluate_phoenix_compat(&PhoenixCompatInput {
+         current_phencord_version:  "0.3.8",
+         current_commit:            "1111111",
+         current_build_channel:     "beta",
+         built_for_phoenix_version: "2.0.102043",
+         channel:                   UpdateChannel::Beta,
+         release:                   None,
+         installed_phoenix_version: Some("2.0.102043"),
+         installed_phoenix_channel: Some("development"),
+         installed_phoenix_sha:     Some("sha-new-good"),
+         last_phoenix_sha:          Some("sha-prev"),
+         upstream_phoenix_version:  Some("2.0.102043"),
+         degraded_subsystems:       &[],
+         active_hooks:              7,
+         total_hooks:               7,
+         dismissed_phoenix_sha:     None,
+         dismissed_phoenix_version: None,
+      }),
+      ..UpdateBannerState::default()
+   };
    assert_eq!(banner.phoenix.status, PhoenixCompatStatus::UpdatedAllGood);
    let spec = prompt::build_prompt_spec(paths.clone(), &banner, UpdateChannel::Beta, false)
       .expect("spec for UpdatedAllGood");

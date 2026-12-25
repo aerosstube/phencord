@@ -35,13 +35,14 @@ use crate::TypingIndicator;
 
 #[derive(Default)]
 struct MockUiHost {
-   unix_ms:          u64,
-   settings:         BTreeMap<String, SettingValue>,
-   ui_targets:       Vec<UiTarget>,
-   ui_text_scopes:   Vec<UiTarget>,
-   notified_views:   Vec<u64>,
-   refresh_requests: usize,
-   timers:           Vec<u64>,
+   unix_ms:              u64,
+   settings:             BTreeMap<String, SettingValue>,
+   ui_targets:           Vec<UiTarget>,
+   ui_text_scopes:       Vec<UiTarget>,
+   notified_views:       Vec<u64>,
+   refresh_requests:     usize,
+   timers:               Vec<u64>,
+   visible_channel_reqs: Vec<u64>,
 }
 
 impl SettingReader for MockUiHost {
@@ -184,6 +185,11 @@ impl HostApiV2 for MockUiHost {
    fn notify_view(&mut self, view_id: u64) -> Result<(), HostError> {
       self.notified_views.push(view_id);
       Ok(())
+   }
+   fn request_visible_channel(&mut self) -> Result<u64, HostError> {
+      let id = (self.visible_channel_reqs.len() + 1) as u64;
+      self.visible_channel_reqs.push(id);
+      Ok(id)
    }
 }
 
@@ -332,6 +338,7 @@ fn manifest_asks_for_what_the_dots_need() {
    assert_eq!(m.needs_v2, vec![
       GrantV2::UiTapLayout,
       GrantV2::UiTapText,
+      GrantV2::Navigation,
       GrantV2::Timers
    ]);
    assert!(m.hooks.contains(ImplementedHooks::GATEWAY_EVENT));
@@ -532,4 +539,87 @@ fn a_row_that_shows_another_channel_follows_it() {
    // Nothing else would draw the dots.
    assert_eq!(lab.host.refresh_requests, refreshed + 1);
    assert!(!lab.lay_out(&row(7)).is_empty());
+}
+
+#[test]
+fn switching_to_a_quiet_channel_updates_current_channel_and_refreshes() {
+   let mut lab = Lab::new();
+   lab.lay_out(&name_in_row(7, "kch-130000000000000002.2"));
+   lab.lay_out(&name_in_row(8, "kch-130000000000000071.2"));
+
+   // Turning off includeCurrentChannel asks the host for the open channel.
+   lab.set("includeCurrentChannel", SettingValue::Bool(false));
+   lab.plugin.on_setting_changed_v2(
+      &mut CxV2::new(&mut lab.host),
+      "includeCurrentChannel",
+      &SettingValue::Bool(false),
+   );
+   let req1 = *lab.host.visible_channel_reqs.last().expect("visible req");
+   lab.plugin.on_visible_channel(
+      &mut CxV2::new(&mut lab.host),
+      req1,
+      Some(&GENERAL.to_string()),
+   );
+
+   lab.send(typing(GENERAL, MIA));
+   assert!(lab.lay_out(&row(7)).is_empty());
+
+   // Switching to quiet channel RUST lays out channel-header and updates
+   // current_channel so GENERAL shows its indicator again.
+   lab.host.unix_ms += 500;
+   let header = node("channel-header", 0, None);
+   let refreshed = lab.host.refresh_requests;
+   assert!(lab.lay_out(&header).is_empty());
+   let req2 = *lab.host.visible_channel_reqs.last().expect("second req");
+   assert_ne!(req2, req1);
+   lab.plugin
+      .on_visible_channel(&mut CxV2::new(&mut lab.host), req2, Some(&RUST.to_string()));
+   assert_eq!(lab.host.refresh_requests, refreshed + 1);
+   assert!(!lab.lay_out(&row(7)).is_empty());
+
+   // Typing in RUST stays hidden while RUST is open, then shows if the user
+   // leaves to Home (no visible chat pane).
+   lab.host.unix_ms += 500;
+   lab.send(typing(RUST, LEO));
+   assert!(lab.lay_out(&row(8)).is_empty());
+   let req3 = *lab.host.visible_channel_reqs.last().expect("third req");
+   assert_ne!(req3, req2);
+   let refreshed = lab.host.refresh_requests;
+   lab.plugin
+      .on_visible_channel(&mut CxV2::new(&mut lab.host), req3, None);
+   assert_eq!(lab.host.refresh_requests, refreshed + 1);
+   assert!(!lab.lay_out(&row(8)).is_empty());
+
+   // Learning current_channel from typing-row also refreshes the sidebar row.
+   let refreshed = lab.host.refresh_requests;
+   let line = UiTextSnapshot {
+      matched_scope_idx: 0,
+      text:              "Leo is typing...".to_owned(),
+      context:           TextContext::TypingBar,
+      has_plain_color:   false,
+      id_path:           vec![format!("chat-typing-channel:{RUST}")],
+      ancestor_divs:     2,
+      runs:              vec![],
+   };
+   lab.plugin.on_ui_text(&mut CxV2::new(&mut lab.host), &line);
+   assert_eq!(lab.host.refresh_requests, refreshed + 1);
+   assert!(lab.lay_out(&row(8)).is_empty());
+}
+
+#[test]
+fn reused_row_leaving_an_active_channel_for_a_quiet_one_requests_refresh() {
+   let mut lab = Lab::new();
+   lab.lay_out(&name_in_row(7, "kch-130000000000000071.2"));
+   lab.send(typing(RUST, MIA));
+   assert!(!lab.lay_out(&row(7)).is_empty());
+
+   // The virtualized row now shows quiet GENERAL: its parent row drew stale
+   // RUST dots first, so learning the new channel must request a refresh.
+   let refreshed = lab.host.refresh_requests;
+   assert!(
+      lab.lay_out(&name_in_row(7, "kch-130000000000000002.2"))
+         .is_empty()
+   );
+   assert_eq!(lab.host.refresh_requests, refreshed + 1);
+   assert!(lab.lay_out(&row(7)).is_empty());
 }

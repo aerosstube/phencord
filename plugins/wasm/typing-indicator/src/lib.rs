@@ -26,6 +26,7 @@ use phencord_sdk::{
    PluginManifest,
    PluginManifestV2,
    PluginV2,
+   SettingValue,
    UiInsert,
    UiLeafTarget,
    UiNodeSnapshot,
@@ -49,6 +50,9 @@ pub use state::{
 /// The name in the row of a text channel. Its id ends with that of the channel,
 /// as in `mh.kchannel-list.k123.0.kch-456.2`.
 const CHANNEL_NAME: &str = "mh.kchannel-list.";
+const CHANNEL_HEADER: &str = "channel-header";
+const VISIBLE_POLL_DEBOUNCE_MS: u64 = 250;
+const VISIBLE_REQ_TIMEOUT_MS: u64 = 5_000;
 
 fn indicator_targets() -> Vec<UiTarget> {
    vec![
@@ -61,6 +65,7 @@ fn indicator_targets() -> Vec<UiTarget> {
       UiTarget::Leaf(UiLeafTarget::Id("ch".to_owned())),
       UiTarget::Leaf(UiLeafTarget::Automation("rail-guild".to_owned())),
       UiTarget::Leaf(UiLeafTarget::Automation("rail-dm".to_owned())),
+      UiTarget::Leaf(UiLeafTarget::IdOrAutomation(CHANNEL_HEADER.to_owned())),
    ]
 }
 
@@ -114,7 +119,7 @@ fn find_path_number(path: &[String], name: &str) -> Option<u64> {
     default_enabled = false,
     requires_restart = false,
     needs = [Gateway, Time, UiSurface],
-    needs_v2 = [UiTapLayout, UiTapText, Timers],
+    needs_v2 = [UiTapLayout, UiTapText, Navigation, Timers],
     gateway_events = [
         "READY",
         "GUILD_CREATE",
@@ -131,10 +136,12 @@ fn find_path_number(path: &[String], name: &str) -> Option<u64> {
 )]
 #[derive(Debug, Default)]
 pub struct TypingIndicator {
-   enabled: bool,
-   cache:   IndicatorCache,
+   enabled:              bool,
+   cache:                IndicatorCache,
    /// Runs while somebody types, to take the dots away again.
-   timer:   Option<u64>,
+   timer:                Option<u64>,
+   pending_visible_req:  Option<(u64, u64)>,
+   last_visible_poll_ms: Option<u64>,
 }
 
 impl TypingIndicator {
@@ -145,17 +152,57 @@ impl TypingIndicator {
       self.enabled = true;
       cx.ui_tap().set_ui_targets(&indicator_targets())?;
       cx.ui_tap().set_ui_text_scopes(&indicator_text_scopes())?;
+      self.poll_visible_channel(cx);
       Ok(())
    }
 
    pub fn apply_disable(&mut self, cx: &mut CxV2<'_, TypingIndicatorSettings>) {
       self.enabled = false;
       self.cache.clear_all();
+      self.pending_visible_req = None;
+      self.last_visible_poll_ms = None;
       if let Some(timer) = self.timer.take() {
          let _ = cx.system().cancel_timer(timer);
       }
       let _ = cx.ui_tap().set_ui_targets(&[]);
       let _ = cx.ui_tap().set_ui_text_scopes(&[]);
+   }
+
+   fn poll_visible_channel(&mut self, cx: &mut CxV2<'_, TypingIndicatorSettings>) {
+      if !self.enabled || cx.settings().include_current_channel {
+         return;
+      }
+      let now_ms = cx.time().now_ms().unwrap_or(0);
+      if self
+         .last_visible_poll_ms
+         .is_some_and(|prev| now_ms.saturating_sub(prev) < VISIBLE_POLL_DEBOUNCE_MS)
+      {
+         return;
+      }
+      if let Some((_, sent_ms)) = self.pending_visible_req {
+         if now_ms.saturating_sub(sent_ms) < VISIBLE_REQ_TIMEOUT_MS {
+            return;
+         }
+         self.pending_visible_req = None;
+      }
+      self.last_visible_poll_ms = Some(now_ms);
+      if let Ok(req_id) = cx.system().request_visible_channel() {
+         self.pending_visible_req = Some((req_id, now_ms));
+      }
+   }
+
+   fn update_current_channel(
+      &mut self,
+      cx: &mut CxV2<'_, TypingIndicatorSettings>,
+      channel_id: u64,
+   ) {
+      let prev = self.cache.set_current_channel(channel_id);
+      if prev != channel_id && !cx.settings().include_current_channel {
+         let now_ms = cx.time().unix_ms().unwrap_or(0);
+         if self.cache.has_typers_in(prev, now_ms) || self.cache.has_typers_in(channel_id, now_ms) {
+            let _ = cx.ui().request_refresh();
+         }
+      }
    }
 
    pub fn handle_gateway_event(
@@ -214,7 +261,11 @@ impl TypingIndicator {
             if self.timer.is_none() {
                self.timer = cx.system().set_timer(TYPING_WINDOW_MS, false).ok();
             }
-            self.cache.record_typing_start(&payload, now_ms)
+            let started = self.cache.record_typing_start(&payload, now_ms);
+            if started.is_some() {
+               self.poll_visible_channel(cx);
+            }
+            started
          },
          "MESSAGE_CREATE" => {
             let Ok(msg) = serde_json::from_str::<MessageCreatePayload>(&event.payload_json) else {
@@ -266,6 +317,22 @@ impl PluginV2 for TypingIndicator {
       self.apply_disable(cx);
    }
 
+   fn on_setting_changed_v2(
+      &mut self,
+      cx: &mut CxV2<'_, Self::Settings>,
+      _key: &str,
+      _value: &SettingValue,
+   ) {
+      if !self.enabled {
+         return;
+      }
+      if !cx.settings().include_current_channel {
+         self.last_visible_poll_ms = None;
+         self.poll_visible_channel(cx);
+      }
+      let _ = cx.ui().request_refresh();
+   }
+
    fn on_gateway_event_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, event: &GatewayEvent) {
       self.handle_gateway_event(cx, event);
    }
@@ -288,20 +355,33 @@ impl PluginV2 for TypingIndicator {
       }
       let now_ms = cx.time().unix_ms().unwrap_or(0);
       let id_name = node.id_name.as_deref();
-      if let Some(channel) = id_name.and_then(channel_of_name) {
-         let row = node.ancestors.first().and_then(|row| row.id_number);
-         // The row itself says only its number and was laid out before.
-         if row.is_some_and(|row| self.cache.learn_row(row, channel))
-            && !self
-               .cache
-               .visible_typers(channel, now_ms, cx.settings())
-               .is_empty()
-         {
-            let _ = cx.ui().request_refresh();
+      let automation = node.automation_id.as_deref();
+      if id_name == Some(CHANNEL_HEADER) || automation == Some(CHANNEL_HEADER) {
+         if self.cache.has_active_typers(now_ms) || self.cache.current_channel() != 0 {
+            self.poll_visible_channel(cx);
          }
          return Vec::new();
       }
-      let automation = node.automation_id.as_deref();
+      if let Some(channel) = id_name.and_then(channel_of_name) {
+         let row = node.ancestors.first().and_then(|row| row.id_number);
+         // The row itself says only its number and was laid out before.
+         if let Some(prev) = row.and_then(|row| self.cache.learn_row(row, channel)) {
+            let had_typers = prev.is_some_and(|old| {
+               !self
+                  .cache
+                  .visible_typers(old, now_ms, cx.settings())
+                  .is_empty()
+            });
+            let has_typers = !self
+               .cache
+               .visible_typers(channel, now_ms, cx.settings())
+               .is_empty();
+            if had_typers || has_typers {
+               let _ = cx.ui().request_refresh();
+            }
+         }
+         return Vec::new();
+      }
       if automation == Some("rail-guild") {
          let Some(guild) = node.id_number else {
             return Vec::new();
@@ -349,13 +429,27 @@ impl PluginV2 for TypingIndicator {
 
    fn on_ui_text(
       &mut self,
-      _cx: &mut CxV2<'_, Self::Settings>,
+      cx: &mut CxV2<'_, Self::Settings>,
       snap: &UiTextSnapshot,
    ) -> Vec<UiTextOp> {
       if let Some(cid) = find_path_number(&snap.id_path, "chat-typing-channel") {
-         self.cache.record_current_channel(cid);
+         self.update_current_channel(cx, cid);
       }
       Vec::new()
+   }
+
+   fn on_visible_channel(
+      &mut self,
+      cx: &mut CxV2<'_, Self::Settings>,
+      req_id: u64,
+      channel_id: Option<&str>,
+   ) {
+      if !self.enabled || self.pending_visible_req.map(|(id, _)| id) != Some(req_id) {
+         return;
+      }
+      self.pending_visible_req = None;
+      let next = channel_id.and_then(|s| parse_u64_id(Some(s))).unwrap_or(0);
+      self.update_current_channel(cx, next);
    }
 }
 

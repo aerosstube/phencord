@@ -72,10 +72,29 @@ impl IndicatorCache {
       self.current_channel = 0;
    }
 
-   pub(crate) fn record_current_channel(&mut self, channel_id: u64) {
-      if channel_id != 0 {
-         self.current_channel = channel_id;
-      }
+   pub(crate) fn current_channel(&self) -> u64 {
+      self.current_channel
+   }
+
+   pub(crate) fn set_current_channel(&mut self, channel_id: u64) -> u64 {
+      std::mem::replace(&mut self.current_channel, channel_id)
+   }
+
+   pub(crate) fn has_active_typers(&self, now_ms: u64) -> bool {
+      self.active_typers.map.values().any(|list| {
+         list
+            .iter()
+            .any(|t| now_ms.saturating_sub(t.since_ms) < TYPING_WINDOW_MS)
+      })
+   }
+
+   pub(crate) fn has_typers_in(&self, channel: u64, now_ms: u64) -> bool {
+      channel != 0
+         && self.active_typers.get(&channel).is_some_and(|list| {
+            list
+               .iter()
+               .any(|t| now_ms.saturating_sub(t.since_ms) < TYPING_WINDOW_MS)
+         })
    }
 
    pub(crate) fn record_channel_view(&mut self, channel_id: u64, view_id: u64) {
@@ -101,13 +120,15 @@ impl IndicatorCache {
       self.guild_views.get(gid).copied()
    }
 
-   /// Notes which channel a row shows. True when that is new.
-   pub(crate) fn learn_row(&mut self, row: u64, channel: u64) -> bool {
-      if self.rows.get(&row) == Some(&channel) {
-         return false;
+   /// Notes which channel a row shows. Returns `Some(previous)` when the
+   /// mapping changed.
+   pub(crate) fn learn_row(&mut self, row: u64, channel: u64) -> Option<Option<u64>> {
+      let prev = self.rows.get(&row).copied();
+      if prev == Some(channel) {
+         return None;
       }
       self.rows.insert(row, channel, MAX_CHANNEL_MAP);
-      true
+      Some(prev)
    }
 
    pub(crate) fn channel_of_row(&self, row: u64) -> Option<u64> {

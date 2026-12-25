@@ -4,6 +4,7 @@
 //! Draws only when the wallpaper, settings, or window bounds change (~0% CPU
 //! and GPU in idle).
 
+#[forbid(unsafe_code)] pub mod card;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 #[forbid(unsafe_code)]
 mod host_window;

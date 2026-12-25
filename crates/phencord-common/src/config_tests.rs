@@ -354,6 +354,15 @@ fn updates_are_looked_for_every_hour_unless_the_user_says_otherwise() {
    }
    updates.auto_check = false;
    assert_eq!(hours(&updates), None);
+
+   // `sanitize()` clamps out-of-range check_every_hours so UI and disk stay in
+   // sync with `check_every()`.
+   for (raw, clamped) in [(0, 1), (1, 1), (12, 12), (168, 168), (9999, 168)] {
+      let mut cfg = PhencordConfig::default();
+      cfg.updates.check_every_hours = raw;
+      cfg.sanitize();
+      assert_eq!(cfg.updates.check_every_hours, clamped, "{raw}");
+   }
 }
 
 #[test]

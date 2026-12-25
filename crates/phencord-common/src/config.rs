@@ -218,6 +218,20 @@ pub struct UpdateConfig {
 }
 
 impl UpdateConfig {
+   pub const MIN_CHECK_EVERY_HOURS: u32 = 1;
+   pub const MAX_CHECK_EVERY_HOURS: u32 = 7 * 24;
+
+   /// Clamps `check_every_hours` to the supported `1..=168` range.
+   pub const fn clamp_check_every_hours(hours: u32) -> u32 {
+      if hours < Self::MIN_CHECK_EVERY_HOURS {
+         Self::MIN_CHECK_EVERY_HOURS
+      } else if hours > Self::MAX_CHECK_EVERY_HOURS {
+         Self::MAX_CHECK_EVERY_HOURS
+      } else {
+         hours
+      }
+   }
+
    /// Normalizes the configured release channel to `"beta"` or `"nightly"`
    /// (migrates legacy `"stable"` to `"beta"`).
    pub fn normalized_channel(&self) -> &'static str {
@@ -230,10 +244,11 @@ impl UpdateConfig {
    /// Time between two automatic checks, `None` when there are none.
    pub fn check_every(&self) -> Option<Duration> {
       const HOUR: u64 = 60 * 60;
-      const WEEK: u32 = 7 * 24;
-      self
-         .auto_check
-         .then(|| Duration::from_secs(u64::from(self.check_every_hours.clamp(1, WEEK)) * HOUR))
+      self.auto_check.then(|| {
+         Duration::from_secs(
+            u64::from(Self::clamp_check_every_hours(self.check_every_hours)) * HOUR,
+         )
+      })
    }
 }
 
@@ -402,6 +417,8 @@ impl PhencordConfig {
       self.holiday.sanitize();
       self.fake_nitro.emoji_size = self.fake_nitro.emoji_size.clamp(16, 1024);
       self.fake_nitro.sticker_size = self.fake_nitro.sticker_size.clamp(16, 1024);
+      self.updates.check_every_hours =
+         UpdateConfig::clamp_check_every_hours(self.updates.check_every_hours);
       self.updates.channel = self.updates.normalized_channel().to_owned();
       let repo = self.updates.github_repo.trim();
       if repo.is_empty() || repo.eq_ignore_ascii_case("phencord/phencord") {

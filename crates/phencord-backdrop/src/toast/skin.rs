@@ -109,22 +109,57 @@ pub(super) fn wear(
 ) {
    let mut palette = palette(look);
    let picture = wallpaper.and_then(|(picture, config)| {
+      let mut over_picture = palette;
       // Lighter text lets more of the picture through.
-      palette.body = palette.on_picture[0];
-      palette.muted = palette.on_picture[1];
-      piece(picture, config, &palette, size)
+      over_picture.body = over_picture.on_picture[0];
+      over_picture.muted = over_picture.on_picture[1];
+      let pic = piece(picture, config, &over_picture, size)?;
+      adjust_for_picture(&mut over_picture);
+      palette = over_picture;
+      Some(pic)
    });
    *WORN.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(Skin { palette, picture });
 }
 
+fn adjust_for_picture(palette: &mut Palette) {
+   let rgb = |color: Color| [color.r, color.g, color.b];
+   let card = rgb(palette.card);
+   let strong = rgb(palette.title);
+   let is_dark = luminance(card) < luminance(strong);
+   let text_lum = luminance(rgb(palette.body));
+   let limit = if is_dark {
+      ((text_lum + 0.05) / READABLE_ON_PICTURE - 0.05).max(0.0)
+   } else {
+      ((text_lum + 0.05) * READABLE_ON_PICTURE - 0.05).min(1.0)
+   };
+   let ink = if is_dark { WHITE } else { BLACK };
+   let fix = |color: Color| {
+      let first = readable_on_lum(rgb(color), limit, strong, READABLE);
+      let out = if contrast(luminance(first), limit) >= READABLE {
+         first
+      } else {
+         readable_on_lum(first, limit, ink, READABLE)
+      };
+      Color::of(out).alpha(color.a)
+   };
+   palette.title = fix(palette.title);
+   palette.muted = fix(palette.muted);
+   palette.error = fix(palette.error);
+   palette.success = fix(palette.success);
+   palette.close = fix(palette.close);
+   palette.pill.text = fix(palette.body);
+}
+
 fn palette(look: &Look) -> Palette {
    let card = look.card;
-   let is_dark = luminance(card) < 0.18;
+   let strong = readable_on_lum(look.strong, luminance(card), best_ink(card), READABLE);
+   let is_dark = luminance(card) < luminance(strong);
+   let ink = if is_dark { WHITE } else { BLACK };
    // Discord lifts things towards its text and sinks them towards black. Both
    // let the wallpaper through.
-   let lift = |share| Color::of(look.strong).alpha(share);
+   let lift = |share| Color::of(strong).alpha(share);
    let well = Color::of(BLACK).alpha(if is_dark { 0.28 } else { 0.05 });
-   let on_card = |color: Rgb| Color::of(readable(color, card, look.strong));
+   let on_card = |color: Rgb| Color::of(readable(color, card, strong));
    let tinted = |color: Rgb, fill: f64, border: f64, text: Color| {
       Chip {
          fill: Color::of(color).alpha(fill),
@@ -134,15 +169,34 @@ fn palette(look: &Look) -> Palette {
    };
    let border = lift(0.11);
    let body = on_card(mix(look.text, look.muted, 0.45));
-   let on_picture = [0.10, 0.45].map(|share| on_card(mix(look.text, look.muted, share)));
+   let on_pic_raw = readable(mix(look.text, look.muted, 0.10), card, strong);
+   let extreme_bg = if is_dark { 0.0 } else { 1.0 };
+   let on_pic_0 = {
+      let first = readable_on_lum(on_pic_raw, extreme_bg, strong, READABLE_ON_PICTURE);
+      if contrast(luminance(first), extreme_bg) >= READABLE_ON_PICTURE {
+         first
+      } else {
+         readable_on_lum(first, extreme_bg, ink, READABLE_ON_PICTURE)
+      }
+   };
+   let on_picture = [
+      Color::of(on_pic_0),
+      on_card(mix(look.text, look.muted, 0.45)),
+   ];
    let green = on_card([0x2D, 0xC7, 0x70]);
    let red = on_card([0xFF, 0x73, 0x76]);
    let accent = Color::of(look.accent);
    let busy = mix(look.accent, card, 0.34);
+   let primary_text = readable(look.on_accent, look.accent, best_ink(look.accent));
+   let primary_faint = readable(primary_text, busy, best_ink(busy));
+   let pill_new_bg = mix(card, look.accent, 0.20);
+   let pill_new_text = readable(strong, pill_new_bg, best_ink(pill_new_bg));
+   let sec_bg = mix(card, strong, 0.12);
+   let sec_text = readable(strong, sec_bg, best_ink(sec_bg));
    Palette {
       card: Color::of(card),
       border,
-      title: Color::of(look.strong),
+      title: Color::of(strong),
       body,
       on_picture,
       muted: on_card(look.muted),
@@ -153,7 +207,7 @@ fn palette(look: &Look) -> Palette {
          border,
          text: body,
       },
-      pill_new: tinted(look.accent, 0.20, 1.0, Color::of(look.strong)),
+      pill_new: tinted(look.accent, 0.20, 1.0, Color::of(pill_new_text)),
       pill_warning: tinted(AMBER, 0.16, 0.55, on_card(AMBER)),
       pill_success: tinted(GREEN, 0.18, 0.55, green),
       medal: tinted(look.accent, 0.18, 0.36, on_card(look.accent)),
@@ -168,8 +222,8 @@ fn palette(look: &Look) -> Palette {
          fill:  accent,
          hover: Color::of(mix(look.accent, BLACK, 0.18)),
          busy:  Color::of(busy),
-         text:  Color::of(look.on_accent),
-         faint: Color::of(readable(look.on_accent, busy, look.strong)),
+         text:  Color::of(primary_text),
+         faint: Color::of(primary_faint),
       },
       done: Button {
          fill:  Color::of(DEEP_GREEN),
@@ -182,11 +236,11 @@ fn palette(look: &Look) -> Palette {
          fill:  lift(0.12),
          hover: lift(0.22),
          busy:  lift(0.12),
-         text:  Color::of(look.strong),
-         faint: Color::of(look.strong),
+         text:  Color::of(sec_text),
+         faint: Color::of(sec_text),
       },
       close: on_card(look.muted),
-      close_hover: Color::of(look.strong),
+      close_hover: Color::of(strong),
       close_hover_bg: lift(0.07),
    }
 }
@@ -217,13 +271,28 @@ fn contrast(a: f32, b: f32) -> f32 {
    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// White or black, whichever stands out more against `bg`.
+fn best_ink(bg: Rgb) -> Rgb {
+   let bg = luminance(bg);
+   if contrast(1.0, bg) >= contrast(0.0, bg) {
+      WHITE
+   } else {
+      BLACK
+   }
+}
+
+/// `color`, or something between it and `target` that reaches `least` contrast
+/// against `bg_lum`.
+fn readable_on_lum(color: Rgb, bg_lum: f32, target: Rgb, least: f32) -> Rgb {
+   (0..=10)
+      .map(|step| mix(color, target, step as f32 / 10.0))
+      .find(|&color| contrast(luminance(color), bg_lum) >= least)
+      .unwrap_or(target)
+}
+
 /// `color`, or something between it and `strong` that is easy to read.
 fn readable(color: Rgb, card: Rgb, strong: Rgb) -> Rgb {
-   let card = luminance(card);
-   (0..=10)
-      .map(|step| mix(color, strong, step as f32 / 10.0))
-      .find(|&color| contrast(luminance(color), card) >= READABLE)
-      .unwrap_or(strong)
+   readable_on_lum(color, luminance(card), strong, READABLE)
 }
 
 type Photo<'a> = ImageBuffer<Rgba<u8>, &'a [u8]>;
@@ -236,37 +305,52 @@ fn piece(
    palette: &Palette,
    [wide, high]: [usize; 2],
 ) -> Option<Picture> {
+   if wide == 0 || high == 0 || wallpaper.width == 0 || wallpaper.height == 0 {
+      return None;
+   }
+   let expected = (wallpaper.width as usize)
+      .checked_mul(wallpaper.height as usize)?
+      .checked_mul(4)?;
+   if wallpaper.rgba.len() != expected {
+      return None;
+   }
+   let (wide_u32, high_u32) = (u32::try_from(wide).ok()?, u32::try_from(high).ok()?);
    let all = Photo::from_raw(wallpaper.width, wallpaper.height, &wallpaper.rgba)?;
-   let [x, y, piece_width, piece_height] = prettiest(&all, wide as f64 / high.max(1) as f64);
+   let [x, y, piece_width, piece_height] = prettiest(&all, wide as f64 / high as f64);
    let part = imageops::crop_imm(&all, x, y, piece_width, piece_height);
-   let (wide, high) = (wide as u32, high as u32);
-   let mut picture = if config.blur > 0.0 {
+   let mut picture = if config.blur.is_finite() && config.blur > 0.0 {
       let small = imageops::resize(
          &*part,
-         wide.div_ceil(16),
-         high.div_ceil(16),
+         wide_u32.div_ceil(16),
+         high_u32.div_ceil(16),
          FilterType::Triangle,
       );
-      imageops::resize(&small, wide, high, FilterType::CatmullRom)
+      imageops::resize(&small, wide_u32, high_u32, FilterType::CatmullRom)
    } else {
-      imageops::resize(&*part, wide, high, FilterType::Triangle)
+      imageops::resize(&*part, wide_u32, high_u32, FilterType::Triangle)
    };
 
    let rgb = |color: Color| [color.r, color.g, color.b];
    let card = rgb(palette.card);
+   let is_dark = luminance(card) < luminance(rgb(palette.title));
    let text = luminance(rgb(palette.body));
-   let light = 1.0 - config.dim.clamp(0.0, 1.0);
+   let dim = if config.dim.is_finite() {
+      config.dim.clamp(0.0, 1.0)
+   } else {
+      0.0
+   };
+   let light = 1.0 - dim;
    for (x, _, pixel) in picture.enumerate_pixels_mut() {
       let [r, g, b, _] = pixel.0;
-      let place = x as f32 / wide as f32;
+      let place = x as f32 / wide_u32 as f32;
       let place = place * place * (3.0 - 2.0 * place);
       let seen = mix(BLACK, [r, g, b], light);
       let veiled = mix(seen, card, VEIL[0] + (VEIL[1] - VEIL[0]) * place);
-      let [r, g, b] = behind_text(veiled, text);
+      let [r, g, b] = behind_text(veiled, text, is_dark);
       pixel.0 = [r, g, b, 255];
    }
    Some(Picture {
-      width:  wide as usize,
+      width:  wide,
       pixels: picture.into_raw(),
    })
 }
@@ -314,11 +398,13 @@ fn prettiest(all: &Photo<'_>, shape: f64) -> [u32; 4] {
       }
    }
    let [x, y] = best.1;
+   let pw = (width as u32).clamp(1, full_width);
+   let ph = (height as u32).clamp(1, full_height);
    [
-      x as u32,
-      y as u32,
-      (width as u32).max(1),
-      (height as u32).max(1),
+      (x as u32).min(full_width - pw),
+      (y as u32).min(full_height - ph),
+      pw,
+      ph,
    ]
 }
 
@@ -348,15 +434,16 @@ impl Spread {
 
 /// `color` with its light held so far away from the one of the `text` that it
 /// stays readable. Only what is too close changes, and without an edge.
-fn behind_text(color: Rgb, text: f32) -> Rgb {
+fn behind_text(color: Rgb, text: f32, is_dark: bool) -> Rgb {
    let own = luminance(color);
    let linear = color.map(|part| luminance([part; 3]));
-   let changed = if text > 0.18 {
-      // Light text, nothing may be brighter than this.
+   let changed = if is_dark {
+      // Light text on dark card, nothing may be brighter than this.
       let most = ((text + 0.05) / READABLE_ON_PICTURE - 0.05).max(0.0);
       let share = held(own, most) / own.max(1.0e-6);
       linear.map(|part| part * share)
    } else {
+      // Dark text on light card, nothing may be darker than this.
       let least = ((text + 0.05) * READABLE_ON_PICTURE - 0.05).min(1.0);
       let share = held(1.0 - own, 1.0 - least) / (1.0 - own).max(1.0e-6);
       linear.map(|part| 1.0 - (1.0 - part) * share)

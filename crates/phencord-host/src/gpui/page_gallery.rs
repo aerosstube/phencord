@@ -65,6 +65,71 @@ const GROUPS: [(Group, &str, &str); 3] = [
    ),
 ];
 
+pub(super) struct GallerySection<'a> {
+   pub(super) title:         &'static str,
+   pub(super) note:          &'static str,
+   pub(super) entries:       Vec<&'a Entry>,
+   pub(super) show_add_card: bool,
+}
+
+pub(super) struct GalleryPlan<'a> {
+   pub(super) sections:       Vec<GallerySection<'a>>,
+   pub(super) show_wallpaper: bool,
+}
+
+pub(super) fn gallery_plan<'a>(
+   entries: &'a [Entry],
+   supports_wallpaper: bool,
+   has_shown_wallpaper: bool,
+) -> GalleryPlan<'a> {
+   if !supports_wallpaper {
+      let mut sections = vec![GallerySection {
+         title:         "Colors only",
+         note:          "",
+         entries:       entries
+            .iter()
+            .filter(|e| matches!(e.group, Group::Wallpapers | Group::Colors))
+            .collect(),
+         show_add_card: false,
+      }];
+      let yours: Vec<&'a Entry> = entries
+         .iter()
+         .filter(|e| e.group == Group::Yours && e.kind == Kind::Theme)
+         .collect();
+      if !yours.is_empty() {
+         sections.push(GallerySection {
+            title:         "Yours",
+            note:          "",
+            entries:       yours,
+            show_add_card: false,
+         });
+      }
+      return GalleryPlan {
+         sections,
+         show_wallpaper: false,
+      };
+   }
+
+   let sections = GROUPS
+      .into_iter()
+      .map(|(group, title, note)| {
+         GallerySection {
+            title,
+            note,
+            entries: entries
+               .iter()
+               .filter(|entry| entry.group == group)
+               .collect(),
+            show_add_card: group == Group::Yours,
+         }
+      })
+      .collect();
+   GalleryPlan {
+      sections,
+      show_wallpaper: has_shown_wallpaper,
+   }
+}
+
 pub(super) fn render_gallery(
    b: &Builder,
    mut root: RawDiv,
@@ -73,25 +138,33 @@ pub(super) fn render_gallery(
 ) -> RawDiv {
    let mode = ThemeEngine::global().active_mode();
    let entries = gallery::entries(paths, mode, native_input::schedule_ui_refresh);
-   for (group, title, note) in GROUPS {
+   let shown = crate::wallpaper::shown();
+   let plan = gallery_plan(
+      &entries,
+      phencord_backdrop::supports_wallpaper(),
+      shown.is_some(),
+   );
+   for section in plan.sections {
       let mut wall = b.style_div(b.flex(b.raw_div()), |s| {
          s.flex_wrap(FLEX_WRAP);
          s.gap(4.0, 12.0);
          // The frames line up with the text, the shadows stick out.
          s.margin(0.0, 0.0, 0.0, -FRAME.x);
       });
-      for entry in entries.iter().filter(|entry| entry.group == group) {
+      for entry in section.entries {
          let is_on =
             entry.kind == Kind::Theme && cfg.active_theme.as_deref() == Some(entry.file.as_str());
          wall = b.push_div(wall, picture(b, entry, is_on));
       }
-      if group == Group::Yours {
+      if section.show_add_card {
          wall = b.push_div(wall, free_nail(b));
       }
-      root = b.push_div(root, b.page_section(title, note, wall));
+      root = b.push_div(root, b.page_section(section.title, section.note, wall));
    }
-   if let Some(backdrop) = crate::wallpaper::shown() {
-      root = b.push_div(root, wallpaper(b, &backdrop));
+   if plan.show_wallpaper {
+      if let Some(backdrop) = shown {
+         root = b.push_div(root, wallpaper(b, &backdrop));
+      }
    }
    b.push_div(root, files(b))
 }
@@ -430,4 +503,80 @@ fn files(b: &Builder) -> RawDiv {
       "Put a .theme.css file into the themes folder and it shows up under Yours.",
       body,
    )
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   fn sample_entries(include_user_theme: bool) -> Vec<Entry> {
+      let mut entries = vec![
+         Entry {
+            file:  "new-year.theme.css".to_owned(),
+            name:  "New Year".to_owned(),
+            group: Group::Wallpapers,
+            kind:  Kind::Theme,
+         },
+         Entry {
+            file:  "midnight.theme.css".to_owned(),
+            name:  "Midnight".to_owned(),
+            group: Group::Colors,
+            kind:  Kind::Theme,
+         },
+         Entry {
+            file:  "sunset.png".to_owned(),
+            name:  "Sunset".to_owned(),
+            group: Group::Yours,
+            kind:  Kind::Picture,
+         },
+      ];
+      if include_user_theme {
+         entries.push(Entry {
+            file:  "custom.theme.css".to_owned(),
+            name:  "Custom".to_owned(),
+            group: Group::Yours,
+            kind:  Kind::Theme,
+         });
+      }
+      entries
+   }
+
+   #[test]
+   fn gallery_plan_hides_wallpaper_sections_and_add_picture_when_unsupported() {
+      let no_user = sample_entries(false);
+      let plan = gallery_plan(&no_user, false, true);
+      assert!(!plan.show_wallpaper);
+      assert_eq!(plan.sections.len(), 1);
+      assert_eq!(plan.sections[0].title, "Colors only");
+      assert_eq!(plan.sections[0].note, "");
+      assert!(!plan.sections[0].show_add_card);
+      assert_eq!(plan.sections[0].entries.len(), 2);
+      assert!(
+         plan
+            .sections
+            .iter()
+            .all(|s| !s.title.contains("wallpaper") && !s.note.contains("picture"))
+      );
+
+      // With a user `.theme.css`, Yours appears without picture copy or Add a
+      // picture, and Kind::Picture is still excluded.
+      let with_user = sample_entries(true);
+      let plan_u = gallery_plan(&with_user, false, true);
+      assert!(!plan_u.show_wallpaper);
+      assert_eq!(plan_u.sections.len(), 2);
+      assert_eq!(plan_u.sections[1].title, "Yours");
+      assert_eq!(plan_u.sections[1].note, "");
+      assert!(!plan_u.sections[1].show_add_card);
+      assert_eq!(plan_u.sections[1].entries.len(), 1);
+      assert_eq!(plan_u.sections[1].entries[0].file, "custom.theme.css");
+
+      // When wallpapers ARE supported, all 3 sections, Add a picture, and
+      // Wallpaper section work normally.
+      let supported = gallery_plan(&with_user, true, true);
+      assert!(supported.show_wallpaper);
+      assert_eq!(supported.sections.len(), 3);
+      assert_eq!(supported.sections[0].title, "With a wallpaper");
+      assert!(supported.sections[2].show_add_card);
+      assert!(!gallery_plan(&with_user, true, false).show_wallpaper);
+   }
 }

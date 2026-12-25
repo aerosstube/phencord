@@ -12,6 +12,7 @@ use std::{
 };
 
 use super::objc::{
+   AutoreleasePool,
    CGPoint,
    CGRect,
    CGSize,
@@ -81,6 +82,12 @@ pub(crate) fn prefers_less_motion() -> bool {
       let app =
          CFStringCreateWithCString(ptr::null(), c"com.apple.universalaccess".as_ptr(), UTF_8);
       if key.is_null() || app.is_null() {
+         if !key.is_null() {
+            CFRelease(key);
+         }
+         if !app.is_null() {
+            CFRelease(app);
+         }
          return false;
       }
       let is_on = CFPreferencesGetAppBooleanValue(key, app, &mut is_there);
@@ -97,12 +104,22 @@ pub(crate) fn prefers_less_motion() -> bool {
 /// Main thread only, inside an autorelease pool; `wallpaper` is a live layer.
 pub(super) unsafe fn sync(wallpaper: Id, size: CGSize, is_wanted: bool) {
    // SAFETY: Core Animation on the main thread, every object is checked for
-   // null before it is used.
+   // null before it is used. Drain temporary Core Animation objects inside each
+   // sync so repeated resizes never retain old flake layers or CGImages in the
+   // caller's autorelease pool.
    unsafe {
+      let _pool = AutoreleasePool::new();
       let mut snow = find(wallpaper);
-      if !is_wanted {
+      let valid_size =
+         size.width > 0.0 && size.height > 0.0 && size.width.is_finite() && size.height.is_finite();
+      if !is_wanted || !valid_size {
          if !snow.is_null() {
+            let transaction = cls(c"CATransaction");
+            msg_send!(transaction, sel(c"begin") => ());
+            msg_send!(transaction, sel(c"setDisableActions:"); (1i8, i8) => ());
+            msg_send!(snow, sel(c"setSublayers:"); (ptr::null_mut(), Id) => ());
             msg_send!(snow, sel(c"removeFromSuperlayer") => ());
+            msg_send!(transaction, sel(c"commit") => ());
          }
          return;
       }

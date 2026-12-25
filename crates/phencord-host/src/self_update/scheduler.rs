@@ -320,7 +320,11 @@ impl UpdateScheduler {
          return true;
       }
       // Another interval counts from the last check as well.
-      was != every
+      if was != every {
+         self.wake_due_at = None;
+         return true;
+      }
+      false
    }
 
    /// Records a channel change that is already being checked by the UI's

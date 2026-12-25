@@ -384,6 +384,7 @@ unsafe extern "C" fn select_callback(
          },
          Action::SelectCheckEvery => {
             if let Ok(hours) = val.parse::<u32>() {
+               let hours = phencord_common::config::UpdateConfig::clamp_check_every_hours(hours);
                mutate_config_and_reload(|cfg| cfg.updates.check_every_hours = hours);
             }
          },

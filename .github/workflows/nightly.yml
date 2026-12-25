@@ -179,7 +179,9 @@ jobs:
   build-macos:
     needs: [meta, build-wasm-plugins, build-macos-bins]
     if: needs.meta.outputs.should_release == 'true'
-    runs-on: macos-latest
+    # Not macos-latest: GitHub had no free arm64 machine for 0.3.9, and an Intel one packs the same file.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

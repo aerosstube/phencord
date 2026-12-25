@@ -222,7 +222,8 @@
       for (let place = 0; place < len; place++) {
         const x = f32(f32(place + 0.5) * one), depth = f32(this.depth - this.lack[place]);
         const left = Math.min(depth, keep(x));
-        if (f32(depth - left) < halfStep) continue;
+        // Nothing at all stays right under the mouse, the rests would come back as dots.
+        if (depth <= 0 || (left > 0 && f32(depth - left) < halfStep)) continue;
         this.lack[place] = f32(this.depth - left);
         isTaken = true;
         loose = f32(loose + f32(f32(f32(depth - left) * height) * one));

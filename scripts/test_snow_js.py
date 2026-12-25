@@ -450,7 +450,7 @@ def compile_and_run_rust(source):
 
 
 # Golden SHA-256 of the canonical 17-checkpoint Rust Pile trace (verified live against pile.rs when rustc is available).
-EXPECTED_PILE_SHA256 = "63d8caac9d3cc8b4b116558bb17db7600084f7cbb3eb1abbfa9cfa29e0936b0d"
+EXPECTED_PILE_SHA256 = "ecf3041a230a40a5933f18991bc8f91e5ac389cb77443671798fd1368bda6aa5"
 
 
 def canonical_pile_digest(rows):

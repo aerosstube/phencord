@@ -210,8 +210,9 @@ impl Pile {
          let x = (place as f32 + 0.5) * one;
          let depth = self.depth - self.lack[place];
          let left = depth.min(keep(x));
-         // A wider brush would only make steps nobody can see.
-         if depth - left < DEPTH_STEP / 2.0 {
+         // A wider brush would only make steps nobody can see. But nothing at
+         // all stays right under the mouse, the rests would come back as dots.
+         if depth <= 0.0 || (left > 0.0 && depth - left < DEPTH_STEP / 2.0) {
             continue;
          }
          self.lack[place] = self.depth - left;

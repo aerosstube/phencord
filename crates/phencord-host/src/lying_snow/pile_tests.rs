@@ -73,6 +73,25 @@ fn a_fast_mouse_leaves_no_gaps() {
 }
 
 #[test]
+fn no_dots_come_back_where_the_mouse_was() {
+   for step in [5.0, 9.0, 14.0, 23.0] {
+      let mut pile = Pile::full(1);
+      let mut x = 100.0;
+      while x < 300.0 {
+         pile.sweep([[x, -2.0], [x + step, -2.0]], FRAME, SIZE);
+         x += step;
+      }
+      // It goes on snowing, and every place is as bare as the next one.
+      for _ in 0..40 {
+         pile.grow(0.25);
+         let swept = pile.stretches(SIZE[0]);
+         let dots = swept.iter().filter(|s| s.from > 110.0 && s.to < 290.0);
+         assert_eq!(dots.count(), 0, "{step}: {swept:?}");
+      }
+   }
+}
+
+#[test]
 fn it_stays_when_the_mouse_is_somewhere_else() {
    let mut pile = Pile::full(1);
    let away = [

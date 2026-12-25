@@ -114,16 +114,6 @@ pub(super) fn render_general_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
    root = b.push_div(
       root,
       b.switch_row(
-         "pc-sw-backdrop",
-         "Enable Wallpaper Backdrop",
-         "Render a custom GPU wallpaper behind Discord Phoenix with zero idle CPU usage",
-         cfg.backdrop.enabled,
-         Action::ToggleBackdrop,
-      ),
-   );
-   root = b.push_div(
-      root,
-      b.switch_row(
          "pc-sw-startup-timings",
          "Show Startup Timings",
          "Show how long Phencord's own loading steps took on this settings page",

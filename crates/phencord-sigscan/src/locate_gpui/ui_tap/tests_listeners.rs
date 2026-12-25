@@ -154,6 +154,7 @@ mod x64 {
       let mut t = Text::default();
       let good = paint_mouse_listeners(&mut t, 0x198, 9, 0x410, 0x2D0, 3);
       let too_few_drains = paint_mouse_listeners(&mut t, 0x198, 8, 0x410, 0x2D0, 3);
+      let too_many_drains = paint_mouse_listeners(&mut t, 0x198, 10, 0x410, 0x2D0, 3);
       let too_few_takes = paint_mouse_listeners(&mut t, 0x198, 9, 0x410, 0x2D0, 2);
       let past_element_id = paint_mouse_listeners(&mut t, 0x198, 9, 0x410, 0x360, 3);
       let shifted = paint_mouse_listeners(&mut t, 0x1B0, 9, 0x430, 0x2E8, 3);
@@ -166,6 +167,8 @@ mod x64 {
       let expected = ListenerOffsets {
          mouse_down: 0x198,
          mouse_up:   0x1B0,
+         mouse_move: 0x1E0,
+         mouse_exit: 0x1F8,
          click:      0x2E8,
          aux_click:  0x300,
       };
@@ -173,6 +176,7 @@ mod x64 {
       assert_eq!(run(good, 0x410, 0x390, None), Some(expected));
       assert_eq!(run(good, 0x410, 0x390, Some(0x1B0)), None);
       assert_eq!(run(too_few_drains, 0x410, 0x390, None), None);
+      assert_eq!(run(too_many_drains, 0x410, 0x390, None), None);
       assert_eq!(run(too_few_takes, 0x410, 0x390, None), None);
       assert_eq!(run(past_element_id, 0x410, 0x390, None), None);
       assert_eq!(
@@ -180,6 +184,8 @@ mod x64 {
          Some(ListenerOffsets {
             mouse_down: 0x1B0,
             mouse_up:   0x1C8,
+            mouse_move: 0x1F8,
+            mouse_exit: 0x210,
             click:      0x300,
             aux_click:  0x318,
          })
@@ -366,6 +372,8 @@ mod arm64 {
       let expected = ListenerOffsets {
          mouse_down: 0x198,
          mouse_up:   0x1B0,
+         mouse_move: 0x1E0,
+         mouse_exit: 0x1F8,
          click:      0x2E8,
          aux_click:  0x300,
       };
@@ -398,6 +406,35 @@ mod arm64 {
             Some(0x198),
          ),
          Some(expected)
+      );
+
+      // Ten consecutive drains must be rejected so shifting fields never
+      // silently maps `mouse_move` or `mouse_exit` onto another Vec.
+      let mut t_extra = Text::default();
+      let extra = t_extra.func();
+      for k in 0..10u32 {
+         t_extra.arm64(&[add_x20_x21(0x198 + k * 0x18)]);
+      }
+      t_extra.arm64(&[ldr_x8_x21(0x410), 0x5280_0109]);
+      for k in 0..3u32 {
+         let y = 0x2D0 + k * 0x18;
+         t_extra.arm64(&[
+            str_xzr_x21(y),
+            0xF900_02A9 | (((y + 8) / 8) << 10),
+            str_xzr_x21(y + 0x10),
+         ]);
+      }
+      t_extra.arm64(&[RET]);
+      let img_extra = t_extra.image(Arch::Arm64, BinaryFormat::MachO);
+      assert_eq!(
+         extract_listener_offsets(
+            Arch::Arm64,
+            &func_decode::decode_func_at(&img_extra, extra),
+            0x410,
+            0x390,
+            Some(0x198),
+         ),
+         None
       );
    }
 

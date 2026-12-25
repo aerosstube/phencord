@@ -59,6 +59,14 @@ impl Default for BackdropConfig {
 }
 
 impl BackdropConfig {
+   /// Whether there is a picture to show at all.
+   pub fn has_picture(&self) -> bool {
+      self
+         .image
+         .as_deref()
+         .is_some_and(|image| !image.trim().is_empty())
+   }
+
    pub(crate) fn sanitize(&mut self) {
       let usual = Self::default();
       let within = |value: f32, usual: f32, low, high| {
@@ -79,8 +87,8 @@ impl BackdropConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BackdropTweak {
-   /// Colors only, without the picture.
-   pub hidden:          bool,
+   /// With the picture or colors only.
+   pub shown:           Option<bool>,
    pub dim:             Option<f32>,
    pub surface_opacity: Option<f32>,
    pub blur:            Option<f32>,
@@ -92,7 +100,9 @@ pub struct BackdropTweak {
 
 impl BackdropTweak {
    pub fn apply(&self, backdrop: &mut BackdropConfig) {
-      backdrop.enabled &= !self.hidden;
+      if let Some(shown) = self.shown {
+         backdrop.enabled = shown && backdrop.has_picture();
+      }
       backdrop.dim = self.dim.unwrap_or(backdrop.dim);
       backdrop.surface_opacity = self.surface_opacity.unwrap_or(backdrop.surface_opacity);
       backdrop.blur = self.blur.unwrap_or(backdrop.blur);

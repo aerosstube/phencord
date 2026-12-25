@@ -1430,6 +1430,7 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
    };
 
    use super::dispatch::{
+      apply_chosen_wallpaper,
       apply_wear_to_config,
       prepare_add_picture,
       prepare_wear_picture,
@@ -1444,9 +1445,9 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
    let mut cfg = PhencordConfig::default();
    cfg.backdrop.enabled = true;
    cfg.backdrop.image = Some("backgrounds/global.png".to_owned());
-
    cfg.backdrop.blur = 12.0;
    cfg.backdrop.snow = true;
+
    // 1. `WearTheme` on a wallpaper theme unpacks it, turns it on, and clears
    //    global `backdrop` so it does not cover the theme's wallpaper, blur it
    //    or let it snow.
@@ -1464,7 +1465,7 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
    cfg.change_backdrop(BackdropChange::Fit(BackdropFit::Contain));
    let saved_tweak = cfg.theme_backdrops["blue-hour.theme.css"];
    assert_eq!(saved_tweak, BackdropTweak {
-      hidden:          false,
+      shown:           None,
       dim:             Some(0.45),
       surface_opacity: None,
       blur:            None,
@@ -1497,6 +1498,14 @@ fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
       cfg.backdrop.image.as_deref(),
       Some("backgrounds/global.png")
    );
+
+   // Another picture comes up, also when the last one was switched off.
+   cfg.change_backdrop(BackdropChange::Shown(false));
+   apply_chosen_wallpaper(&mut cfg, "backgrounds/cat.png".to_owned());
+   let mut seen = cfg.backdrop.clone();
+   cfg.theme_backdrops["midnight.theme.css"].apply(&mut seen);
+   assert!(seen.enabled);
+   assert_eq!(seen.image.as_deref(), Some("backgrounds/cat.png"));
 
    // 4. `WearPicture` generates a theme from a picture in `backgrounds/`, puts
    //    it on, clears global backdrop, and keeps prior `theme_backdrops`.

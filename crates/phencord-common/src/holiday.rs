@@ -372,7 +372,7 @@ mod tests {
       config
          .theme_backdrops
          .insert("mine.theme.css".to_owned(), BackdropTweak {
-            hidden: false,
+            shown: None,
             dim: Some(0.3),
             ..BackdropTweak::default()
          });

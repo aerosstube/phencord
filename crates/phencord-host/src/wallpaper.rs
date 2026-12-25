@@ -34,7 +34,7 @@ static HAS_ACTIVE_THEME: AtomicBool = AtomicBool::new(false);
 static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
 /// The user's changes to the wallpaper of the theme that is on.
 static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
-   hidden:          false,
+   shown:           None,
    dim:             None,
    surface_opacity: None,
    blur:            None,
@@ -174,12 +174,7 @@ pub(crate) fn shown() -> Option<BackdropConfig> {
       .lock()
       .unwrap_or_else(PoisonError::into_inner);
    let (_, _, last) = guard.as_ref()?;
-   last.clone().filter(|backdrop| {
-      backdrop
-         .image
-         .as_deref()
-         .is_some_and(|image| !image.is_empty())
-   })
+   last.clone().filter(BackdropConfig::has_picture)
 }
 
 /// Re-evaluates `--phencord-bg-*` overrides for the active Dark/Light mode

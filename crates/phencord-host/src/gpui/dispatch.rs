@@ -468,6 +468,8 @@ pub(super) fn apply_chosen_wallpaper(cfg: &mut phencord_common::PhencordConfig, 
    cfg.keep_holiday_on();
    cfg.backdrop.image = Some(stored);
    cfg.backdrop.enabled = true;
+   // Whoever chooses a picture wants to see it with the theme that is on.
+   cfg.change_backdrop(BackdropChange::Shown(true));
 }
 
 /// Puts a theme of the gallery on, `None` takes the one that is on off.

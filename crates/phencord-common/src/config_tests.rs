@@ -397,7 +397,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
    assert_eq!(cfg.backdrop, global_before);
    let blue = cfg.theme_backdrops["blue-hour.theme.css"];
    assert_eq!(blue, BackdropTweak {
-      hidden:          true,
+      shown:           Some(false),
       dim:             Some(0.25),
       surface_opacity: Some(0.65),
       blur:            Some(6.0),
@@ -411,7 +411,7 @@ fn backdrop_tweak_and_change_backdrop_isolate_themes_and_plain_discord() {
    cfg.change_backdrop(BackdropChange::Dim(0.55));
    assert_eq!(cfg.theme_backdrops["blue-hour.theme.css"], blue);
    assert_eq!(cfg.theme_backdrops["last-light.theme.css"], BackdropTweak {
-      hidden:          false,
+      shown:           None,
       dim:             Some(0.55),
       surface_opacity: None,
       blur:            None,
@@ -469,12 +469,12 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
    assert!(parsed.theme_backdrops.is_empty());
 
    // Partial `BackdropTweak` JSON uses defaults for omitted fields.
-   let partial_json = r#"{ "theme_backdrops": { "a.theme.css": { "hidden": true } } }"#;
+   let partial_json = r#"{ "theme_backdrops": { "a.theme.css": { "shown": false } } }"#;
    let parsed_partial: PhencordConfig = serde_json::from_str(partial_json).unwrap();
    assert_eq!(
       parsed_partial.theme_backdrops.get("a.theme.css"),
       Some(&BackdropTweak {
-         hidden: true,
+         shown: Some(false),
          ..BackdropTweak::default()
       })
    );
@@ -485,7 +485,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       .insert("empty.theme.css".to_owned(), BackdropTweak::default());
    cfg.theme_backdrops
       .insert("nan-only.theme.css".to_owned(), BackdropTweak {
-         hidden:          false,
+         shown:           None,
          dim:             Some(f32::NAN),
          surface_opacity: Some(f32::INFINITY),
          blur:            Some(f32::NEG_INFINITY),
@@ -504,7 +504,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       "a:b.theme.css",
    ] {
       cfg.theme_backdrops.insert(bad.to_owned(), BackdropTweak {
-         hidden: true,
+         shown: Some(false),
          ..BackdropTweak::default()
       });
    }
@@ -512,7 +512,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
    // while other fields stay.
    cfg.theme_backdrops
       .insert("clamped.theme.css".to_owned(), BackdropTweak {
-         hidden:          false,
+         shown:           None,
          dim:             Some(-5.0),
          surface_opacity: Some(0.01),
          blur:            Some(999.0),
@@ -522,7 +522,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       });
    cfg.theme_backdrops
       .insert("clamped-hi.theme.css".to_owned(), BackdropTweak {
-         hidden:          true,
+         shown:           Some(false),
          dim:             Some(4.0),
          surface_opacity: Some(3.0),
          blur:            Some(-10.0),
@@ -532,7 +532,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       });
    cfg.theme_backdrops
       .insert("mixed-nan.theme.css".to_owned(), BackdropTweak {
-         hidden:          true,
+         shown:           Some(false),
          dim:             Some(f32::NAN),
          surface_opacity: Some(0.5),
          blur:            Some(f32::INFINITY),
@@ -545,7 +545,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
 
    assert_eq!(cfg.theme_backdrops.len(), 3);
    assert_eq!(cfg.theme_backdrops["clamped.theme.css"], BackdropTweak {
-      hidden:          false,
+      shown:           None,
       dim:             Some(0.0),
       surface_opacity: Some(0.1),
       blur:            Some(64.0),
@@ -554,7 +554,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       lying_snow:      None,
    });
    assert_eq!(cfg.theme_backdrops["clamped-hi.theme.css"], BackdropTweak {
-      hidden:          true,
+      shown:           Some(false),
       dim:             Some(1.0),
       surface_opacity: Some(1.0),
       blur:            Some(0.0),
@@ -563,7 +563,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       lying_snow:      None,
    });
    assert_eq!(cfg.theme_backdrops["mixed-nan.theme.css"], BackdropTweak {
-      hidden:          true,
+      shown:           Some(false),
       dim:             None,
       surface_opacity: Some(0.5),
       blur:            None,
@@ -578,7 +578,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
    capped
       .theme_backdrops
       .insert("../000-evil.theme.css".to_owned(), BackdropTweak {
-         hidden: true,
+         shown: Some(false),
          ..BackdropTweak::default()
       });
    capped
@@ -588,7 +588,7 @@ fn sanitize_cleans_theme_backdrops_and_reads_legacy_config_without_them() {
       capped
          .theme_backdrops
          .insert(format!("theme-{i:02}.theme.css"), BackdropTweak {
-            hidden: true,
+            shown: Some(false),
             ..BackdropTweak::default()
          });
    }

@@ -305,7 +305,7 @@ impl PhencordConfig {
       };
       let tweak = self.theme_backdrops.entry(theme.clone()).or_default();
       match change {
-         BackdropChange::Shown(shown) => tweak.hidden = !shown,
+         BackdropChange::Shown(shown) => tweak.shown = Some(shown),
          BackdropChange::Dim(dim) => tweak.dim = Some(dim),
          BackdropChange::SurfaceOpacity(opacity) => tweak.surface_opacity = Some(opacity),
          BackdropChange::Blur(blur) => tweak.blur = Some(blur),

@@ -93,6 +93,7 @@ pub(super) fn worn() -> Arc<Skin> {
 }
 
 /// Looks at the window again, for a new card of that many pixels, width first.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn dress(size: [usize; 2]) {
    let look = SOURCE.get().map_or(DISCORD, |source| source());
    wear(

@@ -218,4 +218,26 @@ fn draw_snow() {
    picture
       .save(std::path::Path::new(&folder).join("snow.png"))
       .expect("saved");
+
+   if let Ok(wallpaper) = std::env::var("SNOW_ON") {
+      let decoded = crate::picture::load_picture(std::path::Path::new(&wallpaper)).expect("image");
+      let cfg = phencord_common::BackdropConfig {
+         enabled: true,
+         dim: 0.0,
+         blur: 0.0,
+         fit: phencord_common::config::BackdropFit::Cover,
+         ..phencord_common::BackdropConfig::default()
+      };
+      let (w, h) = (1600u32, 1000u32);
+      let mut bgra = crate::render_cpu::render_backdrop_bgra(&decoded, w, h, &cfg).expect("bgra");
+      Painted::default().fall(&mut bgra, w as usize, 100.0, 1.5);
+      for pixel in bgra.chunks_mut(4) {
+         pixel.swap(0, 2);
+         pixel[3] = 255;
+      }
+      image::RgbaImage::from_raw(w, h, bgra)
+         .expect("size")
+         .save(std::path::Path::new(&folder).join("snow-new-year.png"))
+         .expect("saved");
+   }
 }

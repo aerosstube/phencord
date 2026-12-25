@@ -98,6 +98,6 @@ For the website and the lists of plugins no Rust is needed:
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_*.py'
-python3 scripts/build_site.py --out /tmp/phencord-www/phencord
-python3 -m http.server --directory /tmp/phencord-www # then open http://localhost:8000/phencord/
+python3 scripts/build_site.py --out /tmp/phencord-www
+python3 -m http.server --directory /tmp/phencord-www # then open http://localhost:8000/
 ```

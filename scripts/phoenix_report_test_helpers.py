@@ -42,6 +42,7 @@ def make_report(cpr: Any, fmt: str = "macho", arch: str = "arm64", schema: int =
     settings.update(
         visibility_guards=[], is_page_visible_rva=4100, push_rva=None,
         entry_grow_one_rva=4200, sidebar_entries_rva=4300,
+        host_state_drop_rva=4350,
         overlay_vec_push_rva=None, overlay_grow_one_rva=4400,
         icons={"names": ["Settings"]},
     )

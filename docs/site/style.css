@@ -287,7 +287,9 @@ span.part::before { background: linear-gradient(90deg, var(--ring) 50%, transpar
 .choice .stack img { display: none; }
 .choice:has(label:nth-child(1) :checked) img:nth-child(1), .choice:has(label:nth-child(2) :checked) img:nth-child(2),
 .choice:has(label:nth-child(3) :checked) img:nth-child(3), .choice:has(label:nth-child(4) :checked) img:nth-child(4),
-.choice:has(label:nth-child(5) :checked) img:nth-child(5) { display: block; }
+.choice:has(label:nth-child(5) :checked) img:nth-child(5), .choice:has(label:nth-child(6) :checked) img:nth-child(6),
+.choice:has(label:nth-child(7) :checked) img:nth-child(7) { display: block; }
+.sides { width: min(70rem, 100%); margin: 2.25rem auto 0; }
 /* site.js puts the new picture on top, and the one before stays below until the new one has come through. */
 .fades { display: grid; }
 .choice .fades img { display: block; grid-area: 1 / 1; visibility: hidden; }
@@ -296,7 +298,7 @@ span.part::before { background: linear-gradient(90deg, var(--ring) 50%, transpar
 .spools { position: relative; z-index: 3; display: flex; justify-content: center; gap: clamp(0.25rem, 4vw - 0.55rem, 2.5rem); margin-bottom: 2.75rem; }
 .spools label { position: relative; isolation: isolate; display: grid; justify-items: center; align-content: end; gap: 0.6rem; text-align: center; font: 600 1.0625rem/1.2 var(--narrow); color: var(--soft); cursor: pointer; }
 .spools input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.spools svg { width: 6.5rem; max-width: none; overflow: visible; transition: translate 0.15s; }
+.spools svg { width: min(6.5rem, 73vw / var(--all)); max-width: none; overflow: visible; transition: translate 0.15s; }
 .spools label:hover { color: var(--cream); }
 .spools label:hover svg { translate: 0 -2px; }
 .spools label:has(:checked) { color: var(--cream); }
@@ -491,7 +493,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   /* These two are in the foot as well. */
   .top nav a:nth-child(n + 5) { display: none; }
   .thread { --step: min(1.6px, (100vw - 9.6rem) / var(--all)); --line: calc(3 * var(--step)); --end: 0.4rem; height: 2.25rem; }
-  .spools svg { width: clamp(2.7rem, 13.5vw, 5rem); }
+  .spools svg { width: clamp(2.5rem, 67.5vw / var(--all), 5rem); }
   .spools label { width: min-content; font-size: clamp(0.75rem, 3.4vw, 0.9375rem); }
   .channels { display: block; }
   .channels .pinned > img { aspect-ratio: 302 / 398; object-fit: cover; object-position: top; }

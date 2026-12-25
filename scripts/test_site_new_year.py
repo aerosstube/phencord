@@ -56,10 +56,13 @@ class DressTests(unittest.TestCase):
 
     def test_every_picture_is_used_and_exists(self):
         script = (SITE / "new-year.js").read_text(encoding="utf-8")
-        sizes = [f"media/new-year/theme-{width}.webp" for width in (800, 1600)]
-        named = {*re.findall(r"media/new-year/[\w-]+\.webp", STYLE), *(f"media/new-year/{name}" for name in re.findall(r"file\('([\w-]+\.webp)'\)", script)), *sizes}
+        named = set(re.findall(r"media/new-year/[\w-]+\.webp", STYLE + script))
         self.assertEqual(named, {f"media/new-year/{path.name}" for path in PICTURES})
         self.assertLessEqual(named | {"new-year.css", "new-year.js"}, set(site.build("https://example.org/")))
+
+    def test_the_theme_that_goes_first_has_a_spool_on_the_first_page(self):
+        self.assertIn("=== 'New Year'", (SITE / "new-year.js").read_text(encoding="utf-8"))
+        self.assertIn("<span>New Year</span>", site.build("https://example.org/")["index.html"])
 
     def test_the_pictures_are_light(self):
         self.assertLessEqual(sum(path.stat().st_size for path in PICTURES), 400_000)

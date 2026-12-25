@@ -24,7 +24,7 @@ pub struct MessageLatencySettings {
    #[setting(
       key = "latency",
       label = "Latency",
-      description = "Threshold in seconds for latency indicator",
+      description = "Seconds a message has to be late before the delay appears after its text",
       default = 2.0,
       min = 0.0,
       max = 300.0,
@@ -35,14 +35,14 @@ pub struct MessageLatencySettings {
    #[setting(
       key = "detectDiscordKotlin",
       label = "Detect Discord Kotlin",
-      description = "Detect old Discord Android clients",
+      description = "Also mark every message from an old Discord app on Android",
       default = true
    )]
    pub detect_discord_kotlin: bool,
    #[setting(
       key = "showMillis",
       label = "Show Millis",
-      description = "Show milliseconds",
+      description = "Write the delay with milliseconds, like 2.345s instead of 2s",
       default = false
    )]
    pub show_millis:           bool,

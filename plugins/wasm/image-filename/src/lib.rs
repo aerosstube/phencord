@@ -53,7 +53,7 @@ pub struct ImageFilenameSettings {
    #[setting(
       key = "showFullUrl",
       label = "Show Full Url",
-      description = "Show the full URL of the image instead of just the file name. Always enabled for GIFs because they usually have no meaningful file name",
+      description = "Show the full link instead of the file name. GIFs always show the link.",
       default = false
    )]
    pub show_full_url: bool,

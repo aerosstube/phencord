@@ -198,7 +198,10 @@ fn manifest_matches_native_spec() {
    let s = &m.base.settings[0];
    assert_eq!(s.key, "reactionCount");
    assert_eq!(s.label, "Reaction Count");
-   assert_eq!(s.description, "Number of reactions (0-42)");
+   assert_eq!(
+      s.description,
+      "How many quick reactions appear over a message"
+   );
    assert!(!s.requires_restart);
    match &s.kind {
       SettingKind::Number(r) => {

@@ -74,7 +74,7 @@ pub struct MemberCountSettings {
    #[setting(
       key = "toolTip",
       label = "Tool Tip",
-      description = "Show member count on the server tooltip",
+      description = "Show how many members a server has and how many are online when you point at its icon",
       default = true,
       requires_restart = false
    )]
@@ -82,7 +82,7 @@ pub struct MemberCountSettings {
    #[setting(
       key = "memberList",
       label = "Member List",
-      description = "Show member count in the member list",
+      description = "Show above the member list how many members the server has and how many are online",
       default = true,
       requires_restart = false
    )]
@@ -90,7 +90,7 @@ pub struct MemberCountSettings {
    #[setting(
       key = "voiceActivity",
       label = "Voice Activity",
-      description = "Show voice activity with member count in the member list",
+      description = "Also show above the member list how many people are in voice. Needs Member List to be on.",
       default = true
    )]
    pub voice_activity: bool,

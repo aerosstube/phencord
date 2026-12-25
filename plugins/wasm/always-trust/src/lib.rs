@@ -23,7 +23,7 @@ pub struct AlwaysTrustSettings {
    #[setting(
       key = "file",
       label = "File",
-      description = "Remove the 'Potentially Dangerous Download' popup when opening links",
+      description = "Skip the warning about potentially dangerous downloads",
       default = true
    )]
    pub file: bool,

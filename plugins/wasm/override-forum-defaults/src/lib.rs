@@ -29,7 +29,7 @@ pub struct OverrideForumDefaultsSettings {
    #[setting(
       key = "defaultLayout",
       label = "Default Layout",
-      description = "Which layout to use as default",
+      description = "The layout a forum opens with",
       default = "1",
       options = [("List", "1"), ("Gallery", "2")],
       requires_restart = false
@@ -38,7 +38,7 @@ pub struct OverrideForumDefaultsSettings {
    #[setting(
       key = "defaultSortOrder",
       label = "Default Sort Order",
-      description = "Which sort order to use as default",
+      description = "The order of posts a forum opens with",
       default = "0",
       options = [("Recently Active", "0"), ("Date Posted", "1")],
       requires_restart = false

@@ -41,11 +41,11 @@ pub struct ShowMeYourNameSettings {
    #[setting(
         key = "mode",
         label = "Mode",
-        description = "How to display usernames and nicks",
+        description = "What chat shows as the name of a person. With two names, the second one stands in parentheses.",
         default = "user-nick",
         options = [
-            ("Username then nickname", "user-nick"),
-            ("Nickname then username", "nick-user"),
+            ("Username (Nickname)", "user-nick"),
+            ("Nickname (Username)", "nick-user"),
             ("Username only", "user"),
             ("Nickname only", "nick"),
         ],
@@ -55,12 +55,12 @@ pub struct ShowMeYourNameSettings {
    #[setting(
         key = "friendNicknames",
         label = "Friend Nicknames",
-        description = "How to prioritise friend nicknames over server nicknames",
+        description = "Where to use the nicknames you gave your friends",
         default = "dms",
         options = [
-            ("Show friend nicknames only in direct messages", "dms"),
-            ("Prefer friend nicknames over server nicknames", "always"),
-            ("Prefer server nicknames over friend nicknames", "fallback"),
+            ("In direct messages only", "dms"),
+            ("Everywhere, ahead of server nicknames", "always"),
+            ("Everywhere without a server nickname", "fallback"),
         ],
         requires_restart = false
     )]
@@ -68,7 +68,7 @@ pub struct ShowMeYourNameSettings {
    #[setting(
       key = "displayNames",
       label = "Display Names",
-      description = "Use display names in place of usernames",
+      description = "Write the display name people picked for themselves where their username would stand",
       default = false,
       requires_restart = false
    )]
@@ -76,7 +76,7 @@ pub struct ShowMeYourNameSettings {
    #[setting(
       key = "inReplies",
       label = "In Replies",
-      description = "Also apply functionality to reply previews",
+      description = "Also change the names in reply previews",
       default = false,
       requires_restart = false
    )]

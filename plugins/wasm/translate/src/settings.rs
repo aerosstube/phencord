@@ -24,7 +24,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "receivedOutput",
       label = "Received Output",
-      description = "Language you want to read them in, like en",
+      description = "Language you want to read messages in, like en",
       default = "en",
       placeholder = "en",
       requires_restart = false
@@ -51,13 +51,13 @@ pub struct TranslateSettings {
    #[setting(
         key = "service",
         label = "Service",
-        description = "Translation provider",
+        description = "Who translates your text. DeepL and Kagi need a key from your account there.",
         default = "google",
         options = [
             ("Google Translate", "google"),
-            ("DeepL Free (API key required)", "deepl"),
-            ("DeepL Pro (API key required)", "deepl-pro"),
-            ("Kagi Translate (API key required)", "kagi"),
+            ("DeepL Free, with your key", "deepl"),
+            ("DeepL Pro, with your key", "deepl-pro"),
+            ("Kagi Translate, with your session token", "kagi"),
         ],
         requires_restart = false
     )]
@@ -65,7 +65,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "deeplApiKey",
       label = "DeepL API Key",
-      description = "Your DeepL API key from deepl.com/your-account",
+      description = "Key for DeepL Free or DeepL Pro, not needed for the others. You find it in your account on deepl.com.",
       default = "",
       placeholder = "DeepL API key",
       requires_restart = false
@@ -74,7 +74,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "kagiSession",
       label = "Kagi Session",
-      description = "Your Kagi session token from kagi.com/settings?p=user_details",
+      description = "Session token for Kagi Translate, not needed for the others. You find it in your settings on kagi.com.",
       default = "",
       placeholder = "Kagi session token",
       requires_restart = false
@@ -83,7 +83,7 @@ pub struct TranslateSettings {
    #[setting(
       key = "autoTranslate",
       label = "Reuse Translations",
-      description = "When you send the same words again, send the translation you made of them before. Other messages go out as you typed them.",
+      description = "Send your earlier translation when you type the same words again. Other messages go out as you typed them.",
       default = false,
       requires_restart = false
    )]

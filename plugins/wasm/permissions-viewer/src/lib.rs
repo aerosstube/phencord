@@ -76,7 +76,7 @@ pub struct PermissionsViewerSettings {
    #[setting(
         key = "permissionsSortOrder",
         label = "Permissions Sort Order",
-        description = "The sort method used for defining which role grants an user a certain permission",
+        description = "Which role is named when more than one gives the same permission",
         default = "0",
         options = [
             ("Highest Role", "0"),

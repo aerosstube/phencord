@@ -28,7 +28,7 @@ pub struct UnlockedAvatarZoomSettings {
    #[setting(
       key = "zoomMultiplier",
       label = "Zoom Multiplier",
-      description = "Zoom multiplier",
+      description = "How far you can zoom in when you crop a new avatar. Up to 2x changes nothing, Discord allows that itself.",
       default = 4.0,
       min = 1.0,
       max = 16.0,

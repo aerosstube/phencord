@@ -37,7 +37,7 @@ pub struct SendTimestampsSettings {
    #[setting(
       key = "replaceMessageContents",
       label = "Replace Message Contents",
-      description = "Replace timestamps in message contents",
+      description = "Turn times in backticks or after /ts into timestamps. The plugin does nothing when this is off.",
       default = true
    )]
    pub replace_message_contents: bool,

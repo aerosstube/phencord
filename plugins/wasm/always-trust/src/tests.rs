@@ -36,7 +36,7 @@ fn manifest_matches_catalog_and_least_privilege_grants() {
    assert_eq!(file.label, "File");
    assert_eq!(
       file.description,
-      "Remove the 'Potentially Dangerous Download' popup when opening links"
+      "Skip the warning about potentially dangerous downloads"
    );
    assert_eq!(file.kind, SettingKind::Bool(true));
    assert!(!file.requires_restart);

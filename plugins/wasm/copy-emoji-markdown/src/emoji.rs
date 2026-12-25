@@ -14,7 +14,7 @@ pub struct CopyEmojiMarkdownSettings {
    #[setting(
       key = "copyUnicode",
       label = "Copy Unicode",
-      description = "Copy the raw unicode character instead of :name: for default emojis (👽)",
+      description = "Copy standard emoji as they are. When this is off, some common ones become a name like :alien: instead.",
       default = true,
       requires_restart = false
    )]

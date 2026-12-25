@@ -28,7 +28,7 @@ pub struct CustomIdleSettings {
    #[setting(
       key = "idleTimeout",
       label = "Idle Timeout",
-      description = "Minutes before Discord goes idle (0 to disable auto-idle)",
+      description = "Minutes without mouse or keyboard until you show as idle. Enter 0 to never go idle.",
       default = 10.0,
       min = 0.0,
       max = 1440.0,

@@ -19,7 +19,7 @@ pub struct SecretRingToneSettings {
    #[setting(
       key = "onlySnow",
       label = "Only Snow",
-      description = "Only play the Snow Halation Theme",
+      description = "Play the Snow Halation ringtone for every call instead of the rare one",
       default = false
    )]
    pub only_snow: bool,
@@ -132,7 +132,7 @@ mod tests {
       assert_eq!(manifest.settings[0].label, "Only Snow");
       assert_eq!(
          manifest.settings[0].description,
-         "Only play the Snow Halation Theme"
+         "Play the Snow Halation ringtone for every call instead of the rare one"
       );
       assert_eq!(manifest.settings[0].kind, SettingKind::Bool(false));
    }

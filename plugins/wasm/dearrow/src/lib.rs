@@ -72,7 +72,7 @@ pub struct DearrowSettings {
    #[setting(
       key = "hideButton",
       label = "Hide Button",
-      description = "Hides the Dearrow button from YouTube embeds",
+      description = "Leave out the button on YouTube cards that switches between the old and the new title",
       default = false,
       requires_restart = false
    )]
@@ -80,10 +80,10 @@ pub struct DearrowSettings {
    #[setting(
         key = "replaceElements",
         label = "Replace Elements",
-        description = "Choose which elements of the embed will be replaced. Pictures change only in messages loaded from now on.",
+        description = "What to replace on YouTube cards. Pictures change only in messages loaded from now on.",
         default = "0",
         options = [
-            ("Everything (Titles & Thumbnails)", "0"),
+            ("Titles and thumbnails", "0"),
             ("Titles", "1"),
             ("Thumbnails", "2"),
         ],
@@ -93,7 +93,7 @@ pub struct DearrowSettings {
    #[setting(
       key = "dearrowByDefault",
       label = "Dearrow By Default",
-      description = "Dearrow videos automatically",
+      description = "Replace titles and thumbnails right away. When this is off, a video changes only after you press its button.",
       default = true,
       requires_restart = false
    )]

@@ -29,12 +29,12 @@ pub struct ShowHiddenChannelsSettings {
    #[setting(
         key = "channelFilter",
         label = "Channel Filter",
-        description = "Which hidden channels to show. Other hidden channels only show their name and topic if Discord didn't hide them, but in voice channels you can still see who's connected.",
+        description = "Which hidden channels to list",
         default = "0",
         options = [
             ("All hidden channels", "0"),
-            ("Only voice and stage channels", "1"),
-            ("Only voice and stage channels with users connected", "2")
+            ("Voice and stage channels", "1"),
+            ("Voice and stage channels with people in them", "2")
         ],
         requires_restart = false
     )]

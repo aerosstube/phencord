@@ -32,7 +32,7 @@ pub struct ShowAllMessageButtonsSettings {
    #[setting(
       key = "noReactions",
       label = "Hide Quick Reactions",
-      description = "Hide the quick reaction buttons in the expanded message actions bar",
+      description = "Leave the quick reactions out of the row of buttons",
       default = false
    )]
    pub no_reactions: bool,

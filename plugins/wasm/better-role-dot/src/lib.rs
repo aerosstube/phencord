@@ -60,14 +60,14 @@ pub struct BetterRoleDotSettings {
    #[setting(
       key = "bothStyles",
       label = "Both Styles",
-      description = "Show both role dot and coloured names",
+      description = "Color names in chat and in the member list too, not only the role dot",
       default = false
    )]
    pub both_styles:                       bool,
    #[setting(
       key = "copyRoleColorInProfilePopout",
       label = "Copy Role Color In Profile Popout",
-      description = "Allow click on role dot in profile popout to copy role color",
+      description = "Also copy the color when you click a role's dot on a profile",
       default = false
    )]
    pub copy_role_color_in_profile_popout: bool,

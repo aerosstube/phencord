@@ -72,7 +72,7 @@ pub struct ShowTimeoutDurationSettings {
    #[setting(
         key = "displayStyle",
         label = "Display Style",
-        description = "How to display the timeout duration. In the Tooltip shows a clock in the member list, the time appears when you point at it.",
+        description = "Where to show how long a timeout still lasts. With the tooltip there is only a clock in the member list to point at.",
         default = "ssalggnikool",
         options = [
             ("In the Tooltip", "tooltip"),

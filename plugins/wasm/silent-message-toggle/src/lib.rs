@@ -39,14 +39,14 @@ pub struct SilentMessageToggleSettings {
    #[setting(
       key = "persistState",
       label = "Persist State",
-      description = "Whether to persist the state of the silent message toggle when changing channels",
+      description = "Keep sending silently after you open another channel",
       default = false
    )]
    pub persist_state: bool,
    #[setting(
       key = "autoDisable",
       label = "Auto Disable",
-      description = "Automatically disable the silent message toggle again after sending one",
+      description = "Go back to normal messages after one silent message",
       default = true
    )]
    pub auto_disable:  bool,

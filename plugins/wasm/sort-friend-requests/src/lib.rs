@@ -102,7 +102,7 @@ pub struct SortFriendRequestsSettings {
    #[setting(
       key = "showDates",
       label = "Show Dates",
-      description = "Show dates on friend requests",
+      description = "Show the day each incoming friend request arrived",
       default = true,
       requires_restart = false
    )]

@@ -60,7 +60,7 @@ pub struct UserMessagesPronounsSettings {
    #[setting(
         key = "pronounsFormat",
         label = "Pronouns Format",
-        description = "The format for pronouns to appear in chat",
+        description = "How pronouns look next to the time of a message, he/him or He/Him",
         default = "LOWERCASE",
         options = [
             ("Lowercase", "LOWERCASE"),
@@ -72,7 +72,7 @@ pub struct UserMessagesPronounsSettings {
    #[setting(
       key = "showSelf",
       label = "Show Self",
-      description = "Enable or disable showing pronouns for yourself",
+      description = "Show your own pronouns next to your messages too",
       default = true,
       requires_restart = false
    )]

@@ -236,7 +236,7 @@ pub(super) fn apply_plugin_scan_rules(
             let store = actions_platform_supported(platform) && s.actions_store;
             for (note, applies) in [
                 (
-                    "Discord's list of people in voice channels cannot be read here, so \"Only voice and stage channels with users connected\" also shows the empty ones.",
+                    "Discord's list of people in voice channels cannot be read here, so \"Voice and stage channels with people in them\" also shows the empty ones.",
                     !store,
                 ),
                 (

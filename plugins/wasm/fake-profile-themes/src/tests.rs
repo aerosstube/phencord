@@ -92,7 +92,10 @@ fn manifest_matches_catalog_exactly() {
    let def = &m.settings[0];
    assert_eq!(def.key, "nitroFirst");
    assert_eq!(def.label, "Nitro First");
-   assert_eq!(def.description, "Default color source if both are present");
+   assert_eq!(
+      def.description,
+      "Does nothing yet, because Phencord does not color profiles"
+   );
    assert!(!def.requires_restart);
    match &def.kind {
       SettingKind::Select(spec) => {

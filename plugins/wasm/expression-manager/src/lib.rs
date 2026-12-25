@@ -86,7 +86,7 @@ pub struct ExpressionManagerSettings {
    #[setting(
       key = "editAndDelete",
       label = "Edit And Delete",
-      description = "Add Clone Emoji, Rename, and Delete options to expression context menus",
+      description = "Offer to clone emoji, and to rename or delete emoji and stickers, when you right-click a message",
       default = true
    )]
    pub edit_and_delete: bool,
@@ -94,7 +94,7 @@ pub struct ExpressionManagerSettings {
    #[setting(
       key = "stickerCopyAndOpen",
       label = "Sticker Copy And Open",
-      description = "Add \"Copy Sticker Link\" and \"Open Sticker Link\" options to the sticker context menu",
+      description = "Offer to copy the link of a sticker and open its picture when you right-click a message",
       default = true
    )]
    pub sticker_copy_and_open: bool,
@@ -102,7 +102,7 @@ pub struct ExpressionManagerSettings {
    #[setting(
       key = "cloneGuildId",
       label = "Clone Guild ID",
-      description = "Optional server ID to clone emojis into (defaults to the active server)",
+      description = "ID of the server that gets cloned emoji. Empty means the server you have open.",
       default = "",
       placeholder = "123456789012345678"
    )]
@@ -111,7 +111,7 @@ pub struct ExpressionManagerSettings {
    #[setting(
       key = "cloneEmojiName",
       label = "Clone Emoji Name",
-      description = "Optional name (A-Za-z0-9_, 2-32 chars) for cloned emojis",
+      description = "Name for cloned emoji, 2 to 32 letters, numbers or underscores. Empty keeps the old name.",
       default = "",
       placeholder = "my_emoji"
    )]
@@ -120,7 +120,7 @@ pub struct ExpressionManagerSettings {
    #[setting(
       key = "renameValue",
       label = "Rename Value",
-      description = "New name used by Rename Guild Emoji (2-32 ASCII chars) and Rename Guild Sticker (2-30 chars)",
+      description = "New name for an emoji or sticker that you rename from the right-click menu, at least 2 characters",
       default = "",
       placeholder = "new_name"
    )]
@@ -129,7 +129,7 @@ pub struct ExpressionManagerSettings {
    #[setting(
       key = "stickerTagsValue",
       label = "Sticker Tags Value",
-      description = "Emoji or tags used by Rename Guild Sticker (falls back to cached sticker tags)",
+      description = "Emoji or words that help find a sticker, set when you rename it. Empty keeps the old ones.",
       default = "",
       placeholder = "😀"
    )]

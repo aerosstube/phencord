@@ -14,42 +14,42 @@ pub struct ViewRawSettings {
    #[setting(
       key = "messageContextMenu",
       label = "Message Context Menu",
-      description = "Show in message context menu",
+      description = "Add View Raw to the right-click menu of messages",
       default = false
    )]
    pub message_context_menu: bool,
    #[setting(
       key = "sortKeys",
       label = "Sort Keys",
-      description = "Alphabetically sort the keys of the raw data.",
+      description = "Put the fields of the copied data in alphabetical order",
       default = true
    )]
    pub sort_keys:            bool,
    #[setting(
       key = "stripSensitiveData",
       label = "Strip Sensitive Data",
-      description = "Remove sensitive data from the raw data, such as your email and phone number.",
+      description = "Leave email addresses, phone numbers, tokens and other private data out of what you copy",
       default = true
    )]
    pub strip_sensitive_data: bool,
    #[setting(
       key = "showRawMessage",
       label = "Show Raw Message",
-      description = "Allow viewing raw JSON data of messages",
+      description = "Show a button on messages that copies their data. View Raw in their right-click menu needs this too.",
       default = true
    )]
    pub show_raw_message:     bool,
    #[setting(
       key = "showRawGuild",
       label = "Show Raw Guild",
-      description = "Allow viewing raw JSON data of servers",
+      description = "Add View Raw to the right-click menu of servers and channels",
       default = true
    )]
    pub show_raw_guild:       bool,
    #[setting(
       key = "showRawUser",
       label = "Show Raw User",
-      description = "Allow viewing raw JSON data of users",
+      description = "Add View Raw to the right-click menu of people",
       default = true
    )]
    pub show_raw_user:        bool,

@@ -63,7 +63,7 @@ pub struct NoBlockedMessagesSettings {
    #[setting(
       key = "ignoreMessages",
       label = "Ignore Messages",
-      description = "Completely ignores incoming messages from blocked and ignored (if enabled) users",
+      description = "Empty new messages from people you blocked or ignored as soon as they arrive",
       default = false,
       requires_restart = false
    )]
@@ -71,7 +71,7 @@ pub struct NoBlockedMessagesSettings {
    #[setting(
       key = "applyToIgnoredUsers",
       label = "Apply To Ignored Users",
-      description = "Additionally apply to 'ignored' users",
+      description = "Hide messages from people you ignored too, not only from those you blocked",
       default = true
    )]
    pub apply_to_ignored_users: bool,

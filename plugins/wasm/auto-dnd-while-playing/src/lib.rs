@@ -27,7 +27,7 @@ pub struct AutoDndSettings {
    #[setting(
         key = "statusToSet",
         label = "Status To Set",
-        description = "Status to set while playing a game",
+        description = "Status you get while you play a game. If you are invisible, nothing changes.",
         default = "dnd",
         options = [
             ("Online", "online"),

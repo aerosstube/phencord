@@ -63,7 +63,7 @@ pub struct DecorSettings {
    #[setting(
       key = "changeDecoration",
       label = "Change Decoration",
-      description = "",
+      description = "The code or address of a decoration. It only puts Decor Active on your own profile, where only you see it.",
       default = "",
       placeholder = "Decor preset hash or asset URL",
       requires_restart = false
@@ -72,7 +72,7 @@ pub struct DecorSettings {
    #[setting(
       key = "agreedToGuidelines",
       label = "Agreed To Guidelines",
-      description = "Agreed to guidelines",
+      description = "Agree to Decor's guidelines, which hides the line about them on your profile",
       default = false,
       requires_restart = false
    )]

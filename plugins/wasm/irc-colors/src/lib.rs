@@ -50,7 +50,7 @@ pub struct IrcColorsSettings {
    #[setting(
       key = "lightness",
       label = "Lightness",
-      description = "Lightness, in %. Change if the colors are too light or too dark",
+      description = "How light the name colors are, from 0 for black to 100 for white",
       default = 70.0,
       min = 0.0,
       max = 100.0,
@@ -61,7 +61,7 @@ pub struct IrcColorsSettings {
    #[setting(
       key = "saturation",
       label = "Saturation",
-      description = "Saturation, in %. Change if the colors are too vibrant or dull",
+      description = "How strong the name colors are, from 0 for gray to 100 for full color",
       default = 100.0,
       min = 0.0,
       max = 100.0,
@@ -72,7 +72,7 @@ pub struct IrcColorsSettings {
    #[setting(
       key = "seed",
       label = "Seed",
-      description = "Changing this will shuffle everyone's username color to a new color",
+      description = "Any word or number. A new one gives everybody a different color.",
       default = "",
       placeholder = "Optional seed"
    )]
@@ -80,21 +80,21 @@ pub struct IrcColorsSettings {
    #[setting(
       key = "memberListColors",
       label = "Member List Colors",
-      description = "Replace role colors in the member list",
+      description = "Color names in the member list too, in place of their role colors",
       default = true
    )]
    pub member_list_colors:                      bool,
    #[setting(
       key = "applyColorOnlyToUsersWithoutColor",
       label = "Apply Color Only To Users Without Color",
-      description = "Apply colors only to users who don't have a predefined color",
+      description = "Color only names that have no role color",
       default = false
    )]
    pub apply_color_only_to_users_without_color: bool,
    #[setting(
       key = "applyColorOnlyInDms",
       label = "Apply Color Only In DMs",
-      description = "Apply colors only in direct messages; do not apply colors in servers.",
+      description = "Color names only in direct messages and group chats, not on servers",
       default = false
    )]
    pub apply_color_only_in_dms:                 bool,

@@ -77,7 +77,7 @@ pub struct ShowConnectionsSettings {
    #[setting(
         key = "iconSpacing",
         label = "Icon Spacing",
-        description = "Icon margin",
+        description = "Space between the icons of linked accounts",
         default = "1",
         options = [("Compact", "0"), ("Cozy", "1"), ("Roomy", "2")]
     )]

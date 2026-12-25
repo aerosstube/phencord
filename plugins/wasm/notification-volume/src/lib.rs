@@ -18,7 +18,7 @@ pub struct NotificationVolumeSettings {
    #[setting(
       key = "notificationVolume",
       label = "Notification Volume",
-      description = "Notification volume",
+      description = "How loud message, call and interface sounds are",
       default = 100.0,
       min = 0.0,
       max = 100.0,
@@ -132,7 +132,10 @@ mod tests {
       assert_eq!(manifest.settings.len(), 1);
       assert_eq!(manifest.settings[0].key, "notificationVolume");
       assert_eq!(manifest.settings[0].label, "Notification Volume");
-      assert_eq!(manifest.settings[0].description, "Notification volume");
+      assert_eq!(
+         manifest.settings[0].description,
+         "How loud message, call and interface sounds are"
+      );
       assert_eq!(
          manifest.settings[0].kind,
          SettingKind::Number(NumberRange {

@@ -26,16 +26,16 @@ pub struct NoServerEmojisSettings {
    #[setting(
       key = "shownEmojis",
       label = "Shown Emojis",
-      description = "The types of emojis to show in the autocomplete menu.",
+      description = "Which emoji the suggestions show while you type. The choice with the current server does not work right yet.",
       default = "onlyUnicode",
       options = [
-         ("Only unicode emojis", "onlyUnicode"),
+         ("Standard emoji only", "onlyUnicode"),
          (
-            "Unicode emojis and server emojis from current server",
+            "Standard emoji and those of the current server",
             "currentServer"
          ),
          (
-            "Unicode emojis and all server emojis (Discord default)",
+            "All emoji, as Discord does it",
             "all"
          ),
       ],

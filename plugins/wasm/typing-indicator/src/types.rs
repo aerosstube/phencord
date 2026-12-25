@@ -26,35 +26,35 @@ pub struct TypingIndicatorSettings {
    #[setting(
       key = "includeCurrentChannel",
       label = "Include Current Channel",
-      description = "Whether to show the typing indicator for the currently selected channel",
+      description = "Mark the channel you have open too when somebody types in it",
       default = true
    )]
    pub include_current_channel: bool,
    #[setting(
       key = "includeMutedChannels",
       label = "Include Muted Channels",
-      description = "Whether to show the typing indicator for muted channels.",
+      description = "Mark channels and servers you muted too when somebody types there",
       default = false
    )]
    pub include_muted_channels:  bool,
    #[setting(
       key = "includeIgnoredUsers",
       label = "Include Ignored Users",
-      description = "Whether to show the typing indicator for ignored users.",
+      description = "Include people you ignore among those who are typing",
       default = false
    )]
    pub include_ignored_users:   bool,
    #[setting(
       key = "includeBlockedUsers",
       label = "Include Blocked Users",
-      description = "Whether to show the typing indicator for blocked users.",
+      description = "Include people you blocked among those who are typing",
       default = false
    )]
    pub include_blocked_users:   bool,
    #[setting(
         key = "indicatorMode",
         label = "Indicator Mode",
-        description = "How should the indicator be displayed?",
+        description = "What stands next to a channel while somebody types there. Servers and direct messages always show dots.",
         default = "3",
         options = [
             ("Avatars and dots", "3"),

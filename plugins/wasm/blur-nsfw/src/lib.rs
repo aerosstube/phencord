@@ -38,7 +38,7 @@ pub struct BlurNsfwSettings {
    #[setting(
       key = "ignoredChannels",
       label = "Ignored Channels",
-      description = "List of channel IDs to not hide attachments in, separated by a space or comma",
+      description = "IDs of channels that stay uncovered, separated by spaces or commas",
       default = "",
       placeholder = "123456789012345678, ...",
       requires_restart = false

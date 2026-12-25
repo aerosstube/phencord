@@ -45,7 +45,7 @@ pub struct FixImagesQualitySettings {
    #[setting(
       key = "originalImagesInChat",
       label = "Original Images In Chat",
-      description = "Also load the original image in Chat. Original files are bigger, so chats use more traffic and memory",
+      description = "Load the originals of large images and GIFs too, which uses more data and memory",
       default = false,
       requires_restart = false
    )]

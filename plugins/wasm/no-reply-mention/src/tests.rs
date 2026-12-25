@@ -106,7 +106,7 @@ fn no_reply_mention_keeps_text_mentions_and_uses_the_lists() {
       Verdict::Pass
    );
 
-   // "Only ping the listed": listed author or author role keeps Discord's ping.
+   // "Only the two lists": listed author or author role keeps Discord's ping.
    for (key, list) in [("userList", "42, 1234"), ("roleList", "500")] {
       let mut host = MockHostV2::for_plugin::<NoReplyMention>();
       host.v1.set_string(key, list);
@@ -142,8 +142,8 @@ fn no_reply_mention_keeps_text_mentions_and_uses_the_lists() {
       Verdict::Modified(_)
    ));
 
-   // "Do not ping the listed": listed author is silenced, everybody else is
-   // pinged.
+   // "Everyone except the two lists": listed author is silenced, everybody else
+   // is pinged.
    let mut host_exempt = MockHostV2::for_plugin::<NoReplyMention>();
    host_exempt.v1.set_string("userList", "42");
    host_exempt.v1.set_string("shouldPingListed", "false");

@@ -20,35 +20,35 @@ pub struct RelationshipNotifierSettings {
    #[setting(
       key = "offlineRemovals",
       label = "Offline Removals",
-      description = "Notify you when starting discord if you were removed while offline.",
+      description = "Tell you at startup who removed you while Discord was closed",
       default = true
    )]
    pub offline_removals:       bool,
    #[setting(
       key = "friends",
       label = "Friends",
-      description = "Notify when a friend removes you",
+      description = "Notify when somebody is no longer your friend, also when you removed them yourself",
       default = true
    )]
    pub friends:                bool,
    #[setting(
       key = "friendRequestCancels",
       label = "Friend Request Cancels",
-      description = "Notify when a friend request is cancelled",
+      description = "Notify when a friend request is taken back or declined, also when you did it yourself",
       default = true
    )]
    pub friend_request_cancels: bool,
    #[setting(
       key = "servers",
       label = "Servers",
-      description = "Notify when removed from a server",
+      description = "Notify when you are no longer in a server, also when you left it yourself",
       default = true
    )]
    pub servers:                bool,
    #[setting(
       key = "groups",
       label = "Groups",
-      description = "Notify when removed from a group chat",
+      description = "Notify when you are no longer in a group chat, also when you left it yourself",
       default = true
    )]
    pub groups:                 bool,

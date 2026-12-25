@@ -62,7 +62,7 @@ pub struct AccountPanelServerProfileSettings {
    #[setting(
       key = "prioritizeServerProfile",
       label = "Prioritize Server Profile",
-      description = "Prioritize Server Profile when left clicking your account panel",
+      description = "Open your server profile with a left click and your main profile with a right click",
       default = false
    )]
    pub prioritize_server_profile: bool,

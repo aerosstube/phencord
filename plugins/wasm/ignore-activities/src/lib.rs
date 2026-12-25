@@ -30,14 +30,14 @@ pub struct IgnoreActivitiesSettings {
    #[setting(
       key = "importCustomRPC",
       label = "Import Custom RPC",
-      description = "Treat the CustomRPC application ID as if it were in Ids List",
+      description = "Treat the activities from CustomRPC and MusicRichPresence as if they were in Ids List",
       default = false
    )]
    pub import_custom_rpc:  bool,
    #[setting(
         key = "listMode",
         label = "List Mode",
-        description = "Change the mode of the filter list",
+        description = "Whitelist shows only the apps in Ids List. Blacklist hides them.",
         default = "0",
         options = [("Whitelist", "0"), ("Blacklist", "1")]
     )]
@@ -45,7 +45,7 @@ pub struct IgnoreActivitiesSettings {
    #[setting(
       key = "idsList",
       label = "Ids List",
-      description = "Application IDs or names, separated by commas. Whitelist: only these are shown. Blacklist: these are hidden",
+      description = "IDs or names of apps, separated by commas",
       default = "",
       placeholder = "Comma-separated application IDs or names"
    )]
@@ -53,42 +53,42 @@ pub struct IgnoreActivitiesSettings {
    #[setting(
       key = "ignorePlaying",
       label = "Ignore Playing",
-      description = "Ignore all playing activities (These are usually game and RPC activities)",
+      description = "Hide games and most other apps",
       default = false
    )]
    pub ignore_playing:     bool,
    #[setting(
       key = "ignoreStreaming",
       label = "Ignore Streaming",
-      description = "Ignore all streaming activities",
+      description = "Hide activities that say you are streaming",
       default = false
    )]
    pub ignore_streaming:   bool,
    #[setting(
       key = "ignoreListening",
       label = "Ignore Listening",
-      description = "Ignore all listening activities (These are usually Spotify activities)",
+      description = "Hide what you listen to, for example on Spotify",
       default = false
    )]
    pub ignore_listening:   bool,
    #[setting(
       key = "ignoreWatching",
       label = "Ignore Watching",
-      description = "Ignore all watching activities",
+      description = "Hide activities that say you are watching something",
       default = false
    )]
    pub ignore_watching:    bool,
    #[setting(
       key = "ignoreCompeting",
       label = "Ignore Competing",
-      description = "Ignore all competing activities (These are normally special game activities)",
+      description = "Hide activities that say you are competing",
       default = false
    )]
    pub ignore_competing:   bool,
    #[setting(
       key = "ignoredActivities",
       label = "Ignored Activities",
-      description = "Application IDs or names that are always hidden",
+      description = "IDs or names of apps that are always hidden, separated by commas",
       default = "[]",
       placeholder = "JSON array of ignored activity IDs or names"
    )]

@@ -112,7 +112,10 @@ fn manifest_matches_catalog_and_grants() {
    let s = &m.base.settings[0];
    assert_eq!(s.key, "showDates");
    assert_eq!(s.label, "Show Dates");
-   assert_eq!(s.description, "Show dates on friend requests");
+   assert_eq!(
+      s.description,
+      "Show the day each incoming friend request arrived"
+   );
    assert!(!s.requires_restart);
    assert_eq!(s.kind, SettingKind::Bool(true));
 }

@@ -31,7 +31,7 @@ pub struct CharacterCounterSettings {
    #[setting(
       key = "colorEffects",
       label = "Color Effects",
-      description = "Enable yellow/red colouring as you get closer to the character limit",
+      description = "Turn the number yellow and then red as you get close to the limit",
       default = true
    )]
    pub color_effects: bool,

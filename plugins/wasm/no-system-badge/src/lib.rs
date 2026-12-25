@@ -14,7 +14,7 @@ use phencord_sdk::{
    PluginV2,
 };
 
-/// Disables the taskbar and system tray unread count badge.
+/// Removes the unread badge from the Dock, the taskbar and the tray icon.
 #[phencord_sdk::plugin_v2(
     id = "noSystemBadge.discordDesktop",
     name = "NoSystemBadge",

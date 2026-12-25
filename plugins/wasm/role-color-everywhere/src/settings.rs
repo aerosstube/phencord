@@ -9,7 +9,7 @@ pub struct RoleColorEverywhereSettings {
    #[setting(
       key = "chatMentions",
       label = "Chat Mentions",
-      description = "Show role colors in chat mentions (including in the message box)",
+      description = "Give mentions in chat the role color of the person",
       default = true,
       requires_restart = false
    )]
@@ -17,7 +17,7 @@ pub struct RoleColorEverywhereSettings {
    #[setting(
       key = "memberList",
       label = "Member List",
-      description = "Show role colors in member list role headers",
+      description = "Color role headings and names in the member list by role",
       default = true,
       requires_restart = false
    )]
@@ -25,7 +25,7 @@ pub struct RoleColorEverywhereSettings {
    #[setting(
       key = "voiceUsers",
       label = "Voice Users",
-      description = "Show role colors in the voice chat user list",
+      description = "Color the names of people in voice channels by role",
       default = true,
       requires_restart = false
    )]
@@ -33,7 +33,7 @@ pub struct RoleColorEverywhereSettings {
    #[setting(
       key = "reactorsList",
       label = "Reactors List",
-      description = "Show role colors in the reactors list",
+      description = "Color the names in the list of people who reacted by role",
       default = true,
       requires_restart = false
    )]
@@ -41,7 +41,7 @@ pub struct RoleColorEverywhereSettings {
    #[setting(
       key = "pollResults",
       label = "Poll Results",
-      description = "Show role colors in the poll results",
+      description = "Color the names in the list of people who voted in a poll by role",
       default = true,
       requires_restart = false
    )]
@@ -49,7 +49,7 @@ pub struct RoleColorEverywhereSettings {
    #[setting(
       key = "colorChatMessages",
       label = "Color Chat Messages",
-      description = "Color chat messages based on the author's role color",
+      description = "Color the text of messages by the role of their author",
       default = false,
       requires_restart = false
    )]
@@ -57,7 +57,7 @@ pub struct RoleColorEverywhereSettings {
    #[setting(
       key = "messageSaturation",
       label = "Message Saturation",
-      description = "Intensity of message coloring.",
+      description = "How strong the color of messages is, from gray at 0 to the full role color at 100",
       default = 30.0,
       min = 0.0,
       max = 100.0,

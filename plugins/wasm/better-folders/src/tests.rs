@@ -34,7 +34,7 @@ fn manifest_exposes_only_close_others_and_client_policy_grant() {
    let s = &m.base.settings[0];
    assert_eq!(s.key, "closeOthers");
    assert_eq!(s.label, "Close Others");
-   assert_eq!(s.description, "Close other folders when opening a folder");
+   assert_eq!(s.description, "Keep only one server folder open at a time");
    assert_eq!(s.kind, SettingKind::Bool(true));
    assert!(!s.requires_restart);
 }

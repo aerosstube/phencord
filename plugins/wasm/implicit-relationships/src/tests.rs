@@ -81,7 +81,7 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(s.label, "Sort By Affinity");
    assert_eq!(
       s.description,
-      "Whether to sort implicit relationships by their affinity to you."
+      "List the people you interact with most first in /implicit-relationships. When this is off, names go from A to Z."
    );
    assert_eq!(s.kind, SettingKind::Bool(true));
    assert!(!s.requires_restart);

@@ -45,14 +45,14 @@ pub struct NewGuildSettingsConfig {
    #[setting(
       key = "guild",
       label = "Guild",
-      description = "Mute Guild automatically",
+      description = "Mute every server you join",
       default = true
    )]
    pub guild:             bool,
    #[setting(
         key = "messages",
         label = "Messages",
-        description = "Server Notification Settings",
+        description = "Which messages notify you in servers you join",
         default = "3",
         options = [
             ("All messages", "0"),
@@ -65,35 +65,35 @@ pub struct NewGuildSettingsConfig {
    #[setting(
       key = "everyone",
       label = "Everyone",
-      description = "Suppress @everyone and @here",
+      description = "Get no pings from @everyone and @here in servers you join",
       default = true
    )]
    pub everyone:          bool,
    #[setting(
       key = "role",
       label = "Role",
-      description = "Suppress All Role @mentions",
+      description = "Get no pings from role mentions in servers you join",
       default = true
    )]
    pub role:              bool,
    #[setting(
       key = "highlights",
       label = "Highlights",
-      description = "Suppress Highlights automatically",
+      description = "Turn off highlights, which tell you about busy chats",
       default = true
    )]
    pub highlights:        bool,
    #[setting(
       key = "events",
       label = "Events",
-      description = "Mute New Events automatically",
+      description = "Get no notifications about new events in servers you join",
       default = true
    )]
    pub events:            bool,
    #[setting(
       key = "showAllChannels",
       label = "Show All Channels",
-      description = "Show all channels automatically",
+      description = "Show every channel of a server you join, not only the ones you choose",
       default = true
    )]
    pub show_all_channels: bool,

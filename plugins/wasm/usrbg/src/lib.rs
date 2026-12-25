@@ -55,7 +55,7 @@ pub struct UsrbgSettings {
    #[setting(
         key = "nitroFirst",
         label = "Nitro First",
-        description = "Banner to use if both Nitro and USRBG banners are present",
+        description = "Which profiles get the USRBG mark. USRBG banner also marks people who have a Nitro banner.",
         default = "true",
         options = [
             ("Nitro banner", "true"),
@@ -67,7 +67,7 @@ pub struct UsrbgSettings {
    #[setting(
       key = "voiceBackground",
       label = "Voice Background",
-      description = "Use USRBG banners as voice chat backgrounds",
+      description = "Changes nothing yet, Phencord cannot show pictures from USRBG in voice channels",
       default = true,
       requires_restart = false
    )]

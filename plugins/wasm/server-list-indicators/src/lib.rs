@@ -66,12 +66,12 @@ pub struct ServerListIndicatorsSettings {
    #[setting(
         key = "mode",
         label = "Mode",
-        description = "Mode",
+        description = "Number to show above the server list, friends who are online, your servers or both",
         default = "2",
         options = [
-            ("Only online friend count", "2"),
-            ("Only server count", "1"),
-            ("Both server and online friend counts", "3"),
+            ("Friends online", "2"),
+            ("Your servers", "1"),
+            ("Both numbers", "3"),
         ],
         requires_restart = false
     )]

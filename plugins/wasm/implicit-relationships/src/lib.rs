@@ -56,7 +56,7 @@ pub struct ImplicitRelationshipsSettings {
    #[setting(
       key = "sortByAffinity",
       label = "Sort By Affinity",
-      description = "Whether to sort implicit relationships by their affinity to you.",
+      description = "List the people you interact with most first in /implicit-relationships. When this is off, names go from A to Z.",
       default = true,
       requires_restart = false
    )]

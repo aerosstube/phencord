@@ -38,7 +38,7 @@ pub struct ClientThemeSettings {
    #[setting(
       key = "color",
       label = "Color",
-      description = "",
+      description = "Your color as a hex code with six characters",
       default = "313338",
       placeholder = "313338",
       requires_restart = false
@@ -47,7 +47,7 @@ pub struct ClientThemeSettings {
    #[setting(
       key = "resetColor",
       label = "Reset Color",
-      description = "",
+      description = "Use the standard color 313338 instead of yours",
       default = false,
       requires_restart = false
    )]

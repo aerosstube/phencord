@@ -161,18 +161,21 @@ fn manifest_matches_catalog_metadata_and_greet_mode_setting() {
    let s = &m.base.settings[0];
    assert_eq!(s.key, "greetMode");
    assert_eq!(s.label, "Greet Mode");
-   assert_eq!(s.description, "Choose the greet mode");
+   assert_eq!(
+      s.description,
+      "Send a real greeting, or a normal message with the picture of the sticker"
+   );
    assert!(!s.requires_restart);
    match &s.kind {
       SettingKind::Select(spec) => {
          assert_eq!(spec.default_val, "Greet");
          assert_eq!(spec.options, vec![
             SelectChoice {
-               label: "Greet (you can only greet 3 times)".to_owned(),
+               label: "Real greeting, Discord allows only a few".to_owned(),
                value: "Greet".to_owned(),
             },
             SelectChoice {
-               label: "Normal Message (you can greet spam)".to_owned(),
+               label: "Normal Message, as often as you like".to_owned(),
                value: "Message".to_owned(),
             },
          ]);

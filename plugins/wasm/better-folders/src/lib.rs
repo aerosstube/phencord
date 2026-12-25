@@ -25,7 +25,7 @@ pub struct BetterFoldersSettings {
    #[setting(
       key = "closeOthers",
       label = "Close Others",
-      description = "Close other folders when opening a folder",
+      description = "Keep only one server folder open at a time",
       default = true
    )]
    pub close_others: bool,

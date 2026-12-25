@@ -22,7 +22,7 @@ pub struct ReviewDbSettings {
    #[setting(
       key = "authorize",
       label = "Authorize",
-      description = "",
+      description = "The key to your ReviewDB account. Reading reviews works without it.",
       default = "",
       placeholder = "ReviewDB authorization token",
       requires_restart = false
@@ -31,7 +31,7 @@ pub struct ReviewDbSettings {
    #[setting(
       key = "notifyReviews",
       label = "Notify Reviews",
-      description = "Notify about new reviews on startup",
+      description = "Tell you at startup how many reviews you have",
       default = true,
       requires_restart = false
    )]
@@ -39,7 +39,7 @@ pub struct ReviewDbSettings {
    #[setting(
       key = "showWarning",
       label = "Show Warning",
-      description = "Display warning to be respectful at the top of the reviews list",
+      description = "Show a reminder to be respectful above the reviews",
       default = true,
       requires_restart = false
    )]
@@ -47,7 +47,7 @@ pub struct ReviewDbSettings {
    #[setting(
       key = "hideTimestamps",
       label = "Hide Timestamps",
-      description = "Hide timestamps on reviews",
+      description = "Leave out the date of each review",
       default = false,
       requires_restart = false
    )]
@@ -55,7 +55,7 @@ pub struct ReviewDbSettings {
    #[setting(
       key = "hideBlockedUsers",
       label = "Hide Blocked Users",
-      description = "Hide reviews from blocked users",
+      description = "Hide reviews written by people you blocked",
       default = true,
       requires_restart = false
    )]

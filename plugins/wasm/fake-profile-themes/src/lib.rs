@@ -56,7 +56,7 @@ pub struct FakeProfileThemesSettings {
    #[setting(
         key = "nitroFirst",
         label = "Nitro First",
-        description = "Default color source if both are present",
+        description = "Does nothing yet, because Phencord does not color profiles",
         default = "true",
         options = [("Nitro colors", "true"), ("Fake colors", "false")],
         requires_restart = false

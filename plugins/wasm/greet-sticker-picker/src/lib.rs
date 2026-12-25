@@ -78,11 +78,11 @@ pub struct GreetStickerPickerSettings {
    #[setting(
         key = "greetMode",
         label = "Greet Mode",
-        description = "Choose the greet mode",
+        description = "Send a real greeting, or a normal message with the picture of the sticker",
         default = "Greet",
         options = [
-            ("Greet (you can only greet 3 times)", "Greet"),
-            ("Normal Message (you can greet spam)", "Message"),
+            ("Real greeting, Discord allows only a few", "Greet"),
+            ("Normal Message, as often as you like", "Message"),
         ],
         requires_restart = false
     )]

@@ -45,14 +45,14 @@ pub struct NoTrackSettings {
    #[setting(
       key = "disableAnalytics",
       label = "Disable Analytics",
-      description = "Block Discord's analytics (science) and metrics uploads",
+      description = "Block usage statistics, and clean Discord links in your messages",
       default = true
    )]
    pub disable_analytics: bool,
    #[setting(
       key = "enableSentry",
       label = "Enable Sentry",
-      description = "Allow Sentry crash reporting (disabled by default)",
+      description = "Let Discord send crash reports. Needs a restart.",
       default = false,
       requires_restart = true
    )]

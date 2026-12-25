@@ -8,7 +8,7 @@ pub struct UserVoiceShowSettings {
    #[setting(
       key = "showInUserProfileModal",
       label = "Show In User Profile Modal",
-      description = "Show a user's Voice Channel indicator in their profile next to the name",
+      description = "Show on a profile which voice channel that person is in",
       default = true,
       requires_restart = false
    )]
@@ -16,7 +16,7 @@ pub struct UserVoiceShowSettings {
    #[setting(
       key = "showInMemberList",
       label = "Show In Member List",
-      description = "Show a user's Voice Channel indicator in the member list",
+      description = "Show in the member list which voice channel people are in",
       default = true,
       requires_restart = false
    )]
@@ -24,7 +24,7 @@ pub struct UserVoiceShowSettings {
    #[setting(
       key = "showInMessages",
       label = "Show In Messages",
-      description = "Show a user's Voice Channel indicator after the names in chat.",
+      description = "Show after names in chat which voice channel people are in",
       default = true,
       requires_restart = false
    )]

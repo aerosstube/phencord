@@ -62,14 +62,14 @@ pub struct MentionAvatarsSettings {
    #[setting(
       key = "showAtSymbol",
       label = "Show @ Symbol",
-      description = "Whether the @ symbol should be displayed on user mentions",
+      description = "Keep the @ in front of people's names in mentions",
       default = true
    )]
    pub show_at_symbol:  bool,
    #[setting(
       key = "showRoleIcons",
       label = "Show Role Icons",
-      description = "Show role icons next to role mentions when available",
+      description = "Put the icon of a role into its mention, if it has one",
       default = true
    )]
    pub show_role_icons: bool,

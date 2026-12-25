@@ -46,8 +46,8 @@ pub const NO_MOSAIC_CSS: &str = "\
   max-height: 350px !important;\n\
 }\n";
 
-/// Removes Discord image mosaic via both `ClientUiPolicyPatch::NoMosaic` and
-/// dynamic CSS.
+/// Shows pictures one below the other via both `ClientUiPolicyPatch::NoMosaic`
+/// and dynamic CSS.
 #[phencord_sdk::plugin_v2(
     id = "noMosaic",
     name = "NoMosaic",

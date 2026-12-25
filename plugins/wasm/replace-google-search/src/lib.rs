@@ -88,7 +88,9 @@ impl Settings for ReplaceGoogleSearchSettings {
          SettingDef {
             key:              "customEngineURL".to_owned(),
             label:            "Custom Engine URL".to_owned(),
-            description:      "The URL of your Engine".to_owned(),
+            description:
+               "The search address of your own engine. What you search for is added at the end."
+                  .to_owned(),
             kind:             SettingKind::String(StringSpec {
                default_val: String::new(),
                placeholder: "https://example.com/search?q=".to_owned(),
@@ -98,9 +100,7 @@ impl Settings for ReplaceGoogleSearchSettings {
          SettingDef {
             key:              "replacementEngine".to_owned(),
             label:            "Replacement Engine".to_owned(),
-            description:
-               "Search engine that opens instead of Google when you open a Google search link"
-                  .to_owned(),
+            description:      "The search engine that opens instead of Google".to_owned(),
             kind:             SettingKind::Select(SelectSpec {
                default_val: "off".to_owned(),
                options:     ENGINE_CHOICES

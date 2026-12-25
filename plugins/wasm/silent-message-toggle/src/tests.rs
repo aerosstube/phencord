@@ -103,7 +103,7 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(persist.label, "Persist State");
    assert_eq!(
       persist.description,
-      "Whether to persist the state of the silent message toggle when changing channels"
+      "Keep sending silently after you open another channel"
    );
    assert_eq!(persist.kind, SettingKind::Bool(false));
    assert!(!persist.requires_restart);
@@ -113,7 +113,7 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(auto.label, "Auto Disable");
    assert_eq!(
       auto.description,
-      "Automatically disable the silent message toggle again after sending one"
+      "Go back to normal messages after one silent message"
    );
    assert_eq!(auto.kind, SettingKind::Bool(true));
    assert!(!auto.requires_restart);

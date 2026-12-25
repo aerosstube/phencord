@@ -116,6 +116,10 @@ class ChoiceTests(unittest.TestCase):
     def test_the_way_back_to_the_picture_that_is_just_coming(self):
         self.assertEqual(self.see("choose1 ready1 choose0 ready0 choose1 ready1 done1")["seen"][-1], SECOND)
 
+    def test_the_same_picture_chosen_again_before_it_is_there(self):
+        for steps in ("choose1 choose0 choose1 ready1 done1", "choose1 chooseback1 ready1 done1", "choose1 ready1 choose2 ready2 choose0 ready0 choose2 ready2 done1 done2"):
+            self.assertEqual(self.see(steps)["seen"][-1], THIRD if steps.endswith("2") else SECOND, steps)
+
     def test_a_choice_that_the_browser_brings_back_is_shown(self):
         self.assertEqual(self.see("chooseback2 ready2 done2")["seen"][-1], THIRD)
 

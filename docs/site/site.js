@@ -100,6 +100,7 @@ for (const choice of document.querySelectorAll('.choice')) {
   const chosen = () => stack.children[inputs.findIndex((input) => input.checked)];
   let shown = chosen();
   let fading;
+  let latest = 0;
   const fade = async (next) => {
     next.classList.add('shown', 'coming');
     await next.animate({ opacity: [0, 1] }, { duration: long(), easing: 'ease-in-out' }).finished;
@@ -108,11 +109,12 @@ for (const choice of document.querySelectorAll('.choice')) {
     shown = next;
   };
   const change = async () => {
+    const mine = ++latest;
     const next = chosen();
     await next.decode().catch(() => {});
     await fading;
-    // Somebody may have chosen another one meanwhile.
-    if (next === chosen() && next !== shown) fading = fade(next);
+    // Somebody may have chosen another one meanwhile, or the same one again.
+    if (mine === latest && next !== shown) fading = fade(next);
   };
   shown.classList.add('shown');
   stack.classList.add('fades');

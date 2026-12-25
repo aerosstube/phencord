@@ -7,7 +7,7 @@ mod color;
 mod pins;
 mod strings;
 
-#[cfg(feature = "festive")]
+#[cfg(phencord_festive)]
 use super::scene::{
    OUTFIT,
    SHADES,
@@ -120,7 +120,7 @@ pub struct Motion {
    settled:           Option<(Point, Hang)>,
    pub(super) flight: Flight,
    random:            Random,
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    is_first:          bool,
 }
 
@@ -133,7 +133,7 @@ pub(super) fn approach(value: f64, to: f64, step: f64) -> f64 {
 }
 
 impl Motion {
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    pub fn with_festive(calm: bool, is_festive: bool) -> Self {
       let mut motion = Self::new(calm);
       motion.scene.is_festive = is_festive;
@@ -157,7 +157,7 @@ impl Motion {
          settled: None,
          flight: Flight::of(&scene.bird),
          random: Random::new(3),
-         #[cfg(feature = "festive")]
+         #[cfg(phencord_festive)]
          is_first: false,
          scene,
       }
@@ -232,7 +232,7 @@ impl Motion {
       self.show(look);
       self.dress();
       let is_there = self.laid > 0.0;
-      #[cfg(feature = "festive")]
+      #[cfg(phencord_festive)]
       {
          self.is_first = is_there || self.calm;
       }
@@ -268,7 +268,7 @@ impl Motion {
    }
 
    pub fn take_next_palette(&mut self) {
-      #[cfg(feature = "festive")]
+      #[cfg(phencord_festive)]
       if !self.calm && self.scene.is_festive {
          self.scene.outfit.hop(150.0, 1.3);
       }
@@ -306,7 +306,7 @@ impl Motion {
          self.move_free_cord(dt),
          self.wind_card(dt),
          self.raise_buttons(dt),
-         #[cfg(feature = "festive")]
+         #[cfg(phencord_festive)]
          self.dress_bird(dt),
          self.end_work(),
       ];
@@ -374,7 +374,7 @@ impl Motion {
    }
 
    /// The hat falls onto the head as soon as there are pins to carry it.
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    fn dress_bird(&mut self, dt: f64) -> bool {
       let scene = &mut self.scene;
       if !scene.is_festive {
@@ -457,7 +457,7 @@ impl Motion {
       let cord = self.scene.cord.as_mut();
       let mut met = cord.is_some_and(|cord| cord.brush(from, to));
       met |= self.scene.pluck(from, to, way);
-      #[cfg(feature = "festive")]
+      #[cfg(phencord_festive)]
       if self.scene.is_festive {
          met |= self.scene.outfit.brush(from, to);
       }

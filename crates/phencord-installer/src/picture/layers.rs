@@ -7,7 +7,7 @@ use tiny_skia::{
    Transform,
 };
 
-#[cfg(feature = "festive")]
+#[cfg(phencord_festive)]
 use super::outfit::{
    self,
    FestiveAssets,
@@ -84,9 +84,9 @@ pub struct Image {
 /// What has been painted so far, each layer on its own.
 pub struct Painted {
    pub(super) desk:    Desk,
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    pub(super) festive: Option<FestiveAssets>,
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    pub(super) worn:    Option<(Image, [f64; 2])>,
    pub(super) board:   Vec<u8>,
    /// How much of each pixel lies in a shadow.
@@ -100,19 +100,19 @@ pub struct Painted {
 impl Painted {
    pub fn new() -> Self {
       Self {
-         desk:                                Desk {
+         desk:                             Desk {
             pins:   Pins::new(1.0),
             fibers: paper::make_fibers(),
          },
-         #[cfg(feature = "festive")]
-         festive:                             None,
-         #[cfg(feature = "festive")]
-         worn:                                None,
-         board:                               Vec::new(),
-         shades:                              Vec::new(),
-         cords:                               Canvas::new(1.0, 1.0),
-         live:                                Canvas::new(1.0, 1.0),
-         heights:                             Vec::new(),
+         #[cfg(phencord_festive)]
+         festive:                          None,
+         #[cfg(phencord_festive)]
+         worn:                             None,
+         board:                            Vec::new(),
+         shades:                           Vec::new(),
+         cords:                            Canvas::new(1.0, 1.0),
+         live:                             Canvas::new(1.0, 1.0),
+         heights:                          Vec::new(),
       }
    }
 }
@@ -368,7 +368,7 @@ impl Scene {
       for (head, radius) in heads {
          lines::cover_disc(&mut shades, columns, place, head, radius);
       }
-      #[cfg(feature = "festive")]
+      #[cfg(phencord_festive)]
       if let Some((worn, corner)) = &self.painted.worn {
          outfit::paint_shadow(&mut shades, columns, place, offset, worn, *corner);
       }
@@ -519,7 +519,7 @@ impl Scene {
       let sharpness = self.scale() * view.dpr;
       if sharpness != before || is_new {
          self.painted.desk.pins = Pins::new(sharpness);
-         #[cfg(feature = "festive")]
+         #[cfg(phencord_festive)]
          self.ensure_festive(sharpness);
       }
       self.dirty = EVERYTHING;
@@ -553,12 +553,12 @@ impl Scene {
          if has_board {
             self.painted.board = board::paint(columns, self.painted.cords.height());
             logo::paint(&mut self.painted.board, columns, place);
-            #[cfg(feature = "festive")]
+            #[cfg(phencord_festive)]
             self.paint_garland(columns);
          }
       }
       if self.dirty & SHADES != 0 {
-         #[cfg(feature = "festive")]
+         #[cfg(phencord_festive)]
          self.dress();
          self.paint_shades();
       }

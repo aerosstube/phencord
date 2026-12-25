@@ -7,7 +7,7 @@ use std::f64::consts::{
    TAU,
 };
 
-#[cfg(feature = "festive")]
+#[cfg(phencord_festive)]
 use super::outfit::{
    Head,
    Outfit,
@@ -46,11 +46,11 @@ pub const CORDS: Layers = 4;
 pub const LIVE: Layers = 8;
 pub const MAIN: Layers = 16;
 pub const LABEL: Layers = 32;
-#[cfg(feature = "festive")]
+#[cfg(phencord_festive)]
 pub const OUTFIT: Layers = 64;
-#[cfg(feature = "festive")]
+#[cfg(phencord_festive)]
 pub const EVERYTHING: Layers = 127;
-#[cfg(not(feature = "festive"))]
+#[cfg(not(phencord_festive))]
 pub const EVERYTHING: Layers = 63;
 
 /// A pin that falls out: `out` seconds after it sprang, or `back` from 0 to 1
@@ -164,9 +164,9 @@ pub struct Scene {
    pub loops:      Vec<Loop>,
    pub cord:       Option<FreeCord>,
    /// What the bird wears around New Year.
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    pub outfit:     Outfit,
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    pub is_festive: bool,
    /// 1 under the pointer, below 0 while pressed.
    pub raised:     [f64; 2],
@@ -240,9 +240,9 @@ impl Scene {
          loose: bird.loose.map(loose_pin).to_vec(),
          loops: Loop::all_of(&bird),
          cord: None,
-         #[cfg(feature = "festive")]
+         #[cfg(phencord_festive)]
          outfit: Outfit::new(),
-         #[cfg(feature = "festive")]
+         #[cfg(phencord_festive)]
          is_festive: false,
          raised: [0.0; 2],
          own: 0,
@@ -286,7 +286,7 @@ impl Scene {
       self.bird.stretches() as f64
    }
 
-   #[cfg(feature = "festive")]
+   #[cfg(phencord_festive)]
    pub fn head(&self) -> Head {
       Head::of(&self.bird, &self.in_air)
    }

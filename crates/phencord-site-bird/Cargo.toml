@@ -7,8 +7,9 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
-[features]
-festive = []
+# Only the installer's own build sets this one, for the hat and the garland.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(phencord_festive)"] }
 
 [dependencies]
 resvg.workspace = true

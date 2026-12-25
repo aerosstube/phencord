@@ -68,7 +68,9 @@ Most of the plugins start and stop while Discord is running, and Phencord tells 
 
 ### Themes
 
-Phencord comes with 12 built-in themes, including seven with wallpapers and five classic color palettes (Midnight, Catppuccin Mocha, Catppuccin Latte, Tokyo Night and Gruvbox Dark). Open **User Settings > Phencord Settings > Themes** and click a card to turn one on, with no download needed. You can also click **Add a picture** to turn your own image into a theme, drop a `.theme.css` file for Vencord or BetterDiscord into the themes folder via **Open Themes Folder**, or paste a direct link under **Online Themes** and click **Sync Online Themes**. Colors change right away. Parts that change the layout of the web-based Discord have no effect, and [fonts](docs/ADVANCED.md#themes) have to be on your computer.
+Twelve themes are built in, and seven of them bring a wallpaper. Open **User Settings > Phencord Settings > Themes** and click a card. **Add a picture** makes a theme of a picture of your own, with colors that go with it.
+
+The `.theme.css` files made for Vencord and BetterDiscord work too. Put one into the folder that **Open Themes Folder** opens, or paste its direct link under **Online Themes**. Parts that change the layout of the web-based Discord have no effect, and [fonts](docs/ADVANCED.md#themes) have to be on your computer.
 
 <img src="docs/media/themes.webp" width="880" alt="One Discord Phoenix window in four of the built-in themes: Cord Garden, Northern Lights, Last Light and Blue Hour">
 

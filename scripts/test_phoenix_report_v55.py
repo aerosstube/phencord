@@ -67,6 +67,22 @@ class SchemaV55Tests(unittest.TestCase):
         linuxa_bad["gpui"]["Ok"]["img_file_kind"] = -1
         self.assertTrue(self._validate(linuxa_bad, "linux-arm64"))
 
+    def test_v55_requires_positive_host_state_drop_rva(self) -> None:
+        v54 = make_report("macho", "arm64", schema=54)
+        del v54["settings"]["Ok"]["host_state_drop_rva"]
+        self.assertEqual(self._validate(v54, "osx-arm64"), [])
+
+        for target, fmt, arch in (
+            ("osx-arm64", "macho", "arm64"),
+            ("win-x64", "pe", "x64"),
+            ("linux-x64", "elf", "x64"),
+        ):
+            rep = make_report(fmt, arch, schema=55)
+            for bad_rva in (None, 0, -1, True, "0x100"):
+                bad = copy.deepcopy(rep)
+                bad["settings"]["Ok"]["host_state_drop_rva"] = bad_rva
+                self.assertTrue(self._validate(bad, target), f"{target} bad={bad_rva!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

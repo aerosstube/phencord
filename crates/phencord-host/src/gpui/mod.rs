@@ -81,6 +81,7 @@ pub use raw_div::{
    noop_drop,
 };
 use state::active_notice_for;
+#[cfg(test)] pub(crate) use state::open_modal_for_tests;
 #[allow(unused_imports)]
 pub use state::{
    Tab,

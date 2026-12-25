@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <a href="https://aerosstube.github.io/phencord/">Website</a> ·
+  <a href="https://phencord.com/">Website</a> ·
   <a href="docs/PLUGINS.md">All plugins</a> ·
   <a href="#themes">Themes</a> ·
   <a href="#custom-wallpapers">Wallpapers</a> ·
@@ -68,13 +68,15 @@ Most of the plugins start and stop while Discord is running, and Phencord tells 
 
 ### Themes
 
-Use the `.theme.css` files made for Vencord and BetterDiscord. Click **Open Themes Folder** on the **Themes** page and put one in there, or paste its direct link under **Online Themes** and click **Sync Online Themes**. Then turn it on under **Local Themes**, and the colors change right away. Parts that change the layout of the web-based Discord have no effect, and [fonts](docs/ADVANCED.md#themes) have to be on your computer.
+Twelve themes are built in, and seven of them bring a wallpaper. Open **User Settings > Phencord Settings > Themes** and click a card. **Add a picture** makes a theme of a picture of your own, with colors that go with it.
 
-<img src="docs/media/themes.webp" width="880" alt="One Discord Phoenix window with four themes: Catppuccin Latte, Gruvbox, Catppuccin Mocha and Midnight">
+The `.theme.css` files made for Vencord and BetterDiscord work too. Put one into the folder that **Open Themes Folder** opens, or paste its direct link under **Online Themes**. Parts that change the layout of the web-based Discord have no effect, and [fonts](docs/ADVANCED.md#themes) have to be on your computer.
+
+<img src="docs/media/themes.webp" width="880" alt="One Discord Phoenix window in four of the built-in themes: Cord Garden, Northern Lights, Last Light and Blue Hour">
 
 ### Custom wallpapers
 
-Set a picture as the background of the whole window and choose how much of it shows through, and how blurred and dark it is. Settings and menus stay solid and easy to read. This needs Windows or a Mac with Apple Silicon. While windows of several accounts are open, the picture is hidden.
+Pick one of the seven built-in wallpaper themes on **User Settings > Phencord Settings > Themes**, or click **Add a picture** under **Yours** to turn your own image into a theme. Below the cards, **Wallpaper** lets you toggle **Show the wallpaper** and adjust **How much the window hides**, **Shade on the picture**, **Blur** and **Size** for each theme separately. Settings and menus stay solid and easy to read. This needs Windows or a Mac with Apple Silicon. While windows of several accounts are open, the picture is hidden.
 
 ### All of it without a restart
 
@@ -91,7 +93,7 @@ Set a picture as the background of the whole window and choose how much of it sh
 | Themes | ✓ | ✓ | - | ✓ |
 | Wallpaper | ✓ | ✓ | - | - |
 
-Checked with Discord Phoenix 2.0.102043. We counted the plugins by reading the code of each one. On Windows we also tried all of them in Discord, except some that only make sounds, need a real call or work in other programs. Nobody has tried Phencord on an Intel Mac yet. Windows and Linux here mean standard 64-bit PCs. There are [installers for Windows and Linux on ARM](https://github.com/aerosstube/phencord/releases/latest) too, but Phencord has no settings pages there yet, and Discord's own build for Linux on ARM has expired.
+Checked with Discord Phoenix 2.0.102043. We counted the plugins by reading the code of each one. On Windows we also tried all of them in Discord, except some that only make sounds, need a real call or work in other programs, and on a Mac with Apple Silicon we tried most of them too. Nobody has tried Phencord on an Intel Mac yet. Windows and Linux here mean standard 64-bit PCs. There are [installers for Windows and Linux on ARM](https://github.com/aerosstube/phencord/releases/latest) too, but Phencord has no settings pages there yet, and Discord's own build for Linux on ARM has expired.
 
 With all plugins on, Discord opens 0.3 seconds later on Windows and 0.1 seconds later on Linux. On a Mac we could not measure a difference. [How we measured](https://github.com/aerosstube/phencord/pull/62)
 
@@ -143,7 +145,7 @@ Do not turn off your antivirus for Phencord. If it complains, please [tell us](h
 - **What the installer changes.** The separate copy of Discord Phoenix, and nothing in your regular Discord. On Windows it adds `phencord.dll`, makes Discord load it, and puts Discord Development into the Start menu and the list of installed apps. On macOS it adds a library to the app and signs it again. On both it also changes one media library so that noise suppression keeps working. On Linux it adds a library and puts a small startup script in place of Discord's program.
 - **How to remove it.** In the installer, choose **More**, then **Uninstall**. On Windows and Linux, this restores Discord's original files. On macOS, Discord's own signature is gone, so [get a fresh copy](docs/ADVANCED.md#remove-everything) if you want to keep Phoenix. Your settings and themes stay until you delete their folder.
 - **What plugins are allowed to do.** All plugins except FakeNitro run in a WebAssembly sandbox. They cannot read your files or log your keystrokes. A plugin needs a permission to see the text in Discord's message box or the messages you send. In Discord, the details of each plugin list its permissions. FakeNitro is native code inside Discord, like Phencord itself, and it is on from the start.
-- **What it sends.** Phencord itself sends nothing about you. When Discord starts, Phencord checks GitHub and Discord for new versions, which you can turn off on the **Updater** page. The installer checks GitHub each time you open it. Plugins go online only while they are on. Seven of them, such as ReviewDB, can reach servers outside Discord, but only 16 fixed ones. In addition, MusicRichPresence contacts Last.fm or the ListenBrainz server you choose. Some plugins load files from Discord or send requests to it in your name.
+- **What it sends.** Phencord itself sends nothing about you. When Discord starts and every hour while it stays open, Phencord checks GitHub and Discord for new versions, which you can change or turn off on the **Updater** page. The installer checks GitHub each time you open it. Plugins go online only while they are on. Seven of them, such as ReviewDB, can reach servers outside Discord, but only 16 fixed ones. In addition, MusicRichPresence contacts Last.fm or the ListenBrainz server you choose. Some plugins load files from Discord or send requests to it in your name.
 
 ## Questions
 
@@ -181,6 +183,6 @@ If Phencord is useful to you, a star helps other people find it.
 
 ## Credits and license
 
-The plugin names and ideas come from [Vencord](https://github.com/Vendicated/Vencord) and its contributors. Phencord is an independent project and is not affiliated with Discord Inc., Vencord or BetterDiscord.
+The plugin names and ideas come from [Vencord](https://github.com/Vendicated/Vencord) and its contributors. The built-in color themes use palettes from [Catppuccin](https://catppuccin.com/) (MIT), [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) by enkia (MIT), [Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev (MIT/X11) and [Midnight](https://github.com/refact0r/midnight-discord) by refact0r (MIT). Phencord is an independent project and is not affiliated with Discord Inc., Vencord or BetterDiscord.
 
 [MIT](LICENSE)

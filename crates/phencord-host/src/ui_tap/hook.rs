@@ -418,6 +418,7 @@ unsafe fn before_div_with(
       let ctx = theme_rules::DivRuleCtx {
          frames: &frame_snaps,
          own_id: id.map(|i| i.name),
+         own_elem_id: id,
          own_path: path,
          live_stack,
          outer_depth,

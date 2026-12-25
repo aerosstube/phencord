@@ -1,7 +1,8 @@
-//! Pure periodic update scheduler state machine: checks at startup, every 6
-//! hours with random jitter up to 15 minutes while Discord stays open, after
-//! system wake when more than 6 hours have elapsed since the last check, and
-//! immediately when auto-checks are enabled or the release channel changes.
+//! Pure periodic update scheduler state machine: checks at startup, then as
+//! often as the user wants while Discord stays open, each time a little later
+//! than the last so that not everybody asks at once, after system wake when a
+//! check is overdue, and immediately when auto-checks are enabled or the
+//! release channel changes.
 #![forbid(unsafe_code)]
 
 use std::{
@@ -27,9 +28,8 @@ use super::{
    prompt::build_prompt_draft,
 };
 
-/// Normal interval between automatic background update checks.
-pub(super) const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-/// Upper bound of random jitter added to each periodic interval.
+/// Upper bound of random jitter added to each periodic interval. Intervals
+/// under three hours get less, a twelfth of themselves at most.
 pub(super) const MAX_JITTER: Duration = Duration::from_secs(15 * 60);
 /// Initial delay after boot before the first automatic update check.
 pub(super) const STARTUP_DELAY: Duration = Duration::from_secs(2);
@@ -111,6 +111,12 @@ pub(super) fn jitter_from_u64(raw: u64) -> Duration {
    Duration::from_millis(raw % (max_ms + 1))
 }
 
+/// The part of `jitter` that suits checks `every` so often.
+fn jitter_for(every: Duration, jitter: Duration) -> Duration {
+   let most = (every / 12).min(MAX_JITTER);
+   jitter * most.as_secs() as u32 / MAX_JITTER.as_secs() as u32
+}
+
 /// Elapsed time since the previous check using both wall clock (captures
 /// suspend/sleep time when monotonic clocks pause) and monotonic clock
 /// (resilient to backward NTP/wall-clock jumps).
@@ -172,7 +178,8 @@ pub(super) enum CheckDecision {
 /// Pure, clock-injected scheduler state machine shared by production and
 /// fake-time unit tests.
 pub(super) struct UpdateScheduler {
-   auto_check:          bool,
+   /// Time between two automatic checks, `None` when they are switched off.
+   every:               Option<Duration>,
    channel:             UpdateChannel,
    github_repo:         String,
    config_gen:          u64,
@@ -188,14 +195,14 @@ pub(super) struct UpdateScheduler {
 
 impl UpdateScheduler {
    pub(super) fn new(
-      auto_check: bool,
+      every: Option<Duration>,
       channel: UpdateChannel,
       github_repo: String,
       started_at: Duration,
       max_wait_slice: Option<Duration>,
    ) -> Self {
       Self {
-         auto_check,
+         every,
          channel,
          github_repo,
          config_gen: 1,
@@ -229,12 +236,12 @@ impl UpdateScheduler {
    /// session dismissals recorded before bootstrap completed.
    pub(super) fn initialize(
       &mut self,
-      auto_check: bool,
+      every: Option<Duration>,
       channel: UpdateChannel,
       github_repo: String,
       started_at: Duration,
    ) {
-      self.auto_check = auto_check;
+      self.every = every;
       self.channel = channel;
       self.github_repo = github_repo;
       self.started_at = started_at;
@@ -244,15 +251,15 @@ impl UpdateScheduler {
    }
 
    pub(super) fn mark_auto_check_disabled(&mut self) {
-      self.auto_check = false;
+      self.every = None;
       self.check_now = false;
       self.wake_due_at = None;
    }
 
    pub(super) fn next_action(&self, now_wall: SystemTime, now_mono: Duration) -> SchedulerAction {
-      if !self.auto_check {
+      let Some(every) = self.every else {
          return SchedulerAction::Park;
-      }
+      };
       if self.check_now {
          return SchedulerAction::RunCheck;
       }
@@ -265,7 +272,7 @@ impl UpdateScheduler {
       }
       if let Some((last_wall, last_mono)) = self.last_check {
          let elapsed = elapsed_since(last_wall, now_wall, last_mono, now_mono);
-         let target = CHECK_INTERVAL.saturating_add(self.cycle_jitter);
+         let target = every.saturating_add(jitter_for(every, self.cycle_jitter));
          return if elapsed >= target {
             SchedulerAction::RunCheck
          } else {
@@ -284,31 +291,36 @@ impl UpdateScheduler {
    /// must be woken up (either to check immediately or to park).
    pub(super) fn on_config_changed(
       &mut self,
-      auto_check: bool,
+      every: Option<Duration>,
       channel: UpdateChannel,
       github_repo: String,
    ) -> bool {
-      let was_auto = self.auto_check;
+      let was = self.every;
       let channel_changed = self.channel != channel;
       let repo_changed = self.github_repo != github_repo;
-      let any_changed = was_auto != auto_check || channel_changed || repo_changed;
+      let any_changed = was != every || channel_changed || repo_changed;
 
-      self.auto_check = auto_check;
+      self.every = every;
       self.channel = channel;
       self.github_repo = github_repo;
       if any_changed {
          self.config_gen = self.config_gen.wrapping_add(1);
       }
 
-      if !auto_check {
-         let wake = was_auto || self.check_now || self.wake_due_at.is_some();
+      if every.is_none() {
+         let wake = was.is_some() || self.check_now || self.wake_due_at.is_some();
          self.check_now = false;
          self.wake_due_at = None;
          return wake;
       }
 
-      if !was_auto || channel_changed || repo_changed {
+      if was.is_none() || channel_changed || repo_changed {
          self.check_now = true;
+         self.wake_due_at = None;
+         return true;
+      }
+      // Another interval counts from the last check as well.
+      if was != every {
          self.wake_due_at = None;
          return true;
       }
@@ -330,17 +342,14 @@ impl UpdateScheduler {
    /// Handles an OS wake-from-sleep signal. Returns `true` when the waiting
    /// thread should wake to either schedule an overdue check or recompute a
    /// shorter remaining sleep.
-   #[cfg_attr(
-      not(any(target_os = "macos", target_os = "windows", test)),
-      allow(dead_code)
-   )]
+   #[cfg(any(target_os = "macos", target_os = "windows", test))]
    pub(super) fn on_system_wake(&mut self, now_wall: SystemTime, now_mono: Duration) -> bool {
-      if !self.auto_check {
+      let Some(every) = self.every else {
          return false;
-      }
+      };
       if let Some((last_wall, last_mono)) = self.last_check {
          let elapsed = elapsed_since(last_wall, now_wall, last_mono, now_mono);
-         if elapsed >= CHECK_INTERVAL && self.wake_due_at.is_none() {
+         if elapsed >= every && self.wake_due_at.is_none() {
             self.wake_due_at = Some(now_mono.saturating_add(WAKE_GRACE_DELAY));
          }
       }
@@ -358,7 +367,7 @@ impl UpdateScheduler {
       outcome: &AutoCheckOutcome,
    ) -> CheckDecision {
       if started_gen != self.config_gen
-         && (!self.auto_check
+         && (self.every.is_none()
             || self.channel != outcome.channel
             || self.github_repo != outcome.github_repo)
       {
@@ -390,7 +399,7 @@ impl UpdateScheduler {
       }
    }
 
-   /// Records a completed manual check so the 6-hour timer restarts from now
+   /// Records a completed manual check so the timer restarts from now
    /// and any shown version will not be re-notified automatically in this run.
    pub(super) fn on_manual_check_finished(
       &mut self,

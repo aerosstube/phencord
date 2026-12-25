@@ -30,6 +30,14 @@ const MIN_LEN: usize = 24;
 /// Set after a handle had another shape, there is no use in trying again.
 static UNKNOWN_SHAPE: AtomicBool = AtomicBool::new(false);
 
+#[cfg(test)]
+pub(super) static FILE_IMG_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(super) fn reset_unknown_shape_for_tests() {
+   UNKNOWN_SHAPE.store(false, Ordering::Relaxed);
+}
+
 /// Returns whether `handle` is one for a file now. It is untouched otherwise.
 ///
 /// # Safety
@@ -95,6 +103,9 @@ mod tests {
    // One test, `UNKNOWN_SHAPE` is the same for all of them.
    #[test]
    fn only_a_handle_of_the_known_shape_becomes_one_for_a_file() {
+      let _guard = FILE_IMG_TEST_LOCK
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
       let turn = |words: &mut [u64; 17], path: &str| {
          UNKNOWN_SHAPE.store(false, Ordering::Relaxed);
          // SAFETY: `words` is as large as a handle, and its string is alive.
@@ -134,6 +145,26 @@ mod tests {
       assert!(!turn(&mut words, PATH));
       assert_eq!(words, before);
       assert!(UNKNOWN_SHAPE.load(Ordering::Relaxed));
+
+      // Once `UNKNOWN_SHAPE` tripped, even a valid handle is refused untouched.
+      let (mut valid_after, _s2) = handle(PATH);
+      let valid_before = valid_after;
+      // SAFETY: `valid_after` is a valid handle while `UNKNOWN_SHAPE` is set.
+      assert!(!unsafe { address_to_file(valid_after.as_mut_ptr().cast(), PATH, 1) });
+      assert_eq!(valid_after, valid_before);
+
+      // Misaligned `TEXT_AT` and misaligned handle pointer are refused.
+      let (mut bad_align, _s3) = handle(PATH);
+      bad_align[TEXT_AT] |= 1;
+      let bad_before = bad_align;
+      assert!(!turn(&mut bad_align, PATH));
+      assert_eq!(bad_align, bad_before);
+
+      let mut unaligned_buf = [0u8; 17 * 8 + 1];
+      UNKNOWN_SHAPE.store(false, Ordering::Relaxed);
+      // SAFETY: pointer is intentionally unaligned by 1 byte, rejected before
+      // dereference.
+      assert!(!unsafe { address_to_file(unaligned_buf.as_mut_ptr().add(1).cast(), PATH, 1) });
 
       let (mut words, _string) = handle("/a.png");
       assert!(!turn(&mut words, "/a.png"));

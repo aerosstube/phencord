@@ -52,9 +52,18 @@ pub(super) fn clean_file_name(file: &str) -> String {
       }
    }
    let clean = clean.trim_end_matches('-');
-   let ending: String = ending.chars().filter(char::is_ascii_alphanumeric).collect();
+   let ending: String = ending
+      .chars()
+      .filter(char::is_ascii_alphanumeric)
+      .take(10)
+      .collect();
+   let ending = if ending.is_empty() {
+      "png".to_owned()
+   } else {
+      ending.to_ascii_lowercase()
+   };
    let clean = if clean.is_empty() { "picture" } else { clean };
-   format!("{clean}.{}", ending.to_ascii_lowercase())
+   format!("{clean}.{ending}")
 }
 
 /// What the picture is like. Hues are angles in the OKLab plane.

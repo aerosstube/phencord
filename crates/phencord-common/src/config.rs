@@ -16,6 +16,7 @@ use std::{
          Ordering,
       },
    },
+   time::Duration,
 };
 
 use anyhow::{
@@ -26,6 +27,8 @@ use serde::{
    Deserialize,
    Serialize,
 };
+
+use crate::holiday::Holiday;
 
 static CONFIG_SAVE_LOCK: Mutex<()> = Mutex::new(());
 static CONFIG_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -65,88 +68,14 @@ pub fn is_safe_param_value(val: &str) -> bool {
    val.len() <= MAX_THEME_PARAM_VALUE_LEN && val.bytes().all(|b| b >= 0x20 && b != 0x7F)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BackdropFit {
-   #[default]
-   Cover,
-   Contain,
-   Stretch,
-}
+#[path = "backdrop_config.rs"] mod backdrop_config;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BackdropConfig {
-   pub enabled:         bool,
-   /// Path relative to Phencord home (e.g. "backgrounds/wallpaper.jpg") or
-   /// absolute path.
-   pub image:           Option<String>,
-   /// Dim overlay alpha in 0.0..=1.0 (higher = darker tint over image for
-   /// readability).
-   pub dim:             f32,
-   /// UI surface opacity override in 0.0..=1.0 when backdrop is active.
-   pub surface_opacity: f32,
-   /// Blur radius in pixels (0 = sharp).
-   pub blur:            f32,
-   pub fit:             BackdropFit,
-}
-
-impl Default for BackdropConfig {
-   fn default() -> Self {
-      Self {
-         enabled:         false,
-         image:           None,
-         dim:             0.35,
-         surface_opacity: 0.72,
-         blur:            0.0,
-         fit:             BackdropFit::Cover,
-      }
-   }
-}
-
-/// What the user changed about the wallpaper of one theme. It wins over what
-/// the theme says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BackdropTweak {
-   /// Colors only, without the picture.
-   pub hidden:          bool,
-   pub dim:             Option<f32>,
-   pub surface_opacity: Option<f32>,
-   pub blur:            Option<f32>,
-   pub fit:             Option<BackdropFit>,
-}
-
-impl BackdropTweak {
-   pub fn apply(&self, backdrop: &mut BackdropConfig) {
-      backdrop.enabled &= !self.hidden;
-      backdrop.dim = self.dim.unwrap_or(backdrop.dim);
-      backdrop.surface_opacity = self.surface_opacity.unwrap_or(backdrop.surface_opacity);
-      backdrop.blur = self.blur.unwrap_or(backdrop.blur);
-      backdrop.fit = self.fit.unwrap_or(backdrop.fit);
-   }
-
-   fn sanitize(&mut self) {
-      let within = |value: Option<f32>, low, high| {
-         value
-            .filter(|value| value.is_finite())
-            .map(|value| value.clamp(low, high))
-      };
-      self.dim = within(self.dim, 0.0, 1.0);
-      self.surface_opacity = within(self.surface_opacity, 0.1, 1.0);
-      self.blur = within(self.blur, 0.0, 64.0);
-   }
-}
-
-/// One setting of the wallpaper.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BackdropChange {
-   Shown(bool),
-   Dim(f32),
-   SurfaceOpacity(f32),
-   Blur(f32),
-   Fit(BackdropFit),
-}
+pub use backdrop_config::{
+   BackdropChange,
+   BackdropConfig,
+   BackdropFit,
+   BackdropTweak,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -170,6 +99,8 @@ pub struct UpdateConfig {
    /// Automatically check for Phencord updates and Phoenix compatibility in
    /// background.
    pub auto_check:                bool,
+   /// Hours between two of these checks while Discord stays open.
+   pub check_every_hours:         u32,
    /// Show a bottom-right toast notification when an update is available.
    pub notify_on_update:          bool,
    /// GitHub repository slug (`owner/repo`) used for Releases checks.
@@ -190,6 +121,20 @@ pub struct UpdateConfig {
 }
 
 impl UpdateConfig {
+   pub const MIN_CHECK_EVERY_HOURS: u32 = 1;
+   pub const MAX_CHECK_EVERY_HOURS: u32 = 7 * 24;
+
+   /// Clamps `check_every_hours` to the supported `1..=168` range.
+   pub const fn clamp_check_every_hours(hours: u32) -> u32 {
+      if hours < Self::MIN_CHECK_EVERY_HOURS {
+         Self::MIN_CHECK_EVERY_HOURS
+      } else if hours > Self::MAX_CHECK_EVERY_HOURS {
+         Self::MAX_CHECK_EVERY_HOURS
+      } else {
+         hours
+      }
+   }
+
    /// Normalizes the configured release channel to `"beta"` or `"nightly"`
    /// (migrates legacy `"stable"` to `"beta"`).
    pub fn normalized_channel(&self) -> &'static str {
@@ -198,12 +143,23 @@ impl UpdateConfig {
          _ => "beta",
       }
    }
+
+   /// Time between two automatic checks, `None` when there are none.
+   pub fn check_every(&self) -> Option<Duration> {
+      const HOUR: u64 = 60 * 60;
+      self.auto_check.then(|| {
+         Duration::from_secs(
+            u64::from(Self::clamp_check_every_hours(self.check_every_hours)) * HOUR,
+         )
+      })
+   }
 }
 
 impl Default for UpdateConfig {
    fn default() -> Self {
       Self {
          auto_check:                true,
+         check_every_hours:         1,
          notify_on_update:          true,
          github_repo:               "aerosstube/phencord".to_owned(),
          channel:                   "beta".to_owned(),
@@ -282,6 +238,9 @@ pub struct PhencordConfig {
    /// The user's changes to the wallpapers of themes, by theme file.
    #[serde(default)]
    pub theme_backdrops:      BTreeMap<String, BackdropTweak>,
+   /// Whether the New Year's look was put on, and what was on before.
+   #[serde(skip_serializing_if = "Holiday::is_unused")]
+   pub holiday:              Holiday,
    /// Built-in native FakeNitro plugin configuration.
    pub fake_nitro:           FakeNitroConfig,
    /// Plugin ID -> enabled state.
@@ -314,6 +273,7 @@ impl Default for PhencordConfig {
          online_themes: Vec::new(),
          backdrop: BackdropConfig::default(),
          theme_backdrops: BTreeMap::new(),
+         holiday: Holiday::default(),
          fake_nitro: FakeNitroConfig::default(),
          plugins,
          plugin_settings: BTreeMap::new(),
@@ -338,6 +298,8 @@ impl PhencordConfig {
             BackdropChange::SurfaceOpacity(opacity) => backdrop.surface_opacity = opacity,
             BackdropChange::Blur(blur) => backdrop.blur = blur,
             BackdropChange::Fit(fit) => backdrop.fit = fit,
+            BackdropChange::Snow(snow) => backdrop.snow = snow,
+            BackdropChange::LyingSnow(lying_snow) => backdrop.lying_snow = lying_snow,
          }
          return;
       };
@@ -348,30 +310,20 @@ impl PhencordConfig {
          BackdropChange::SurfaceOpacity(opacity) => tweak.surface_opacity = Some(opacity),
          BackdropChange::Blur(blur) => tweak.blur = Some(blur),
          BackdropChange::Fit(fit) => tweak.fit = Some(fit),
+         BackdropChange::Snow(snow) => tweak.snow = Some(snow),
+         BackdropChange::LyingSnow(lying_snow) => tweak.lying_snow = Some(lying_snow),
       }
    }
 
    /// Sanitizes non-finite float values to defaults and clamps numeric settings
    /// to safe ranges.
    pub fn sanitize(&mut self) {
-      let def_backdrop = BackdropConfig::default();
-      self.backdrop.dim = if self.backdrop.dim.is_finite() {
-         self.backdrop.dim.clamp(0.0, 1.0)
-      } else {
-         def_backdrop.dim
-      };
-      self.backdrop.surface_opacity = if self.backdrop.surface_opacity.is_finite() {
-         self.backdrop.surface_opacity.clamp(0.1, 1.0)
-      } else {
-         def_backdrop.surface_opacity
-      };
-      self.backdrop.blur = if self.backdrop.blur.is_finite() {
-         self.backdrop.blur.clamp(0.0, 64.0)
-      } else {
-         def_backdrop.blur
-      };
+      self.backdrop.sanitize();
+      self.holiday.sanitize();
       self.fake_nitro.emoji_size = self.fake_nitro.emoji_size.clamp(16, 1024);
       self.fake_nitro.sticker_size = self.fake_nitro.sticker_size.clamp(16, 1024);
+      self.updates.check_every_hours =
+         UpdateConfig::clamp_check_every_hours(self.updates.check_every_hours);
       self.updates.channel = self.updates.normalized_channel().to_owned();
       let repo = self.updates.github_repo.trim();
       if repo.is_empty() || repo.eq_ignore_ascii_case("phencord/phencord") {

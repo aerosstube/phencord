@@ -2,7 +2,10 @@ mod semantic;
 #[cfg(test)] mod tests;
 
 use std::{
-   collections::BTreeMap,
+   collections::{
+      BTreeMap,
+      HashMap,
+   },
    fs::{
       self,
       File,
@@ -300,7 +303,16 @@ impl ThemeEngine {
          .as_deref()
          .and_then(|f| cfg.theme_params.get(f))
          .unwrap_or(&empty_params);
-      let sheet = parse_theme_sheet(&theme_css, theme_file, quickcss.as_deref(), overrides);
+      let mut sheet = parse_theme_sheet(&theme_css, theme_file, quickcss.as_deref(), overrides);
+      let mut image_cache: HashMap<String, Option<String>> = HashMap::new();
+      sheet
+         .dark
+         .elements
+         .resolve_content_images_with_cache(paths, &mut image_cache);
+      sheet
+         .light
+         .elements
+         .resolve_content_images_with_cache(paths, &mut image_cache);
 
       for prob in &sheet.dark.elements.problems {
          log::warn!("{prob}");
@@ -430,9 +442,8 @@ impl ThemeEngine {
    /// written for the web client counts on a page behind them, here it would
    /// be the chat behind a menu. How much of the wallpaper the main screen
    /// lets through is decided while it is painted ([`BACKDROP_MARKS`]). Hover
-   /// and selection tints keep their alpha over a wallpaper.
+   /// and selection tints lie on a surface and keep their alpha.
    pub fn effective_palette_for_mode(&self, mode: ThemeMode) -> BTreeMap<String, Color> {
-      let keep_tints = self.is_backdrop_drawn();
       let mut merged = BTreeMap::new();
 
       if let Ok(guard) = self.sheet.read() {
@@ -472,7 +483,7 @@ impl ThemeEngine {
                "chat-background-default" | "channeltextarea-background" | "input-background"
             );
          let is_tint = token.starts_with("background-mod");
-         if is_surface && !(is_tint && keep_tints) {
+         if is_surface && !is_tint {
             effective = effective.with_alpha(255);
          }
          out.insert(token, effective);

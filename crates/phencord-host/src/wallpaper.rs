@@ -30,6 +30,7 @@ use crate::{
 
 static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static HAS_ACTIVE_THEME: AtomicBool = AtomicBool::new(false);
 static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
 /// The user's changes to the wallpaper of the theme that is on.
 static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
@@ -38,6 +39,8 @@ static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
    surface_opacity: None,
    blur:            None,
    fit:             None,
+   snow:            None,
+   lying_snow:      None,
 });
 static LAST_BACKDROP_STATE: Mutex<Option<(PhencordPaths, BackdropConfig, Option<BackdropConfig>)>> =
    Mutex::new(None);
@@ -89,6 +92,30 @@ pub(crate) fn on_drawn_changed(_drawn: bool) {
 
 /// Shows the wallpaper that `config` asks for, or none.
 pub(crate) fn apply_config(paths: &PhencordPaths, config: &PhencordConfig) {
+   apply_config_with_motion(
+      paths,
+      config,
+      phencord_backdrop::prefers_less_motion(),
+      phencord_backdrop::apply,
+   );
+}
+
+#[cfg(test)]
+fn apply_config_with(
+   paths: &PhencordPaths,
+   config: &PhencordConfig,
+   apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
+) {
+   apply_config_with_motion(paths, config, false, apply_backend);
+}
+
+fn apply_config_with_motion(
+   paths: &PhencordPaths,
+   config: &PhencordConfig,
+   less_motion: bool,
+   apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
+) {
+   HAS_ACTIVE_THEME.store(config.active_theme.is_some(), Ordering::Release);
    *BACKDROP_TWEAK
       .lock()
       .unwrap_or_else(PoisonError::into_inner) = config
@@ -97,7 +124,47 @@ pub(crate) fn apply_config(paths: &PhencordPaths, config: &PhencordConfig) {
       .and_then(|theme| config.theme_backdrops.get(theme))
       .copied()
       .unwrap_or_default();
-   apply_for_active_mode(paths, &config.backdrop, false, true);
+   apply_for_active_mode_with(
+      paths,
+      &config.backdrop,
+      false,
+      true,
+      less_motion,
+      apply_backend,
+   );
+}
+
+/// Effective `lying_snow` toggle for the active theme (defaults to `true`) or
+/// plain Discord without a theme.
+pub(crate) fn effective_lying_snow(config: &PhencordConfig) -> bool {
+   match config.active_theme.as_deref() {
+      Some(theme) => {
+         config
+            .theme_backdrops
+            .get(theme)
+            .and_then(|tweak| tweak.lying_snow)
+            .unwrap_or(true)
+      },
+      None => config.backdrop.lying_snow,
+   }
+}
+
+/// The colors that Discord wears now, for our own window over it.
+pub(crate) fn card_look() -> phencord_backdrop::toast::Look {
+   let palette = theme_hook::live_palette();
+   let plain = |[h, s, l, _]: theme_hook::Hsla| {
+      let color = theme_hook::hsla_to_rgb_u32([h, s, l, 1.0]).unwrap_or_default();
+      let [_, red, green, blue] = color.to_be_bytes();
+      [red, green, blue]
+   };
+   phencord_backdrop::toast::Look {
+      card:      plain(palette.modal_bg),
+      strong:    plain(palette.text_strong),
+      text:      plain(palette.text_primary),
+      muted:     plain(palette.text_muted),
+      accent:    plain(palette.accent),
+      on_accent: plain(palette.on_accent),
+   }
 }
 
 /// The wallpaper with its settings, also while it is hidden. `None` when there
@@ -139,9 +206,30 @@ fn apply_for_active_mode(
    refresh_ui: bool,
    force_apply: bool,
 ) {
+   apply_for_active_mode_with(
+      paths,
+      base_bg,
+      refresh_ui,
+      force_apply,
+      phencord_backdrop::prefers_less_motion(),
+      phencord_backdrop::apply,
+   );
+}
+
+fn apply_for_active_mode_with(
+   paths: &PhencordPaths,
+   base_bg: &BackdropConfig,
+   refresh_ui: bool,
+   force_apply: bool,
+   less_motion: bool,
+   apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
+) {
    // Merge active-mode `--phencord-bg-*` overrides with explicit `config.json`
    // backdrop settings.
    let mut effective_bg = base_bg.clone();
+   if HAS_ACTIVE_THEME.load(Ordering::Acquire) {
+      effective_bg.lying_snow = true;
+   }
    if let Some(bg) = ThemeEngine::global().active_backdrop() {
       if effective_bg.image.is_none() {
          if let Some(ref img) = bg.image {
@@ -170,11 +258,15 @@ fn apply_for_active_mode(
       if let Some(fit) = bg.fit {
          effective_bg.fit = fit;
       }
+      if let Some(snow) = bg.snow {
+         effective_bg.snow = snow && !less_motion;
+      }
    }
-   BACKDROP_TWEAK
+   let tweak = *BACKDROP_TWEAK
       .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .apply(&mut effective_bg);
+      .unwrap_or_else(PoisonError::into_inner);
+   tweak.apply(&mut effective_bg);
+   crate::lying_snow::sync_settings(effective_bg.lying_snow, effective_bg.snow);
 
    {
       let mut state = LAST_BACKDROP_STATE
@@ -198,7 +290,7 @@ fn apply_for_active_mode(
       EFFECTIVE_BG_ENABLED.store(effective_bg.enabled, Ordering::Release);
       EFFECTIVE_BG_OPACITY_BITS.store(effective_bg.surface_opacity.to_bits(), Ordering::Release);
    }
-   match phencord_backdrop::apply(paths, &effective_bg) {
+   match apply_backend(paths, &effective_bg) {
       Ok(()) => sync_theme_state(refresh_ui),
       Err(e) => {
          log::warn!("backdrop: apply failed: {e}");
@@ -210,5 +302,227 @@ fn apply_for_active_mode(
          theme_hook::notify_config_changed(false);
          health::set_subsystem("backdrop", HookState::Failed, e.to_string());
       },
+   }
+}
+
+#[cfg(test)]
+mod tests {
+   use std::fs;
+
+   use phencord_common::config::{
+      BackdropChange,
+      BackdropFit,
+   };
+   use phencord_themes::ThemeMode;
+
+   use super::*;
+
+   struct WallpaperTestGuard {
+      paths:  PhencordPaths,
+      _theme: std::sync::MutexGuard<'static, ()>,
+   }
+
+   impl WallpaperTestGuard {
+      fn acquire(label: &str) -> Self {
+         let theme = crate::plugins::api::THEME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+         let dir =
+            std::env::temp_dir().join(format!("phencord-wallpaper-{label}-{}", std::process::id()));
+         let _ = fs::remove_dir_all(&dir);
+         let paths = PhencordPaths::from_root(dir);
+         paths.ensure_dirs().unwrap();
+         let eng = ThemeEngine::global();
+         eng.set_active_mode(ThemeMode::Dark);
+         let _ = eng.reload_from_config(&paths, &PhencordConfig::default());
+         *LAST_BACKDROP_STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+         *BACKDROP_TWEAK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = BackdropTweak::default();
+         EFFECTIVE_BG_ENABLED.store(false, Ordering::Release);
+         Self {
+            paths,
+            _theme: theme,
+         }
+      }
+   }
+
+   impl Drop for WallpaperTestGuard {
+      fn drop(&mut self) {
+         let eng = ThemeEngine::global();
+         eng.set_active_mode(ThemeMode::Dark);
+         let _ = eng.reload_from_config(&self.paths, &PhencordConfig::default());
+         *LAST_BACKDROP_STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+         *BACKDROP_TWEAK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = BackdropTweak::default();
+         EFFECTIVE_BG_ENABLED.store(false, Ordering::Release);
+         let _ = fs::remove_dir_all(&self.paths.root);
+      }
+   }
+
+   #[test]
+   fn wallpaper_applies_user_tweaks_over_theme_keeps_hidden_in_shown_and_hides_missing() {
+      let env = WallpaperTestGuard::acquire("merge");
+
+      // Theme with its own wallpaper settings.
+      fs::write(
+         env.paths.themes_dir.join("sea.theme.css"),
+         ":root {\n  --phencord-bg-image: \"backgrounds/sea.png\";\n  --phencord-bg-dim: 0.2;\n  \
+          --phencord-bg-opacity: 0.72;\n  --phencord-bg-blur: 4;\n  --phencord-bg-fit: \"cover\";\n}\n",
+      )
+      .unwrap();
+      fs::write(
+         env.paths.themes_dir.join("plain.theme.css"),
+         ":root { --accent: #55aaff; }\n",
+      )
+      .unwrap();
+      fs::write(
+         env.paths.themes_dir.join("escape.theme.css"),
+         ":root { --phencord-bg-image: \"../outside.png\"; }\n",
+      )
+      .unwrap();
+
+      let mut cfg = PhencordConfig {
+         active_theme: Some("sea.theme.css".to_owned()),
+         ..PhencordConfig::default()
+      };
+      ThemeEngine::global()
+         .reload_from_config(&env.paths, &cfg)
+         .unwrap();
+
+      // 1. Without tweaks, theme values win and `shown()` returns them.
+      let mut applied = None;
+      apply_config_with(&env.paths, &cfg, |_, bg| {
+         applied = Some(bg.clone());
+         Ok(())
+      });
+      let bg = applied.take().unwrap();
+      assert!(bg.enabled);
+      assert_eq!(bg.image.as_deref(), Some("backgrounds/sea.png"));
+      assert_eq!(bg.dim, 0.2);
+      assert_eq!(bg.surface_opacity, 0.72);
+      assert_eq!(bg.blur, 4.0);
+      assert_eq!(bg.fit, BackdropFit::Cover);
+      assert_eq!(shown(), Some(bg));
+
+      // 2. User tweaks override theme values on top of the theme wallpaper.
+      cfg.change_backdrop(BackdropChange::Dim(0.55));
+      cfg.change_backdrop(BackdropChange::SurfaceOpacity(0.86));
+      cfg.change_backdrop(BackdropChange::Blur(12.0));
+      cfg.change_backdrop(BackdropChange::Fit(BackdropFit::Contain));
+      apply_config_with(&env.paths, &cfg, |_, bg| {
+         applied = Some(bg.clone());
+         Ok(())
+      });
+      let tweaked = applied.take().unwrap();
+      assert!(tweaked.enabled);
+      assert_eq!(tweaked.image.as_deref(), Some("backgrounds/sea.png"));
+      assert_eq!(tweaked.dim, 0.55);
+      assert_eq!(tweaked.surface_opacity, 0.86);
+      assert_eq!(tweaked.blur, 12.0);
+      assert_eq!(tweaked.fit, BackdropFit::Contain);
+      assert_eq!(shown(), Some(tweaked));
+
+      // 3. Hiding the wallpaper disables `enabled` while `shown()` STILL
+      //    returns the wallpaper (with `enabled == false`) so controls remain.
+      cfg.change_backdrop(BackdropChange::Shown(false));
+      apply_config_with(&env.paths, &cfg, |_, bg| {
+         applied = Some(bg.clone());
+         Ok(())
+      });
+      let hidden = applied.take().unwrap();
+      assert!(!hidden.enabled);
+      assert!(!EFFECTIVE_BG_ENABLED.load(Ordering::Acquire));
+      assert_eq!(hidden.image.as_deref(), Some("backgrounds/sea.png"));
+      assert_eq!(shown(), Some(hidden));
+
+      // 4. Theme without a picture makes `shown()` return `None`.
+      cfg.active_theme = Some("plain.theme.css".to_owned());
+      ThemeEngine::global()
+         .reload_from_config(&env.paths, &cfg)
+         .unwrap();
+      apply_config_with(&env.paths, &cfg, |_, bg| {
+         applied = Some(bg.clone());
+         Ok(())
+      });
+      assert_eq!(applied.take().unwrap().image, None);
+      assert_eq!(shown(), None);
+
+      // 5. Theme with an image path escaping Phencord root is ignored.
+      cfg.active_theme = Some("escape.theme.css".to_owned());
+      ThemeEngine::global()
+         .reload_from_config(&env.paths, &cfg)
+         .unwrap();
+      apply_config_with(&env.paths, &cfg, |_, bg| {
+         applied = Some(bg.clone());
+         Ok(())
+      });
+      assert_eq!(applied.take().unwrap().image, None);
+      assert_eq!(shown(), None);
+   }
+
+   #[test]
+   fn reduce_motion_disables_theme_snow_unless_user_enables_it_explicitly() {
+      let env = WallpaperTestGuard::acquire("less-motion");
+      fs::write(
+         env.paths.themes_dir.join("snowy.theme.css"),
+         ":root {\n  --phencord-bg-image: \"backgrounds/snowy.png\";\n  --phencord-bg-snow: 1;\n}\n",
+      )
+      .unwrap();
+
+      let mut cfg = PhencordConfig {
+         active_theme: Some("snowy.theme.css".to_owned()),
+         ..PhencordConfig::default()
+      };
+      ThemeEngine::global()
+         .reload_from_config(&env.paths, &cfg)
+         .unwrap();
+
+      let apply = |cfg: &PhencordConfig, less_motion: bool| {
+         let mut got = None;
+         apply_config_with_motion(&env.paths, cfg, less_motion, |_, bg| {
+            got = Some(bg.clone());
+            Ok(())
+         });
+         got.unwrap()
+      };
+
+      assert!(apply(&cfg, false).snow, "snow enabled normally");
+      assert!(!apply(&cfg, true).snow, "reduce motion disables theme snow");
+
+      // Explicit user switch overrides both ways.
+      cfg.change_backdrop(BackdropChange::Snow(true));
+      assert!(
+         apply(&cfg, true).snow,
+         "explicit Snow(true) overrides reduce motion"
+      );
+      cfg.change_backdrop(BackdropChange::Snow(false));
+      assert!(
+         !apply(&cfg, false).snow,
+         "explicit Snow(false) turns off theme snow"
+      );
+   }
+
+   #[test]
+   fn card_look_reads_live_palette_and_falls_back_to_defaults() {
+      let _env = WallpaperTestGuard::acquire("card-look");
+      let look = card_look();
+      let pal = theme_hook::live_palette();
+      let expected = |hsla: theme_hook::Hsla| {
+         let rgb = theme_hook::hsla_to_rgb_u32([hsla[0], hsla[1], hsla[2], 1.0]).unwrap();
+         let [_, r, g, b] = rgb.to_be_bytes();
+         [r, g, b]
+      };
+      assert_eq!(look.card, expected(pal.modal_bg));
+      assert_eq!(look.strong, expected(pal.text_strong));
+      assert_eq!(look.text, expected(pal.text_primary));
+      assert_eq!(look.muted, expected(pal.text_muted));
+      assert_eq!(look.accent, expected(pal.accent));
+      assert_eq!(look.on_accent, expected(pal.on_accent));
    }
 }

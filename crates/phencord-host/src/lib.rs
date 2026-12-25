@@ -11,6 +11,8 @@ mod bootstrap;
 #[forbid(unsafe_code)] pub(crate) mod diagnostics;
 #[forbid(unsafe_code)] mod gallery;
 mod gpui;
+mod holiday;
+mod lying_snow;
 pub(crate) mod menus;
 pub(crate) mod narrator;
 mod native_input;

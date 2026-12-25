@@ -65,10 +65,7 @@ pub(crate) use phoenix_update::{
    start_discord_update,
 };
 pub(crate) use prompt::present_banner_prompt;
-#[cfg_attr(
-   not(any(target_os = "macos", target_os = "windows", test)),
-   allow(unused_imports)
-)]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) use worker::on_system_wake;
 use worker::record_session_dismissal;
 pub(crate) use worker::{

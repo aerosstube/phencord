@@ -23,6 +23,7 @@ mod listen;
 pub(crate) use listen::{
    after_plugin_click,
    ask_for_settings,
+   attach_snow_listeners,
 };
 #[cfg(target_os = "macos")] mod mac_window;
 mod node;
@@ -85,6 +86,10 @@ pub(crate) use raw::{
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use refresh::tests as refresh_tests;
+pub(crate) use refresh::{
+   cancel_snow_timer,
+   schedule_snow_after,
+};
 #[cfg(target_os = "windows")]
 pub use refresh::{
    forget_window,
@@ -136,6 +141,11 @@ static SYMS: OnceLock<TapSyms> = OnceLock::new();
 /// out of bounds). Stored separately from `TapSyms` to keep test fixture struct
 /// layouts unchanged.
 static STYLE_FONT_FAMILY_OFF: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// Validated `Interactivity::mouse_move_listeners` and `mouse_exit_listeners`
+/// offsets (`usize::MAX` when absent or disabled). Stored separately from
+/// `TapSyms` to keep existing test fixture struct layouts unchanged.
+static MOUSE_MOVE_VEC_OFF: AtomicUsize = AtomicUsize::new(usize::MAX);
+static MOUSE_EXIT_VEC_OFF: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// Held through a whole [`sync`], so syncs apply one after another.
 static ATTACH_LOCK: Mutex<()> = Mutex::new(());
 /// Plugins or theme element rules are called only while this is set; the hooks
@@ -252,6 +262,20 @@ pub unsafe fn init(base_live: usize, sigs: &GpuiSigs) {
       style_font_family_off.unwrap_or(usize::MAX),
       Ordering::Release,
    );
+   MOUSE_MOVE_VEC_OFF.store(
+      enable_listeners
+         .then_some(t.mouse_move_vec_off)
+         .flatten()
+         .unwrap_or(usize::MAX),
+      Ordering::Release,
+   );
+   MOUSE_EXIT_VEC_OFF.store(
+      enable_listeners
+         .then_some(t.mouse_exit_vec_off)
+         .flatten()
+         .unwrap_or(usize::MAX),
+      Ordering::Release,
+   );
    keep_boxes::init(base_live, t.keep_boxes_patch.clone());
    let _ = SYMS.set(TapSyms {
       div_layout: at(t.div_layout_rva),
@@ -280,6 +304,18 @@ pub unsafe fn init(base_live: usize, sigs: &GpuiSigs) {
 /// Returns the validated `StyleRefinement::font_family` offset when available.
 pub(super) fn style_font_family_off() -> Option<usize> {
    let off = STYLE_FONT_FAMILY_OFF.load(Ordering::Acquire);
+   (off != usize::MAX).then_some(off)
+}
+
+/// Returns the proven `Interactivity::mouse_move_listeners` offset when live.
+pub(super) fn mouse_move_vec_off() -> Option<usize> {
+   let off = MOUSE_MOVE_VEC_OFF.load(Ordering::Acquire);
+   (off != usize::MAX).then_some(off)
+}
+
+/// Returns the proven `Interactivity::mouse_exit_listeners` offset when live.
+pub(super) fn mouse_exit_vec_off() -> Option<usize> {
+   let off = MOUSE_EXIT_VEC_OFF.load(Ordering::Acquire);
    (off != usize::MAX).then_some(off)
 }
 
@@ -477,6 +513,8 @@ pub fn sync_theme() {
                || (r.needs_text_hook() && !crate::theme_paint::paint_glyph_handled())
          });
       let ui_rules = needs_div.then_some(active_rules).flatten();
+      let has_snow_rules = ui_rules.as_ref().is_some_and(|r| r.has_snow_effect());
+      crate::lying_snow::on_theme_rules_changed(has_snow_rules);
       let changed = set_theme_rules_locked(ui_rules);
       WANTED_THEME.store(needs_div, Ordering::Release);
       apply_wanted_locked(changed);

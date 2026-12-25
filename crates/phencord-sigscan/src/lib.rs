@@ -46,6 +46,7 @@ pub use locate_actions::{
 pub use locate_fakenitro::FakeNitroSigs;
 pub use locate_gpui::{
    GpuiSigs,
+   ImgObjectFitSigs,
    ResolvedStyleOffsets,
    StyleOffsets,
    ThemeFontSigs,

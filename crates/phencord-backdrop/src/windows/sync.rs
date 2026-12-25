@@ -16,6 +16,7 @@ use super::{
    TIMER_POLL_ID,
    TIMER_POLL_MS,
    shared_state,
+   snow,
    win32::{
       DeleteObject,
       GW_HWNDNEXT,
@@ -112,6 +113,21 @@ unsafe fn resolve_active_host(wp_hwnd: *mut c_void) -> Option<*mut c_void> {
 /// Must be called on the backdrop worker thread for its live `wp_hwnd` with no
 /// active `LOCAL` borrow.
 pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
+   // SAFETY: the caller's promise.
+   unsafe { sync_wallpaper(wp_hwnd) };
+   let is_wanted = {
+      let shared = shared_state()
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner);
+      shared.enabled && shared.config.snow
+   };
+   // SAFETY: as above.
+   unsafe { snow::follow(wp_hwnd, is_wanted) };
+}
+
+/// # Safety
+/// See [`sync_on_worker`].
+unsafe fn sync_wallpaper(wp_hwnd: *mut c_void) {
    let (enabled, image, cfg, gen) = {
       let g = shared_state()
          .lock()
@@ -132,6 +148,7 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
          st.drawn_gen = gen;
          (timer, vis, bmp)
       });
+      snow::forget_picture();
       // SAFETY: All `LOCAL` borrows are dropped before any Win32 call or
       // `set_drawn` callback.
       unsafe {
@@ -211,6 +228,7 @@ pub(super) unsafe fn sync_on_worker(wp_hwnd: *mut c_void) {
                   st.drawn_gen = gen;
                   prev
                });
+               snow::forget_picture();
                // SAFETY: `old_bmp` is detached from `LOCAL` and not selected
                // into any DC.
                unsafe {

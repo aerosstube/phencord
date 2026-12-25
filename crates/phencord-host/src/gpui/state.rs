@@ -204,6 +204,7 @@ pub(super) enum OpenSelect {
    WallpaperOpacity,
    WallpaperFit,
    UpdateChannel,
+   CheckEvery,
 }
 
 static SELECTED_TAB: LazyLock<Mutex<Tab>> = LazyLock::new(|| Mutex::new(Tab::General));
@@ -379,6 +380,13 @@ pub fn close_modal() {
          .lock()
          .unwrap_or_else(PoisonError::into_inner) = None;
    }
+}
+
+#[cfg(test)]
+pub(crate) fn open_modal_for_tests() {
+   *OPEN_PLUGIN_MODAL
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner) = Some(ModalState::Open(PluginModal::FakeNitro));
 }
 
 pub fn close_modal_immediate() {

@@ -453,6 +453,9 @@ def validate_report(
                 errors.append(f"gpui.img_file_kind must be null or a non-negative integer, got {kind!r}")
         elif not is_nonneg_int(kind):
             errors.append(f"gpui.img_file_kind must be a non-negative integer, got {kind!r}")
+    if schema_int >= SCHEMA_V55 and "settings" in ok_sections:
+        if not is_pos_int(ok_sections["settings"].get("host_state_drop_rva")):
+            errors.append("settings.host_state_drop_rva is missing or not a positive integer")
     fn_count = 0
     if "fake_nitro" in ok_sections:
         fn = ok_sections["fake_nitro"]

@@ -23,6 +23,8 @@ pub(super) enum Action {
    // Switches
    ToggleCustomCss,
    ToggleBackdrop,
+   ToggleSnow,
+   ToggleLyingSnow,
    ToggleStartupTimings,
    ToggleSafeMode,
    ToggleAutoUpdate,
@@ -73,6 +75,8 @@ pub(super) enum Action {
    SelectWallpaperFit,
    SelectUpdateChannel,
    SetUpdateChannel(u8),
+   SelectCheckEvery,
+   SetCheckEvery(u32),
    SetFakeNitroEmojiSize(u32),
    SetFakeNitroStickerSize(u32),
    ResetFakeNitroDefaults,

@@ -86,7 +86,6 @@ pub use raw_div::{
    noop_drop,
 };
 use state::active_notice_for;
-#[cfg(test)] pub(crate) use state::open_modal_for_tests;
 #[allow(unused_imports)]
 pub use state::{
    Tab,
@@ -102,6 +101,11 @@ pub use state::{
 pub(crate) use state::{
    clear_theme_param_error,
    set_updater_notice,
+};
+#[cfg(test)]
+pub(crate) use state::{
+   has_notice_for_tests,
+   open_modal_for_tests,
 };
 pub(crate) use style::StyleMut;
 use symbols::SYMBOLS;

@@ -118,13 +118,7 @@ pub(super) unsafe extern "C" fn overlay_detour(
    // `orig` above.
    let len = unsafe { (*sret).len };
    if len == 0 {
-      clear_settings_state_on_overlay_close();
-      let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-         crate::native_input::blur();
-         if gpui::has_active_modal() {
-            gpui::close_modal_immediate();
-         }
-      }));
+      on_overlay_without_settings();
       return sret;
    }
    if !OPEN.load(Ordering::Acquire) || !gpui::has_active_modal() {
@@ -596,13 +590,32 @@ fn reset_stale_settings_on_new_host() {
    }));
 }
 
-fn clear_settings_state_on_overlay_close() {
+/// Discord drew its overlays without the settings. When they have just gone,
+/// everything that was open in them goes as well, `HostState` is dropped only
+/// after this.
+fn on_overlay_without_settings() {
+   let have_gone = clear_settings_state_on_overlay_close();
+   let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      crate::native_input::blur();
+      if have_gone || gpui::has_active_modal() {
+         gpui::close_modal_immediate();
+      }
+      if have_gone {
+         gpui::clear_notice();
+      }
+   }));
+}
+
+/// Returns whether the settings were there until now.
+fn clear_settings_state_on_overlay_close() -> bool {
    let was_open = OPEN.swap(false, Ordering::AcqRel);
    let had_window = SETTINGS_WINDOW_PTR.swap(0, Ordering::AcqRel) != 0;
    let had_host = SETTINGS_HOST_PTR.swap(0, Ordering::AcqRel) != 0;
-   if was_open || had_window || had_host {
+   let have_gone = was_open || had_window || had_host;
+   if have_gone {
       clear_pending_open();
    }
+   have_gone
 }
 
 #[cfg(test)]
@@ -639,6 +652,27 @@ mod tests {
       clear_settings_state_on_overlay_close();
       assert_eq!(SETTINGS_WINDOW_PTR.load(Ordering::Acquire), 0);
       assert!(!take_pending_open());
+   }
+
+   #[test]
+   fn what_was_open_in_the_settings_goes_with_them() {
+      let _guard = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner);
+      SETTINGS_HOST_PTR.store(0x1000, Ordering::Release);
+      SETTINGS_WINDOW_PTR.store(0x9000, Ordering::Release);
+      OPEN.store(true, Ordering::Release);
+      crate::gpui::open_modal_for_tests();
+      crate::gpui::set_updater_notice("Checking");
+      on_overlay_without_settings();
+      assert!(!crate::gpui::has_active_modal());
+      assert!(!crate::gpui::has_notice_for_tests());
+
+      // A frame without the settings that were not there before either.
+      crate::gpui::set_updater_notice("Restart Discord to finish");
+      on_overlay_without_settings();
+      assert!(crate::gpui::has_notice_for_tests());
+      crate::gpui::clear_notice();
    }
 
    #[test]

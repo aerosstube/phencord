@@ -383,6 +383,14 @@ pub fn close_modal() {
 }
 
 #[cfg(test)]
+pub(crate) fn has_notice_for_tests() -> bool {
+   LAST_NOTICE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .is_some()
+}
+
+#[cfg(test)]
 pub(crate) fn open_modal_for_tests() {
    *OPEN_PLUGIN_MODAL
       .lock()

@@ -124,7 +124,8 @@ unsafe extern "C" fn ui_click_callback(
 }
 
 /// Builds `ui` for the plugin with registry index `plugin`. `None` when the
-/// GPUI builders are not available or a part could not be built.
+/// GPUI builders are not available or it could not be built. A part of a row or
+/// a column that could not be built is missing from it.
 pub(crate) fn build_ui(ui: &Ui, plugin: usize) -> Option<RawAnyElement> {
    let sym = SYMBOLS.get()?;
    let b = Builder::new(sym);
@@ -234,7 +235,7 @@ pub(crate) fn icon_id(name: &str) -> Option<u16> {
 }
 
 impl Builder {
-   fn ui_div(&self, ui: &Ui, plugin: usize) -> Option<RawDiv> {
+   pub(super) fn ui_div(&self, ui: &Ui, plugin: usize) -> Option<RawDiv> {
       Some(match ui {
          Ui::Text {
             text,
@@ -366,7 +367,12 @@ impl Builder {
                }
             });
             for child in children {
-               d = self.push_div(d, self.ui_div(child, plugin)?);
+               // A part that cannot be built is left out, a picture for
+               // example. Giving up here would leak the parts before it, in
+               // every frame.
+               if let Some(child) = self.ui_div(child, plugin) {
+                  d = self.push_div(d, child);
+               }
             }
             d
          },

@@ -58,6 +58,21 @@ jobs:
           fetch-depth: 0 # The dates in the sitemap come from the history.
           persist-credentials: false
 
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v2-rust
+          shared-key: pages-bird-wasm
+
+      - name: Build bird WebAssembly
+        run: |
+          cargo build --release --target wasm32-unknown-unknown -p phencord-site-bird \
+            --config 'profile.release.package.phencord-site-bird.opt-level=3'
+
       - name: Build
         env:
           GOOGLE: ${{ vars.GOOGLE_SITE_VERIFICATION }}
@@ -67,7 +82,7 @@ jobs:
           curl -fsS --max-time 20 "${SITE_URL}sitemap.xml" -o before.xml || : > before.xml
           # The version, the day and the sizes of the files that people download.
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" > latest.json
-          python3 -B scripts/build_site.py --out site --url "$SITE_URL" --google "$GOOGLE" --bing "$BING" --release latest.json
+          python3 -B scripts/build_site.py --out site --url "$SITE_URL" --google "$GOOGLE" --bing "$BING" --release latest.json --bird-wasm target/wasm32-unknown-unknown/release/phencord_site_bird.wasm
 
       - uses: actions/upload-pages-artifact@v5
         with:

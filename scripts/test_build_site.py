@@ -597,6 +597,23 @@ class PartTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             site.section(text, "D")
 
+    def test_bird_wasm_is_optional_and_checked(self):
+        import tempfile
+
+        self.assertIn("bird.js", FILES)
+        self.assertNotIn("bird.wasm", FILES)
+        with tempfile.TemporaryDirectory() as folder:
+            valid = Path(folder) / "bird.wasm"
+            valid.write_bytes(b"\x00asm\x01\x00\x00\x00")
+            built = site.build(URL, bird_wasm=valid)
+            self.assertEqual(built["bird.wasm"], valid)
+            bad = Path(folder) / "bad.wasm"
+            bad.write_bytes(b"not-wasm")
+            with self.assertRaises(ValueError):
+                site.build(URL, bird_wasm=bad)
+            with self.assertRaises(ValueError):
+                site.build(URL, bird_wasm=Path(folder) / "missing.wasm")
+
 
 if __name__ == "__main__":
     unittest.main()

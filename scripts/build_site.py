@@ -34,6 +34,7 @@ DOWNLOAD = f"{GITHUB}/releases/latest/download/"
 FILES = {
     f"{SITE}/style.css": "style.css",
     f"{SITE}/site.js": "site.js",
+    f"{SITE}/bird.js": "bird.js",
     f"{SITE}/indexnow.txt": "indexnow.txt",
     "assets/phencord.svg": "media/phencord.svg",
     "assets/phencord-128.png": "media/phencord-128.png",
@@ -613,11 +614,16 @@ def small_icon(data, sizes=(16, 32, 48)):
     return head + body
 
 
-def build(url, proofs=(), release=None):
+def build(url, proofs=(), release=None, bird_wasm=None):
     """The files of the site as path: text, bytes or the file to copy."""
     layout = (ROOT / SITE / "layout.html").read_text(encoding="utf-8")
     materials = cord.gradients() + (ROOT / SITE / "materials.svg").read_text(encoding="utf-8") + cord.card() + cord.tag() + cord.corners()
     files = {target: ROOT / source for source, target in FILES.items()} | {"favicon.ico": small_icon((ROOT / ICON).read_bytes())}
+    if bird_wasm is not None:
+        wasm = Path(bird_wasm)
+        if not wasm.is_file() or wasm.read_bytes()[:4] != b"\x00asm":
+            raise ValueError(f"--bird-wasm is not a valid WebAssembly module: {wasm}")
+        files["bird.wasm"] = wasm
     made = pages(release)
     for page in made:
         parts = {"title": escape(page.title), "description": escape(page.description), "head": head(page, url, proofs), "materials": materials, "github": GITHUB, "body": page.body}
@@ -638,12 +644,13 @@ def main():
     args.add_argument("--google", default="", help="code that proves to Google who owns the site")
     args.add_argument("--bing", default="", help="the same for Bing")
     args.add_argument("--release", type=Path, help="what GitHub says about the newest release, for the sizes and the day")
+    args.add_argument("--bird-wasm", type=Path, help="compiled phencord-site-bird WebAssembly file; omit for static pictures only")
     args = args.parse_args()
     if not re.fullmatch(r"https://[\w.-]+/(?:[\w.-]+/)*", args.url):
         sys.exit(f"--url has to start with https:// and end with /: {args.url}")
 
     release = read_release(args.release.read_text(encoding="utf-8")) if args.release else None
-    files = build(args.url, (("google-site-verification", args.google), ("msvalidate.01", args.bing)), release)
+    files = build(args.url, (("google-site-verification", args.google), ("msvalidate.01", args.bing)), release, args.bird_wasm)
     if args.out.exists():
         shutil.rmtree(args.out)
     for path, content in files.items():

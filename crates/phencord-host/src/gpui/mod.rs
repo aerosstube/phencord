@@ -6,7 +6,7 @@ mod builder;
 mod builder_buttons;
 #[forbid(unsafe_code)] mod builder_cards;
 mod builder_inputs;
-mod builder_page;
+#[forbid(unsafe_code)] mod builder_page;
 #[forbid(unsafe_code)] mod cache;
 mod callbacks;
 #[forbid(unsafe_code)] mod card_server_info;

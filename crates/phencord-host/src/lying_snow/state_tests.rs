@@ -391,6 +391,13 @@ fn snow_that_is_still_on_the_screen_outlives_every_pause() {
    store.on_timer(t0 + sec(904), BOTH_ON, true);
    assert!(depth(&mut store, 1, t0 + sec(905)) > 0.7);
 
+   // The same where nobody tells about the change, like on Windows.
+   let mut store = grown(t0, 300);
+   store.on_timer(t0 + sec(302), BOTH_ON, false);
+   depth(&mut store, 3, t0 + sec(900));
+   store.on_timer(t0 + sec(904), BOTH_ON, true);
+   assert!(depth(&mut store, 1, t0 + sec(905)) > 0.7);
+
    // The computer slept with Discord in front.
    let mut store = grown(t0, 300);
    store.on_timer(t0 + sec(30_000), BOTH_ON, true);

@@ -200,11 +200,8 @@ impl SnowStore {
          }
          return TimerAction::Keep;
       }
-      // Discord draws little in the background, nobody has left meanwhile.
-      for entry in self.piles.values_mut() {
-         entry.last_seen = now;
-      }
-      self.last_grow = Some(now);
+      self.last_grow = None;
+      self.advance_growth(now, true);
       self.plan_timer(now, true)
    }
 
@@ -412,15 +409,14 @@ impl SnowStore {
          self.scheduled_wake = None;
          self.scheduled_for_grains = false;
       }
-      if in_front {
-         self.evict_stale();
-      }
-
       let had_grains = self.has_any_grains();
       self.advance_fall(now);
       let has_grains = self.has_any_grains();
 
       self.advance_growth(now, in_front);
+      if in_front {
+         self.evict_stale();
+      }
       let mut growth_changed = false;
       for entry in self.piles.values_mut() {
          let w = if entry.width > 0.0 { entry.width } else { 1.0 };
@@ -501,6 +497,12 @@ impl SnowStore {
             for entry in self.piles.values_mut() {
                entry.pile.grow(dt);
             }
+         }
+      } else {
+         // Discord comes back to the front. It drew little in the background,
+         // that is no sign for anybody having left.
+         for entry in self.piles.values_mut() {
+            entry.last_seen = now;
          }
       }
       self.last_grow = Some(now);

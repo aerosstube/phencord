@@ -191,7 +191,8 @@ fn keeps_images_and_gifs_and_follows_every_edit() {
               "filename": "updated.webp",
               "url": "https://cdn.discordapp.com/attachments/1/99/updated.webp",
               "content_type": "image/webp"
-          }]
+          }],
+          "embeds": []
       }),
    );
    let updated = h.plugin().cached_media(500).expect("updated");
@@ -372,4 +373,69 @@ fn cache_evicts_oldest_messages_and_caps_media_per_message() {
       h.plugin().cached_media(90000).expect("capped").len(),
       MAX_MEDIA_PER_MSG
    );
+}
+
+#[test]
+fn partial_updates_keep_attachments_and_embeds_that_were_omitted() {
+   let mut h = make_harness(false);
+   hear(
+      &mut h,
+      json!({
+          "id": "501",
+          "attachments": [{
+              "id": "10",
+              "filename": "photo.png",
+              "url": "https://cdn.discordapp.com/attachments/1/10/photo.png",
+              "content_type": "image/png"
+          }]
+      }),
+   );
+   let attachment_caption = |h: &mut TestHarnessV2<ImageFilename>| {
+      match h
+         .dispatch_ui(&media_node(TARGET_ATTACHMENTS, 501))
+         .as_slice()
+      {
+         [] => Vec::new(),
+         [UiOp::PushElement(el)] => lines(el).into_iter().map(str::to_owned).collect(),
+         other => panic!("unexpected ops: {other:?}"),
+      }
+   };
+   let embed_caption = |h: &mut TestHarnessV2<ImageFilename>| {
+      match h.dispatch_ui(&media_node(TARGET_MESSAGE, 501)).as_slice() {
+         [] => Vec::new(),
+         [UiOp::InsertElement(ins)] => lines(&ins.element).into_iter().map(str::to_owned).collect(),
+         other => panic!("unexpected ops: {other:?}"),
+      }
+   };
+   assert_eq!(attachment_caption(&mut h), ["photo.png"]);
+
+   // Link preview unfurl sends only embeds; uploaded attachment caption stays.
+   hear(
+      &mut h,
+      json!({
+          "id": "501",
+          "embeds": [{
+              "type": "image",
+              "url": "https://example.com/preview.png",
+              "thumbnail": { "url": "https://example.com/preview.png" }
+          }]
+      }),
+   );
+   assert_eq!(attachment_caption(&mut h), ["photo.png"]);
+   assert_eq!(embed_caption(&mut h), ["preview.png"]);
+
+   // Flag/pin update omits both attachments and embeds; both captions stay.
+   hear(&mut h, json!({ "id": "501", "pinned": true }));
+   assert_eq!(attachment_caption(&mut h), ["photo.png"]);
+   assert_eq!(embed_caption(&mut h), ["preview.png"]);
+
+   // Clearing only attachments keeps the embed caption.
+   hear(&mut h, json!({ "id": "501", "attachments": [] }));
+   assert!(attachment_caption(&mut h).is_empty());
+   assert_eq!(embed_caption(&mut h), ["preview.png"]);
+
+   // Clearing embeds too leaves nothing cached.
+   hear(&mut h, json!({ "id": "501", "embeds": [] }));
+   assert!(embed_caption(&mut h).is_empty());
+   assert!(h.plugin().cached_media(501).is_none());
 }

@@ -204,28 +204,58 @@ fn extract_embed(embed: &EmbedPayload) -> Option<MediaEntry> {
    })
 }
 
-pub(crate) fn extract_message_media(msg: &MessagePayload) -> Option<(u64, Vec<MediaEntry>)> {
+pub(crate) fn extract_message_media(
+   msg: &MessagePayload,
+   existing: Option<&[MediaEntry]>,
+) -> Option<(u64, Vec<MediaEntry>)> {
    let msg_id = parse_u64_id(msg.id.as_deref())?;
-   let mut entries = Vec::new();
-   if let Some(atts) = &msg.attachments {
-      for att in atts {
-         if entries.len() >= MAX_MEDIA_PER_MSG {
-            break;
-         }
-         if let Some(entry) = extract_attachment(att) {
-            entries.push(entry);
-         }
-      }
+   if msg.attachments.is_none() && msg.embeds.is_none() {
+      return None;
    }
-   if let Some(embeds) = &msg.embeds {
-      for embed in embeds {
-         if entries.len() >= MAX_MEDIA_PER_MSG {
-            break;
+   let mut entries = Vec::new();
+   match &msg.attachments {
+      Some(atts) => {
+         for att in atts {
+            if entries.len() >= MAX_MEDIA_PER_MSG {
+               break;
+            }
+            if let Some(entry) = extract_attachment(att) {
+               entries.push(entry);
+            }
          }
-         if let Some(entry) = extract_embed(embed) {
-            entries.push(entry);
+      },
+      None => {
+         if let Some(prev) = existing {
+            for entry in prev.iter().filter(|e| !e.is_embed) {
+               if entries.len() >= MAX_MEDIA_PER_MSG {
+                  break;
+               }
+               entries.push(entry.clone());
+            }
          }
-      }
+      },
+   }
+   match &msg.embeds {
+      Some(embeds) => {
+         for embed in embeds {
+            if entries.len() >= MAX_MEDIA_PER_MSG {
+               break;
+            }
+            if let Some(entry) = extract_embed(embed) {
+               entries.push(entry);
+            }
+         }
+      },
+      None => {
+         if let Some(prev) = existing {
+            for entry in prev.iter().filter(|e| e.is_embed) {
+               if entries.len() >= MAX_MEDIA_PER_MSG {
+                  break;
+               }
+               entries.push(entry.clone());
+            }
+         }
+      },
    }
    Some((msg_id, entries))
 }
@@ -292,7 +322,8 @@ impl MediaCache {
    }
 
    pub(crate) fn ingest_message(&mut self, msg: &MessagePayload) {
-      match extract_message_media(msg) {
+      let existing = parse_u64_id(msg.id.as_deref()).and_then(|id| self.entries.get(&id));
+      match extract_message_media(msg, existing.map(Vec::as_slice)) {
          Some((msg_id, media)) if media.is_empty() => self.remove(msg_id),
          Some((msg_id, media)) => self.insert(msg_id, media),
          None => {},

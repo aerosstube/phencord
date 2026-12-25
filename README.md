@@ -27,6 +27,7 @@
 </p>
 
 <p align="center">
+  <a href="https://aerosstube.github.io/phencord/">Website</a> ·
   <a href="docs/PLUGINS.md">All plugins</a> ·
   <a href="#themes">Themes</a> ·
   <a href="#custom-wallpapers">Wallpapers</a> ·
@@ -173,6 +174,7 @@ Phencord tells you whether it is ready for the new Phoenix. When it is, one clic
 ## More
 
 - [Files, Safe Mode, command line, nightly builds, building from source, your own plugin](docs/ADVANCED.md)
+- [Questions and ideas](https://github.com/aerosstube/phencord/discussions)
 - [How to contribute](CONTRIBUTING.md)
 
 If Phencord is useful to you, a star helps other people find it.

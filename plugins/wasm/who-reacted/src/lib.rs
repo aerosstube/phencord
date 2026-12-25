@@ -185,10 +185,13 @@ impl WhoReacted {
       let _ = cx.ui_tap().set_ui_targets(&[]);
    }
 
-   /// Nobody is asked before `until_ms`.
-   fn pause(&mut self, until_ms: u64) {
-      self.cache.backoff_until_ms = Some(until_ms);
+   /// Nobody is asked before `now_ms + delay_ms`.
+   fn pause(&mut self, cx: &mut CxV2<'_, NoSettings>, now_ms: u64, delay_ms: u64) {
+      self.cache.backoff_until_ms = Some(now_ms.saturating_add(delay_ms));
       self.waiting = true;
+      if self.timer.is_none() {
+         self.timer = cx.system().set_timer(delay_ms.max(1_000), false).ok();
+      }
    }
 
    fn dispatch_reaction_fetch(
@@ -230,7 +233,7 @@ impl WhoReacted {
          Err(err) => {
             self.cache.in_flight.remove(&key);
             if matches!(err, HostError::LimitExceeded) {
-               self.pause(now_ms.saturating_add(NEXT_QUESTION_MS));
+               self.pause(cx, now_ms, NEXT_QUESTION_MS);
             } else {
                self.cache.record(key.0, key.1, Vec::new(), now_ms);
             }
@@ -308,7 +311,7 @@ impl WhoReacted {
                   Err(err) => {
                      self.cache.in_flight.remove(&key);
                      if matches!(err, HostError::LimitExceeded) {
-                        self.pause(now_ms.saturating_add(NEXT_QUESTION_MS));
+                        self.pause(cx, now_ms, NEXT_QUESTION_MS);
                      } else {
                         self.cache.record(key.0, key.1, Vec::new(), now_ms);
                      }
@@ -521,7 +524,7 @@ impl PluginV2 for WhoReacted {
             status_code: 429, ..
          })
          | Err(HostError::LimitExceeded) => {
-            self.pause(now_ms.saturating_add(WHO_REACTED_RATE_LIMIT_BACKOFF_MS));
+            self.pause(cx, now_ms, WHO_REACTED_RATE_LIMIT_BACKOFF_MS);
          },
          _ => {
             self
@@ -529,8 +532,12 @@ impl PluginV2 for WhoReacted {
                .record(pending.key.0, pending.key.1, Vec::new(), now_ms);
          },
       }
-      // The next frame asks for those that had to wait.
-      if std::mem::take(&mut self.waiting) {
+      // The next frame asks for those that had to wait, unless backed off.
+      let paused = self
+         .cache
+         .backoff_until_ms
+         .is_some_and(|until| until > now_ms);
+      if !paused && std::mem::take(&mut self.waiting) {
          let _ = cx.ui().request_refresh();
       }
    }

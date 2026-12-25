@@ -313,3 +313,53 @@ fn reactions_that_had_to_wait_are_asked_for_after_empty_answers() {
    plugin.on_ui(&mut CxV2::new(&mut host), &pills[3]);
    assert_eq!(host.rest_calls.len(), 4);
 }
+
+#[test]
+fn single_rate_limited_reaction_still_arms_retry_timer() {
+   const MESSAGE: u64 = 1_585_708_746_112_237_799;
+   let mut host = TestHostV2::new();
+   host.inner.now_ms = 1_000;
+   let mut plugin = WhoReacted::default();
+   plugin.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+
+   let only = pill(MESSAGE, "🔥");
+   host.rest_error = Some(HostError::LimitExceeded);
+   assert!(plugin.on_ui(&mut CxV2::new(&mut host), &only).is_empty());
+   assert!(host.rest_calls.is_empty());
+   assert_eq!(host.timers, [2_500]);
+
+   host.rest_error = None;
+   host.inner.now_ms += 2_500;
+   let refreshed = host.inner.refresh_requests;
+   plugin.on_timer(&mut CxV2::new(&mut host), 1, 0);
+   assert_eq!(host.inner.refresh_requests, refreshed + 1);
+
+   assert!(plugin.on_ui(&mut CxV2::new(&mut host), &only).is_empty());
+   assert_eq!(host.rest_calls.len(), 1);
+
+   // HTTP 429 on that single request arms the backoff timer and waits for it.
+   let refreshed = host.inner.refresh_requests;
+   plugin.on_rest_response(
+      &mut CxV2::new(&mut host),
+      1,
+      Ok(&RestResponse {
+         status_code: 429,
+         body_json:   "{}".to_owned(),
+      }),
+   );
+   assert_eq!(host.inner.refresh_requests, refreshed);
+   assert_eq!(host.timers, [2_500, WHO_REACTED_RATE_LIMIT_BACKOFF_MS]);
+
+   host.inner.now_ms += WHO_REACTED_RATE_LIMIT_BACKOFF_MS;
+   plugin.on_timer(&mut CxV2::new(&mut host), 2, 0);
+   assert_eq!(host.inner.refresh_requests, refreshed + 1);
+
+   assert!(plugin.on_ui(&mut CxV2::new(&mut host), &only).is_empty());
+   assert_eq!(host.rest_calls.len(), 2);
+   answer(&mut plugin, &mut host, 2);
+   let ops = plugin.on_ui(&mut CxV2::new(&mut host), &only);
+   assert!(matches!(
+      ops.as_slice(),
+      [UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t)))] if t.text == "\u{a0}Mia"
+   ));
+}

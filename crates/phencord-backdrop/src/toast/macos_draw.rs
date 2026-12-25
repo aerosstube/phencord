@@ -122,7 +122,7 @@ unsafe fn draw_picture(card: CGRect, picture: &Picture) {
    let Some(row) = picture.width.checked_mul(4) else {
       return;
    };
-   if row == 0 || picture.pixels.is_empty() || picture.pixels.len() % row != 0 {
+   if row == 0 || picture.pixels.is_empty() || !picture.pixels.len().is_multiple_of(row) {
       return;
    }
    // SAFETY: AppKit copies `picture`, which has that many rows of `row` bytes,

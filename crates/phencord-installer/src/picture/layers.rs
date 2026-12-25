@@ -539,6 +539,8 @@ impl Scene {
          let columns = self.painted.cords.width();
          self.painted.board = board::paint(columns, self.painted.cords.height());
          logo::paint(&mut self.painted.board, columns, place);
+         #[cfg(feature = "festive")]
+         self.paint_garland(columns);
       }
       if self.dirty & SHADES != 0 {
          #[cfg(feature = "festive")]

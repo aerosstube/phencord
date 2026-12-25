@@ -7,6 +7,7 @@ pub mod buttons;
 mod canvas;
 mod cord;
 mod flight;
+#[cfg(feature = "festive")] pub mod garland;
 pub mod layers;
 mod lines;
 mod logo;

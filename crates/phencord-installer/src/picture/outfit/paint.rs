@@ -33,6 +33,7 @@ use crate::picture::{
       Canvas,
       wash,
    },
+   garland,
    layers::Image,
    lines::Place,
    paint::SHADOW,
@@ -147,27 +148,40 @@ pub(in super::super) struct Wardrobe {
    tails: [Piece; 2],
 }
 
+struct FittedAssets {
+   scale:    f64,
+   wardrobe: Wardrobe,
+   pompoms:  [Piece; 4],
+}
+
 /// Decoded New Year PNGs kept for the lifetime of a festive window, with
 /// screen-scaled copies rebuilt only when the window scale changes.
 pub(in super::super) struct FestiveAssets {
-   raw_hat:   RgbaImage,
-   raw_wrap:  RgbaImage,
-   raw_knot:  RgbaImage,
-   raw_tails: [RgbaImage; 2],
-   fitted:    Option<(f64, Wardrobe)>,
+   raw_hat:     RgbaImage,
+   raw_wrap:    RgbaImage,
+   raw_knot:    RgbaImage,
+   raw_tails:   [RgbaImage; 2],
+   raw_pompoms: [RgbaImage; 4],
+   fitted:      Option<FittedAssets>,
 }
 
 impl FestiveAssets {
    pub(in super::super) fn new() -> Self {
       Self {
-         raw_hat:   decode_premultiplied(picture!("hat")),
-         raw_wrap:  decode_premultiplied(picture!("scarf")),
-         raw_knot:  decode_premultiplied(picture!("knot")),
-         raw_tails: [
+         raw_hat:     decode_premultiplied(picture!("hat")),
+         raw_wrap:    decode_premultiplied(picture!("scarf")),
+         raw_knot:    decode_premultiplied(picture!("knot")),
+         raw_tails:   [
             decode_premultiplied(picture!("scarf-end-short")),
             decode_premultiplied(picture!("scarf-end-long")),
          ],
-         fitted:    None,
+         raw_pompoms: [
+            decode_premultiplied(picture!("pompom-red")),
+            decode_premultiplied(picture!("pompom-cream")),
+            decode_premultiplied(picture!("pompom-green")),
+            decode_premultiplied(picture!("pompom-gold")),
+         ],
+         fitted:      None,
       }
    }
 
@@ -175,7 +189,7 @@ impl FestiveAssets {
       if self
          .fitted
          .as_ref()
-         .is_some_and(|(current, _)| *current == scale)
+         .is_some_and(|fitted| fitted.scale == scale)
       {
          return;
       }
@@ -186,11 +200,23 @@ impl FestiveAssets {
          knot:  fit_raw(&self.raw_knot, scale, KNOT_HOLD),
          tails: [tail(&self.raw_tails[0]), tail(&self.raw_tails[1])],
       };
-      self.fitted = Some((scale, wardrobe));
+      let pompoms = self
+         .raw_pompoms
+         .each_ref()
+         .map(|raw| fit_raw(raw, scale, [8.0, 8.0]));
+      self.fitted = Some(FittedAssets {
+         scale,
+         wardrobe,
+         pompoms,
+      });
    }
 
    fn wardrobe(&self) -> Option<&Wardrobe> {
-      self.fitted.as_ref().map(|(_, wardrobe)| wardrobe)
+      self.fitted.as_ref().map(|fitted| &fitted.wardrobe)
+   }
+
+   fn pompoms(&self) -> Option<&[Piece; 4]> {
+      self.fitted.as_ref().map(|fitted| &fitted.pompoms)
    }
 }
 
@@ -282,6 +308,27 @@ impl Scene {
          .festive
          .get_or_insert_with(FestiveAssets::new)
          .fit(sharpness);
+   }
+
+   pub(in super::super) fn paint_garland(&mut self, columns: usize) {
+      if !self.is_festive {
+         return;
+      }
+      self.ensure_festive(self.view.scale() * self.view.dpr);
+      if let Some(balls) = self
+         .painted
+         .festive
+         .as_ref()
+         .and_then(FestiveAssets::pompoms)
+      {
+         garland::paint(
+            &mut self.painted.board,
+            columns,
+            self.view,
+            &self.painted.desk.pins,
+            balls,
+         );
+      }
    }
 
    /// Whether any festive PNG has been decoded for this scene.

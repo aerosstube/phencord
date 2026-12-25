@@ -6,6 +6,7 @@ mod paint;
 
 pub(super) use paint::{
    FestiveAssets,
+   Piece,
    paint_shadow,
 };
 

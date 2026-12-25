@@ -203,9 +203,33 @@ pub(super) fn sweep_stale_phoenix_swap_siblings(parent: &Path, min_age: Duration
    }
 }
 
+/// Removes old copies of the loader library. The update itself often cannot:
+/// on Windows the second process of Discord holds the file a moment longer than
+/// the first one, which the update waits for. A `.phencord-new` file stays, an
+/// update may still be at work on it.
+#[cfg(any(target_os = "windows", test))]
+fn sweep_old_loaders(dir: &Path, loader: &str) {
+   let from_loader = format!("{loader}.phencord-old");
+   let from_helper = format!(".{loader}.phencord-bak.");
+   let legacy = format!("{loader}.old");
+   let Ok(entries) = fs::read_dir(dir) else {
+      return;
+   };
+   for entry in entries.flatten() {
+      let name = entry.file_name();
+      let name = name.to_string_lossy();
+      if name != legacy && !name.starts_with(&from_loader) && !name.starts_with(&from_helper) {
+         continue;
+      }
+      let path = entry.path();
+      if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink()) {
+         let _ = fs::remove_file(path);
+      }
+   }
+}
+
 /// Removes leftover staged-update files, stale built-in WASM temp dirs,
-/// leftover Phoenix swap siblings, and Windows `.phencord-old` DLL backups on
-/// startup.
+/// leftover Phoenix swap siblings, and old Windows loader DLLs on startup.
 pub(crate) fn cleanup_stale_update_artifacts(paths: &PhencordPaths) {
    for rel in ["cache/staged-update", "cache/staged-phoenix"] {
       let leaf = rel.strip_prefix("cache/").unwrap_or(rel);
@@ -237,22 +261,7 @@ pub(crate) fn cleanup_stale_update_artifacts(paths: &PhencordPaths) {
       if let (Some(parent), Some(fname)) =
          (live.parent(), live.file_name().and_then(|n| n.to_str()))
       {
-         let prefix = format!("{fname}.phencord-old");
-         let legacy = format!("{fname}.old");
-         if let Ok(entries) = fs::read_dir(parent) {
-            for entry in entries.flatten() {
-               let name = entry.file_name();
-               let name_str = name.to_string_lossy();
-               if name_str == legacy || name_str.starts_with(&prefix) {
-                  let p = entry.path();
-                  if fs::symlink_metadata(&p)
-                     .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
-                  {
-                     let _ = fs::remove_file(p);
-                  }
-               }
-            }
-         }
+         sweep_old_loaders(parent, fname);
       }
    }
 }

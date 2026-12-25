@@ -582,25 +582,27 @@ fn snow_on_a_sheet_is_swept_and_falls_to_its_end() {
          installer.motion.scene.view,
       )
    });
-   let at = |y: f64| {
-      let [corner_x, corner_y] = view.corner();
-      point(
-         px(((sheet.x + 150.0) * view.scale() + corner_x) as f32),
-         px(((sheet.y + y) * view.scale() + corner_y) as f32),
-      )
-   };
-   for y in [-60.0, 40.0, -60.0] {
-      stage
-         .cx
-         .simulate_mouse_move(at(y), None, Modifiers::default());
-   }
-   stage.cx.run_until_parked();
    let grains = |installer: &crate::window::Installer| {
       installer.winter.as_ref().unwrap().piles[SHEET_SNOW]
          .grains()
          .len()
    };
-   assert!(stage.read(grains) > 0, "the mouse crossed the edge twice");
+   // Down over the edge, along the sheet, and up again in another place.
+   let way = [[60.0, -60.0], [60.0, 40.0], [250.0, 40.0], [250.0, -60.0]];
+   let swept = way.map(|[x, y]| {
+      let [corner_x, corner_y] = view.corner();
+      let at = point(
+         px(((sheet.x + x) * view.scale() + corner_x) as f32),
+         px(((sheet.y + y) * view.scale() + corner_y) as f32),
+      );
+      stage.cx.simulate_mouse_move(at, None, Modifiers::default());
+      stage.read(grains)
+   });
+   assert!(
+      swept[0] < swept[1] && swept[2] < swept[3],
+      "the mouse sweeps on its way onto the sheet and off it, {swept:?}"
+   );
+   stage.cx.run_until_parked();
 
    stage.cx.deactivate_window();
    stage.cx.refresh().unwrap();

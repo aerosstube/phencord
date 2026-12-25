@@ -342,10 +342,7 @@ impl UpdateScheduler {
    /// Handles an OS wake-from-sleep signal. Returns `true` when the waiting
    /// thread should wake to either schedule an overdue check or recompute a
    /// shorter remaining sleep.
-   #[cfg_attr(
-      not(any(target_os = "macos", target_os = "windows", test)),
-      allow(dead_code)
-   )]
+   #[cfg(any(target_os = "macos", target_os = "windows", test))]
    pub(super) fn on_system_wake(&mut self, now_wall: SystemTime, now_mono: Duration) -> bool {
       let Some(every) = self.every else {
          return false;

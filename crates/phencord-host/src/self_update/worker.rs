@@ -142,7 +142,7 @@ impl SchedulerDriver for ProdDriver {
          let mut g = GLOBAL_UPDATER
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-         g.scheduler.mark_auto_check_disabled();
+         g.scheduler.mark_auto_check_disabled(started_gen);
          return;
       };
 

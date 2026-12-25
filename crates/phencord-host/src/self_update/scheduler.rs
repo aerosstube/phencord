@@ -250,7 +250,12 @@ impl UpdateScheduler {
       self.config_gen = self.config_gen.wrapping_add(1);
    }
 
-   pub(super) fn mark_auto_check_disabled(&mut self) {
+   /// A check that started with `started_gen` found the automatic ones switched
+   /// off. Whoever switched them on again meanwhile keeps them.
+   pub(super) fn mark_auto_check_disabled(&mut self, started_gen: u64) {
+      if started_gen != self.config_gen {
+         return;
+      }
       self.every = None;
       self.check_now = false;
       self.wake_due_at = None;

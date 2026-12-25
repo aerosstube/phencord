@@ -308,7 +308,7 @@ impl SchedulerDriver for FakeDriver {
 
    fn finish_check(&mut self, started_gen: u64, outcome: Option<AutoCheckOutcome>) {
       let Some(outcome) = outcome else {
-         self.scheduler.mark_auto_check_disabled();
+         self.scheduler.mark_auto_check_disabled(started_gen);
          return;
       };
       let jitter = self.pop_jitter();
@@ -1005,6 +1005,20 @@ fn lengthening_interval_during_wake_grace_cancels_stale_overdue_check() {
       s.next_action(t0() + 2 * HOUR, MIN + WAKE_GRACE_DELAY),
       SchedulerAction::Wait(22 * HOUR)
    );
+}
+
+#[test]
+fn checks_that_were_switched_on_again_meanwhile_stay_on() {
+   let mut s = checked(HOUR, SEC, Duration::ZERO);
+   let started_gen = s.config_gen();
+   let _ = wants(&mut s, None);
+   let _ = wants(&mut s, Some(HOUR));
+   s.mark_auto_check_disabled(started_gen);
+   assert_ne!(s.next_action(t0(), SEC), SchedulerAction::Park);
+
+   let started_gen = s.config_gen();
+   s.mark_auto_check_disabled(started_gen);
+   assert_eq!(s.next_action(t0(), SEC), SchedulerAction::Park);
 }
 
 #[test]

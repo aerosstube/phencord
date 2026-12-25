@@ -4,6 +4,7 @@
 
 mod button;
 mod div_switch;
+mod img_file_kind;
 mod interactivity;
 mod select_img;
 mod style;
@@ -457,7 +458,7 @@ pub fn locate_gpui_from_refs(
       img_from_url_rva,
       img_into_element_rva,
       div_child_img_rva,
-      img_file_kind: None,
+      img_file_kind: img_file_kind::locate_img_file_kind(img, theme_p2_anchors.img_rs_slots, refs),
       div_into_any_rva: img.va_to_rva(ar.div_into_any_va),
       stateful_into_any_rva: stateful_into_any_va.map(|v| img.va_to_rva(v)),
       div_push_any_rva: ar.div_push_any_va.map(|v| img.va_to_rva(v)),

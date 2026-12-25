@@ -485,6 +485,7 @@ pub(crate) fn bootstrap_entry() {
 
          native_input::install();
          phencord_backdrop::set_drawn_callback(wallpaper::on_drawn_changed);
+         phencord_backdrop::toast::set_look_source(wallpaper::card_look);
 
          match &gw_sigs {
             Ok(gw) => {

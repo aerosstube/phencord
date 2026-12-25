@@ -200,6 +200,12 @@ pub fn disable() {
    crate::set_drawn(false);
 }
 
+pub(crate) fn shown_picture() -> Option<(Arc<DecodedImage>, BackdropConfig)> {
+   let shared = SHARED.get()?.lock().unwrap_or_else(PoisonError::into_inner);
+   let picture = shared.image.clone().filter(|_| shared.enabled)?;
+   Some((picture, shared.config.clone()))
+}
+
 /// Names the account window. When the wallpaper does not lie behind it, the
 /// worker brings it there.
 pub(crate) fn is_behind(hwnd: *mut c_void) -> bool {

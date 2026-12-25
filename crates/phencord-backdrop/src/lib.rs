@@ -175,6 +175,19 @@ pub fn prefers_less_motion() -> bool {
    }
 }
 
+/// The wallpaper behind Discord with its settings.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn shown_picture() -> Option<(std::sync::Arc<DecodedImage>, BackdropConfig)> {
+   #[cfg(target_os = "macos")]
+   {
+      macos::shown_picture()
+   }
+   #[cfg(target_os = "windows")]
+   {
+      windows::shown_picture()
+   }
+}
+
 fn disable_backend() {
    set_drawn(false);
    #[cfg(target_os = "macos")]

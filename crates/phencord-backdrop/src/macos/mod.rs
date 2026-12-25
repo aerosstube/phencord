@@ -115,6 +115,16 @@ pub fn disable() {
    crate::set_drawn(false);
 }
 
+pub(crate) fn shown_picture() -> Option<(Arc<DecodedImage>, BackdropConfig)> {
+   let shared = WORKER
+      .get()?
+      .mu
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let picture = shared.image.clone().filter(|_| shared.enabled)?;
+   Some((picture, shared.config.clone()))
+}
+
 pub(crate) fn show_through(switch: &mut dyn FnMut(bool)) -> Placement {
    let placement = view::show_through(switch);
    if let (Placement::OnItsWay, Some(st)) = (placement, WORKER.get()) {

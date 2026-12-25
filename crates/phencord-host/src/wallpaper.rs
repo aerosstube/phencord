@@ -101,6 +101,24 @@ pub(crate) fn apply_config(paths: &PhencordPaths, config: &PhencordConfig) {
    apply_for_active_mode(paths, &config.backdrop, false, true);
 }
 
+/// The colors that Discord wears now, for our own window over it.
+pub(crate) fn card_look() -> phencord_backdrop::toast::Look {
+   let palette = theme_hook::live_palette();
+   let plain = |[h, s, l, _]: theme_hook::Hsla| {
+      let color = theme_hook::hsla_to_rgb_u32([h, s, l, 1.0]).unwrap_or_default();
+      let [_, red, green, blue] = color.to_be_bytes();
+      [red, green, blue]
+   };
+   phencord_backdrop::toast::Look {
+      card:      plain(palette.modal_bg),
+      strong:    plain(palette.text_strong),
+      text:      plain(palette.text_primary),
+      muted:     plain(palette.text_muted),
+      accent:    plain(palette.accent),
+      on_accent: plain(palette.on_accent),
+   }
+}
+
 /// The wallpaper with its settings, also while it is hidden. `None` when there
 /// is no picture.
 pub(crate) fn shown() -> Option<BackdropConfig> {

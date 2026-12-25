@@ -42,7 +42,6 @@ use phencord_sdk::{
    UiTarget,
    UiTextOp,
    UiTextSnapshot,
-   UiTextSpec,
 };
 use roles::RoleColorCache;
 use typists::{
@@ -76,20 +75,14 @@ pub struct TypingTweaksSettings {
    pub alternative_formatting: bool,
 }
 
-/// The dots and the text of the line that says who is typing.
-const LINE: &str = "TypingUsers.module__typingDots__";
+/// The line that says who is typing. Discord lays the box around its dots and
+/// its text out as an element of its own only for screen readers, so nothing
+/// can rely on that one.
+const LINE: &str = "typing-row";
 const AVATAR_PX: f32 = 16.0;
 const MAX_AVATARS: usize = 3;
 
 fn avatars(people: &[&Typist]) -> UiElement {
-   // The text keeps its distance itself, the dots do not.
-   let room = UiLeafElement::Text(UiTextSpec {
-      text:         "\u{a0}\u{a0}".to_owned(),
-      color:        None,
-      font_size_px: None,
-      bold:         false,
-      tooltip:      None,
-   });
    let pictures = people.iter().take(MAX_AVATARS).map(|person| {
       UiLeafElement::Icon(UiIconSpec {
          icon_name: match &person.avatar {
@@ -104,13 +97,13 @@ fn avatars(people: &[&Typist]) -> UiElement {
    UiElement::Row(UiBoxSpec {
       gap_px:     Some(2.0),
       padding_px: None,
-      children:   std::iter::once(room).chain(pictures).collect(),
+      children:   pictures.collect(),
    })
 }
 
 fn tweaks_text_scopes() -> Vec<UiTarget> {
    vec![UiTarget::Leaf(UiLeafTarget::IdOrAutomation(
-      "typing-row".to_owned(),
+      LINE.to_owned(),
    ))]
 }
 
@@ -356,12 +349,12 @@ impl PluginV2 for TypingTweaks {
    }
 
    fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
-      if !self.enabled || !cx.settings().show_avatars || node.child_count != 2 {
+      if !self.enabled || !cx.settings().show_avatars {
          return Vec::new();
       }
       let now_ms = cx.time().now_ms().unwrap_or(0);
       let mut people = Vec::new();
-      if let Some(line) = node.ancestors.iter().find_map(|a| a.label.as_deref()) {
+      if let Some(line) = node.label.as_deref() {
          people = self.typists.named_in(line, self.channel, now_ms);
       }
       if people.is_empty() {
@@ -370,9 +363,8 @@ impl PluginV2 for TypingTweaks {
             return Vec::new();
          }
       }
-      // Between the dots and the text.
       vec![UiOp::InsertElement(UiInsert {
-         index:   1,
+         index:   0,
          element: avatars(&people),
       })]
    }
@@ -382,10 +374,6 @@ impl PluginV2 for TypingTweaks {
       cx: &mut CxV2<'_, Self::Settings>,
       snap: &UiTextSnapshot,
    ) -> Vec<UiTextOp> {
-      // The room in front of the pictures is a text in this line too.
-      if snap.text.trim().is_empty() {
-         return Vec::new();
-      }
       let settings = *cx.settings();
       let channel = find_path_number(&snap.id_path, "chat-typing-channel").unwrap_or(0);
       if self.channel != channel {

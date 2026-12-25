@@ -9,8 +9,10 @@ mod phoenix_swap;
 mod phoenix_update;
 mod platform;
 mod prompt;
+mod scheduler;
 #[forbid(unsafe_code)] mod swap;
 #[forbid(unsafe_code)] mod swap_wasm;
+mod worker;
 
 use std::{
    fs,
@@ -28,11 +30,11 @@ use std::{
 };
 
 pub(crate) use check::run_full_update_check;
-use check::should_prompt_at_startup;
 #[cfg(test)]
 use check::{
    DismissTarget,
    handle_prompt_dismiss,
+   should_prompt_at_startup,
 };
 use phencord_backdrop::toast::{
    PromptProgress,
@@ -41,7 +43,6 @@ use phencord_backdrop::toast::{
 use phencord_common::{
    PhencordConfig,
    PhencordPaths,
-   config::UpdateConfig,
 };
 use phencord_updater::{
    BUILD_CHANNEL,
@@ -54,7 +55,6 @@ use phencord_updater::{
    ensure_update_target,
    extract_release_archive,
    read_builtin_plugins,
-   set_banner,
 };
 pub(crate) use phoenix_info::{
    detect_installed_phoenix,
@@ -65,6 +65,15 @@ pub(crate) use phoenix_update::{
    start_discord_update,
 };
 pub(crate) use prompt::present_banner_prompt;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) use worker::on_system_wake;
+use worker::record_session_dismissal;
+pub(crate) use worker::{
+   note_ui_channel_switch,
+   on_manual_check_finished,
+   on_update_config_changed,
+   start_background_updater,
+};
 
 use crate::{
    gpui,
@@ -260,23 +269,6 @@ pub(super) fn format_version_pill(version: &str, channel: UpdateChannel) -> Stri
          format!("v{trimmed}")
       };
    format!("{prefixed} · {}", channel.label())
-}
-
-/// Spawns the delayed startup update & Discord Phoenix compatibility check.
-pub(crate) fn spawn_startup_update_check(paths: PhencordPaths, upd_cfg: UpdateConfig) {
-   let _ = std::thread::Builder::new()
-      .name("phencord-updater".to_owned())
-      .spawn(move || {
-         std::thread::sleep(Duration::from_secs(2));
-         let channel = UpdateChannel::parse(&upd_cfg.channel);
-         let banner = run_full_update_check(&paths, &upd_cfg);
-         let show_prompt = should_prompt_at_startup(&banner, upd_cfg.notify_on_update);
-         let banner_for_prompt = banner.clone();
-         set_banner(banner);
-         if show_prompt {
-            present_banner_prompt(paths, &banner_for_prompt, channel, false);
-         }
-      });
 }
 
 /// Starts a guarded background native in-place self-update (download -> SHA-256

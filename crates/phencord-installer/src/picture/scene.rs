@@ -7,6 +7,11 @@ use std::f64::consts::{
    TAU,
 };
 
+#[cfg(phencord_festive)]
+use super::outfit::{
+   Head,
+   Outfit,
+};
 use super::{
    bird::{
       Bird,
@@ -22,7 +27,10 @@ use super::{
       FreeCord,
       Loop,
    },
-   layers::Painted,
+   layers::{
+      Painted,
+      THICK,
+   },
    lines::{
       Place,
       Way,
@@ -38,6 +46,11 @@ pub const CORDS: Layers = 4;
 pub const LIVE: Layers = 8;
 pub const MAIN: Layers = 16;
 pub const LABEL: Layers = 32;
+#[cfg(phencord_festive)]
+pub const OUTFIT: Layers = 64;
+#[cfg(phencord_festive)]
+pub const EVERYTHING: Layers = 127;
+#[cfg(not(phencord_festive))]
 pub const EVERYTHING: Layers = 63;
 
 /// A pin that falls out: `out` seconds after it sprang, or `back` from 0 to 1
@@ -85,7 +98,7 @@ impl View {
       [(x - left) / self.scale(), (y - top) / self.scale()]
    }
 
-   pub(super) fn place(&self) -> Place {
+   pub(crate) fn place(&self) -> Place {
       let [left, top] = self.corner();
       Place {
          scale: self.scale() * self.dpr,
@@ -144,19 +157,31 @@ pub struct Scene {
    /// Where the shadow of each pin leans to.
    pub lean:       Vec<Point>,
 
-   pub clock:  f64,
+   pub clock:      f64,
    /// The bird is on its pins except in the air.
-   pub in_air: Vec<Point>,
-   pub loose:  Vec<LoosePin>,
-   pub loops:  Vec<Loop>,
-   pub cord:   Option<FreeCord>,
+   pub in_air:     Vec<Point>,
+   pub loose:      Vec<LoosePin>,
+   pub loops:      Vec<Loop>,
+   pub cord:       Option<FreeCord>,
+   /// What the bird wears around New Year.
+   #[cfg(phencord_festive)]
+   pub outfit:     Outfit,
+   #[cfg(phencord_festive)]
+   pub is_festive: bool,
    /// 1 under the pointer, below 0 while pressed.
-   pub raised: [f64; 2],
+   pub raised:     [f64; 2],
    /// The palette the person has chosen.
-   pub own:    usize,
+   pub own:        usize,
 
    // ---- Pixels ----
    pub view:           View,
+   /// Where the stage begins and its scale, when it is not in the middle of the
+   /// view.
+   pub aside:          Option<(Point, f64)>,
+   /// The free cord goes to a card. Without one it is seen in the air only.
+   pub has_card:       bool,
+   /// How thick a cord is, in units of the stage.
+   pub thick:          f64,
    pub dirty:          Layers,
    pub(super) painted: Painted,
 }
@@ -215,6 +240,10 @@ impl Scene {
          loose: bird.loose.map(loose_pin).to_vec(),
          loops: Loop::all_of(&bird),
          cord: None,
+         #[cfg(phencord_festive)]
+         outfit: Outfit::new(),
+         #[cfg(phencord_festive)]
+         is_festive: false,
          raised: [0.0; 2],
          own: 0,
          view: View {
@@ -222,14 +251,44 @@ impl Scene {
             height: STAGE_H,
             dpr:    1.0,
          },
+         aside: None,
+         has_card: true,
+         thick: THICK,
          dirty: EVERYTHING,
          painted: Painted::new(),
          bird,
       }
    }
 
+   pub fn corner(&self) -> Point {
+      self
+         .aside
+         .map_or_else(|| self.view.corner(), |(corner, _)| corner)
+   }
+
+   pub fn scale(&self) -> f64 {
+      self
+         .aside
+         .map_or_else(|| self.view.scale(), |(_, scale)| scale)
+   }
+
+   pub(super) fn place(&self) -> Place {
+      let [left, top] = self.corner();
+      let dpr = self.view.dpr;
+      Place {
+         scale: self.scale() * dpr,
+         left:  left * dpr,
+         top:   top * dpr,
+      }
+   }
+
    pub fn count(&self) -> f64 {
       self.bird.stretches() as f64
+   }
+
+   #[cfg(phencord_festive)]
+   pub fn head(&self) -> Head {
+      Head::of(&self.bird, &self.in_air)
    }
 
    pub fn all_laid(&self) -> bool {

@@ -108,7 +108,7 @@ TOKEN = re.compile(r'//[^\n]*|"(?:[^"\\]|\\.)*"|-?\d[\w.]*|\w+(?:::\w+)*!?|\S', 
 ATTRIBUTE = re.compile(r"#\[(?:phencord_sdk::)?(plugin(?:_v\d+)?\()")
 SETTINGS_TYPE = re.compile(r"\btype Settings = (\w+);")
 STRING = r'("(?:[^"\\]|\\.)*")'
-NATIVE_SETTING = re.compile(rf'b\.(?:switch_row|card_title)\((?:\s*"[^"]*",)?\s*{STRING}.*?{STRING}.*?\bfn_cfg\.(\w+)', re.DOTALL)
+NATIVE_SETTING = re.compile(rf'b\.switch_row\(\s*"[^"]*",\s*{STRING},\s*{STRING},\s*fn_cfg\.(\w+)|b\.setting\(\s*{STRING},\s*{STRING}', re.DOTALL)
 EXAMPLE_IDS = re.compile(r"\d{15,}(?:,\d{15,})*")
 WEBSITE = re.compile(r"[\w-]+(?:\.[\w-]+)+")
 
@@ -321,6 +321,20 @@ def wasm_plugins(root):
     return found
 
 
+def native_settings(window):
+    """`(label, about, field)` for each FakeNitro setting in `modal_fakenitro.rs`, in order."""
+    found, prev = [], 0
+    for match in NATIVE_SETTING.finditer(window):
+        if match[1]:
+            raw_label, raw_about, field = match[1], match[2], match[3]
+        else:
+            raw_label, raw_about = match[4], match[5]
+            field = re.findall(r"\bfn_cfg\.(\w+)", window[prev : match.start()])[-1]
+        prev = match.end()
+        found.append((*map(docs.text_of, (raw_label, raw_about)), field))
+    return found
+
+
 def native_plugin(root):
     """FakeNitro has a window of its own and keeps its defaults in the settings file of Phencord."""
     spec = re.search(r"\bFAKENITRO_SPEC\b.*?\n\};", (root / NATIVE_SPEC).read_text(encoding="utf-8"), re.DOTALL)[0]
@@ -329,8 +343,7 @@ def native_plugin(root):
     defaults = value_of(tokens_of(defaults), code)
     sizes = tuple(spoken_number(size, "px") for size in constant("MEDIA_SIZES", code))
     settings = []
-    for *words, field in NATIVE_SETTING.findall((root / NATIVE_WINDOW).read_text(encoding="utf-8")):
-        label, about = map(docs.text_of, words)
+    for label, about, field in native_settings((root / NATIVE_WINDOW).read_text(encoding="utf-8")):
         unit = "px" if field.endswith("_size") else ""
         plain = setting_of({"label": label, "description": about, "default": defaults[field], "unit": unit})
         settings.append(Setting(label, plain.default, sizes if unit else (), plain.about))

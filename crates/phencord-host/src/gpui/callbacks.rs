@@ -8,7 +8,10 @@ use std::{
 
 use phencord_common::{
    PhencordPaths,
-   config::BackdropFit,
+   config::{
+      BackdropChange,
+      BackdropFit,
+   },
 };
 use phencord_updater::UpdateChannel;
 
@@ -25,7 +28,6 @@ use super::{
    },
    dispatch::dispatch_action,
    dispatch_async::spawn_update_check,
-   os_dialogs::relaunch_discord,
    raw_div::{
       RcFnVtbl,
       SharedString,
@@ -47,8 +49,6 @@ pub(super) static BUTTON_FN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(button_callback a
 pub(super) static SELECT_FN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(select_callback as *const c_void);
 pub(super) static BACKDROP_MD_VTBL: RcFnVtbl =
    RcFnVtbl::sized(backdrop_mouse_down as *const c_void, 0, 1);
-pub(super) static RESTART_MD_VTBL: RcFnVtbl =
-   RcFnVtbl::sized(restart_mouse_down as *const c_void, 0, 1);
 // `size = 0` is mandatory for `Vec<Box<dyn Fn(...)>>` listeners: Discord's
 // `Box::drop` skips `__rust_dealloc` when `vtable.size == 0`, preventing a
 // cross-allocator/double-free SIGABRT on our pinned `box_ptr_for_action`
@@ -77,7 +77,13 @@ unsafe extern "C" fn switch_callback(
             mutate_config_and_reload(|cfg| cfg.custom_css_enabled = on);
          },
          Action::ToggleBackdrop => {
-            mutate_config_and_reload(|cfg| cfg.backdrop.enabled = on);
+            mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::Shown(on)));
+         },
+         Action::ToggleSnow => {
+            mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::Snow(on)));
+         },
+         Action::ToggleLyingSnow => {
+            mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::LyingSnow(on)));
          },
          Action::ToggleStartupTimings => {
             mutate_config_and_reload(|cfg| cfg.show_startup_timings = on);
@@ -147,11 +153,6 @@ unsafe extern "C" fn switch_callback(
                });
             }
          },
-         Action::ToggleTheme(file) => {
-            mutate_config_and_reload(|cfg| {
-               cfg.active_theme = if on { Some(file.clone()) } else { None };
-            });
-         },
          Action::ToggleThemeParamBool(theme_file, param_name) => {
             mutate_config_and_reload(|cfg| {
                cfg.set_theme_param(
@@ -195,29 +196,38 @@ unsafe extern "C" fn backdrop_mouse_down(
    });
 }
 
-unsafe extern "C" fn restart_mouse_down(
-   _self_ptr: *const c_void,
-   _event: *const c_void,
-   phase: u8,
-   hitbox: *const c_void,
-   window: *mut c_void,
-   _app: *mut c_void,
-) {
-   if phase == 0 || hitbox.is_null() || window.is_null() {
-      return;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MouseDownDecision {
+   Ignore,
+   Dispatch,
+   BlurOutside,
+}
+
+pub(super) fn is_action_input_focused(action: &Action) -> bool {
+   match action {
+      Action::FocusInput(field) => native_input::is_focused(*field),
+      Action::FocusPluginSettingText(pid, key) => native_input::is_plugin_setting_focused(pid, key),
+      Action::FocusThemeParamText(file, param) => native_input::is_theme_param_focused(file, param),
+      _ => false,
    }
-   let _ = std::panic::catch_unwind(|| {
-      let Some(sym) = SYMBOLS.get() else {
-         return;
-      };
-      let Some(is_hovered) = sym.hitbox_is_hovered else {
-         return;
-      };
-      if unsafe { is_hovered(hitbox, window) } == 0 {
-         return;
+}
+
+pub(super) fn decide_mouse_down(
+   phase: u8,
+   hovered: bool,
+   this_input_focused: bool,
+) -> MouseDownDecision {
+   if phase == 0 {
+      if !hovered && this_input_focused {
+         MouseDownDecision::BlurOutside
+      } else {
+         MouseDownDecision::Ignore
       }
-      relaunch_discord();
-   });
+   } else if hovered {
+      MouseDownDecision::Dispatch
+   } else {
+      MouseDownDecision::Ignore
+   }
 }
 
 unsafe extern "C" fn action_mouse_down(
@@ -228,7 +238,7 @@ unsafe extern "C" fn action_mouse_down(
    window: *mut c_void,
    app: *mut c_void,
 ) {
-   if phase == 0 || self_ptr.is_null() || hitbox.is_null() || window.is_null() {
+   if self_ptr.is_null() || hitbox.is_null() || window.is_null() {
       return;
    }
    let _ = std::panic::catch_unwind(|| {
@@ -238,14 +248,23 @@ unsafe extern "C" fn action_mouse_down(
       let Some(is_hovered) = sym.hitbox_is_hovered else {
          return;
       };
-      if unsafe { is_hovered(hitbox, window) } == 0 {
+      let hovered = unsafe { is_hovered(hitbox, window) } != 0;
+      if phase == 0 && (hovered || !native_input::has_any_focus()) {
          return;
       }
       let id = unsafe { *self_ptr };
       let Some(action) = lookup_action(id) else {
          return;
       };
-      dispatch_action(action, window, app);
+      match decide_mouse_down(phase, hovered, is_action_input_focused(&action)) {
+         MouseDownDecision::Ignore => {},
+         MouseDownDecision::BlurOutside => {
+            native_input::blur();
+            crate::settings::notify_app(app);
+            crate::settings::refresh_window(window);
+         },
+         MouseDownDecision::Dispatch => dispatch_action(action, window, app),
+      }
    });
 }
 
@@ -314,19 +333,20 @@ unsafe extern "C" fn select_callback(
          },
          Action::SelectWallpaperBlur => {
             if let Ok(px) = val.parse::<u16>() {
-               mutate_config_and_reload(|cfg| cfg.backdrop.blur = f32::from(px));
+               let blur = BackdropChange::Blur(f32::from(px));
+               mutate_config_and_reload(|cfg| cfg.change_backdrop(blur));
             }
          },
          Action::SelectWallpaperDim => {
             if let Ok(pct) = val.parse::<u16>() {
-               mutate_config_and_reload(|cfg| cfg.backdrop.dim = f32::from(pct) / 100.0);
+               let dim = BackdropChange::Dim(f32::from(pct) / 100.0);
+               mutate_config_and_reload(|cfg| cfg.change_backdrop(dim));
             }
          },
          Action::SelectWallpaperOpacity => {
             if let Ok(pct) = val.parse::<u16>() {
-               mutate_config_and_reload(|cfg| {
-                  cfg.backdrop.surface_opacity = f32::from(pct) / 100.0
-               });
+               let opacity = BackdropChange::SurfaceOpacity(f32::from(pct) / 100.0);
+               mutate_config_and_reload(|cfg| cfg.change_backdrop(opacity));
             }
          },
          Action::SelectWallpaperFit => {
@@ -335,10 +355,17 @@ unsafe extern "C" fn select_callback(
                "stretch" => BackdropFit::Stretch,
                _ => BackdropFit::Cover,
             };
-            mutate_config_and_reload(|cfg| cfg.backdrop.fit = fit);
+            mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::Fit(fit)));
+         },
+         Action::SelectCheckEvery => {
+            if let Ok(hours) = val.parse::<u32>() {
+               let hours = phencord_common::config::UpdateConfig::clamp_check_every_hours(hours);
+               mutate_config_and_reload(|cfg| cfg.updates.check_every_hours = hours);
+            }
          },
          Action::SelectUpdateChannel => {
             let ch = UpdateChannel::parse(val);
+            crate::self_update::note_ui_channel_switch(ch);
             mutate_config_and_reload(|cfg| {
                cfg.updates.channel = ch.as_str().to_owned();
                cfg.updates.dismissed_version = None;

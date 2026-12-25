@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod model;
+mod new_year;
 mod picture;
 mod window;
 mod work;

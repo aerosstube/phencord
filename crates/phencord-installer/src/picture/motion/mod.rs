@@ -7,6 +7,11 @@ mod color;
 mod pins;
 mod strings;
 
+#[cfg(phencord_festive)]
+use super::scene::{
+   OUTFIT,
+   SHADES,
+};
 use super::{
    bird::{
       Point,
@@ -115,6 +120,8 @@ pub struct Motion {
    settled:           Option<(Point, Hang)>,
    pub(super) flight: Flight,
    random:            Random,
+   #[cfg(phencord_festive)]
+   is_first:          bool,
 }
 
 pub(super) fn approach(value: f64, to: f64, step: f64) -> f64 {
@@ -126,6 +133,13 @@ pub(super) fn approach(value: f64, to: f64, step: f64) -> f64 {
 }
 
 impl Motion {
+   #[cfg(phencord_festive)]
+   pub fn with_festive(calm: bool, is_festive: bool) -> Self {
+      let mut motion = Self::new(calm);
+      motion.scene.is_festive = is_festive;
+      motion
+   }
+
    pub fn new(calm: bool) -> Self {
       let scene = Scene::new();
       Self {
@@ -143,6 +157,8 @@ impl Motion {
          settled: None,
          flight: Flight::of(&scene.bird),
          random: Random::new(3),
+         #[cfg(phencord_festive)]
+         is_first: false,
          scene,
       }
    }
@@ -216,6 +232,10 @@ impl Motion {
       self.show(look);
       self.dress();
       let is_there = self.laid > 0.0;
+      #[cfg(phencord_festive)]
+      {
+         self.is_first = is_there || self.calm;
+      }
       let scene = &mut self.scene;
       scene.seen = f64::from(self.calm);
       scene.drawn = f64::from(is_there || self.calm);
@@ -248,6 +268,10 @@ impl Motion {
    }
 
    pub fn take_next_palette(&mut self) {
+      #[cfg(phencord_festive)]
+      if !self.calm && self.scene.is_festive {
+         self.scene.outfit.hop(150.0, 1.3);
+      }
       self.scene.own = (self.scene.own + 1) % BRIGHT_PALETTES;
    }
 
@@ -282,6 +306,8 @@ impl Motion {
          self.move_free_cord(dt),
          self.wind_card(dt),
          self.raise_buttons(dt),
+         #[cfg(phencord_festive)]
+         self.dress_bird(dt),
          self.end_work(),
       ];
       steps.contains(&true)
@@ -347,6 +373,35 @@ impl Motion {
       self.travel(|scene| &mut scene.wound, to, step, MAIN)
    }
 
+   /// The hat falls onto the head as soon as there are pins to carry it.
+   #[cfg(phencord_festive)]
+   fn dress_bird(&mut self, dt: f64) -> bool {
+      let scene = &mut self.scene;
+      if !scene.is_festive {
+         return false;
+      }
+      let is_there = !scene.flown && scene.drawn >= 1.0;
+      if is_there != scene.outfit.worn {
+         if is_there {
+            scene.outfit.put_on(!self.is_first);
+         } else {
+            scene.outfit.take_off();
+         }
+         scene.dirty |= OUTFIT | SHADES;
+      }
+      self.is_first = false;
+      let head = scene.head();
+      let lift = smooth(scene.lift);
+      let moving = scene
+         .outfit
+         .advance(dt, head, lift, self.flight.airborne, self.calm);
+      if moving {
+         // Its shadow lies on the board and goes with it.
+         scene.dirty |= OUTFIT | SHADES;
+      }
+      moving
+   }
+
    fn raise_buttons(&mut self, dt: f64) -> bool {
       let share = (self.pace(20.0) * dt).min(1.0);
       let mut moving = false;
@@ -402,6 +457,10 @@ impl Motion {
       let cord = self.scene.cord.as_mut();
       let mut met = cord.is_some_and(|cord| cord.brush(from, to));
       met |= self.scene.pluck(from, to, way);
+      #[cfg(phencord_festive)]
+      if self.scene.is_festive {
+         met |= self.scene.outfit.brush(from, to);
+      }
       for looped in &mut self.scene.loops {
          met |= looped.brush(from, to);
       }

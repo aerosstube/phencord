@@ -71,16 +71,29 @@ fn parse_nonzero_u64(raw: &str) -> Option<u64> {
    raw.parse::<u64>().ok().filter(|&n| n != 0)
 }
 
-/// Channel and message around a spoiler, Discord writes both into the name of
-/// the row, `chat-messages-<channel>-<message>`.
-pub fn message_of(node: &UiNodeSnapshot) -> Option<(u64, u64)> {
-   node.ancestors.iter().find_map(|a| {
+/// Channel and message around a spoiler. Discord writes both into the name of
+/// the row, `chat-messages-<channel>-<message>`, when a screen reader is
+/// active; otherwise the enclosing `msg#<id>` row carries the message id alone.
+pub fn message_of(node: &UiNodeSnapshot) -> Option<(Option<u64>, u64)> {
+   if let Some(pair) = node.ancestors.iter().find_map(|a| {
       let (channel, message) = a
          .automation_id
          .as_deref()?
          .strip_prefix("chat-messages-")?
          .split_once('-')?;
-      Some((parse_nonzero_u64(channel)?, parse_nonzero_u64(message)?))
+      Some((
+         Some(parse_nonzero_u64(channel)?),
+         parse_nonzero_u64(message)?,
+      ))
+   }) {
+      return Some(pair);
+   }
+   node.ancestors.iter().find_map(|a| {
+      if a.automation_id.is_some() || a.id_name.as_deref() != Some("msg") {
+         return None;
+      }
+      let message = a.id_number.filter(|&n| n != 0)?;
+      Some((None, message))
    })
 }
 
@@ -174,6 +187,12 @@ impl RevealAllSpoilersPlugin {
    }
 }
 
+/// Uncovers the channel of a message whose row does not name it. Which other
+/// messages belong to that channel only the host can tell.
+fn reveal_channel_of_message(cx: &mut CxV2<'_, NoSettings>, message: u64) {
+   emit_reveal_payload(cx, format!(r#"{{"channel_of_msg":"{message}"}}"#));
+}
+
 fn reveal_message(cx: &mut CxV2<'_, NoSettings>, message: u64) {
    emit_reveal_payload(cx, format!(r#"{{"msg_id":"{message}"}}"#));
 }
@@ -224,17 +243,19 @@ impl PluginV2 for RevealAllSpoilersPlugin {
       let Some((channel, message)) = message_of(node) else {
          return Vec::new();
       };
-      if self.revealed.contains(&channel) {
-         reveal_message(cx, message);
-         return Vec::new();
+      if let Some(channel) = channel {
+         if self.revealed.contains(&channel) {
+            reveal_message(cx, message);
+            return Vec::new();
+         }
+         self.note_covered(channel, message);
       }
-      self.note_covered(channel, message);
       vec![UiOp::AttachMouseDown(UiMouseBinding {
          action_id:    ACTION_REVEAL_SPOILERS.to_owned(),
          button:       MouseButton::Left,
          phase:        DispatchPhase::Capture,
          target_id:    Some(message.to_string()),
-         payload_json: Some(channel.to_string()),
+         payload_json: channel.map(|ch| ch.to_string()),
       })]
    }
 
@@ -256,6 +277,8 @@ impl PluginV2 for RevealAllSpoilersPlugin {
             RevealScope::Chat => {
                if let Some(channel) = number(&ev.payload_json) {
                   self.reveal_channel(cx, channel);
+               } else if let Some(message) = number(&ev.target_id) {
+                  reveal_channel_of_message(cx, message);
                }
             },
          }

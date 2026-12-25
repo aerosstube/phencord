@@ -12,6 +12,7 @@ members = [
     "crates/phencord-loader",
     "crates/phencord-launcher",
     "crates/phencord-installer",
+    "crates/phencord-site-bird",
     "crates/phencord-sdk",
     "crates/phencord-sdk-abi-v2",
     "crates/phencord-sdk-macros",
@@ -27,7 +28,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.3.8"
+version = "0.3.9"
 edition = "2021"
 license = "MIT"
 

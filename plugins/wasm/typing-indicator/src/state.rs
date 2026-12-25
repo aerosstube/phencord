@@ -53,6 +53,9 @@ pub(crate) struct IndicatorCache {
    ignored_users:   HashSet<u64>,
    channel_views:   FifoMap<u64, u64>,
    guild_views:     FifoMap<u64, u64>,
+   /// Guild whose channel list was last laid out (`0` before any channel list
+   /// has been observed).
+   visible_guild:   u64,
    current_channel: u64,
 }
 
@@ -69,6 +72,7 @@ impl IndicatorCache {
       self.ignored_users.clear();
       self.channel_views.clear();
       self.guild_views.clear();
+      self.visible_guild = 0;
       self.current_channel = 0;
    }
 
@@ -118,6 +122,23 @@ impl IndicatorCache {
    pub(crate) fn tracked_guild_view_for_channel(&self, channel_id: u64) -> Option<u64> {
       let gid = self.channel_guild.get(&channel_id)?;
       self.guild_views.get(gid).copied()
+   }
+
+   pub(crate) fn note_visible_channel_guild(&mut self, channel_id: u64) {
+      if let Some(&gid) = self.channel_guild.get(&channel_id) {
+         self.visible_guild = gid;
+      }
+   }
+
+   /// Whether a typing change in `channel_id` still needs a full window refresh
+   /// when its channel view was not notified: true if no channel list has been
+   /// laid out yet or if `channel_id` belongs to the currently open guild.
+   pub(crate) fn channel_needs_refresh(&self, channel_id: u64) -> bool {
+      self.visible_guild == 0
+         || self
+            .channel_guild
+            .get(&channel_id)
+            .is_none_or(|&gid| gid == self.visible_guild)
    }
 
    /// Notes which channel a row shows. Returns `Some(previous)` when the

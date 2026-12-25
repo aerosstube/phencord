@@ -139,28 +139,88 @@ pub(crate) fn build_ui(ui: &Ui, plugin: usize) -> Option<RawAnyElement> {
 pub(crate) fn build_pseudo_element(
    style: &phencord_themes::ElementStyle,
    is_before: bool,
+   instance_key: Option<u64>,
 ) -> Option<RawAnyElement> {
    let sym = SYMBOLS.get()?;
    let b = Builder::new(sym);
-   let has_color = style.color.is_some();
-   let tag = match (is_before, has_color) {
-      (true, true) => "phencord-theme-pseudo-before-colored",
-      (true, false) => "phencord-theme-pseudo-before",
-      (false, true) => "phencord-theme-pseudo-after-colored",
-      (false, false) => "phencord-theme-pseudo-after",
-   };
-   let mut div = b.raw_div();
-   div = b.with_id(div, tag);
-   div = b.style_div(div, |s| {
-      s.set_font_family_off(sym.style_font_family_off);
-      s.apply_element_style(style);
-   });
-   if let Some(ref text) = style.content {
-      if !text.is_empty() {
-         div = b.push_owned_str(div, text)?;
-      }
+   b.build_pseudo_div_for(style, is_before, instance_key)
+      .map(|div| b.div_into_any(div))
+}
+
+impl Builder {
+   #[cfg(test)]
+   pub(super) fn build_pseudo_div(
+      &self,
+      style: &phencord_themes::ElementStyle,
+      is_before: bool,
+   ) -> Option<RawDiv> {
+      self.build_pseudo_div_for(style, is_before, None)
    }
-   Some(b.div_into_any(div))
+
+   pub(super) fn build_pseudo_div_for(
+      &self,
+      style: &phencord_themes::ElementStyle,
+      is_before: bool,
+      instance_key: Option<u64>,
+   ) -> Option<RawDiv> {
+      let has_color = style.color.is_some();
+      let tag = match (is_before, has_color) {
+         (true, true) => "phencord-theme-pseudo-before-colored",
+         (true, false) => "phencord-theme-pseudo-before",
+         (false, true) => "phencord-theme-pseudo-after-colored",
+         (false, false) => "phencord-theme-pseudo-after",
+      };
+
+      if let Some(image_path) = style.pick_image_path(instance_key) {
+         if style.display_none {
+            return None;
+         }
+         if style.effect == Some(phencord_themes::PseudoEffect::Snow) {
+            let key = instance_key.unwrap_or(0);
+            return self.build_snow_pseudo_div(style, tag, image_path, key);
+         }
+         // Build `RawImg` before allocating `RawDiv` so missing symbols or a
+         // rejected handle never leak a `RawDiv`.
+         let (child_img, mut raw_img) = self.prepare_pseudo_file_img(image_path, style)?;
+         let mut div = self.raw_div();
+         div = self.with_id(div, tag);
+         div = self.style_div(div, |s| {
+            s.set_font_family_off(self.sym.style_font_family_off);
+            s.apply_element_style(style);
+            let has_h_span = style.width.is_some()
+               || style.min_width.is_some()
+               || style.flex_grow.is_some()
+               || (style.inset.left.is_some() && style.inset.right.is_some());
+            if !has_h_span {
+               s.width(gpui_frac(1.0));
+            }
+            let has_v_span = style.height.is_some()
+               || style.min_height.is_some()
+               || style.flex_grow.is_some()
+               || (style.inset.top.is_some() && style.inset.bottom.is_some());
+            if !has_v_span {
+               s.height(gpui_frac(1.0));
+            }
+         });
+         let mut out = RawDiv::zeroed();
+         // SAFETY: `div` and `raw_img` were initialized by Discord's builders
+         // and `child_img` moves both into `out`.
+         unsafe { child_img(&raw mut out, &raw mut div, &raw mut raw_img) };
+         return Some(out);
+      }
+
+      let text = style.content.as_deref()?;
+      let mut div = self.raw_div();
+      div = self.with_id(div, tag);
+      div = self.style_div(div, |s| {
+         s.set_font_family_off(self.sym.style_font_family_off);
+         s.apply_element_style(style);
+      });
+      if !text.is_empty() {
+         div = self.push_owned_str(div, text)?;
+      }
+      Some(div)
+   }
 }
 
 static DEFAULT_STYLE_TEMPLATE: OnceLock<Option<Vec<u8>>> = OnceLock::new();

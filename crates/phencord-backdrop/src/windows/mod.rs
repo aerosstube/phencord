@@ -2,6 +2,9 @@
 //! Discord's DirectComposition `HWND`, synced via `SetWinEventHook`, ~0% idle
 //! CPU).
 
+mod snow;
+mod snow_layers;
+mod snow_math;
 mod sync;
 pub(crate) mod win32;
 mod win32_helpers;
@@ -27,6 +30,10 @@ use std::{
 
 use anyhow::Result;
 use phencord_common::BackdropConfig;
+pub(crate) use snow::{
+   is_discord_in_front,
+   prefers_less_motion,
+};
 use sync::sync_on_worker;
 use win32::{
    BeginPaint,
@@ -198,6 +205,12 @@ pub fn disable() {
    crate::set_drawn(false);
 }
 
+pub(crate) fn shown_picture() -> Option<(Arc<DecodedImage>, BackdropConfig)> {
+   let shared = SHARED.get()?.lock().unwrap_or_else(PoisonError::into_inner);
+   let picture = shared.image.clone().filter(|_| shared.enabled)?;
+   Some((picture, shared.config.clone()))
+}
+
 /// Names the account window. When the wallpaper does not lie behind it, the
 /// worker brings it there.
 pub(crate) fn is_behind(hwnd: *mut c_void) -> bool {
@@ -305,6 +318,12 @@ unsafe extern "system" fn wnd_proc(
 ) -> isize {
    catch_unwind(AssertUnwindSafe(|| {
       match msg {
+         WM_TIMER if wparam == snow::TIMER_ID => {
+            // SAFETY: Dispatched on the backdrop worker thread for our owned
+            // `hwnd`.
+            unsafe { snow::step(hwnd) };
+            0
+         },
          WM_APP_SYNC | WM_TIMER => {
             // SAFETY: Dispatched on the backdrop worker thread for our owned
             // `hwnd`.
@@ -320,6 +339,9 @@ unsafe extern "system" fn wnd_proc(
          },
          WM_DESTROY => {
             BACKDROP_HWND.store(0, Ordering::Release);
+            // SAFETY: Releases DirectComposition snow tree and kills any
+            // fallback timer on the worker thread before tearing down `hwnd`.
+            unsafe { snow::shutdown(hwnd) };
             let old_bmp = LOCAL.with(|cell| cell.borrow_mut().take_bitmap());
             // SAFETY: Releases owned `HBITMAP` outside any `LOCAL` borrow and
             // terminates message loop.

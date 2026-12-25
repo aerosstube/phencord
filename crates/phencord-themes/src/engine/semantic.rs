@@ -4,15 +4,16 @@ use phencord_sigscan::ManaThemeSigs;
 
 use super::ThemeEngine;
 
-/// Backgrounds of Discord's main screen, from the window up to the message box.
-/// While a wallpaper shows, each carries an alpha of its own just below opaque.
-/// The host tells them by it while Discord paints and lets the wallpaper
-/// through there, so menus and cards of the same color stay solid. Where
-/// nothing looks for the marks, the colors look opaque.
-pub const BACKDROP_MARKS: [(&str, u8); 3] = [
+/// Backgrounds of Discord's main screen, from the window up to the message box
+/// and the cards. While a wallpaper shows, each carries an alpha of its own
+/// just below opaque. The host tells them by it while Discord paints and lets
+/// the wallpaper through there, so menus and cards of the same color stay
+/// solid. Where nothing looks for the marks, the colors look opaque.
+pub const BACKDROP_MARKS: [(&str, u8); 4] = [
    ("background-base-lowest", 253),
    ("background-base-lower", 252),
    ("chat-background-default", 251),
+   ("background-base-low", 250),
 ];
 
 pub(super) type SemanticGetMutFn = unsafe extern "C" fn(*mut u8, *const u8, usize) -> *mut u32;

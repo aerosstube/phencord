@@ -129,6 +129,7 @@ pub use shiki_hook::{
 };
 #[allow(unused_imports)]
 pub use spoiler_reveal::{
+   channel_of_message as spoiler_reveal_channel_of,
    clear_all as clear_revealed_spoilers,
    is_spoiler_revealed,
    record_message_channel,

@@ -18,6 +18,7 @@ SCHEMA_V51 = 51
 SCHEMA_V52 = 52
 SCHEMA_V53 = 53
 SCHEMA_V54 = 54
+SCHEMA_V55 = 55
 
 SECTIONS = (
     "access_gate", "mana_theme", "gateway", "settings", "gpui",

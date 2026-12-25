@@ -113,10 +113,14 @@ impl ScanAvailability {
 
       if let Ok(gpui) = &report.gpui {
          out.ui_tap_div = gpui.ui_tap.is_some() && gpui.div_interactivity_rva.is_some();
-         out.ui_tap_text = gpui.ui_tap.and_then(|t| t.text_model_rva).is_some();
+         out.ui_tap_text = gpui
+            .ui_tap
+            .as_ref()
+            .and_then(|t| t.text_model_rva)
+            .is_some();
          out.ui_tap_display = gpui.style.as_ref().and_then(|s| s.display).is_some();
          out.ui_tap_listeners = gpui.style.is_some()
-            && gpui.ui_tap.is_some_and(|t| {
+            && gpui.ui_tap.as_ref().is_some_and(|t| {
                t.click_vec_off.is_some()
                   && t.aux_click_vec_off.is_some()
                   && t.mouse_down_vec_off.is_some()

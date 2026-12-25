@@ -6,15 +6,18 @@ use std::{
    ptr,
 };
 
-use super::objc::{
-   AutoreleasePool,
-   CGRect,
-   CGSize,
-   Id,
-   OwnedId,
-   cls,
-   msg_send_rect,
-   sel,
+use super::{
+   objc::{
+      AutoreleasePool,
+      CGRect,
+      CGSize,
+      Id,
+      OwnedId,
+      cls,
+      msg_send_rect,
+      sel,
+   },
+   snow,
 };
 use crate::{
    Placement,
@@ -24,6 +27,8 @@ use crate::{
 pub(super) struct WindowProbe {
    pub(super) device:    Id,
    pub(super) enable:    bool,
+   /// Whether it snows in front of the wallpaper.
+   pub(super) snow:      bool,
    /// Retained (+1) `CAMetalLayer` handed back to `render_worker`; caller MUST
    /// release.
    pub(super) layer:     Id,
@@ -276,6 +281,7 @@ pub(super) extern "C" fn sync_backdrop_view_on_main(raw: *mut c_void) {
       };
       msg_send!(layer, sel(c"setDrawableSize:"); (drawable_size, CGSize) => ());
       msg_send!(layer, sel(c"setContentsScale:"); (scale, f64) => ());
+      snow::sync(layer, bounds.size, probe.snow);
       if !window.gpui_layer.is_null() {
          msg_send!(window.gpui_layer, sel(c"setOpaque:"); (0i8, i8) => ());
       }

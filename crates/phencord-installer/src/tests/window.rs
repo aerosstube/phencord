@@ -43,7 +43,7 @@ use crate::{
       InstalledBuild,
       UpdateSummary,
    },
-   fill,
+   fill_with_festive,
    model::{
       Asking,
       Sheet,
@@ -57,8 +57,8 @@ use crate::{
 };
 
 /// In the middle of each button, the window has the size of the drawing.
-const CARD: [f32; 2] = [628.0, 544.0];
-const TAG: [f32; 2] = [813.0, 544.0];
+pub(super) const CARD: [f32; 2] = [628.0, 544.0];
+pub(super) const TAG: [f32; 2] = [813.0, 544.0];
 /// The left wing, and a place without anything.
 const WING: [f32; 2] = [140.0, 200.0];
 const NOWHERE: [f32; 2] = [400.0, 560.0];
@@ -66,15 +66,15 @@ const NOWHERE: [f32; 2] = [400.0, 560.0];
 const PAPER: [f32; 2] = [628.0, 495.0];
 
 /// The real window on a screen that only exists in the test.
-struct Stage {
-   cx:       VisualTestContext,
-   window:   AnyWindowHandle,
-   commands: Rc<RefCell<Vec<Command>>>,
-   sender:   UnboundedSender<News>,
+pub(super) struct Stage {
+   pub(super) cx:     VisualTestContext,
+   pub(super) window: AnyWindowHandle,
+   commands:          Rc<RefCell<Vec<Command>>>,
+   sender:            UnboundedSender<News>,
 }
 
 impl Stage {
-   fn new() -> Self {
+   pub(super) fn new_with(is_festive: bool, calm: bool) -> Self {
       let cx = TestAppContext::single();
       let (sender, news) = unbounded();
       let commands = Rc::new(RefCell::new(Vec::new()));
@@ -87,8 +87,11 @@ impl Stage {
          ..WindowOptions::default()
       };
       cx.update(|cx| {
-         cx.open_window(options, |window, cx| fill(window, run, news, cx))
-            .detach()
+         cx.set_reduce_motion(calm);
+         cx.open_window(options, move |window, cx| {
+            fill_with_festive(window, run, news, is_festive, cx)
+         })
+         .detach()
       });
       cx.run_until_parked();
       let window = cx.windows()[0];
@@ -100,24 +103,32 @@ impl Stage {
       }
    }
 
-   fn with(installs: Vec<DetectedInstall>) -> Self {
-      let mut stage = Self::new();
+   fn new() -> Self {
+      Self::new_with(false, false)
+   }
+
+   pub(super) fn with_mode(installs: Vec<DetectedInstall>, is_festive: bool, calm: bool) -> Self {
+      let mut stage = Self::new_with(is_festive, calm);
       stage.tell(News::Snapshot(snapshot(installs)));
       stage.commands();
       stage
    }
 
-   fn tell(&mut self, news: News) {
+   fn with(installs: Vec<DetectedInstall>) -> Self {
+      Self::with_mode(installs, false, false)
+   }
+
+   pub(super) fn tell(&mut self, news: News) {
       self.sender.unbounded_send(news).unwrap();
       self.cx.run_until_parked();
    }
 
    /// What the window has asked for since the last time.
-   fn commands(&mut self) -> Vec<Command> {
+   pub(super) fn commands(&mut self) -> Vec<Command> {
       self.commands.borrow_mut().drain(..).collect()
    }
 
-   fn click(&mut self, [x, y]: [f32; 2]) -> Vec<Command> {
+   pub(super) fn click(&mut self, [x, y]: [f32; 2]) -> Vec<Command> {
       let at = point(px(x), px(y));
       self.cx.simulate_mouse_move(at, None, Modifiers::default());
       self.cx.simulate_click(at, Modifiers::default());
@@ -147,7 +158,7 @@ impl Stage {
       self.commands()
    }
 
-   fn read<R>(&mut self, read: impl FnOnce(&Installer) -> R) -> R {
+   pub(super) fn read<R>(&mut self, read: impl FnOnce(&Installer) -> R) -> R {
       let window = self.window.downcast::<Installer>().unwrap();
       let cx: &TestAppContext = &self.cx;
       cx.read(|cx| read(window.read(cx).unwrap()))
@@ -196,7 +207,7 @@ fn fine() -> Stage {
    Stage::with(vec![install(HERE, InstalledBuild::Current)])
 }
 
-fn starts() -> Vec<Command> {
+pub(super) fn starts() -> Vec<Command> {
    vec![Command::Launch {
       path: HERE.into(),
       safe: false,
@@ -471,12 +482,18 @@ fn the_technical_text_can_be_copied() {
 
 #[test]
 fn the_window_can_have_any_size() {
-   let mut stage = fine();
-   for (width, height) in [(0.0, 0.0), (1.0, 1.0), (700.0, 505.0), (2560.0, 1400.0)] {
-      stage.cx.simulate_resize(size(px(width), px(height)));
+   for is_festive in [false, true] {
+      let mut stage = Stage::with_mode(
+         vec![install(HERE, InstalledBuild::Current)],
+         is_festive,
+         false,
+      );
+      for (width, height) in [(0.0, 0.0), (1.0, 1.0), (700.0, 505.0), (2560.0, 1400.0)] {
+         stage.cx.simulate_resize(size(px(width), px(height)));
+         stage.cx.run_until_parked();
+      }
+      stage.cx.simulate_resize(size(px(860.0), px(620.0)));
       stage.cx.run_until_parked();
+      assert_eq!(stage.click(CARD), starts(), "festive={is_festive}");
    }
-   stage.cx.simulate_resize(size(px(860.0), px(620.0)));
-   stage.cx.run_until_parked();
-   assert_eq!(stage.click(CARD), starts());
 }

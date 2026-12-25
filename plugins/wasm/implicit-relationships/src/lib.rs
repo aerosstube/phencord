@@ -6,6 +6,12 @@
 mod model;
 mod parse;
 
+use std::collections::{
+   BTreeMap,
+   BTreeSet,
+   VecDeque,
+};
+
 pub use model::{
    AffinitySignals,
    AffinityTracker,
@@ -50,6 +56,7 @@ use phencord_sdk::{
 const COMMAND_NAME: &str = "/implicit-relationships";
 /// How many people the command names unless it says another number.
 const DEFAULT_LIMIT: usize = 5;
+const MAX_MEMBER_VIEWS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Settings)]
 pub struct ImplicitRelationshipsSettings {
@@ -114,13 +121,45 @@ fn parse_command_limit(content: &str) -> Option<usize> {
 )]
 #[derive(Debug, Default)]
 pub struct ImplicitRelationships {
-   enabled: bool,
-   tracker: AffinityTracker,
+   enabled:      bool,
+   tracker:      AffinityTracker,
+   /// Last observed member-list `view_id` per visible user id, so live score
+   /// changes from gateway events repaint the member list without hover.
+   member_views: BTreeMap<String, u64>,
+   view_order:   VecDeque<String>,
 }
 
 impl ImplicitRelationships {
    pub fn tracker(&self) -> &AffinityTracker {
       &self.tracker
+   }
+
+   fn record_member_view(&mut self, uid: &str, view_id: u64) {
+      if view_id == 0 {
+         return;
+      }
+      if !self.member_views.contains_key(uid) {
+         while self.view_order.len() >= MAX_MEMBER_VIEWS {
+            if let Some(oldest) = self.view_order.pop_front() {
+               self.member_views.remove(&oldest);
+            }
+         }
+         self.view_order.push_back(uid.to_owned());
+      }
+      self.member_views.insert(uid.to_owned(), view_id);
+   }
+
+   fn notify_changed_member_views(
+      &self,
+      cx: &mut CxV2<'_, ImplicitRelationshipsSettings>,
+      before: &[Option<u32>],
+   ) {
+      let mut notified = BTreeSet::new();
+      for ((uid, &view_id), &prev_score) in self.member_views.iter().zip(before) {
+         if self.tracker.score_for(uid) != prev_score && notified.insert(view_id) {
+            let _ = cx.ui_tap().notify_view(view_id);
+         }
+      }
    }
 }
 
@@ -150,6 +189,8 @@ impl PluginV2 for ImplicitRelationships {
    fn disable_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>) {
       self.enabled = false;
       self.tracker.clear();
+      self.member_views.clear();
+      self.view_order.clear();
       let _ = cx.ui_tap().set_ui_targets(&[]);
    }
 
@@ -157,6 +198,11 @@ impl PluginV2 for ImplicitRelationships {
       if !self.enabled {
          return;
       }
+      let before: Vec<Option<u32>> = self
+         .member_views
+         .keys()
+         .map(|uid| self.tracker.score_for(uid))
+         .collect();
       match event.name.as_str() {
          "READY" => {
             let Ok(ready) = serde_json::from_str::<ReadyPayload>(&event.payload_json) else {
@@ -199,7 +245,10 @@ impl PluginV2 for ImplicitRelationships {
             };
             self.tracker.apply_message_create(&msg);
          },
-         _ => {},
+         _ => return,
+      }
+      if !before.is_empty() {
+         self.notify_changed_member_views(cx, &before);
       }
    }
 
@@ -231,6 +280,9 @@ impl PluginV2 for ImplicitRelationships {
       let Some(uid) = extract_user_id_from_node(node) else {
          return Vec::new();
       };
+      if let Some(view_id) = node.view_id {
+         self.record_member_view(&uid, view_id);
+      }
       let Some(score) = self.tracker.score_for(&uid) else {
          return Vec::new();
       };

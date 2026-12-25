@@ -102,7 +102,21 @@ fn find_in_lowered_row(
    }
    let depth = nearest(ancestors)?;
    if ancestors[depth] != named {
-      return None;
+      // Without a screen reader, Discord draws the message timestamp directly
+      // inside the header (`inside = ["el", "el"]`, four unnamed wrappers deep
+      // under the header labelled `"<Author> <Time>"`).
+      let is_plain_time = !twice
+         && depth == 4
+         && inside == [Some("el"), Some("el")]
+         && ancestors[..depth].iter().all(|&a| a == (None, None, None))
+         && matches!(
+            ancestors[depth],
+            (Some("el"), None, Some(all))
+               if all
+                  .strip_suffix(text)
+                  .is_some_and(|head| !head.trim().is_empty() && head.ends_with(' '))
+         );
+      return is_plain_time.then_some(InRow::Time);
    }
    let header = ancestors[depth + 1..].iter().find_map(|&(.., label)| label);
    let is_last = header.is_some_and(|all| all.ends_with(text) && !all.starts_with(text));
@@ -126,11 +140,13 @@ fn find_in_lowered_row(
 }
 
 /// The names from the root to a text. Behind the element of a message stands
-/// `chat-messages-<channel>-<message>`, the name it has for tests, because its
-/// id does not say the channel.
+/// `chat-messages-<channel>-<message>`, the name it has for tests, or
+/// `msg-<message>` from `msg#<id>` when no screen reader adds the automation
+/// id.
 fn path_with_message(
    names: &[Option<&str>],
    ancestors: &[(Option<&str>, Option<&str>, Option<&str>)],
+   message_id: Option<u64>,
 ) -> Vec<String> {
    let has_ids = |name: &&str| {
       name
@@ -139,11 +155,22 @@ fn path_with_message(
    };
    let message = ancestors
       .iter()
-      .find_map(|&(_, name, _)| name.filter(has_ids));
+      .find_map(|&(_, name, _)| name.filter(has_ids))
+      .map(str::to_owned)
+      .or_else(|| {
+         message_id
+            .filter(|&id| id != 0)
+            .map(|id| format!("msg-{id}"))
+      });
    names
       .iter()
       .flatten()
-      .flat_map(|&name| [Some(name), message.filter(|_| name == anchors::LEGACY_MSG)])
+      .flat_map(|&name| {
+         let extra = (name == anchors::LEGACY_MSG)
+            .then_some(message.as_deref())
+            .flatten();
+         [Some(name), extra]
+      })
       .flatten()
       .map(|s| clamp_utf8(s, MAX_SNAPSHOT_STR_BYTES))
       .collect()
@@ -169,7 +196,8 @@ fn place_of(
       Some(InRow::Time) => WitTextContext::Unknown,
       None => infer_text_context(ctx, &ancestors, &names),
    };
-   let mut id_path = path_with_message(&names, &ancestors);
+   let message_id = text.ancestor_message_id();
+   let mut id_path = path_with_message(&names, &ancestors, message_id);
    // Plugins know the author and the time by the ids they have in the other
    // rows.
    let prefix = match in_row {
@@ -177,7 +205,7 @@ fn place_of(
       Some(InRow::Time) => Some(anchors::MESSAGE_TIME_PREFIX),
       _ => None,
    };
-   if let (Some(prefix), Some(message)) = (prefix, text.ancestor_message_id()) {
+   if let (Some(prefix), Some(message)) = (prefix, message_id) {
       id_path.push(format!("{prefix}{message}"));
    }
    for name in TYPING_IN {
@@ -485,6 +513,45 @@ mod tests {
       assert_eq!(context, WitTextContext::Unknown);
       assert_eq!(path.last().unwrap(), "message-time-42");
 
+      // Without a screen reader, the time sits directly inside the header
+      // (`["el", "el"]`, 4 unnamed wrappers below the header labelled
+      // `"Alice 3:08 PM"`).
+      let (context, path) = place("3:08 PM", &["el", "el"], &[
+         NONE, NONE, NONE, NONE, header, EL,
+      ]);
+      assert_eq!(context, WitTextContext::Unknown);
+      assert_eq!(path.last().unwrap(), "message-time-42");
+
+      // Non-header depths, non-empty wrappers, or missing space boundary must
+      // never be mistaken for a timestamp.
+      for (txt, inside_el, ancs) in [
+         ("3:08 PM", &["el", "el"][..], &[NONE, NONE, header, EL][..]),
+         ("3:08 PM", &["el", "el", "el"], &[
+            NONE, NONE, NONE, NONE, header, EL,
+         ]),
+         ("3:08 PM", &["el", "el"], &[
+            NONE, EL, NONE, NONE, header, EL,
+         ]),
+         ("PM", &["el", "el"], &[
+            NONE,
+            NONE,
+            NONE,
+            NONE,
+            named("Alice3:08PM"),
+            EL,
+         ]),
+         ("Alice 3:08 PM", &["el", "el"], &[
+            NONE, NONE, NONE, NONE, header, EL,
+         ]),
+      ] {
+         let (ctx, p) = place(txt, inside_el, ancs);
+         assert_eq!(ctx, WitTextContext::Unknown);
+         assert!(
+            !p.iter().any(|s| s.starts_with("message-time-")),
+            "false message-time match for {txt:?} in {inside_el:?}: {p:?}"
+         );
+      }
+
       // Above a reply, the one it answers. The id is of the message below.
       let (context, path) = place("@Alice", &["el", "el"], &[named("@Alice"), NONE, EL]);
       assert_eq!(context, WitTextContext::ReplyAuthor);
@@ -638,12 +705,19 @@ mod tests {
       let list = (Some("chat"), Some("chat-messages-list"), None);
       let plain = ["chat-messages", "msg", "el"];
       assert_eq!(
-         path_with_message(&path, &[(None, None, None), message, list]),
+         path_with_message(&path, &[(None, None, None), message, list], Some(42)),
          ["chat-messages", "msg", "chat-messages-13-42", "el"]
       );
-      assert_eq!(path_with_message(&path, &[list]), plain);
+      assert_eq!(path_with_message(&path, &[list], None), plain);
+      assert_eq!(path_with_message(&path, &[list], Some(0)), plain);
+      assert_eq!(path_with_message(&path, &[list], Some(42)), [
+         "chat-messages",
+         "msg",
+         "msg-42",
+         "el"
+      ]);
       let elsewhere = [Some("member"), Some("name")];
-      assert_eq!(path_with_message(&elsewhere, &[message]), [
+      assert_eq!(path_with_message(&elsewhere, &[message], Some(42)), [
          "member", "name"
       ]);
    }

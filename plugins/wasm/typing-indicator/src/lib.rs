@@ -47,15 +47,22 @@ pub use state::{
    row_element,
 };
 
-/// The name in the row of a text channel. Its id ends with that of the channel,
-/// as in `mh.kchannel-list.k123.0.kch-456.2`.
+/// The name in the row of a text channel on builds with the `mh.` wrapper.
+/// Its id ends with that of the channel, as in
+/// `mh.kchannel-list.k123.0.kch-456.2`.
 const CHANNEL_NAME: &str = "mh.kchannel-list.";
+/// Right-hand actions container in every text/forum channel row:
+/// `automation_id = "channel-actions-<channel_id>"`.
+const CHANNEL_ACTIONS_PREFIX: &str = "channel-actions-";
 const CHANNEL_HEADER: &str = "channel-header";
 const VISIBLE_POLL_DEBOUNCE_MS: u64 = 250;
 const VISIBLE_REQ_TIMEOUT_MS: u64 = 5_000;
 
 fn indicator_targets() -> Vec<UiTarget> {
    vec![
+      UiTarget::Leaf(UiLeafTarget::AutomationPrefix(
+         CHANNEL_ACTIONS_PREFIX.to_owned(),
+      )),
       UiTarget::Leaf(UiLeafTarget::IdPrefix(CHANNEL_NAME.to_owned())),
       UiTarget::ParentOf(ParentTarget {
          child: UiLeafTarget::IdPrefix(CHANNEL_NAME.to_owned()),
@@ -77,6 +84,15 @@ fn indicator_text_scopes() -> Vec<UiTarget> {
 
 /// Behind the name of a voice channel, where the button for its chat comes.
 const BEHIND_VOICE_NAME: u32 = 3;
+
+/// The channel in `automation_id = "channel-actions-<channel_id>"`.
+fn channel_of_actions(automation: &str) -> Option<u64> {
+   automation
+      .strip_prefix(CHANNEL_ACTIONS_PREFIX)?
+      .parse()
+      .ok()
+      .filter(|&id| id != 0)
+}
 
 /// The channel in the id of [`CHANNEL_NAME`]. Categories have `kcat-` there.
 fn channel_of_name(id_name: &str) -> Option<u64> {
@@ -138,6 +154,9 @@ fn find_path_number(path: &[String], name: &str) -> Option<u64> {
 pub struct TypingIndicator {
    enabled:              bool,
    cache:                IndicatorCache,
+   /// True once a `channel-actions-<id>` container has been observed; avoids
+   /// drawing a duplicate indicator if `mh.kchannel-list.` is also present.
+   seen_channel_actions: bool,
    /// Runs while somebody types, to take the dots away again.
    timer:                Option<u64>,
    pending_visible_req:  Option<(u64, u64)>,
@@ -158,6 +177,7 @@ impl TypingIndicator {
 
    pub fn apply_disable(&mut self, cx: &mut CxV2<'_, TypingIndicatorSettings>) {
       self.enabled = false;
+      self.seen_channel_actions = false;
       self.cache.clear_all();
       self.pending_visible_req = None;
       self.last_visible_poll_ms = None;
@@ -276,16 +296,20 @@ impl TypingIndicator {
          _ => None,
       };
       if let Some(channel_id) = changed_cid {
-         let mut notified = false;
-         if let Some(view_id) = self.cache.tracked_channel_view(channel_id) {
-            notified |= cx.ui_tap().notify_view(view_id).is_ok();
+         let ch_view = self.cache.tracked_channel_view(channel_id);
+         let mut ch_notified = false;
+         if let Some(view_id) = ch_view {
+            ch_notified = cx.ui_tap().notify_view(view_id).is_ok();
          }
+         let mut guild_notified = false;
          if let Some(guild_view_id) = self.cache.tracked_guild_view_for_channel(channel_id) {
-            if self.cache.tracked_channel_view(channel_id) != Some(guild_view_id) {
-               notified |= cx.ui_tap().notify_view(guild_view_id).is_ok();
+            if ch_view == Some(guild_view_id) {
+               guild_notified = ch_notified;
+            } else {
+               guild_notified = cx.ui_tap().notify_view(guild_view_id).is_ok();
             }
          }
-         if !notified {
+         if !ch_notified && (!guild_notified || self.cache.channel_needs_refresh(channel_id)) {
             let _ = cx.ui().request_refresh();
          }
       }
@@ -362,7 +386,25 @@ impl PluginV2 for TypingIndicator {
          }
          return Vec::new();
       }
+      if let Some(channel) = automation.and_then(channel_of_actions) {
+         self.seen_channel_actions = true;
+         self.cache.note_visible_channel_guild(channel);
+         if let Some(view) = node.view_id {
+            self.cache.record_channel_view(channel, view);
+         }
+         let typers = self.cache.visible_typers(channel, now_ms, cx.settings());
+         if typers.is_empty() {
+            return Vec::new();
+         }
+         let mode = TypingIndicatorMode::from_setting(&cx.settings().indicator_mode);
+         let element = row_element(mode, &typers);
+         return vec![UiOp::InsertElement(UiInsert { index: 0, element })];
+      }
       if let Some(channel) = id_name.and_then(channel_of_name) {
+         if self.seen_channel_actions {
+            return Vec::new();
+         }
+         self.cache.note_visible_channel_guild(channel);
          let row = node.ancestors.first().and_then(|row| row.id_number);
          // The row itself says only its number and was laid out before.
          if let Some(prev) = row.and_then(|row| self.cache.learn_row(row, channel)) {
@@ -397,6 +439,9 @@ impl PluginV2 for TypingIndicator {
       }
       let rail = automation == Some("rail-dm");
       let voice = id_name == Some("ch");
+      if !rail && !voice && self.seen_channel_actions {
+         return Vec::new();
+      }
       let channel = match node.id_number {
          Some(number) if rail || voice => Some(number),
          Some(row) => self.cache.channel_of_row(row),
@@ -405,6 +450,9 @@ impl PluginV2 for TypingIndicator {
       let Some(channel) = channel else {
          return Vec::new();
       };
+      if !rail {
+         self.cache.note_visible_channel_guild(channel);
+      }
       if let Some(view) = node.view_id {
          self.cache.record_channel_view(channel, view);
       }

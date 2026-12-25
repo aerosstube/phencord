@@ -69,6 +69,7 @@ from phoenix_report_fields import (
     SCHEMA_V52,
     SCHEMA_V53,
     SCHEMA_V54,
+    SCHEMA_V55,
     SECTIONS,
     SETTINGS_REQUIRED_INTS,
     THEME_P2_FONT_FIELDS,
@@ -441,6 +442,32 @@ def validate_report(
     window_fields = WINDOW_BACKGROUND_V53_FIELDS.get((expect["format"], expect["arch"]))
     if schema_int >= SCHEMA_V53 and "gpui" in ok_sections and window_fields:
         require_subdict_fields(ok_sections["gpui"], "window_background", window_fields, "gpui", errors)
+    if schema_int >= SCHEMA_V55 and "gpui" in ok_sections:
+        ui_tap = ok_sections["gpui"].get("ui_tap")
+        if isinstance(ui_tap, dict):
+            if not is_code_patch(ui_tap.get("keep_boxes_patch")):
+                errors.append("gpui.ui_tap.keep_boxes_patch must be a valid CodePatch")
+            require_fields(ui_tap, ("mouse_move_vec_off", "mouse_exit_vec_off"), "gpui.ui_tap", errors)
+        is_linux_arm64 = expect["format"] == "elf" and expect["arch"] == "arm64"
+        kind = ok_sections["gpui"].get("img_file_kind")
+        if is_linux_arm64:
+            if kind is not None and not is_nonneg_int(kind):
+                errors.append(f"gpui.img_file_kind must be null or a non-negative integer, got {kind!r}")
+        elif not is_nonneg_int(kind):
+            errors.append(f"gpui.img_file_kind must be a non-negative integer, got {kind!r}")
+        fit = ok_sections["gpui"].get("img_object_fit")
+        if not isinstance(fit, dict):
+            errors.append("gpui.img_object_fit is missing or not an object")
+        else:
+            if not is_pos_int(fit.get("handle_off")):
+                errors.append("gpui.img_object_fit.handle_off must be a positive integer")
+            require_fields(fit, ("fill", "contain", "cover"), "gpui.img_object_fit", errors)
+            vals = (fit.get("fill"), fit.get("contain"), fit.get("cover"))
+            if all(is_nonneg_int(v) for v in vals) and len(set(vals)) != 3:
+                errors.append("gpui.img_object_fit fill/contain/cover must be distinct")
+    if schema_int >= SCHEMA_V55 and "settings" in ok_sections:
+        if not is_pos_int(ok_sections["settings"].get("host_state_drop_rva")):
+            errors.append("settings.host_state_drop_rva is missing or not a positive integer")
     fn_count = 0
     if "fake_nitro" in ok_sections:
         fn = ok_sections["fake_nitro"]

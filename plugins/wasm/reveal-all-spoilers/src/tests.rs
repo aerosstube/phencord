@@ -303,3 +303,37 @@ fn the_host_is_told_the_channel_for_messages_that_were_not_drawn() {
    let channel = format!(r#"{{"channel_id":"{CHANNEL}"}}"#);
    assert_eq!(told(&h), Some(channel.as_str()));
 }
+
+#[test]
+fn falls_back_to_msg_id_number_when_automation_id_is_absent() {
+   let mut h = TestHarnessV2::<RevealAllSpoilersPlugin>::new();
+   h.enable().unwrap();
+
+   let no_auto = |msg: u64| {
+      let mut n = covered_words(msg);
+      let row = n.ancestors.last_mut().unwrap();
+      row.automation_id = None;
+      row.id_number = Some(msg);
+      n
+   };
+
+   // Ctrl+Click reveals the message even without `chat-messages-...`.
+   let one = Some(format!(r#"{{"msg_id":"{MESSAGE}"}}"#));
+   assert_eq!(click(&mut h, &no_auto(MESSAGE), false, true, false), one);
+
+   // Ctrl+Shift+Click leaves it to the host to find the channel. The other one
+   // may have been drawn in a channel that was open before, it stays covered.
+   h.dispatch_ui(&no_auto(MESSAGE + 3));
+   let res = click(&mut h, &no_auto(MESSAGE + 2), true, true, false);
+   let channel_of = format!(r#"{{"channel_of_msg":"{}"}}"#, MESSAGE + 2);
+   assert_eq!(res, Some(channel_of));
+
+   // Explicit non-matching automation_id or zero id_number stay rejected.
+   let mut bad_auto = no_auto(MESSAGE + 4);
+   bad_auto.ancestors.last_mut().unwrap().automation_id = Some("other-row".to_owned());
+   assert!(h.dispatch_ui(&bad_auto).is_empty());
+
+   let mut zero_id = no_auto(MESSAGE + 5);
+   zero_id.ancestors.last_mut().unwrap().id_number = Some(0);
+   assert!(h.dispatch_ui(&zero_id).is_empty());
+}

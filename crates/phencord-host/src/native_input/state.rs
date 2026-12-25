@@ -7,76 +7,20 @@ use std::sync::{
    PoisonError,
    atomic::{
       AtomicBool,
+      AtomicU64,
       Ordering,
    },
 };
 
-/// Maximum UTF-8 byte length accepted by any native Phencord text input
-/// (prevents OOM / huge `config.json`).
-pub const MAX_INPUT_BYTES: usize = 16_384;
-
-fn truncate_utf8_to_max(s: &str, max_bytes: usize) -> String {
-   if s.len() <= max_bytes {
-      return s.to_owned();
-   }
-   let mut end = max_bytes;
-   while end > 0 && !s.is_char_boundary(end) {
-      end -= 1;
-   }
-   s[..end].to_owned()
-}
-
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
-fn collect_sanitized_capped(
-   src: &str,
-   multiline: bool,
-   strip_pua: bool,
-   max_bytes: usize,
-) -> String {
-   if max_bytes == 0 || src.is_empty() {
-      return String::new();
-   }
-   let mut out = String::with_capacity(src.len().min(max_bytes));
-   let mut chars = src.chars().peekable();
-   while let Some(mut c) = chars.next() {
-      if c == '\r' {
-         if chars.peek() == Some(&'\n') {
-            let _ = chars.next();
-         }
-         c = '\n';
-      }
-      if strip_pua && ('\u{F700}'..='\u{F8FF}').contains(&c) {
-         continue;
-      }
-      if c.is_control() && !(multiline && c == '\n') {
-         continue;
-      }
-      if out.len() + c.len_utf8() > max_bytes {
-         break;
-      }
-      out.push(c);
-   }
-   out
-}
-
-/// Decodes a Windows UTF-16 `WM_CHAR` / `WM_IME_CHAR` code unit stream
-/// (including surrogate pairs).
-#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
-pub(super) fn decode_win_utf16_unit(unit: u16, pending_high: &mut u16) -> Option<char> {
-   if (0xD800..=0xDBFF).contains(&unit) {
-      *pending_high = unit;
-      return None;
-   }
-   if (0xDC00..=0xDFFF).contains(&unit) {
-      let hi = std::mem::take(pending_high);
-      if (0xD800..=0xDBFF).contains(&hi) {
-         return char::decode_utf16([hi, unit]).next().and_then(Result::ok);
-      }
-      return None;
-   }
-   *pending_high = 0;
-   char::from_u32(u32::from(unit))
-}
+pub use super::text::MAX_INPUT_BYTES;
+#[cfg_attr(
+   not(any(target_os = "macos", target_os = "windows")),
+   allow(unused_imports)
+)]
+use super::text::collect_sanitized_capped;
+#[cfg_attr(not(any(target_os = "windows", test)), allow(unused_imports))]
+pub(super) use super::text::decode_win_utf16_unit;
+use super::text::truncate_utf8_to_max;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputField {
@@ -177,6 +121,15 @@ pub(super) fn take_test_theme_param_commits() -> Vec<(String, String, String)> {
 
 static STATE: LazyLock<Mutex<InputState>> = LazyLock::new(|| Mutex::new(InputState::default()));
 static HAS_FOCUS: AtomicBool = AtomicBool::new(false);
+static FOCUS_GEN: AtomicU64 = AtomicU64::new(1);
+
+#[cfg_attr(
+   not(any(target_os = "macos", target_os = "windows", test)),
+   allow(dead_code)
+)]
+pub(super) fn focus_gen() -> u64 {
+   FOCUS_GEN.load(Ordering::Acquire)
+}
 
 pub fn is_focused(field: InputField) -> bool {
    HAS_FOCUS.load(Ordering::Acquire)
@@ -197,6 +150,7 @@ pub fn focus(field: InputField, initial: &str) {
    super::ensure_ui_thread_hook();
    let pending = {
       let mut st = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+      FOCUS_GEN.fetch_add(1, Ordering::AcqRel);
       if st.focused == Some(field)
          && field != InputField::PluginSettingText
          && field != InputField::ThemeParamText
@@ -229,6 +183,7 @@ pub fn focus_plugin_setting(plugin_id: &str, setting_key: &str, initial: &str) {
    super::ensure_ui_thread_hook();
    let pending = {
       let mut st = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+      FOCUS_GEN.fetch_add(1, Ordering::AcqRel);
       let target = (plugin_id.to_owned(), setting_key.to_owned());
       if st.focused == Some(InputField::PluginSettingText)
          && st.active_plugin_setting.as_ref() == Some(&target)
@@ -251,6 +206,7 @@ pub fn focus_theme_param(theme_file: &str, param_name: &str, initial: &str) {
    super::ensure_ui_thread_hook();
    let pending = {
       let mut st = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+      FOCUS_GEN.fetch_add(1, Ordering::AcqRel);
       let target = (theme_file.to_owned(), param_name.to_owned());
       if st.focused == Some(InputField::ThemeParamText)
          && st.active_theme_param.as_ref() == Some(&target)
@@ -342,28 +298,62 @@ pub fn display_plugin_setting(plugin_id: &str, setting_key: &str, saved: &str) -
    }
 }
 
+fn clear_focus_locked(st: &mut InputState) -> (bool, bool, Option<PendingThemeParam>) {
+   let prev_field = st.focused;
+   let was_focused = prev_field.is_some();
+   let pending = st.take_pending_theme_param_commit();
+   if prev_field == Some(InputField::PluginSearch) {
+      st.plugin_search_query = st.buffer.clone();
+   }
+   st.focused = None;
+   st.active_plugin_setting = None;
+   st.theme_param_orig = None;
+   st.select_all = false;
+   HAS_FOCUS.store(false, Ordering::Release);
+   let flush_cfg = was_focused && prev_field != Some(InputField::PluginSearch);
+   (was_focused, flush_cfg, pending)
+}
+
 pub fn blur() {
-   let (had_focus, pending) = {
+   let (_, flush_cfg, pending) = {
       let mut st = STATE.lock().unwrap_or_else(PoisonError::into_inner);
-      let was_focused = st.focused.is_some();
-      let pending = st.take_pending_theme_param_commit();
-      if st.focused == Some(InputField::PluginSearch) {
-         st.plugin_search_query = st.buffer.clone();
-      }
-      st.focused = None;
-      st.active_plugin_setting = None;
-      st.theme_param_orig = None;
-      st.select_all = false;
-      HAS_FOCUS.store(false, Ordering::Release);
-      (was_focused, pending)
+      clear_focus_locked(&mut st)
    };
    #[cfg(not(test))]
-   spawn_bg_apply(pending, had_focus);
+   spawn_bg_apply(pending, flush_cfg);
    #[cfg(test)]
    {
-      let _ = had_focus;
+      let _ = flush_cfg;
       flush_theme_param_commit(pending, false);
    }
+}
+
+/// Blurs the active input when no `focus*()` call occurred since
+/// `expected_gen` was captured on mouse-down. Returns `true` if focus was
+/// cleared.
+#[cfg_attr(
+   not(any(target_os = "macos", target_os = "windows", test)),
+   allow(dead_code)
+)]
+pub(super) fn blur_if_unchanged(expected_gen: u64) -> bool {
+   if expected_gen == 0 || !has_any_focus() || focus_gen() != expected_gen {
+      return false;
+   }
+   let (was_focused, flush_cfg, pending) = {
+      let mut st = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+      if st.focused.is_none() || focus_gen() != expected_gen {
+         return false;
+      }
+      clear_focus_locked(&mut st)
+   };
+   #[cfg(not(test))]
+   spawn_bg_apply(pending, flush_cfg);
+   #[cfg(test)]
+   {
+      let _ = flush_cfg;
+      flush_theme_param_commit(pending, false);
+   }
+   was_focused
 }
 
 /// Ensures keyboard capture is only active while Phencord Settings is open.

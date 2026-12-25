@@ -1,33 +1,42 @@
-title: Discord Phoenix themes: use your .theme.css files - Phencord
-description: Gruvbox, Tokyo Night, Catppuccin and Midnight in Discord Phoenix. How to add a .theme.css file or a link, and what carries over from Vencord and BetterDiscord.
+title: Discord Phoenix themes: built-in and .theme.css files - Phencord
+description: Twelve built-in themes, including wallpapers, Gruvbox, Tokyo Night, Catppuccin and Midnight, plus your own .theme.css files in Discord Phoenix.
 sources: docs/ADVANCED.md docs/site/pages/themes.html
 image: social-themes.jpg
 
 <section class="part first">
 <h1>Themes for Discord Phoenix</h1>
-<p class="lead">Phencord reads the .theme.css files made for Vencord and BetterDiscord. The colors change right away, without a restart. Pick a spool to see a theme.</p>
-{{themes}}
+<p class="lead">Phencord comes with 12 built-in themes, seven of them with a wallpaper. One click puts a theme on, without a restart. Pick a spool to see one.</p>
+{{wallpaper-themes}}
+<p class="soft sides">Dark and light side by side for {{wallpaper-theme-links}}.</p>
+</section>
+
+<section class="part">
+<div class="side low">
+<h2>Five more change only the colors</h2>
+<p class="soft">Gruvbox, Tokyo Night, Catppuccin and Midnight, which many know from their editor or from Vencord. A wallpaper you have set stays behind them.</p>
+</div>
+{{color-themes}}
 </section>
 
 <section class="part side">
 <div>
-<h2>Add a theme</h2>
-<p>In Discord, open <b>User Settings&nbsp;> Phencord Settings&nbsp;> Themes</b>.</p>
+<h2>Use or add a theme</h2>
+<p>In Discord, open <b>User Settings&nbsp;> Phencord Settings&nbsp;> Themes</b>. Built-in themes are already there, no download needed. Click one to put it on, or click <b>Add a picture</b> to turn your own image into a theme.</p>
 </div>
 <div class="steps">
 <h3>From a link</h3>
-<p>Paste the address into <b>Online Themes</b> and click <b>Sync Online Themes</b>. It has to point straight to the file. On GitHub, open the file, click <b>Raw</b> and copy the address of the page that opens. It starts with https://raw.githubusercontent.com. Links that redirect do not work, and the link of the <b>Raw</b> button itself is one of those.</p>
+<p>For other themes, paste the address into <b>Online Themes</b> and click <b>Sync Online Themes</b>. It has to point straight to the file. On GitHub, open the file, click <b>Raw</b> and copy the address of the page that opens. It starts with https://raw.githubusercontent.com. Links that redirect do not work, and the link of the <b>Raw</b> button itself is one of those.</p>
 <h3 id="from-a-file">From a file</h3>
-<p>Put the file into the themes folder. The button <b>Open Themes Folder</b> on the same page opens it. On Linux, use this method, because you cannot type in Phencord's text fields there yet.</p>
+<p>Put a .theme.css file into the themes folder. The button <b>Open Themes Folder</b> on the same page opens it. On Linux, use this method, because you cannot type in Phencord's text fields there yet.</p>
 <h3>Then turn it on</h3>
-<p>The theme is now under <b>Local Themes</b>. Only one theme can be on at a time, and changes to its file show up right away. QuickCSS, a few lines of your own CSS, works on top of it.</p>
+<p>Added files appear under <b>Local Themes</b>, in <b>Yours</b>. Only one theme can be on at a time, and changes to its file show up right away. QuickCSS, a few lines of your own CSS, works on top of it.</p>
 </div>
 </section>
 
 <section class="part">
 <div class="sheet">
-<h2>Themes that work</h2>
-<p class="soft">We tried these on a Mac with Apple Silicon, and they recolored the whole window. We also tried Catppuccin Mocha and Midnight on Windows, with the same result. Copy an address into <b>Online Themes</b>. Catppuccin Latte is made for light mode, so turn that on in Discord's settings too.</p>
+<h2>Theme files that work</h2>
+<p class="soft">Phencord also reads .theme.css files made for Vencord and BetterDiscord. We tried these, and they recolor the whole window. All but System24 have a sibling that is built in, so you need the file only if you prefer the original.</p>
 <div class="table addresses">
 <table role="table">
 <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Theme</th><th scope="col" role="columnheader">By</th><th scope="col" role="columnheader">Address</th></tr></thead>

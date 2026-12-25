@@ -464,3 +464,58 @@ fn many_servers_and_chatter_do_not_evict_dm_contacts_or_their_names() {
    assert!(h.dispatch_ui(&row(FRIEND_ID)).is_empty());
    assert!(h.dispatch_ui(&row(BLOCKED_ID)).is_empty());
 }
+
+#[test]
+fn score_changes_notify_observed_member_views_without_duplicates() {
+   let mut h = TestHarnessV2::<ImplicitRelationships>::new();
+   h.enable().expect("enable");
+   h.dispatch_gateway(&gw(
+      "READY",
+      json!({
+          "user": { "id": SELF_ID, "username": "me" },
+          "relationships": [{ "id": FRIEND_ID, "type": 1 }],
+          "users": [],
+          "private_channels": [],
+          "guilds": []
+      }),
+   ));
+
+   let member_row = |id: &str, view: u64| {
+      UiNodeSnapshot {
+         id_number: id.parse().ok(),
+         view_id: Some(view),
+         ..node("member")
+      }
+   };
+   assert!(h.dispatch_ui(&member_row(ALICE_ID, 77)).is_empty());
+   assert!(h.dispatch_ui(&member_row(BOB_ID, 77)).is_empty());
+   assert!(h.dispatch_ui(&member_row(CAROL_ID, 88)).is_empty());
+   assert!(h.dispatch_ui(&member_row(FRIEND_ID, 77)).is_empty());
+
+   // Message from Alice raises her score (None -> Some(13)) and notifies view
+   // 77 once (never unrelated view 88).
+   h.host_mut().notified_views.clear();
+   h.dispatch_gateway(&message(ALICE_ID, "alice"));
+   assert_eq!(h.host().notified_views, vec![77]);
+
+   // Message from an excluded friend does not change any displayed score.
+   h.host_mut().notified_views.clear();
+   h.dispatch_gateway(&message(FRIEND_ID, "friend"));
+   assert!(h.host().notified_views.is_empty());
+
+   // Befriending Alice removes her score (Some(13) -> None) and notifies view
+   // 77 so the stale Affinity label disappears.
+   h.host_mut().notified_views.clear();
+   h.dispatch_gateway(&gw(
+      "RELATIONSHIP_ADD",
+      json!({ "id": ALICE_ID, "type": 1 }),
+   ));
+   assert_eq!(h.host().notified_views, vec![77]);
+
+   // Disabling clears remembered views so later events do not notify stale ids.
+   h.disable();
+   h.enable().expect("re-enable");
+   h.host_mut().notified_views.clear();
+   h.dispatch_gateway(&message(BOB_ID, "bob"));
+   assert!(h.host().notified_views.is_empty());
+}

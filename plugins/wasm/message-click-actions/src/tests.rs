@@ -414,3 +414,50 @@ fn pending_reply_skips_other_active_channels_and_still_works_in_the_clicked_chan
       json!({ "channel_id": CH, "message_id": MSG })
    );
 }
+
+#[test]
+fn attaches_without_automation_id_using_msg_number_and_cached_or_active_channel() {
+   let mut h = enabled();
+   let mut no_auto = row_node(CH, MSG);
+   no_auto.automation_id = None;
+
+   // Neither cache nor active channel known: stays silent.
+   assert!(h.dispatch_ui(&no_auto).is_empty());
+
+   // Cached incoming message supplies the channel without automation_id.
+   let _ = h.dispatch_incoming(&message(MSG, OTHER_ID, "Bob"));
+   let ops = h.dispatch_ui(&no_auto);
+   let [UiOp::AttachClick(b)] = ops.as_slice() else {
+      panic!("expected AttachClick from cache fallback, got {ops:?}");
+   };
+   assert_eq!(b.target_id.as_deref(), Some(MSG));
+   let payload: Value = serde_json::from_str(b.payload_json.as_deref().unwrap()).unwrap();
+   assert_eq!(payload["channel_id"], CH);
+
+   // Active channel supplies the channel for older uncached messages.
+   let older = "200000000000000099";
+   let mut older_no_auto = row_node(CH, older);
+   older_no_auto.automation_id = None;
+   h.host_mut().v1.active_channel_id = Some(CH.to_owned());
+   let ops = h.dispatch_ui(&older_no_auto);
+   let [UiOp::AttachClick(b)] = ops.as_slice() else {
+      panic!("expected AttachClick from active_channel_id fallback, got {ops:?}");
+   };
+   assert_eq!(b.target_id.as_deref(), Some(older));
+   let payload: Value = serde_json::from_str(b.payload_json.as_deref().unwrap()).unwrap();
+   assert_eq!(payload["channel_id"], CH);
+
+   // Invalid id_name, non-snowflake id_number, or explicit non-matching
+   // automation_id stay rejected even when active_channel_id is set.
+   let mut wrong_id = older_no_auto.clone();
+   wrong_id.id_name = Some("el".to_owned());
+   assert!(h.dispatch_ui(&wrong_id).is_empty());
+
+   let mut bad_num = older_no_auto.clone();
+   bad_num.id_number = Some(42);
+   assert!(h.dispatch_ui(&bad_num).is_empty());
+
+   let mut wrong_auto = older_no_auto;
+   wrong_auto.automation_id = Some("chat-visit-200000000000000099".to_owned());
+   assert!(h.dispatch_ui(&wrong_auto).is_empty());
+}

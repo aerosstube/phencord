@@ -194,6 +194,8 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             automation_id_off:     Some(0x30),
             mouse_down_vec_off:    Some(0x198),
             mouse_up_vec_off:      Some(0x1B0),
+            mouse_move_vec_off:    Some(0x1E0),
+            mouse_exit_vec_off:    Some(0x1F8),
             click_vec_off:         Some(0x2E8),
             aux_click_vec_off:     Some(0x300),
             app_propagate_off:     Some(0x5F0),
@@ -201,6 +203,7 @@ pub(super) fn sample_scan_report_full() -> ScanReport {
             window_id_stack_off:   Some(0x38E0),
             style_alloc_size:      Some(0x280),
             hover_style_off:       Some(0x498),
+            keep_boxes_patch:      None,
          }),
          ..GpuiSigs::default()
       }),

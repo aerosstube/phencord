@@ -4,6 +4,7 @@
 //! Draws only when the wallpaper, settings, or window bounds change (~0% CPU
 //! and GPU in idle).
 
+#[forbid(unsafe_code)] pub mod card;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 #[forbid(unsafe_code)]
 mod host_window;
@@ -12,6 +13,11 @@ pub mod oneko;
 #[cfg(any(target_os = "windows", test))]
 #[forbid(unsafe_code)]
 pub(crate) mod render_cpu;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[forbid(unsafe_code)]
+mod snow;
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod snow_tests;
 pub mod toast;
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -152,6 +158,57 @@ pub fn show_through(hwnd: *mut c_void, switch: &mut dyn FnMut(bool)) -> Placemen
    {
       let _ = (hwnd, switch);
       Placement::UnknownWindow
+   }
+}
+
+/// Whether this system can draw a wallpaper behind Discord.
+pub const fn supports_wallpaper() -> bool {
+   cfg!(any(target_os = "macos", target_os = "windows"))
+}
+
+/// Whether the user told the system to do without animations.
+pub fn prefers_less_motion() -> bool {
+   #[cfg(target_os = "macos")]
+   {
+      macos::prefers_less_motion()
+   }
+   #[cfg(target_os = "windows")]
+   {
+      windows::prefers_less_motion()
+   }
+   #[cfg(all(unix, not(target_os = "macos")))]
+   {
+      false
+   }
+}
+
+/// Whether Discord is currently the foreground application. Must be called on
+/// the UI thread on macOS.
+pub fn is_discord_in_front() -> bool {
+   #[cfg(target_os = "macos")]
+   {
+      macos::is_discord_in_front()
+   }
+   #[cfg(target_os = "windows")]
+   {
+      windows::is_discord_in_front()
+   }
+   #[cfg(all(unix, not(target_os = "macos")))]
+   {
+      true
+   }
+}
+
+/// The wallpaper behind Discord with its settings.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn shown_picture() -> Option<(std::sync::Arc<DecodedImage>, BackdropConfig)> {
+   #[cfg(target_os = "macos")]
+   {
+      macos::shown_picture()
+   }
+   #[cfg(target_os = "windows")]
+   {
+      windows::shown_picture()
    }
 }
 

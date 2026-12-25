@@ -30,7 +30,7 @@ pub const ALWAYS_EXPAND_ROLES_CSS: &str = "/* Phencord: AlwaysExpandRoles */\n\
 #[phencord_sdk::plugin_v2(
     id = "alwaysExpandRoles",
     name = "AlwaysExpandRoles",
-    description = "Always expands the role list in profile popouts",
+    description = "Shows all of a person's roles on their profile right away",
     authors = ["aerosstube"],
     tags = ["Appearance", "Roles"],
     needs = [DynamicTheme],

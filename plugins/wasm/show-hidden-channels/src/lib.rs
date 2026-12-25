@@ -61,7 +61,7 @@ pub fn policy_bits(channel_filter: &str) -> u32 {
 #[phencord_sdk::plugin_v2(
     id = "showHiddenChannels",
     name = "ShowHiddenChannels",
-    description = "Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings.",
+    description = "Lists channels you have no access to and shows who is in the voice channels",
     authors = ["aerosstube"],
     tags = ["Servers", "Utility"],
     default_enabled = false,

@@ -45,7 +45,7 @@ use state::{
 #[phencord_sdk::plugin_v2(
     id = "onePingPerDM",
     name = "OnePingPerDM",
-    description = "If unread messages are sent by a user in DMs multiple times, you'll only receive one audio ping. Read the messages to reset the limit",
+    description = "Plays one sound per direct or group chat until you read it",
     authors = ["aerosstube"],
     tags = ["Notifications", "Customisation"],
     default_enabled = false,

@@ -178,7 +178,7 @@ fn clean_numeric_guild_id(raw: Option<String>) -> Option<String> {
 #[phencord_sdk::plugin_v2(
     id = "newGuildSettings",
     name = "NewGuildSettings",
-    description = "Automatically mute new servers and change various other settings upon joining",
+    description = "Mutes every server you join and applies the notification settings you chose",
     authors = ["aerosstube"],
     tags = ["Servers", "Customisation"],
     default_enabled = false,

@@ -95,7 +95,7 @@ impl Default for ShowConnectionsSettings {
 #[phencord_sdk::plugin_v2(
     id = "showConnections",
     name = "ShowConnections",
-    description = "Show connected accounts in user popouts and the DM sidebar",
+    description = "Shows linked accounts as icons on small profiles and next to direct messages. Click an icon to open the account's page.",
     authors = ["aerosstube"],
     tags = ["Friends", "Appearance"],
     default_enabled = false,

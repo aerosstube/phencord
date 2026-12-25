@@ -41,7 +41,7 @@ const MAX_TICK_BADGE_UPSERTS: usize = 64;
 #[phencord_sdk::plugin(
     id = "callTimer",
     name = "CallTimer",
-    description = "Adds a timer to vcs",
+    description = "Tells you in a pop-up how long a call lasted once you leave",
     authors = ["aerosstube"],
     tags = ["Voice", "Utility"],
     default_enabled = false,

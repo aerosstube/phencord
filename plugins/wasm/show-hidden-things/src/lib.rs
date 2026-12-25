@@ -127,7 +127,7 @@ fn timeout_mark() -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "showHiddenThings",
     name = "ShowHiddenThings",
-    description = "Displays various hidden & moderator-only things regardless of permissions.",
+    description = "Marks timed-out people, says in a server's tooltip when its invites are paused, and adds Open in Mod View to every member's menu",
     authors = ["aerosstube"],
     tags = ["Servers", "Utility"],
     default_enabled = false,

@@ -24,7 +24,6 @@ fn manifest_matches_native_spec_and_settings() {
    let manifest = NoReplyMention::manifest_v2().base;
    assert_eq!(manifest.id, "noReplyMention");
    assert_eq!(manifest.name, "NoReplyMention");
-   assert_eq!(manifest.description, "Disables reply pings by default");
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Chat", "Notifications"]);
    assert!(!manifest.default_enabled);

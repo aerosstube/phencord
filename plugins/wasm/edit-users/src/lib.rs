@@ -90,7 +90,7 @@ struct OutgoingMsgPayload {
 #[phencord_sdk::plugin_v2(
     id = "editUsers",
     name = "EditUsers",
-    description = "Customize how users appear in your Discord client.",
+    description = "Gives people a nickname, tag and name color that only you see. Choose Edit User in a person's menu or type /edituser.",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

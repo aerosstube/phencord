@@ -97,7 +97,7 @@ fn is_unwanted_count(node: &UiNodeSnapshot, settings: NoPendingCountSettings) ->
 #[phencord_sdk::plugin_v2(
     id = "noPendingCount",
     name = "NoPendingCount",
-    description = "Removes the ping count of incoming friend requests, message requests, and nitro offers.",
+    description = "Hides the red numbers for friend requests, message requests and Nitro offers",
     authors = ["aerosstube"],
     tags = ["Notifications", "Appearance"],
     default_enabled = false,

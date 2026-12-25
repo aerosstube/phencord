@@ -73,7 +73,7 @@ impl Default for NoTrackSettings {
 #[phencord_sdk::plugin_v2(
     id = "noTrack",
     name = "NoTrack",
-    description = "Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting",
+    description = "Stops Discord from sending usage statistics and crash reports about you, and takes tracking parts out of Discord links in messages you send",
     authors = ["aerosstube"],
     tags = ["Privacy", "Utility"],
     default_enabled = true,

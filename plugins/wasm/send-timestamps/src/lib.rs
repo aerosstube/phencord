@@ -46,7 +46,7 @@ pub struct SendTimestampsSettings {
 #[phencord_sdk::plugin_v2(
     id = "sendTimestamps",
     name = "SendTimestamps",
-    description = "Send timestamps easily via chat box button & text shortcuts. Read the extended description!",
+    description = "Turns a time you type into one that everyone sees in their own time zone. Type it in backticks or after /ts.",
     authors = ["aerosstube"],
     tags = ["Chat", "Commands"],
     default_enabled = false,

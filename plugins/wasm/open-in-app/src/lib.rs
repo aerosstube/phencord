@@ -88,7 +88,7 @@ impl Default for OpenInAppSettings {
 #[phencord_sdk::plugin_v2(
     id = "openInApp",
     name = "OpenInApp",
-    description = "Open links in their respective apps instead of your browser",
+    description = "Opens Spotify, Steam, Epic Games, Tidal and Apple Music links in their desktop apps",
     authors = ["aerosstube"],
     tags = ["Utility"],
     needs_v2 = [OpenUrl],

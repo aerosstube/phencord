@@ -136,7 +136,7 @@ pub fn dearrow_text_scopes() -> Vec<UiTarget> {
 #[phencord_sdk::plugin_v2(
     id = "dearrow",
     name = "Dearrow",
-    description = "Makes YouTube embed titles and thumbnails less sensationalist, powered by Dearrow",
+    description = "Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back",
     authors = ["aerosstube"],
     tags = ["Media", "Utility"],
     default_enabled = false,

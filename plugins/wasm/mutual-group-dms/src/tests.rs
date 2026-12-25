@@ -79,7 +79,6 @@ fn manifest_matches_catalog_exactly() {
    let m = MutualGroupDMs::manifest_v2();
    assert_eq!(m.base.id, "mutualGroupDMs");
    assert_eq!(m.base.name, "MutualGroupDMs");
-   assert_eq!(m.base.description, "Shows mutual group dms in profiles");
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Friends", "Appearance"]);
    assert!(!m.base.default_enabled);

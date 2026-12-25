@@ -155,7 +155,7 @@ pub fn resolve_auto_dnd_transition(
 #[phencord_sdk::plugin_v2(
     id = "autoDndWhilePlaying.discordDesktop",
     name = "AutoDNDWhilePlaying",
-    description = "Automatically updates your online status (online, idle, dnd) when launching games",
+    description = "Switches you to Do Not Disturb during games and restores your old status afterwards, unless you picked another one while playing",
     authors = ["aerosstube"],
     tags = ["Activity", "Utility"],
     default_enabled = false,

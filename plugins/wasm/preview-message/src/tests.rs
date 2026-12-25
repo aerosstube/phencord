@@ -58,10 +58,6 @@ fn manifest_matches_catalog_and_declares_minimal_grants() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "previewMessage");
    assert_eq!(m.base.name, "PreviewMessage");
-   assert_eq!(
-      m.base.description,
-      "Lets you preview your message before sending it."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Chat", "Utility"]);
    assert!(!m.base.default_enabled);

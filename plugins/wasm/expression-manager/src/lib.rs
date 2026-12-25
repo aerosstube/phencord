@@ -152,7 +152,7 @@ impl Default for ExpressionManagerSettings {
 #[phencord_sdk::plugin_v2(
     id = "expressionManager",
     name = "ExpressionManager",
-    description = "Clone emojis and rename or delete guild emojis & stickers. Adds Copy, Open, and Download options for emojis and stickers",
+    description = "Adds options to the right-click menu of a message that clone its emoji to your server and save, rename or delete its emoji and stickers",
     authors = ["aerosstube"],
     tags = ["Emotes", "Servers"],
     default_enabled = false,

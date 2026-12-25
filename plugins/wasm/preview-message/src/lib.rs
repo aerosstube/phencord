@@ -80,7 +80,7 @@ struct PendingDraftRead {
 #[phencord_sdk::plugin_v2(
     id = "previewMessage",
     name = "PreviewMessage",
-    description = "Lets you preview your message before sending it.",
+    description = "Adds an eye button that shows your unsent message in a small pop-up",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

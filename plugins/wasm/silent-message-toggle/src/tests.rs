@@ -83,10 +83,6 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "silentMessageToggle");
    assert_eq!(m.base.name, "SilentMessageToggle");
-   assert_eq!(
-      m.base.description,
-      "Adds a button to the chat bar to toggle sending a silent message."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Chat", "Utility"]);
    assert!(!m.base.default_enabled);

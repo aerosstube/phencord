@@ -94,7 +94,7 @@ enum PendingRead {
 #[phencord_sdk::plugin_v2(
     id = "serverInfo",
     name = "ServerInfo",
-    description = "Allows you to view info about a server",
+    description = "Shows the owner, the member, channel and role counts, the boost level and the dates of your servers on the Phencord page",
     authors = ["aerosstube"],
     tags = ["Servers", "Utility"],
     default_enabled = false,

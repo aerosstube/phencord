@@ -37,7 +37,7 @@ pub struct MoreQuickReactionsSettings {
 #[phencord_sdk::plugin_v2(
     id = "moreQuickReactions",
     name = "MoreQuickReactions",
-    description = "Increases the number of reactions available in the Quick React hover menu",
+    description = "Lets you choose how many quick reactions appear over a message, up to 42",
     authors = ["aerosstube"],
     tags = ["Emotes", "Reactions", "Customisation", "Shortcuts"],
     needs_v2 = [ClientUiPolicy],

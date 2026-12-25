@@ -164,7 +164,7 @@ fn parse_channel_id(id: Option<&str>) -> Option<u64> {
 #[phencord_sdk::plugin_v2(
     id = "ircColors",
     name = "IrcColors",
-    description = "Makes username colors in chat unique, like in IRC clients",
+    description = "Gives every person's name its own steady color in chat and the member list",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

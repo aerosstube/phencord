@@ -52,7 +52,7 @@ pub enum AttachTrigger {
 #[phencord_sdk::plugin_v2(
     id = "betterUploadButton",
     name = "BetterUploadButton",
-    description = "Upload with a single click (hold Shift/Ctrl/Alt/Meta for attach menu)",
+    description = "Opens the file picker when you click the plus button. Shift-click opens the menu.",
     authors = ["aerosstube"],
     tags = ["Utility", "Shortcuts"],
     default_enabled = false,

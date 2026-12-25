@@ -162,7 +162,7 @@ impl SilentTypingPolicy {
 #[phencord_sdk::plugin_v2(
     id = "silentTyping",
     name = "SilentTyping",
-    description = "Hide that you are typing",
+    description = "Stops others from seeing that you are typing, except in channels you list",
     authors = ["aerosstube"],
     tags = ["Chat", "Privacy"],
     needs = [DynamicTheme],

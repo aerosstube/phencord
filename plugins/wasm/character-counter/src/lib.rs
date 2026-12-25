@@ -138,7 +138,7 @@ pub fn character_counter_badge(
 #[phencord_sdk::plugin_v2(
     id = "characterCounter",
     name = "CharacterCounter",
-    description = "Adds a character counter to the chat input",
+    description = "Shows in the message box how many of the 2000 characters you have used, in red near the limit",
     authors = ["aerosstube"],
     tags = ["Utility"],
     default_enabled = false,

@@ -87,7 +87,7 @@ pub fn policy_bits(settings: &OverrideForumDefaultsSettings) -> u32 {
 #[phencord_sdk::plugin_v2(
     id = "overrideForumDefaults",
     name = "OverrideForumDefaults",
-    description = "Allows you to override default forum layout/sort order. you can still change it on a per-channel basis",
+    description = "Opens forums as a list or gallery, sorted the way you choose",
     authors = ["aerosstube"],
     tags = ["Servers", "Organisation", "Customisation"],
     default_enabled = false,

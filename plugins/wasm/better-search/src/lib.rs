@@ -197,7 +197,7 @@ fn extract_search_msg_id(node: &UiNodeSnapshot) -> Option<u64> {
 #[phencord_sdk::plugin_v2(
     id = "betterSearch",
     name = "BetterSearch",
-    description = "Enhances message search with default sort/NSFW query options and quick search-result actions",
+    description = "Sets a default order for message search and lets you copy message IDs from the results",
     authors = ["aerosstube"],
     tags = ["Utility"],
     default_enabled = false,

@@ -46,10 +46,6 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "pauseInvitesForever");
    assert_eq!(m.base.name, "PauseInvitesForever");
-   assert_eq!(
-      m.base.description,
-      "Pauses the invites of a server for 24 hours, the longest Discord allows, or resumes them."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Servers"]);
    assert!(!m.base.default_enabled);

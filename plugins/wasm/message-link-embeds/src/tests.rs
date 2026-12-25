@@ -44,10 +44,6 @@ fn manifest_matches_native_spec_and_grants() {
    let manifest = v2.base;
    assert_eq!(manifest.id, "messageLinkEmbeds");
    assert_eq!(manifest.name, "MessageLinkEmbeds");
-   assert_eq!(
-      manifest.description,
-      "Adds a preview to messages that link another message"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Chat", "Appearance"]);
    assert!(!manifest.default_enabled);

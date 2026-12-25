@@ -42,7 +42,7 @@ pub struct ShowAllMessageButtonsSettings {
 #[phencord_sdk::plugin_v2(
     id = "showAllMessageButtons",
     name = "ShowAllMessageButtons",
-    description = "Always show all message buttons no matter if you are holding the shift key or not.",
+    description = "Shows the full row of buttons when you hover over a message, without holding Shift",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     needs_v2 = [ClientUiPolicy],

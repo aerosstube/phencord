@@ -128,7 +128,7 @@ fn game_button(shown: bool) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "gameActivityToggle",
     name = "GameActivityToggle",
-    description = "Hides your game from other people with a button beside your microphone. Settings > Phencord > Phencord Toolbox has a second switch for Spotify. Both are remembered across restarts.",
+    description = "Puts a button beside your microphone that hides the game you are playing",
     authors = ["aerosstube"],
     tags = ["Activity", "Shortcuts"],
     default_enabled = false,

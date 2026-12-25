@@ -3,6 +3,7 @@
 
 Every plugin in plugins/wasm and the native FakeNitro have one row in docs/PLUGINS.md,
 under the name the Plugins page shows, and every "N built-in plugins" is the right number.
+Its card on that page says the same as the row, only without the small print.
 The numbers for each system are the count of the rows that work there, fully or in part. A plugin
 that works on no system does not belong into the program. One that asks for something Phencord does
 not get from Discord on a system cannot work there fully.
@@ -20,9 +21,14 @@ COUNTED = ("README.md", LIST, "AGENTS.md")
 GUIDES = (*COUNTED, "docs/ADVANCED.md")
 HEADING = "crates/phencord-host/src/settings/mod.rs"
 NATIVE = "FakeNitro"
+NATIVE_SPEC = "crates/phencord-host/src/plugins/registry.rs"
 
 ATTRIBUTE_NAME = re.compile(r'#\[(?:phencord_sdk::)?plugin(?:_v\d+)?\([^#]*?\bname\s*=\s*"([^"]+)"')
+NATIVE_NAME = re.compile(rf'\bPluginSpec \{{[^}}]*?\bname:\s*"{NATIVE}"')
+DESCRIPTION = re.compile(r'\bdescription\s*[=:]\s*"((?:[^"\\]|\\.)*)"')
 ROW = re.compile(r"^\| \*\*(.+?)\*\* \|", re.MULTILINE)
+# The name of a plugin and what it does, without the small print in italics.
+CARD = re.compile(r"^\| \*\*(.+?)\*\* \| (.+?)(?: \*[^|]*\*)? \| (?:✓|part|-) \|", re.MULTILINE)
 COUNT = re.compile(r"\b(\d+) built-in plugins\b")
 MARKS = re.compile(r"^\| \*\*.+?\*\* \| .* \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \| (✓|part|-) \|$", re.MULTILINE)
 TOTALS = re.compile(r"^\| Plugins that do something\b[^|]*\| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$", re.MULTILINE)
@@ -68,6 +74,21 @@ def too_good(plugins, asked):
     ]
 
 
+def descriptions(root):
+    """What the card of every plugin says, by its name."""
+    sources = [path.read_text(encoding="utf-8") for path in (root / "plugins" / "wasm").glob("*/src/**/*.rs")]
+    found = {name[1]: DESCRIPTION.search(text, name.start()) for text in sources if (name := ATTRIBUTE_NAME.search(text))}
+    spec = (root / NATIVE_SPEC).read_text(encoding="utf-8")
+    found[NATIVE] = DESCRIPTION.search(spec, NATIVE_NAME.search(spec).start())
+    return {name: said[1].replace(r"\"", '"') for name, said in found.items()}
+
+
+def other_words(plugins, said):
+    """Cards that say something else than `plugins`, the text of the list. A single sentence has no period there."""
+    cards = {name: does if ". " in does else does.rstrip(".") for name, does in CARD.findall(plugins)}
+    return [f"{LIST}: {name} {card!r}, in the settings {said.get(name)!r}" for name, card in cards.items() if said.get(name) != card]
+
+
 def problems(names, texts):
     """`texts` holds the files of COUNTED by path."""
     rows = Counter(ROW.findall(texts[LIST]))
@@ -111,6 +132,7 @@ def main():
     names = built_plugins(ROOT)
     guides = {path: (ROOT / path).read_text(encoding="utf-8") for path in GUIDES}
     found = problems(names, texts) + wrong_totals(texts) + too_good(texts[LIST], needs(ROOT)) + wrong_ways(settings_heading(ROOT), guides)
+    found += other_words(texts[LIST], descriptions(ROOT))
     print("\n".join(found) or f"All {len(names)} built-in plugins are listed.")
     return bool(found)
 

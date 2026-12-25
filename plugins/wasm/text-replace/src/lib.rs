@@ -102,7 +102,7 @@ impl CompiledTextReplaceRules {
 #[phencord_sdk::plugin(
     id = "textReplace",
     name = "TextReplace",
-    description = "Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server",
+    description = "Swaps words in the messages you send, following rules you write yourself",
     authors = ["aerosstube"],
     tags = ["Chat", "Customisation", "Utility"],
     default_enabled = false,

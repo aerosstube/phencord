@@ -176,7 +176,7 @@ fn build_mutual_element(matches: &[&GroupDmEntry]) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "mutualGroupDMs",
     name = "MutualGroupDMs",
-    description = "Shows mutual group dms in profiles",
+    description = "Lists the group chats you share with someone on their small profile, and opens them from the right-click menu",
     authors = ["aerosstube"],
     tags = ["Friends", "Appearance"],
     default_enabled = false,

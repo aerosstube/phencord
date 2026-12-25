@@ -55,7 +55,7 @@ pub struct FixImagesQualitySettings {
 #[phencord_sdk::plugin_v2(
     id = "fixImagesQuality",
     name = "FixImagesQuality",
-    description = "Improves quality of images by loading them at their original resolution",
+    description = "Loads images up to about 2000 x 1200 pixels in full quality, and lossless previews of larger ones",
     authors = ["aerosstube"],
     tags = ["Media", "Appearance"],
     default_enabled = false,

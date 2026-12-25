@@ -56,7 +56,7 @@ const MAX_PENDING_NOTIFICATIONS: usize = 64;
 #[phencord_sdk::plugin_v2(
     id = "xsOverlay",
     name = "XSOverlay",
-    description = "Forwards discord notifications to XSOverlay, for easy viewing in VR",
+    description = "Sends new messages to XSOverlay so you can read them in VR",
     authors = ["aerosstube"],
     tags = ["Notifications"],
     default_enabled = false,

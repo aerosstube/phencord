@@ -155,7 +155,7 @@ impl Default for AnonymiseFileNamesSettings {
 #[phencord_sdk::plugin_v2(
     id = "anonymiseFileNames",
     name = "AnonymiseFileNames",
-    description = "Anonymise uploaded file names",
+    description = "Replaces the names of files you upload with random characters, a fixed word or a timestamp",
     authors = ["aerosstube"],
     tags = ["Privacy", "Utility"],
     needs = [OutgoingMessage, Time],

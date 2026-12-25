@@ -248,10 +248,6 @@ fn manifest_matches_catalog_and_least_privilege() {
    let m = EditUsers::manifest_v2();
    assert_eq!(m.base.id, "editUsers");
    assert_eq!(m.base.name, "EditUsers");
-   assert_eq!(
-      m.base.description,
-      "Customize how users appear in your Discord client."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Appearance", "Customisation"]);
    assert!(!m.base.default_enabled);

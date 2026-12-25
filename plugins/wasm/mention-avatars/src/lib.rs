@@ -105,7 +105,7 @@ fn words() -> UiTarget {
 #[phencord_sdk::plugin_v2(
     id = "mentionAvatars",
     name = "MentionAvatars",
-    description = "Shows user avatars and role icons inside mentions",
+    description = "Puts a small picture into each mention, the avatar or the role's icon",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

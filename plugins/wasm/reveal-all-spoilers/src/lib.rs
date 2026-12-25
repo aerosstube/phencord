@@ -121,7 +121,7 @@ fn emit_reveal_payload(cx: &mut CxV2<'_, NoSettings>, json_payload: String) {
 #[phencord_sdk::plugin_v2(
     id = "revealAllSpoilers",
     name = "RevealAllSpoilers",
-    description = "Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click",
+    description = "Reveals every spoiler in a message when you Ctrl-click. Add Shift for the whole channel.",
     authors = ["aerosstube"],
     tags = ["Accessibility", "Chat", "Shortcuts", "Utility"],
     default_enabled = false,

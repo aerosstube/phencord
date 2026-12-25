@@ -115,7 +115,7 @@ fn find_chat_pane_key(ancestors: &[UiAncestorInfo]) -> u64 {
 #[phencord_sdk::plugin_v2(
     id = "silentMessageToggle",
     name = "SilentMessageToggle",
-    description = "Adds a button to the chat bar to toggle sending a silent message.",
+    description = "Puts a bell button by the message box for sending without a notification",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

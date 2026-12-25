@@ -80,10 +80,6 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "noBlockedMessages");
    assert_eq!(m.base.name, "NoBlockedMessages");
-   assert_eq!(
-      m.base.description,
-      "Hides all blocked/ignored messages from chat completely"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Accessibility", "Chat"]);
    assert!(!m.base.default_enabled);

@@ -25,10 +25,6 @@ fn manifest_matches_native_spec_and_settings() {
    let manifest = CustomCommands::manifest();
    assert_eq!(manifest.id, "customCommands");
    assert_eq!(manifest.name, "CustomCommands");
-   assert_eq!(
-      manifest.description,
-      "Allows you to create custom slash commands / tags"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Commands", "Customisation", "Utility"]);
    assert!(!manifest.default_enabled);

@@ -159,7 +159,7 @@ fn names_any_typist(snap: &UiTextSnapshot, people: &[&Typist]) -> bool {
 #[phencord_sdk::plugin_v2(
     id = "typingTweaks",
     name = "TypingTweaks",
-    description = "Show avatars and role colours in the typing indicator",
+    description = "Shows pictures of the people who are typing and colors their names by role",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

@@ -103,7 +103,7 @@ enum PendingQuery {
 #[phencord_sdk::plugin_v2(
     id = "permissionsViewer",
     name = "PermissionsViewer",
-    description = "View the permissions a user or channel has, and the roles of a server",
+    description = "Lists what a member or a role may do, and what @everyone may do in a channel, from the right-click menu",
     authors = ["aerosstube"],
     tags = ["Servers", "Roles", "Utility"],
     default_enabled = false,

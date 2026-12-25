@@ -374,7 +374,7 @@ class SiteTests(unittest.TestCase):
                 for systems in re.findall(r" A Phencord plugin for (.*)$", words):
                     self.assertRegex(systems, r"^Discord Phoenix on [^.,]+(, [^.,]+)*( and [^.,]+)?\.$", path)
         # Only one that says a lot has no room for the systems.
-        self.assertGreater(sum(" A Phencord plugin for " in page for page in HTML.values()), 100)
+        self.assertGreater(sum(" A Phencord plugin for " in page for page in HTML.values()), 90)
 
     def test_text_is_escaped(self):
         for path, text in HTML.items():

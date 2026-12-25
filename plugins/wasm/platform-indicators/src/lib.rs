@@ -235,7 +235,7 @@ fn parse_client_platforms(presence: PresencePayload) -> Option<(String, UserClie
 #[phencord_sdk::plugin_v2(
     id = "platformIndicators",
     name = "PlatformIndicators",
-    description = "Adds platform indicators (Desktop, Mobile, Web...) to users",
+    description = "Shows whether people use Discord on a computer, a phone or in a browser, in the member list, on profiles and after names in chat",
     authors = ["aerosstube"],
     tags = ["Appearance"],
     default_enabled = false,

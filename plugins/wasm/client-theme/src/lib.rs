@@ -57,7 +57,7 @@ pub struct ClientThemeSettings {
 #[phencord_sdk::plugin(
     id = "clientTheme",
     name = "ClientTheme",
-    description = "Recreation of the old client theme experiment. Add a color to your Discord client theme",
+    description = "Recolors Discord from a single color that you choose",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

@@ -47,7 +47,7 @@ use viewer::Viewer;
 #[phencord_sdk::plugin_v2(
     id = "reverseImageSearch",
     name = "ReverseImageSearch",
-    description = "Adds ImageSearch to image context menus",
+    description = "Adds Google Lens, TinEye, Yandex and three more searches to the menu of a picture, in chat and in the viewer",
     authors = ["aerosstube"],
     tags = ["Media", "Utility"],
     default_enabled = false,

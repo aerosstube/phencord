@@ -122,7 +122,7 @@ impl Default for SortFriendRequestsSettings {
 #[phencord_sdk::plugin_v2(
     id = "sortFriendRequests",
     name = "SortFriendRequests",
-    description = "Sorts friend requests by date of receipt",
+    description = "Shows when each friend request arrived and keeps the newest on top",
     authors = ["aerosstube"],
     tags = ["Friends", "Organisation"],
     default_enabled = false,

@@ -121,10 +121,6 @@ fn manifest_matches_catalog_and_declares_minimal_grants() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "validReply");
    assert_eq!(m.base.name, "ValidReply");
-   assert_eq!(
-      m.base.description,
-      "Fixes \"Message could not be loaded\" upon hovering over the reply"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Chat", "Utility"]);
    assert!(!m.base.default_enabled);

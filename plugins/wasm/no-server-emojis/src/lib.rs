@@ -74,7 +74,7 @@ pub fn policy_bits(settings: &NoServerEmojisSettings) -> u32 {
 #[phencord_sdk::plugin_v2(
     id = "noServerEmojis",
     name = "NoServerEmojis",
-    description = "Do not show server emojis in the autocomplete menu.",
+    description = "Leaves only standard emoji in the suggestions shown while you type",
     authors = ["aerosstube"],
     tags = ["Emotes", "Servers"],
     default_enabled = false,

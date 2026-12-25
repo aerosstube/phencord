@@ -94,7 +94,7 @@ fn build_css(settings: &UsrbgSettings) -> String {
 #[phencord_sdk::plugin_v2(
     id = "usrbg",
     name = "USRBG",
-    description = "Marks the profiles of people who have a banner on USRBG",
+    description = "Marks profiles of people who have a banner on USRBG",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

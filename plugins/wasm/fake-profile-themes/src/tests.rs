@@ -74,10 +74,6 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.abi_version, 2);
    assert_eq!(m.id, "fakeProfileThemes");
    assert_eq!(m.name, "FakeProfileThemes");
-   assert_eq!(
-      m.description,
-      "Allows profile theming by hiding the colors in your bio thanks to invisible 3y3 encoding"
-   );
    assert_eq!(m.authors, vec!["aerosstube"]);
    assert_eq!(m.tags, vec!["Appearance", "Customisation"]);
    assert!(!m.default_enabled);

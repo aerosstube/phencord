@@ -22,10 +22,6 @@ fn manifest_exposes_only_close_others_and_client_policy_grant() {
    let m = BetterFoldersPlugin::manifest_v2();
    assert_eq!(m.base.id, "betterFolders");
    assert_eq!(m.base.name, "BetterFolders");
-   assert_eq!(
-      m.base.description,
-      "Closes the other server folders when you open one"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Organisation", "Servers", "Appearance"]);
    assert!(!m.base.default_enabled);

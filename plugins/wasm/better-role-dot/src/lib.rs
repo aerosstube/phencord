@@ -196,7 +196,7 @@ fn name_in_text(snap: &UiTextSnapshot, open: Open) -> Option<Colored> {
 #[phencord_sdk::plugin_v2(
     id = "betterRoleDot",
     name = "BetterRoleDot",
-    description = "Copy role colour on RoleDot (accessibility setting) click. Also allows using both RoleDot and coloured names simultaneously",
+    description = "Copies a role's color code when you click its dot, and can color names in chat and in the member list as well",
     authors = ["aerosstube"],
     tags = ["Roles", "Appearance"],
     default_enabled = false,

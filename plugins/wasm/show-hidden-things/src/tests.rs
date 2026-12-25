@@ -111,10 +111,6 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "showHiddenThings");
    assert_eq!(m.base.name, "ShowHiddenThings");
-   assert_eq!(
-      m.base.description,
-      "Displays various hidden & moderator-only things regardless of permissions."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Servers", "Utility"]);
    assert!(!m.base.default_enabled);

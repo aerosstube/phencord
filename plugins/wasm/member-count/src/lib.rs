@@ -157,7 +157,7 @@ fn line(guild: &GuildMemberCountEntry, show_voice: bool) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "memberCount",
     name = "MemberCount",
-    description = "Shows the number of online members, total members, and users in voice channels on the server \u{2014} in the member list and tooltip.",
+    description = "Shows how many members a server has, are online and in voice above the member list, and counts in the tooltip of its icon",
     authors = ["aerosstube"],
     tags = ["Servers", "Utility"],
     default_enabled = false,

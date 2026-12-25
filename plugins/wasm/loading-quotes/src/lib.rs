@@ -175,7 +175,7 @@ fn render_css(pool_len: usize, chosen: &str) -> String {
 #[phencord_sdk::plugin_v2(
     id = "loadingQuotes",
     name = "LoadingQuotes",
-    description = "Replace Discords loading quotes",
+    description = "Replaces the lines on the loading screen with jokes or your own text",
     authors = ["aerosstube"],
     tags = ["Appearance", "Fun", "Customisation"],
     needs = [DynamicTheme, Time],

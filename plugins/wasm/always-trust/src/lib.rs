@@ -38,7 +38,7 @@ impl Default for AlwaysTrustSettings {
 #[phencord_sdk::plugin_v2(
     id = "alwaysTrust",
     name = "AlwaysTrust",
-    description = "Skips Discord's 'Potentially Dangerous Download' popup",
+    description = "Opens risky file downloads without the warning Discord normally shows first",
     authors = ["aerosstube"],
     tags = ["Utility"],
     default_enabled = false,

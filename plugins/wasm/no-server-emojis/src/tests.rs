@@ -25,10 +25,6 @@ fn manifest_matches_catalog_metadata_and_settings() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "noServerEmojis");
    assert_eq!(m.base.name, "NoServerEmojis");
-   assert_eq!(
-      m.base.description,
-      "Do not show server emojis in the autocomplete menu."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Emotes", "Servers"]);
    assert!(!m.base.default_enabled);

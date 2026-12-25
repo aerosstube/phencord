@@ -90,7 +90,7 @@ pub fn read_all_button_element() -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "readAllNotificationsButton",
     name = "ReadAllNotificationsButton",
-    description = "Read all server notifications with a single button click!",
+    description = "Puts a check mark above the Home button that marks every server as read",
     authors = ["aerosstube"],
     tags = ["Notifications", "Shortcuts"],
     default_enabled = false,

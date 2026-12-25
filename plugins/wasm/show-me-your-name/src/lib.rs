@@ -93,7 +93,7 @@ struct Person {
 #[phencord_sdk::plugin_v2(
     id = "showMeYourName",
     name = "ShowMeYourName",
-    description = "Display usernames next to nicks, or no nicks at all",
+    description = "Shows usernames beside nicknames in chat, or only one of the two",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

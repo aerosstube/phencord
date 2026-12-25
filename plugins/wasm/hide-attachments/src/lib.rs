@@ -228,7 +228,7 @@ pub fn bar_button(msg: u64, hidden: bool, has_media: bool) -> Option<UiElement> 
 #[phencord_sdk::plugin_v2(
     id = "hideAttachments",
     name = "HideMedia",
-    description = "Hide attachments and embeds for individual messages via hover button",
+    description = "Adds a button that hides the pictures, files, stickers and embeds of one message",
     authors = ["aerosstube"],
     tags = ["Chat", "Appearance"],
     default_enabled = false,

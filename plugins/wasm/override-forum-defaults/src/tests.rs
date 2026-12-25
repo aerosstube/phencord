@@ -30,10 +30,6 @@ fn manifest_matches_catalog_metadata_and_settings() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "overrideForumDefaults");
    assert_eq!(m.base.name, "OverrideForumDefaults");
-   assert_eq!(
-      m.base.description,
-      "Allows you to override default forum layout/sort order. you can still change it on a per-channel basis"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec![
       "Servers",

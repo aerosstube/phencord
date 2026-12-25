@@ -107,7 +107,7 @@ enum PendingKind {
 #[phencord_sdk::plugin_v2(
     id = "decor",
     name = "Decor",
-    description = "Create and use your own custom avatar decorations, or pick your favorite from the presets.",
+    description = "Shows a small Decor label on profiles of people who use the Decor service",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

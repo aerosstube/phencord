@@ -93,7 +93,7 @@ fn is_about_blocked(label: &str, apply_to_ignored: bool) -> bool {
 #[phencord_sdk::plugin_v2(
     id = "noBlockedMessages",
     name = "NoBlockedMessages",
-    description = "Hides all blocked/ignored messages from chat completely",
+    description = "Hides chat messages from people you have blocked or ignored",
     authors = ["aerosstube"],
     tags = ["Accessibility", "Chat"],
     default_enabled = false,

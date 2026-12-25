@@ -39,7 +39,7 @@ pub struct VolumeBoosterSettings {
 #[phencord_sdk::plugin(
     id = "volumeBooster",
     name = "VolumeBooster",
-    description = "Allows you to set the user and stream volume above the default maximum",
+    description = "Makes people and streams much louder once their volume slider passes 100%",
     authors = ["aerosstube"],
     tags = ["Voice", "Utility"],
     needs = [VoiceVolume, DynamicTheme],

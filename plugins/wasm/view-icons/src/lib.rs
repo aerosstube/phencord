@@ -102,7 +102,7 @@ pub(crate) enum PendingLookup {
 #[phencord_sdk::plugin_v2(
     id = "viewIcons",
     name = "ViewIcons",
-    description = "Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu.",
+    description = "Opens avatars, banners and server icons in your browser from menus and profiles",
     authors = ["aerosstube"],
     tags = ["Media", "Servers", "Appearance"],
     default_enabled = false,

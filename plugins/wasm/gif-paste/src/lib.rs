@@ -39,7 +39,7 @@ pub fn validate_gif_url(url: &str) -> Option<&str> {
 #[phencord_sdk::plugin_v2(
     id = "gifPaste",
     name = "GifPaste",
-    description = "Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it",
+    description = "Puts a chosen GIF's link in the message box so you can add text",
     authors = ["aerosstube"],
     tags = ["Media", "Chat"],
     needs_v2 = [PickerSend],

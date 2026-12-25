@@ -84,7 +84,7 @@ fn to_policy_config(settings: &SuperReactionTweaksSettings) -> SuperReactionConf
 #[phencord_sdk::plugin_v2(
     id = "superReactionTweaks",
     name = "SuperReactionTweaks",
-    description = "Customize the limit of Super Reactions playing at once, and super react by default",
+    description = "Opens the reaction picker on Super Reactions and sets how many play together",
     authors = ["aerosstube"],
     tags = ["Reactions", "Emotes"],
     needs_v2 = [ClientUiPolicy],

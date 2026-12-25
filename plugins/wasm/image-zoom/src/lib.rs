@@ -131,7 +131,7 @@ impl ImageZoomState {
 #[phencord_sdk::plugin_v2(
     id = "imageZoom",
     name = "ImageZoom",
-    description = "Unlocks media viewer zoom up to 50x with configurable scroll speed and direction",
+    description = "Zooms in on images in the viewer up to 50x, with adjustable scroll speed",
     authors = ["aerosstube"],
     tags = ["Media", "Utility"],
     default_enabled = false,

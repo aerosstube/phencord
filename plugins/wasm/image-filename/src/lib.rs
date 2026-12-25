@@ -119,7 +119,7 @@ fn caption<'a>(entries: impl Iterator<Item = &'a MediaEntry>, full_url: bool) ->
 #[phencord_sdk::plugin_v2(
     id = "imageFilename",
     name = "ImageFilename",
-    description = "Display the file name of images & GIFs below them",
+    description = "Writes the file name, or the full link, below pictures and GIFs in chat",
     authors = ["aerosstube"],
     tags = ["Media", "Utility"],
     default_enabled = false,

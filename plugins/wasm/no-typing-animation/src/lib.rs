@@ -30,7 +30,7 @@ pub const NO_TYPING_ANIMATION_CSS: &str = "/* Phencord: NoTypingAnimation */\n\
 #[phencord_sdk::plugin_v2(
     id = "noTypingAnimation",
     name = "NoTypingAnimation",
-    description = "Disables the CPU-intensive typing dots animation",
+    description = "Freezes the moving dots shown while someone types",
     authors = ["aerosstube"],
     tags = ["Appearance"],
     needs = [DynamicTheme],

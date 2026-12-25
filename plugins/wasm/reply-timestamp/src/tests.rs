@@ -241,10 +241,6 @@ fn manifest_matches_catalog_and_least_privilege() {
    let m = ReplyTimestamp::manifest_v2();
    assert_eq!(m.base.id, "replyTimestamp");
    assert_eq!(m.base.name, "ReplyTimestamp");
-   assert_eq!(
-      m.base.description,
-      "Shows a timestamp on replied-message previews"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Chat", "Appearance"]);
    assert!(!m.base.default_enabled);

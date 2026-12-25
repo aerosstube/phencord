@@ -153,7 +153,7 @@ fn build_lines(mode: IndicatorMode, online_friends: usize, servers: usize) -> Ve
 #[phencord_sdk::plugin_v2(
     id = "serverListIndicators",
     name = "ServerListIndicators",
-    description = "Add online friend count or server count in the server list",
+    description = "Shows how many friends are online, how many servers you have, or both",
     authors = ["aerosstube"],
     tags = ["Servers", "Appearance"],
     default_enabled = false,

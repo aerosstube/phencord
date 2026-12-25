@@ -32,7 +32,7 @@ pub struct NotificationVolumeSettings {
 #[phencord_sdk::plugin(
     id = "notificationVolume",
     name = "NotificationVolume",
-    description = "Save your ears and set a separate volume for notifications and in-app sounds",
+    description = "Makes message, call and interface sounds quieter than voices, by the percentage you set",
     authors = ["aerosstube"],
     tags = ["Notifications", "Voice"],
     needs = [Sound],

@@ -51,7 +51,7 @@ pub struct MessageLatencySettings {
 #[phencord_sdk::plugin(
     id = "messageLatency",
     name = "MessageLatency",
-    description = "Displays an indicator for messages that took ≥n seconds to send",
+    description = "Shows the delay on messages that arrived two or more seconds late",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

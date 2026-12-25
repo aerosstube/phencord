@@ -30,7 +30,7 @@ pub struct SecretRingToneSettings {
 #[phencord_sdk::plugin(
     id = "secretRingTone",
     name = "SecretRingToneEnabler",
-    description = "Always play the secret version of the discord ringtone (except during special ringtone events)",
+    description = "Plays Discord's rare ringtone for calls, or the Snow Halation one if you choose",
     authors = ["aerosstube"],
     tags = ["Notifications", "Fun"],
     needs = [Sound],

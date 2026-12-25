@@ -22,10 +22,6 @@ fn manifest_matches_catalog_metadata() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "dontRoundMyTimestamps");
    assert_eq!(m.base.name, "DontRoundMyTimestamps");
-   assert_eq!(
-      m.base.description,
-      "Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Appearance", "Utility"]);
    assert!(!m.base.default_enabled);

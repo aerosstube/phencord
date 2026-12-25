@@ -51,7 +51,7 @@ pub const NO_MOSAIC_CSS: &str = "\
 #[phencord_sdk::plugin_v2(
     id = "noMosaic",
     name = "NoMosaic",
-    description = "Removes Discord image mosaic",
+    description = "Shows the pictures in a message one below the other, uncropped, instead of tiling them",
     authors = ["aerosstube"],
     tags = ["Media", "Appearance", "Chat"],
     needs = [DynamicTheme],

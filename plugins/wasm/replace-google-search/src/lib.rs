@@ -147,7 +147,7 @@ impl Default for ReplaceGoogleSearchSettings {
 #[phencord_sdk::plugin_v2(
     id = "replaceGoogleSearch",
     name = "ReplaceGoogleSearch",
-    description = "Replaces the Google search with different Engine(s)",
+    description = "Opens Google search links in another engine, such as DuckDuckGo or your own",
     authors = ["aerosstube"],
     tags = ["Utility", "Customisation"],
     needs_v2 = [OpenUrl],

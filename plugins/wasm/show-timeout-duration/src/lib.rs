@@ -133,7 +133,7 @@ fn build_timeout_element(duration: &str, display_style: &str) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "showTimeoutDuration",
     name = "ShowTimeoutDuration",
-    description = "Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it",
+    description = "Shows how long a timeout still lasts, in the member list and after the name in chat",
     authors = ["aerosstube"],
     tags = ["Servers", "Utility"],
     default_enabled = false,

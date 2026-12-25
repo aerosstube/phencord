@@ -87,7 +87,7 @@ fn crown() -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "forceOwnerCrown",
     name = "ForceOwnerCrown",
-    description = "Force the owner crown next to usernames even if the server is large.",
+    description = "Shows the owner's gold crown in the member list of servers where Discord leaves it out",
     authors = ["aerosstube"],
     tags = ["Roles", "Appearance", "Servers"],
     default_enabled = false,

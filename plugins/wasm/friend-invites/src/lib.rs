@@ -62,7 +62,7 @@ struct RevokeBatchState {
 #[phencord_sdk::plugin_v2(
     id = "friendInvites",
     name = "FriendInvites",
-    description = "Create and manage friend invite links via slash commands (/create friend invite, /view friend invites, /revoke friend invites).",
+    description = "Makes, lists and cancels friend invite links. Type /friendinvite create, view or revoke in the message box.",
     authors = ["aerosstube"],
     tags = ["Friends", "Commands"],
     default_enabled = false,

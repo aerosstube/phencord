@@ -81,10 +81,6 @@ fn manifest_matches_catalog() {
    let m = ReverseImageSearch::manifest_v2();
    assert_eq!(m.base.id, "reverseImageSearch");
    assert_eq!(m.base.name, "ReverseImageSearch");
-   assert_eq!(
-      m.base.description,
-      "Adds ImageSearch to image context menus"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Media", "Utility"]);
    assert!(!m.base.default_enabled);

@@ -105,7 +105,7 @@ pub fn message_of_time(id_path: &[String]) -> Option<&str> {
 #[phencord_sdk::plugin_v2(
     id = "userMessagesPronouns",
     name = "UserMessagesPronouns",
-    description = "Adds pronouns to chat user messages",
+    description = "Shows people's pronouns next to the time of their messages",
     authors = ["aerosstube"],
     tags = ["Chat", "Appearance"],
     default_enabled = false,

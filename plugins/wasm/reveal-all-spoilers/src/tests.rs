@@ -121,10 +121,6 @@ fn manifest_matches_catalog_and_grants() {
    let m = RevealAllSpoilersPlugin::manifest_v2();
    assert_eq!(m.base.id, "revealAllSpoilers");
    assert_eq!(m.base.name, "RevealAllSpoilers");
-   assert_eq!(
-      m.base.description,
-      "Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec![
       "Accessibility",

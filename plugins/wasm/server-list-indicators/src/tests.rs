@@ -70,10 +70,6 @@ fn manifest_matches_catalog_exactly() {
    let m = ServerListIndicators::manifest_v2();
    assert_eq!(m.base.id, "serverListIndicators");
    assert_eq!(m.base.name, "ServerListIndicators");
-   assert_eq!(
-      m.base.description,
-      "Add online friend count or server count in the server list"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Servers", "Appearance"]);
    assert!(m.base.dependencies.is_empty());

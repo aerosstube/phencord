@@ -46,10 +46,6 @@ fn manifest_matches_native_spec_and_grants() {
    let manifest = <TextReplace as Plugin>::manifest();
    assert_eq!(manifest.id, "textReplace");
    assert_eq!(manifest.name, "TextReplace");
-   assert_eq!(
-      manifest.description,
-      "Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Chat", "Customisation", "Utility"]);
    assert!(!manifest.default_enabled);

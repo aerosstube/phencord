@@ -115,7 +115,7 @@ fn paint(rgb: Option<u32>) -> Vec<UiTextOp> {
 #[phencord_sdk::plugin_v2(
     id = "roleColorEverywhere",
     name = "RoleColorEverywhere",
-    description = "Adds the top role color anywhere possible",
+    description = "Colors names in voice channels, reactions, polls and the member list, role headings, mentions and, if you turn it on, messages by role",
     authors = ["aerosstube"],
     tags = ["Roles", "Appearance"],
     default_enabled = false,

@@ -241,7 +241,7 @@ pub fn filter_activities(activities: &[Value], settings: &IgnoreActivitiesSettin
 #[phencord_sdk::plugin_v2(
     id = "ignoreActivities",
     name = "IgnoreActivities",
-    description = "Hides activities from your status for other people (you still see them yourself). Hide whole activity types, or pick activities by application ID or name with the lists below",
+    description = "Keeps chosen games, music or streams out of the status others see",
     authors = ["aerosstube"],
     tags = ["Activity", "Privacy", "Customisation"],
     default_enabled = false,

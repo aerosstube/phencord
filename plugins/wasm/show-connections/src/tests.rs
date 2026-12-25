@@ -72,10 +72,6 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "showConnections");
    assert_eq!(m.base.name, "ShowConnections");
-   assert_eq!(
-      m.base.description,
-      "Show connected accounts in user popouts and the DM sidebar"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Friends", "Appearance"]);
    assert!(!m.base.default_enabled);

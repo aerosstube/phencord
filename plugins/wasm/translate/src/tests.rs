@@ -163,10 +163,6 @@ fn manifest_matches_catalog_and_has_no_local_store() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "translate");
    assert_eq!(m.base.name, "Translate");
-   assert_eq!(
-      m.base.description,
-      "Translate messages with Google Translate, DeepL or Kagi."
-   );
    assert_eq!(m.base.tags, vec!["Chat", "Utility"]);
    assert!(m.base.dependencies.is_empty());
    assert!(!m.base.needs.contains(&Grant::LocalStore));

@@ -1151,3 +1151,380 @@ fn mouse_down_blurs_focused_input_only_on_capture_outside_its_hitbox() {
    native_input::blur();
    assert!(!is_action_input_focused(&param_a));
 }
+
+#[test]
+fn file_img_translates_url_handle_rejects_unknown_and_writes_nothing_without_kind() {
+   use super::file_img::{
+      FILE_IMG_TEST_LOCK,
+      reset_unknown_shape_for_tests,
+   };
+
+   const PATH: &str = "/home/somebody/.phencord/cache/theme-cards/fedcba9876543210.png";
+
+   let _lock = FILE_IMG_TEST_LOCK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   reset_unknown_shape_for_tests();
+
+   thread_local! {
+      static FROM_URL_CALLS: Cell<usize> = const { Cell::new(0) };
+      static INTO_ELEM_CALLS: Cell<usize> = const { Cell::new(0) };
+      static CHILD_IMG_CALLS: Cell<usize> = const { Cell::new(0) };
+      static MOCK_HANDLE: std::cell::RefCell<([u64; 17], Vec<u64>)> =
+         const { std::cell::RefCell::new(([0; 17], Vec::new())) };
+      static CORRUPT_HANDLE: Cell<bool> = const { Cell::new(false) };
+   }
+
+   unsafe extern "C" fn mock_from_url_file(ptr: *const u8, len: usize) -> *mut c_void {
+      FROM_URL_CALLS.set(FROM_URL_CALLS.get() + 1);
+      let text = std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len) }).unwrap();
+      MOCK_HANDLE.with_borrow_mut(|(words, string)| {
+         *string = vec![0_u64; 2 + text.len().div_ceil(8)];
+         string[0] = 1;
+         string[1] = 1;
+         for (word, bytes) in string[2..].iter_mut().zip(text.as_bytes().chunks(8)) {
+            let mut whole = [0u8; 8];
+            whole[..bytes.len()].copy_from_slice(bytes);
+            *word = u64::from_le_bytes(whole);
+         }
+         *words = [0; 17];
+         let tag = if CORRUPT_HANDLE.get() { 0x10 } else { 0x19 };
+         words[..6].copy_from_slice(&[1, 1, 5, tag, string.as_ptr() as u64, text.len() as u64]);
+         words.as_mut_ptr().cast()
+      })
+   }
+   unsafe extern "C" fn mock_into_elem_file(
+      out: *mut RawImg,
+      _handle: *mut c_void,
+      _id: *const u8,
+      _len: usize,
+   ) -> *mut RawImg {
+      INTO_ELEM_CALLS.set(INTO_ELEM_CALLS.get() + 1);
+      out
+   }
+   unsafe extern "C" fn mock_child_img_file(
+      out: *mut RawDiv,
+      _p: *mut RawDiv,
+      _i: *mut RawImg,
+   ) -> *mut RawDiv {
+      CHILD_IMG_CALLS.set(CHILD_IMG_CALLS.get() + 1);
+      out
+   }
+
+   unsafe extern "C" fn mock_div_new_f(out: *mut RawDiv, _loc: *const c_void) -> *mut RawDiv {
+      out
+   }
+   unsafe extern "C" fn mock_div_mut_f(out: *mut RawDiv, _d: *mut RawDiv) -> *mut RawDiv {
+      out
+   }
+   unsafe extern "C" fn mock_div_child_f(
+      out: *mut RawDiv,
+      _p: *mut RawDiv,
+      _c: *mut RawDiv,
+   ) -> *mut RawDiv {
+      out
+   }
+   unsafe extern "C" fn mock_div_any_f(
+      out: *mut super::raw_div::RawAnyElement,
+      _d: *mut RawDiv,
+   ) -> *mut super::raw_div::RawAnyElement {
+      out
+   }
+   unsafe extern "C" fn mock_text_f(
+      out: *mut RawDiv,
+      _t: *const SharedString,
+      _s: *const SharedString,
+   ) -> *mut RawDiv {
+      out
+   }
+   unsafe extern "C" fn mock_switch_new_f(
+      out: *mut super::raw_div::RawSwitch,
+      _id: *const u8,
+      _len: usize,
+      _checked: u8,
+   ) -> *mut super::raw_div::RawSwitch {
+      out
+   }
+   unsafe extern "C" fn mock_switch_div_f(
+      out: *mut RawDiv,
+      _s: *mut super::raw_div::RawSwitch,
+   ) -> *mut RawDiv {
+      out
+   }
+   unsafe extern "C" fn mock_btn_new_f(
+      out: *mut super::raw_div::RawButton,
+      _id: *const u8,
+      _len: usize,
+      _lbl: *const SharedString,
+   ) -> *mut super::raw_div::RawButton {
+      out
+   }
+   unsafe extern "C" fn mock_action_row_f(
+      out: *mut RawDiv,
+      _t: *const SharedString,
+      _s: *const SharedString,
+      _b: *mut super::raw_div::RawButton,
+   ) -> *mut RawDiv {
+      out
+   }
+
+   const STYLE: StyleOffsets = StyleOffsets {
+      bytes:           0x280,
+      font_weight:     0,
+      font_size:       0,
+      line_height:     0,
+      text_color:      0,
+      flex_grow:       0,
+      flex_shrink:     0,
+      opacity:         0,
+      border_widths:   0,
+      corner_radii:    0x140,
+      background:      0,
+      padding:         0,
+      gap:             0,
+      size:            0x1E8,
+      min_size:        0,
+      max_size:        0,
+      margin:          0,
+      inset:           0,
+      border_color:    0,
+      overflow:        0x260,
+      position:        0,
+      flex_wrap:       0,
+      align_items:     0,
+      justify_content: 0,
+      mouse_cursor:    0,
+      display:         None,
+      flex_direction:  None,
+      align_self:      None,
+   };
+
+   const fn make_syms(kind: Option<u64>) -> GpuiSymbols {
+      GpuiSymbols {
+         caller_loc:                std::ptr::null(),
+         div_new:                   mock_div_new_f,
+         div_flex:                  mock_div_mut_f,
+         div_flex_col:              mock_div_mut_f,
+         div_style_mut:             None,
+         div_id:                    None,
+         div_interactivity:         None,
+         div_child_div:             mock_div_child_f,
+         div_child_button:          None,
+         div_child_str:             None,
+         img_from_url:              Some(mock_from_url_file),
+         img_into_element:          Some(mock_into_elem_file),
+         div_child_img:             Some(mock_child_img_file),
+         img_file_kind:             kind,
+         select_new:                None,
+         select_options:            None,
+         select_options_takes_vec:  false,
+         select_options_vec_off:    None,
+         discord_alloc:             None,
+         div_child_select:          None,
+         select_selected_off:       None,
+         select_placeholder_off:    None,
+         select_on_change_off:      None,
+         div_into_any:              mock_div_any_f,
+         stateful_into_any:         None,
+         div_push_any:              None,
+         interactivity_occlude_off: None,
+         mouse_down_vec_off:        None,
+         raw_vec_grow:              None,
+         hitbox_is_hovered:         None,
+         text_block:                mock_text_f,
+         switch_new:                mock_switch_new_f,
+         switch_into_div:           mock_switch_div_f,
+         switch_label_off:          0,
+         switch_desc_off:           0,
+         switch_on_change_off:      0,
+         button_new:                mock_btn_new_f,
+         button_on_click_off:       0,
+         button_variant_off:        None,
+         button_scale_off:          None,
+         button_icon_off:           None,
+         button_icon_only_off:      None,
+         button_icon_size_off:      None,
+         button_label_off:          None,
+         button_min_width_off:      None,
+         button_bg_off:             None,
+         button_border_off:         None,
+         button_fg_off:             None,
+         button_hover_fg_off:       None,
+         button_height_off:         None,
+         button_pad_x_off:          None,
+         icons:                     None,
+         action_row:                mock_action_row_f,
+         style:                     Some(STYLE),
+         style_font_family_off:     None,
+      }
+   }
+
+   static SYMS_NO_KIND: GpuiSymbols = make_syms(None);
+   static SYMS_WITH_KIND: GpuiSymbols = make_syms(Some(1));
+
+   // 1. Without `img_file_kind`, nothing is called or written.
+   FROM_URL_CALLS.set(0);
+   INTO_ELEM_CALLS.set(0);
+   CHILD_IMG_CALLS.set(0);
+   assert!(
+      Builder::new(&SYMS_NO_KIND)
+         .file_img("phencord-theme-card", PATH, [252.0, 192.0])
+         .is_none()
+   );
+   assert_eq!(FROM_URL_CALLS.get(), 0);
+   assert_eq!(INTO_ELEM_CALLS.get(), 0);
+   assert_eq!(CHILD_IMG_CALLS.get(), 0);
+
+   // 2. With `img_file_kind = Some(1)`, valid handle is converted to file kind
+   //    and embedded.
+   CORRUPT_HANDLE.set(false);
+   reset_unknown_shape_for_tests();
+   assert!(
+      Builder::new(&SYMS_WITH_KIND)
+         .file_img("phencord-theme-card", PATH, [252.0, 192.0])
+         .is_some()
+   );
+   assert_eq!(FROM_URL_CALLS.get(), 1);
+   assert_eq!(INTO_ELEM_CALLS.get(), 1);
+   assert_eq!(CHILD_IMG_CALLS.get(), 1);
+   MOCK_HANDLE.with_borrow(|(words, string)| {
+      assert_eq!(words[..5], [
+         1,
+         1,
+         1,
+         string.as_ptr() as u64,
+         PATH.len() as u64
+      ]);
+   });
+
+   // 3. Unknown handle shape leaves words untouched and does not build element.
+   CORRUPT_HANDLE.set(true);
+   reset_unknown_shape_for_tests();
+   assert!(
+      Builder::new(&SYMS_WITH_KIND)
+         .file_img("phencord-theme-card", PATH, [252.0, 192.0])
+         .is_none()
+   );
+   assert_eq!(FROM_URL_CALLS.get(), 2);
+   assert_eq!(INTO_ELEM_CALLS.get(), 1);
+   assert_eq!(CHILD_IMG_CALLS.get(), 1);
+   MOCK_HANDLE.with_borrow(|(words, string)| {
+      assert_eq!(words[..6], [
+         1,
+         1,
+         5,
+         0x10,
+         string.as_ptr() as u64,
+         PATH.len() as u64
+      ]);
+   });
+   reset_unknown_shape_for_tests();
+}
+
+#[test]
+fn wear_theme_picture_and_add_picture_toggle_and_preserve_backdrop_tweaks() {
+   use phencord_common::config::{
+      BackdropChange,
+      BackdropFit,
+      BackdropTweak,
+   };
+
+   use super::dispatch::{
+      apply_wear_to_config,
+      prepare_add_picture,
+      prepare_wear_picture,
+      prepare_wear_theme,
+   };
+
+   let dir = std::env::temp_dir().join(format!("phencord-dispatch-wear-{}", std::process::id()));
+   let _ = fs::remove_dir_all(&dir);
+   let paths = PhencordPaths::from_root(dir.clone());
+   paths.ensure_dirs().unwrap();
+
+   let mut cfg = PhencordConfig::default();
+   cfg.backdrop.enabled = true;
+   cfg.backdrop.image = Some("backgrounds/global.png".to_owned());
+
+   // 1. `WearTheme` on a wallpaper theme unpacks it, turns it on, and clears
+   //    global `backdrop` so it does not cover the theme's wallpaper.
+   let is_on = cfg.active_theme.as_deref() == Some("blue-hour.theme.css");
+   let next = prepare_wear_theme(&paths, "blue-hour.theme.css", is_on)
+      .transpose()
+      .unwrap();
+   apply_wear_to_config(&paths, &mut cfg, next);
+   assert_eq!(cfg.active_theme.as_deref(), Some("blue-hour.theme.css"));
+   assert!(paths.themes_dir.join("blue-hour.theme.css").is_file());
+   assert!(!cfg.backdrop.enabled);
+   assert_eq!(cfg.backdrop.image, None);
+
+   // User tweaks the theme's wallpaper settings.
+   cfg.change_backdrop(BackdropChange::Dim(0.45));
+   cfg.change_backdrop(BackdropChange::Fit(BackdropFit::Contain));
+   let saved_tweak = cfg.theme_backdrops["blue-hour.theme.css"];
+   assert_eq!(saved_tweak, BackdropTweak {
+      hidden:          false,
+      dim:             Some(0.45),
+      surface_opacity: None,
+      blur:            None,
+      fit:             Some(BackdropFit::Contain),
+   });
+
+   // 2. Second click (`WearTheme` while already on) takes the theme off while
+   //    keeping the user's wallpaper tweak in `theme_backdrops`.
+   let is_on = cfg.active_theme.as_deref() == Some("blue-hour.theme.css");
+   assert!(is_on);
+   let off = prepare_wear_theme(&paths, "blue-hour.theme.css", is_on)
+      .transpose()
+      .unwrap();
+   apply_wear_to_config(&paths, &mut cfg, off);
+   assert_eq!(cfg.active_theme, None);
+   assert_eq!(cfg.theme_backdrops["blue-hour.theme.css"], saved_tweak);
+
+   // 3. `WearTheme` on a color-only theme keeps any global wallpaper intact.
+   cfg.backdrop.enabled = true;
+   cfg.backdrop.image = Some("backgrounds/global.png".to_owned());
+   let color_only = prepare_wear_theme(&paths, "midnight.theme.css", false)
+      .transpose()
+      .unwrap();
+   apply_wear_to_config(&paths, &mut cfg, color_only);
+   assert_eq!(cfg.active_theme.as_deref(), Some("midnight.theme.css"));
+   assert!(cfg.backdrop.enabled);
+   assert_eq!(
+      cfg.backdrop.image.as_deref(),
+      Some("backgrounds/global.png")
+   );
+
+   // 4. `WearPicture` generates a theme from a picture in `backgrounds/`, puts
+   //    it on, clears global backdrop, and keeps prior `theme_backdrops`.
+   let png = phencord_backdrop::card::draw_free_nail([30, 140, 220]).unwrap();
+   fs::write(paths.backgrounds_dir.join("wave.png"), &png).unwrap();
+   let pic_theme = prepare_wear_picture(&paths, "wave.png")
+      .transpose()
+      .unwrap();
+   apply_wear_to_config(&paths, &mut cfg, pic_theme);
+   assert_eq!(cfg.active_theme.as_deref(), Some("wave.theme.css"));
+   assert!(!cfg.backdrop.enabled);
+   assert_eq!(cfg.backdrop.image, None);
+   assert_eq!(cfg.theme_backdrops["blue-hour.theme.css"], saved_tweak);
+
+   // 5. `AddPicture` copies an external picture, generates its theme, and puts
+   //    it on; invalid file returns an error without modifying `cfg`.
+   let ext_dir = dir.join("external");
+   fs::create_dir_all(&ext_dir).unwrap();
+   let ext_pic = ext_dir.join("forest.png");
+   fs::write(&ext_pic, &png).unwrap();
+   cfg.backdrop.enabled = true;
+   cfg.backdrop.image = Some("backgrounds/global.png".to_owned());
+   let added = prepare_add_picture(&paths, &ext_pic).transpose().unwrap();
+   apply_wear_to_config(&paths, &mut cfg, added);
+   assert_eq!(cfg.active_theme.as_deref(), Some("forest.theme.css"));
+   assert!(paths.backgrounds_dir.join("forest.png").is_file());
+   assert!(!cfg.backdrop.enabled);
+   assert_eq!(cfg.backdrop.image, None);
+
+   let bad_pic = ext_dir.join("bad.png");
+   fs::write(&bad_pic, b"not png").unwrap();
+   assert!(prepare_add_picture(&paths, &bad_pic).unwrap().is_err());
+
+   let _ = fs::remove_dir_all(&dir);
+}

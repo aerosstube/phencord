@@ -506,4 +506,47 @@ mod tests {
       assert_eq!(hsla_to_rgb_u32([f32::NAN, 0.5, 0.5, 1.0]), None);
       assert_eq!(hsla_to_rgba_u32([0.5, f32::INFINITY, 0.5, 1.0]), None);
    }
+
+   #[test]
+   fn live_palette_reads_accent_and_on_accent_with_fallback_defaults() {
+      let _guard = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let prev_accent = PALETTE_RGBA[PAL_ACCENT].load(Ordering::Relaxed);
+      let prev_on_accent = PALETTE_RGBA[PAL_ON_ACCENT].load(Ordering::Relaxed);
+
+      // Candidates match Discord's primary button tokens.
+      assert_eq!(PAL_CANDIDATES[PAL_ACCENT], &[
+         "control-primary-background-default",
+         "background-brand",
+         "brand-500"
+      ]);
+      assert_eq!(PAL_CANDIDATES[PAL_ON_ACCENT], &[
+         "control-primary-text-default"
+      ]);
+
+      let def = LivePalette::default();
+      // Zero and transparent values fall back to defaults.
+      for raw in [0u32, 0xFF7A_3C00] {
+         PALETTE_RGBA[PAL_ACCENT].store(raw, Ordering::Relaxed);
+         PALETTE_RGBA[PAL_ON_ACCENT].store(raw, Ordering::Relaxed);
+         let pal = live_palette();
+         assert_eq!(pal.accent, def.accent, "raw={raw:#010x}");
+         assert_eq!(pal.on_accent, def.on_accent, "raw={raw:#010x}");
+      }
+
+      // Opaque live colors are converted and returned as HSLA.
+      let accent_rgba = 0xFF7A_3CFFu32;
+      let on_accent_rgba = 0x1014_18FFu32;
+      PALETTE_RGBA[PAL_ACCENT].store(accent_rgba, Ordering::Relaxed);
+      PALETTE_RGBA[PAL_ON_ACCENT].store(on_accent_rgba, Ordering::Relaxed);
+      let pal = live_palette();
+      assert_eq!(pal.accent, rgba_u32_to_hsla(accent_rgba));
+      assert_eq!(pal.on_accent, rgba_u32_to_hsla(on_accent_rgba));
+      assert_eq!(hsla_to_rgba_u32(pal.accent), Some(accent_rgba));
+      assert_eq!(hsla_to_rgba_u32(pal.on_accent), Some(on_accent_rgba));
+
+      PALETTE_RGBA[PAL_ACCENT].store(prev_accent, Ordering::Relaxed);
+      PALETTE_RGBA[PAL_ON_ACCENT].store(prev_on_accent, Ordering::Relaxed);
+   }
 }

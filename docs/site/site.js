@@ -53,6 +53,11 @@ if (hint) {
   const change = () => (living ? living.nextDye() : paint(current + 1));
   const stage = document.querySelector('.bird');
   stage.addEventListener('bird:dye', ({ detail }) => paint(detail.palette));
+  // Something went wrong in the canvas, the drawing is there again.
+  stage.addEventListener('bird:gone', () => {
+    living = undefined;
+    stage.closest('.hero').classList.remove('alive');
+  });
   if (isPhone) hint.textContent = 'Tap the bird for other colors';
   hint.hidden = false;
   hint.parentElement.classList.add('dyes');
@@ -123,7 +128,7 @@ if (hint) {
       await rest(1.2);
       bird.land();
       let laid = 0;
-      while (laid < 1) {
+      while (laid < 1 && living) {
         await rest(0.25);
         ({ laid } = await bird.getState());
       }

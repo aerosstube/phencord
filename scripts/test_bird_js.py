@@ -13,7 +13,7 @@ const [file, scenario] = process.argv.slice(1);
 const calls = [], events = [], fetches = [], rafQueue = new Map(), listeners = { win: {}, doc: {} };
 let nextRaf = 1, nowMs = 1000, movingFrames = scenario === 'moving' ? 3 : 1, palette = 0, w = 860, h = 620, dpr = 2, lift = 0;
 let rect = scenario === 'offscreen' ? { left: 0, top: 2000, width: 860, height: 620, bottom: 2620, right: 860 } : { left: 10, top: 20, width: 860, height: 620, bottom: 640, right: 870 };
-let visibility = 'visible', isCalm = scenario === 'calm', resizeCb = null, ioCb = null, dprListeners = [];
+let visibility = 'visible', isCalm = scenario === 'calm' || scenario === 'wakes', resizeCb = null, ioCb = null, dprListeners = [], motionListeners = [], worker = null;
 
 const makeEl = (tag) => {
   const el = {
@@ -27,6 +27,7 @@ const makeEl = (tag) => {
     dispatchEvent(ev) { events.push([ev.type, ev.detail]); return true; },
     getContext: () => ({ putImageData: (...a) => calls.push(['putImageData', a[1], a[2]]) }),
   };
+  if (scenario === 'worker') el.transferControlToOffscreen = () => ({});
   return el;
 };
 const host = makeEl('DIV');
@@ -46,9 +47,10 @@ globalThis.performance = { now: () => nowMs };
 globalThis.getComputedStyle = () => ({ position: 'static', getPropertyValue: (name) => (name === '--thick' ? ' 2.1' : '') });
 globalThis.ResizeObserver = class { constructor(cb) { resizeCb = cb; } observe() {} disconnect() { calls.push(['ro.disconnect']); } };
 globalThis.IntersectionObserver = class { constructor(cb) { ioCb = cb; } observe() {} disconnect() { calls.push(['io.disconnect']); } };
+if (scenario === 'worker') globalThis.Worker = class { constructor() { worker = this; } postMessage(msg) { calls.push(['post', msg.type]); } terminate() { calls.push(['terminate']); } };
 globalThis.matchMedia = (q) => ({
   matches: q.includes('reduced-motion') ? isCalm : true,
-  addEventListener: (_n, fn) => { if (q.includes('resolution')) dprListeners.push(fn); },
+  addEventListener: (_n, fn) => { (q.includes('resolution') ? dprListeners : motionListeners).push(fn); },
   removeEventListener: () => {},
 });
 globalThis.window = {
@@ -176,6 +178,29 @@ if (scenario === 'no-wasm' || scenario === 'calm' || scenario === '404') {
   bird.land();
   stepRaf();
   console.log(JSON.stringify({ stage: calls.filter((c) => c[0] === 'stage')[0], plain: calls.filter((c) => c[0] === 'resize').length, air: events.filter((e) => e[0] === 'bird:air').map((e) => e[1]) }));
+} else if (scenario === 'calms') {
+  stepRaf();
+  isCalm = true;
+  for (const fn of motionListeners) fn();
+  const { mode } = await bird.getState();
+  console.log(JSON.stringify({ mode, calm: calls.filter((c) => c[0] === 'calm'), ready: host.dataset.birdReady ?? null, events: events.map((e) => e[0]) }));
+} else if (scenario === 'wakes') {
+  const before = host.dataset.birdMode;
+  isCalm = false;
+  for (const fn of motionListeners) fn();
+  const asked = bird.getState();
+  await flush();
+  stepRaf();
+  const { mode, frames } = await asked;
+  console.log(JSON.stringify({ before, mode, frames, ready: host.dataset.birdReady ?? null }));
+} else if (scenario === 'worker') {
+  worker.onmessage({ data: { type: 'firstFrame', data: { laid: 0.5 } } });
+  const ready = host.dataset.birdReady;
+  const asked = [bird.getState(), bird.readPixels()];
+  worker.onerror();
+  const [state, pixels] = await Promise.all(asked);
+  const later = await bird.getState();
+  console.log(JSON.stringify({ ready, mode: state.mode, laid: state.laid, width: pixels.width, later: later.mode, after: host.dataset.birdReady ?? null, fallbackVis: fallback.style.visibility, events: events.map((e) => e[0]) }));
 } else if (scenario === 'controls') {
   bird.startLaying({ dyed: true, slack: 0.2 });
   bird.setShare(0.4, { slack: 0.5, dyed: 0 });
@@ -199,8 +224,12 @@ if (scenario === 'no-wasm' || scenario === 'calm' || scenario === '404') {
   canvas._ev.pointerdown.forEach((f) => f({ clientX: 140, clientY: 120, pointerType: 'touch' }));
   canvas._ev.pointermove.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
   canvas._ev.pointerup.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
+  canvas._ev.pointerleave.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
+  canvas._ev.click.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
   canvas._ev.pointerdown.forEach((f) => f({ clientX: 150, clientY: 120, pointerType: 'touch' }));
   canvas._ev.pointerup.forEach((f) => f({ clientX: 152, clientY: 121, pointerType: 'touch' }));
+  canvas._ev.pointerleave.forEach((f) => f({ clientX: 152, clientY: 121, pointerType: 'touch' }));
+  canvas._ev.click.forEach((f) => f({ clientX: 152, clientY: 121, pointerType: 'touch' }));
   // Resize and DPR change.
   rect = { left: 0, top: 0, width: 600, height: 400, bottom: 400, right: 600 };
   dpr = 1;
@@ -222,14 +251,10 @@ if (scenario === 'no-wasm' || scenario === 'calm' || scenario === '404') {
 @unittest.skipUnless(shutil.which("node"), "bird.js needs Node.js to run")
 class BirdTests(unittest.TestCase):
     def run_bird(self, scenario):
-        done = subprocess.run(["node", "--input-type=module", "-e", BIRD, str(BIRD_JS), scenario], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        done = subprocess.run(["node", "--input-type=module", "-e", BIRD, str(BIRD_JS), scenario], capture_output=True, text=True, encoding="utf-8", timeout=20)
         self.assertEqual(done.returncode, 0, done.stderr)
-  canvas._ev.pointerleave.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
-  canvas._ev.click.forEach((f) => f({ clientX: 180, clientY: 120, pointerType: 'touch' }));
         return json.loads(done.stdout)
 
-  canvas._ev.pointerleave.forEach((f) => f({ clientX: 152, clientY: 121, pointerType: 'touch' }));
-  canvas._ev.click.forEach((f) => f({ clientX: 152, clientY: 121, pointerType: 'touch' }));
     def test_the_stage_may_be_smaller_than_the_canvas_and_the_page_hears_of_the_flight(self):
         seen = self.run_bird("stage")
         # Width, height, density, then where the stage begins, its scale and how thick a cord is there.
@@ -260,6 +285,19 @@ class BirdTests(unittest.TestCase):
         self.assertEqual((off["initialRafs"], off["afterEnterRafs"], off["ready"]), (0, 1, "1"))
         mov = self.run_bird("moving")
         self.assertEqual((mov["r1"], mov["hiddenRafs"], mov["resumedRafs"], mov["awayRafs"], mov["settledRafs"]), (1, 0, 1, 0, 0))
+
+    def test_a_living_bird_holds_still_when_somebody_asks_for_less_motion(self):
+        seen = self.run_bird("calms")
+        self.assertEqual((seen["mode"], seen["calm"], seen["ready"]), ("main", [["calm", 1]], "1"))
+        self.assertNotIn("bird:gone", seen["events"])
+
+    def test_the_bird_comes_when_motion_is_welcome_again_and_answers_then(self):
+        self.assertEqual(self.run_bird("wakes"), {"before": "still", "mode": "main", "frames": 1, "ready": "1"})
+
+    def test_when_the_worker_fails_the_drawing_is_back_and_nobody_waits(self):
+        seen = self.run_bird("worker")
+        self.assertEqual((seen["ready"], seen["mode"], seen["laid"], seen["width"], seen["later"]), ("1", "fallback", 0.5, 0, "fallback"))
+        self.assertEqual((seen["after"], seen["fallbackVis"], seen["events"]), (None, "", ["bird:ready", "bird:gone"]))
 
     def test_handles_pointer_touch_resize_and_destroy(self):
         seen = self.run_bird("controls")

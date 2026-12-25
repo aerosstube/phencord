@@ -461,6 +461,7 @@ export function mountBird(el, options = {}) {
   const fallbackNodes = [...el.children];
   const queue = [];
   const pendingReplies = new Map();
+  const waiting = [];
   let nextReplyId = 1;
   let canvas = null;
   let worker = null;
@@ -501,10 +502,14 @@ export function mountBird(el, options = {}) {
     el.dataset.birdMode = mode;
     el.dispatchEvent(new CustomEvent('bird:ready', { bubbles: true, detail: { mode, bird: handle } }));
     resolveReady(handle);
+    for (const ask of waiting.splice(0)) ask();
   };
 
+  // Shows the drawing again. Whoever still waits for the bird gets what was known last.
   const restoreFallback = (state) => {
+    const wasShown = readyShown;
     readyShown = false;
+    runner = null;
     for (const node of fallbackNodes) {
       if (node !== canvas) node.style.visibility = '';
     }
@@ -515,6 +520,10 @@ export function mountBird(el, options = {}) {
     delete el.dataset.birdReady;
     el.dataset.birdMode = state;
     mode = state;
+    for (const { cmd, done } of pendingReplies.values()) done(lastKnown(cmd));
+    pendingReplies.clear();
+    for (const ask of waiting.splice(0)) ask();
+    if (wasShown) el.dispatchEvent(new CustomEvent('bird:gone', { bubbles: true, detail: { mode } }));
   };
 
   const handleUpdate = (kind, data) => {
@@ -541,12 +550,13 @@ export function mountBird(el, options = {}) {
     else queue.push(cmd);
   };
 
+  const lastKnown = (cmd) => (cmd.type === 'readPixels' ? { width: 0, height: 0, pixels: new Uint8Array(0) } : { ...lastSnapshot, mode });
+
   const request = (cmd) => {
-    if (destroyed) return Promise.resolve({ ...lastSnapshot, mode });
     if (worker) {
       const id = nextReplyId++;
-      return new Promise((resolve) => {
-        pendingReplies.set(id, resolve);
+      return new Promise((done) => {
+        pendingReplies.set(id, { cmd, done });
         worker.postMessage({ ...cmd, id });
       });
     }
@@ -557,10 +567,9 @@ export function mountBird(el, options = {}) {
       lastSnapshot = snap;
       return Promise.resolve(snap);
     }
-    return ready.then((live) => {
-      if (!live) return cmd.type === 'readPixels' ? { width: 0, height: 0, pixels: new Uint8Array(0) } : { ...lastSnapshot, mode };
-      return request(cmd);
-    });
+    // The bird is still to come, or only its drawing is shown and there is nobody to ask.
+    if (mode !== 'idle' && mode !== 'main' && mode !== 'worker') return Promise.resolve(lastKnown(cmd));
+    return new Promise((done) => waiting.push(() => done(request(cmd))));
   };
 
   const measure = () => {
@@ -622,12 +631,12 @@ export function mountBird(el, options = {}) {
 
   const onPointerLeave = () => send({ type: 'pointerLeave' });
 
+  // The browser sends a click for the mouse, a finger and a pen alike, after the pointer has been lifted. The color changes here only.
   const onClick = (event) => {
     if (!canvas) return;
     const [x, y] = relPos(event);
     const hasMoved = downAt && Math.hypot(x - downAt.x, y - downAt.y) >= TAP_DISTANCE;
     downAt = null;
-  // The browser sends a click for the mouse, a finger and a pen alike, after the pointer has been lifted. The color changes here only.
     if (!hasMoved) send({ type: 'click', x, y });
   };
 
@@ -645,8 +654,7 @@ export function mountBird(el, options = {}) {
     }
     const calm = reducedMotionMatches();
     if (calm && reducedMode === 'still') {
-      el.dataset.birdMode = 'still';
-      mode = 'still';
+      restoreFallback('still');
       resolveReady(null);
       return;
     }
@@ -736,7 +744,7 @@ export function mountBird(el, options = {}) {
             return;
           }
           if (msg.type === 'reply') {
-            const done = pendingReplies.get(msg.id);
+            const done = pendingReplies.get(msg.id)?.done;
             pendingReplies.delete(msg.id);
             if (msg.data && msg.data.pixels) {
               if (done) done(msg.data);
@@ -814,27 +822,12 @@ export function mountBird(el, options = {}) {
     eagerEl.addEventListener('pointerleave', onEagerOff);
   }
 
-  // React if the user toggles reduced motion while the page is open.
+  // Somebody switches reduced motion while the page is open. A bird that is there already only holds still from then on.
   const reducedQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   const onReducedChange = () => {
     const calm = reducedMotionMatches();
-    if (calm && reducedMode === 'still') {
-      if (worker) {
-        worker.postMessage({ type: 'destroy' });
-        worker.terminate();
-        worker = null;
-      }
-      if (runner) {
-        runner.destroy();
-        runner = null;
-      }
-      started = false;
-      restoreFallback('still');
-    } else if (!calm && !started && !destroyed) {
-      start();
-    } else if (started) {
-      send({ type: 'setCalm', calm });
-    }
+    if (started) send({ type: 'setCalm', calm });
+    else if (!calm && mode === 'still') start();
   };
   reducedQuery?.addEventListener?.('change', onReducedChange);
 
@@ -884,8 +877,6 @@ export function mountBird(el, options = {}) {
         runner.destroy();
         runner = null;
       }
-      for (const resolve of pendingReplies.values()) resolve({ ...lastSnapshot, mode: 'destroyed' });
-      pendingReplies.clear();
       restoreFallback('destroyed');
     },
   };

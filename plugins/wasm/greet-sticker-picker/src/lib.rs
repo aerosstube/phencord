@@ -78,11 +78,11 @@ pub struct GreetStickerPickerSettings {
    #[setting(
         key = "greetMode",
         label = "Greet Mode",
-        description = "Choose the greet mode",
+        description = "Send a real greeting, or a normal message with the picture of the sticker",
         default = "Greet",
         options = [
-            ("Greet (you can only greet 3 times)", "Greet"),
-            ("Normal Message (you can greet spam)", "Message"),
+            ("Real greeting, Discord allows only a few", "Greet"),
+            ("Normal Message, as often as you like", "Message"),
         ],
         requires_restart = false
     )]
@@ -161,7 +161,7 @@ fn channel_around(node: &UiNodeSnapshot) -> Option<String> {
 #[phencord_sdk::plugin_v2(
     id = "greetStickerPicker",
     name = "GreetStickerPicker",
-    description = "Allows you to use any greet sticker instead of only the random one by right-clicking the 'Wave to say hi!' button",
+    description = "Lets you pick one of six greeting stickers when you right-click a wave button, like Wave to say hi!",
     authors = ["aerosstube"],
     tags = ["Emotes", "Customisation"],
     default_enabled = false,

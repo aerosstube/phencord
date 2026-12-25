@@ -53,9 +53,8 @@ impl Settings for NoReplyMentionSettings {
          SettingDef {
             key:              "userList".to_owned(),
             label:            "User List".to_owned(),
-            description:
-               "List of user ids to allow or exempt pings for (separated by commas or spaces)"
-                  .to_owned(),
+            description:      "IDs of people for Should Ping Listed, separated by commas or spaces"
+               .to_owned(),
             kind:             SettingKind::String(StringSpec {
                default_val: String::new(),
                placeholder: "User IDs".to_owned(),
@@ -65,9 +64,8 @@ impl Settings for NoReplyMentionSettings {
          SettingDef {
             key:              "roleList".to_owned(),
             label:            "Role List".to_owned(),
-            description:
-               "List of role ids to allow or exempt pings for (separated by commas or spaces)"
-                  .to_owned(),
+            description:      "IDs of roles for Should Ping Listed, separated by commas or spaces"
+               .to_owned(),
             kind:             SettingKind::String(StringSpec {
                default_val: String::new(),
                placeholder: "Role IDs".to_owned(),
@@ -77,16 +75,17 @@ impl Settings for NoReplyMentionSettings {
          SettingDef {
             key:              "shouldPingListed".to_owned(),
             label:            "Should Ping Listed".to_owned(),
-            description:      "Behaviour".to_owned(),
+            description:
+               "Ping only the people and roles in the two lists, or everyone except them".to_owned(),
             kind:             SettingKind::Select(SelectSpec {
                default_val: "true".to_owned(),
                options:     vec![
                   SelectChoice {
-                     label: "Do not ping the listed users / roles".to_owned(),
+                     label: "Everyone except the two lists".to_owned(),
                      value: "false".to_owned(),
                   },
                   SelectChoice {
-                     label: "Only ping the listed users / roles".to_owned(),
+                     label: "Only the two lists".to_owned(),
                      value: "true".to_owned(),
                   },
                ],

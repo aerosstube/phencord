@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: A question or an idea
+    url: https://github.com/aerosstube/phencord/discussions
+    about: Ask how something works, or say what Phencord should do next.
   - name: Is it a known limit?
     url: https://github.com/aerosstube/phencord/blob/main/docs/PLUGINS.md
     about: The list of plugins says what each one does and on which system it works.

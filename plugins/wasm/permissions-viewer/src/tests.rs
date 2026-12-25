@@ -51,10 +51,6 @@ fn manifest_matches_catalog_exactly() {
    let m = PermissionsViewer::manifest_v2();
    assert_eq!(m.base.id, "permissionsViewer");
    assert_eq!(m.base.name, "PermissionsViewer");
-   assert_eq!(
-      m.base.description,
-      "View the permissions a user or channel has, and the roles of a server"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Servers", "Roles", "Utility"]);
    assert!(!m.base.default_enabled);

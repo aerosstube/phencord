@@ -66,8 +66,8 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoReplyMention** | Turns off the ping in every reply, except for people and roles you list. *Click @ OFF above the message box to ping anyway. On an Intel Mac Discord shows @ ON all the time and you cannot ping. On Linux your lists do nothing.* | ✓ | ✓ | part | part |
 | **PreviewMessage** | Adds an eye button that shows your unsent message in a small pop-up. *One short line of text, without images or embeds.* | ✓ | ✓ | - | - |
 | **QuickMention** | Adds a button to messages that inserts a mention of the author into your text | ✓ | ✓ | - | - |
-| **QuickReply** | Lets you use Ctrl+Up and Ctrl+Down to choose a message to reply to. *Only a small notice shows which message you chose. macOS may already use these keys.* | ✓ | ✓ | - | - |
-| **SendTimestamps** | Turns a time you type into one that everyone sees in their own time zone. *Type it in backticks or after /ts. There is no button.* | ✓ | ✓ | ✓ | ✓ |
+| **QuickReply** | Lets you use Ctrl+Up and Ctrl+Down to choose a message to reply to. Add Shift to flip whether the reply pings. *Only a small notice shows which message you chose. macOS may already use these keys.* | ✓ | ✓ | - | - |
+| **SendTimestamps** | Turns a time you type into one that everyone sees in their own time zone. Type it in backticks or after /ts. *There is no button.* | ✓ | ✓ | ✓ | ✓ |
 | **SilentMessageToggle** | Puts a bell button by the message box for sending without a notification | ✓ | ✓ | - | ✓ |
 | **SpotifyShareCommands** | Makes a Spotify link from an address or ID typed after /track, /album or /artist. *It cannot read the current song, so always add an address or ID after the command.* | ✓ | ✓ | ✓ | ✓ |
 | **TextReplace** | Swaps words in the messages you send, following rules you write yourself. *It comes without rules. You type one in as find=>replace.* | ✓ | ✓ | ✓ | ✓ |
@@ -125,7 +125,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **UserVoiceShow** | Shows which voice channel people are in, in the member list, on their profiles and after their names in chat | ✓ | ✓ | - | - |
 | **VcNarrator** | Says out loud who joins or leaves your voice channel, and when you mute yourself | ✓ | ✓ | ✓ | - |
 | **VoiceChatDoubleClick** | Connects you to a voice channel only after two quick clicks | ✓ | ✓ | ✓ | - |
-| **VoiceMessages** | Turns on Discord's own voice message recording on your computer | ✓ | ✓ | ✓ | - |
+| **VoiceMessages** | Lets you record voice messages on your computer. The plus button gets the entry Record Voice Message. | ✓ | ✓ | ✓ | - |
 | **VolumeBooster** | Makes people and streams much louder once their volume slider passes 100%. *The slider still ends at 200%, but the real volume reaches 400% by default.* | ✓ | ✓ | ✓ | - |
 
 ## Servers and channels
@@ -154,9 +154,9 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **AccountPanelServerProfile** | Opens your profile for the current server when you right-click your name at the bottom left | ✓ | ✓ | - | - |
 | **AlwaysExpandRoles** | Shows all of a person's roles on their profile right away | ✓ | ✓ | ✓ | ✓ |
 | **Decor** | Shows a small Decor label on profiles of people who use the Decor service. *Avatar decorations are not shown. Your own profile gets a sign-in button, and a line about the guidelines until you turn on Agreed To Guidelines.* | part | part | - | part |
-| **EditUsers** | Gives people a nickname, tag and name color that only you see. *Choose Edit User in a person's menu or type /edituser.* | ✓ | ✓ | - | part |
+| **EditUsers** | Gives people a nickname, tag and name color that only you see. Choose Edit User in a person's menu or type /edituser. | ✓ | ✓ | - | part |
 | **FakeProfileThemes** | Turns two colors into invisible text for your bio with the /fakeprofiletheme command. *Profiles in Phencord stay uncolored. Only other client mods can show the colors.* | part | part | part | - |
-| **FriendInvites** | Makes, lists and cancels friend invite links through commands typed in the message box. *Type the whole command yourself, for example /friendinvite create.* | ✓ | ✓ | - | - |
+| **FriendInvites** | Makes, lists and cancels friend invite links. Type /friendinvite create, view or revoke in the message box. | ✓ | ✓ | - | - |
 | **ImplicitRelationships** | Shows how much you have to do with people who are not your friends. The member list gets a score, and /implicit-relationships names the closest ones. *It counts messages from the moment Discord starts.* | ✓ | ✓ | - | - |
 | **MutualGroupDMs** | Lists the group chats you share with someone on their small profile, and opens them from the right-click menu. *The profile names up to five, the menu four.* | ✓ | ✓ | - | - |
 | **NoProfileThemes** | Shows profiles in the normal Discord colors instead of their Nitro ones. *Your own profile loses its colors on your screen too.* | ✓ | ✓ | - | - |
@@ -178,7 +178,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **CustomRPC** | Shows an activity you write yourself, with your own text, pictures and two buttons. *Needs the ID of your own application from the Discord Developer Portal.* | ✓ | ✓ | ✓ | ✓ |
 | **GameActivityToggle** | Puts a button beside your microphone that hides the game you are playing. *Others stop seeing the game with your next status update. A second switch, for Spotify, is on the Phencord page. An Intel Mac has only the two switches there.* | ✓ | ✓ | part | - |
 | **IgnoreActivities** | Keeps chosen games, music or streams out of the status others see. *Nothing is hidden at first. Once you add an app to Ids List, all apps that are not on it are hidden, unless you set List Mode to Blacklist.* | ✓ | ✓ | ✓ | - |
-| **MusicRichPresence** | Shows the song you are listening to as your activity. *Needs an API key from a Last.fm Pro account and your username, or just a ListenBrainz username. Shows nothing while Spotify is your activity, unless you turn off Hide With Spotify. On Linux it cannot see your other activities.* | ✓ | ✓ | ✓ | part |
+| **MusicRichPresence** | Shows the song you are listening to as your activity, with the help of Last.fm or ListenBrainz. *Needs an API key from a Last.fm Pro account and your username, or just a ListenBrainz username. Shows nothing while Spotify is your activity, unless you turn off Hide With Spotify. On Linux it cannot see your other activities.* | ✓ | ✓ | ✓ | part |
 
 ## Privacy
 
@@ -198,7 +198,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **AlwaysAnimate** | Keeps GIFs, emoji and stickers moving even when Discord's settings would stop them. *Covers GIFs, emoji and stickers only, not avatars or server icons. They still pause while the Discord window is in the background.* | ✓ | ✓ | ✓ | ✓ |
 | **BetterRoleDot** | Copies a role's color code when you click its dot, and can color names in chat and in the member list as well. *Needs role colors shown as dots in Discord's accessibility settings. Names above replies keep their color.* | ✓ | ✓ | - | part |
 | **BetterSettings** | Opens menus and pop-ups instantly, without the fade. *The Settings screen and dialogs still fade in.* | ✓ | ✓ | - | - |
-| **ClientTheme** | Recolors Discord from a single color that you choose. | ✓ | ✓ | - | ✓ |
+| **ClientTheme** | Recolors Discord from a single color that you choose | ✓ | ✓ | - | ✓ |
 | **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | ✓ | ✓ |
 | **IrcColors** | Gives every person's name its own steady color in chat and the member list. *On Linux the setting that limits it to direct messages leaves all names uncolored.* | ✓ | ✓ | - | part |
 | **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text. *Discord shows that screen only when it has nothing saved yet, for example after you log in.* | ✓ | ✓ | ✓ | ✓ |
@@ -206,7 +206,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NoTypingAnimation** | Freezes the moving dots shown while someone types | ✓ | ✓ | ✓ | - |
 | **oneko** | Adds a small cat that runs after your mouse pointer in the Discord window | ✓ | ✓ | ✓ | - |
 | **RoleColorEverywhere** | Colors names in voice channels, reactions, polls and the member list, role headings, mentions and, if you turn it on, messages by role. *In a message with a mention the plain words around it keep their color.* | ✓ | ✓ | - | - |
-| **VencordToolbox** | Adds a wrench above the chat with shortcuts to the plugins and Phencord settings, a reload of themes and plugins, and a copy of the debug info | ✓ | ✓ | - | - |
+| **VencordToolbox** | Adds a wrench above the chat with shortcuts that open Phencord's settings and plugins, reload settings and themes and copy the debug info | ✓ | ✓ | - | - |
 
 ## Notifications
 

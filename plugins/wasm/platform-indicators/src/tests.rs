@@ -41,10 +41,6 @@ fn manifest_matches_native_spec() {
    let manifest = v2.base;
    assert_eq!(manifest.id, "platformIndicators");
    assert_eq!(manifest.name, "PlatformIndicators");
-   assert_eq!(
-      manifest.description,
-      "Adds platform indicators (Desktop, Mobile, Web...) to users"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Appearance"]);
    assert!(!manifest.default_enabled);

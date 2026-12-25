@@ -96,7 +96,7 @@ enum PendingRawKind {
 #[phencord_sdk::plugin_v2(
     id = "viewRaw",
     name = "ViewRaw",
-    description = "Copy and view the raw content/data of any message, channel or guild",
+    description = "Copies the data behind a message, server, channel or person as JSON text",
     authors = ["aerosstube"],
     tags = ["Chat", "Developers"],
     default_enabled = false,

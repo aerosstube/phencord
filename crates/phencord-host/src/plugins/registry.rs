@@ -53,7 +53,7 @@ pub(crate) fn legacy_aliases(canonical: &str) -> &'static [&'static str] {
 pub const FAKENITRO_SPEC: PluginSpec = PluginSpec {
    id:               "fakeNitro",
    name:             "FakeNitro",
-   description:      "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
+   description:      "Sends emoji and stickers from any server as pictures and unlocks Nitro themes and stream quality",
    authors:          &[
       "Arjix", "D3SOX", "Ven", "fawn", "captain", "Nuckyz", "AutumnVN", "sadan",
    ],

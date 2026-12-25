@@ -68,7 +68,7 @@ pub fn valid_user_scopes() -> Vec<UiTarget> {
 #[phencord_sdk::plugin_v2(
     id = "validUser",
     name = "ValidUser",
-    description = "Fix mentions for unknown users showing up as '@unknown-user'",
+    description = "Replaces unknown-user mentions in messages with the person's name",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

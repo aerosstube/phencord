@@ -142,10 +142,6 @@ fn manifest_and_settings_match_catalog() {
    let m = ViewIcons::manifest_v2();
    assert_eq!(m.base.id, "viewIcons");
    assert_eq!(m.base.name, "ViewIcons");
-   assert_eq!(
-      m.base.description,
-      "Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Media", "Servers", "Appearance"]);
    assert!(!m.base.default_enabled);

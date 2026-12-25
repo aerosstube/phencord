@@ -126,7 +126,7 @@ struct OutgoingCommandPayload {
 #[phencord_sdk::plugin_v2(
     id = "petpet",
     name = "petpet",
-    description = "Adds a /petpet slash command to create headpet gifs from any image",
+    description = "Saves a petting GIF of an avatar or image to Downloads with /petpet",
     authors = ["aerosstube"],
     tags = ["Fun", "Commands"],
     default_enabled = false,

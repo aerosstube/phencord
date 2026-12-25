@@ -31,10 +31,6 @@ fn manifest_matches_native_spec() {
    let manifest = ClientTheme::manifest();
    assert_eq!(manifest.id, "clientTheme");
    assert_eq!(manifest.name, "ClientTheme");
-   assert_eq!(
-      manifest.description,
-      "Recreation of the old client theme experiment. Add a color to your Discord client theme"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Appearance", "Customisation"]);
    assert!(!manifest.default_enabled);

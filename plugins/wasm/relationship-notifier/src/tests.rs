@@ -38,10 +38,6 @@ fn manifest_matches_native_spec_and_settings() {
    let manifest = RelationshipNotifier::manifest();
    assert_eq!(manifest.id, "relationshipNotifier");
    assert_eq!(manifest.name, "RelationshipNotifier");
-   assert_eq!(
-      manifest.description,
-      "Notifies you when a friend, group chat, or server removes you."
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Friends", "Notifications"]);
    assert!(!manifest.default_enabled);

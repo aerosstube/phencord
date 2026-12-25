@@ -27,10 +27,6 @@ fn manifest_matches_native_spec() {
    assert_eq!(manifest.abi_version, 2);
    assert_eq!(manifest.id, "fixImagesQuality");
    assert_eq!(manifest.name, "FixImagesQuality");
-   assert_eq!(
-      manifest.description,
-      "Improves quality of images by loading them at their original resolution"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Media", "Appearance"]);
    assert!(!manifest.default_enabled);

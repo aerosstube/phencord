@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,43 @@ class PluginDocsTests(unittest.TestCase):
             source.write_text('#[phencord_sdk::plugin_v2(\n    name = "oneko",\n    needs = [Gateway],\n    needs_v2 = [\n        UiTapLayout,\n        Timers,\n    ],\n)]\nstruct A;')
             self.assertEqual(cpd.needs(Path(folder)), {"oneko": {"Gateway", "UiTapLayout", "Timers"}})
 
+    def test_the_card_in_the_settings_says_the_same_as_the_list(self):
+        said = {"ClearURLs": "Cleans links", "FakeNitro": "Sends pictures", "oneko": "A cat"}
+        self.assertEqual(cpd.other_words(MARKED, said), [])
+        self.assertEqual(cpd.other_words(MARKED, said | {"oneko": "A dog"}), ["docs/PLUGINS.md: oneko 'A cat', in the settings 'A dog'"])
+        self.assertEqual(cpd.other_words(MARKED, {name: said[name] for name in ("ClearURLs", "FakeNitro")}), ["docs/PLUGINS.md: oneko 'A cat', in the settings None"])
+        for small_print in ("Sends pictures.", "Sends pictures. Not all.", "Sends pictures. *Not all.*"):
+            self.assertEqual(len(cpd.other_words(MARKED, said | {"FakeNitro": small_print})), 1)
+
+    def test_a_card_with_two_sentences_keeps_both_periods(self):
+        two = MARKED.replace("| A cat |", "| A cat. It runs 2.5 times a day. *Sleeps a lot. Eats.* |")
+        said = {"ClearURLs": "Cleans links", "FakeNitro": "Sends pictures", "oneko": "A cat. It runs 2.5 times a day."}
+        self.assertEqual(cpd.other_words(two, said), [])
+        self.assertEqual(cpd.other_words(MARKED.replace("| A cat |", "| Purrs! It sleeps. *A lot.* |"), said | {"oneko": "Purrs! It sleeps."}), [])
+
+    def test_a_single_sentence_has_a_period_only_in_front_of_small_print(self):
+        said = {"ClearURLs": "Cleans links", "FakeNitro": "Sends pictures", "oneko": "Shows *a* cat 2.5 times a day"}
+        for cell, wrong_cards in (("day", 0), ("day. *Not on | Linux.*", 0), ("day.", 1), ("day.. *Not on Linux.*", 1)):
+            rows = MARKED.replace("| A cat |", f"| Shows *a* cat 2.5 times a {cell} |")
+            self.assertEqual(len(cpd.other_words(rows, said)), wrong_cards, cell)
+
+    def test_what_a_card_says_comes_out_of_the_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sources = {
+                "plugins/wasm/oneko/src/lib.rs": '#[phencord_sdk::plugin_v2(\n    name = "oneko",\n    // description = "Old",\n    description = "Says \\"meow\\" \\\n        once",\n)]\nstruct A;\n    #[setting(\n        description = "Other"\n    )]',
+                cpd.NATIVE_SPEC: 'description: "Not this one"\nconst A: PluginSpec = PluginSpec {\n   id: "fakeNitro",\n   name:             "FakeNitro",\n   description:      "Sends pictures",\n};',
+            }
+            for path, text in sources.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text, encoding="utf-8")
+            self.assertEqual(cpd.descriptions(root), {"oneko": 'Says "meow" once', "FakeNitro": "Sends pictures"})
+            for path, text in sources.items():
+                (root / path).write_text(re.sub(r'\n +description\b[^,]*,', "", text), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "no description"):
+                    cpd.descriptions(root)
+                (root / path).write_text(text, encoding="utf-8")
+
     def test_the_headline_counts_all_plugins(self):
         self.assertEqual(wrong(readme=README.replace("### 3", "### 2")), ["README.md: says ['2'] plugins with the names, there are 3"])
         self.assertEqual(wrong(readme=README.replace("### 3 plugins with", "### Plugins with")), ["README.md: says [] plugins with the names, there are 3"])
@@ -111,6 +149,7 @@ class PluginDocsTests(unittest.TestCase):
         self.assertEqual(cpd.problems(cpd.built_plugins(cpd.ROOT), texts), [])
         self.assertEqual(cpd.wrong_totals(texts), [])
         self.assertEqual(cpd.too_good(texts[cpd.LIST], cpd.needs(cpd.ROOT)), [])
+        self.assertEqual(cpd.other_words(texts[cpd.LIST], cpd.descriptions(cpd.ROOT)), [])
         guides = {path: (cpd.ROOT / path).read_text(encoding="utf-8") for path in cpd.GUIDES}
         self.assertEqual(cpd.wrong_ways(cpd.settings_heading(cpd.ROOT), guides), [])
 

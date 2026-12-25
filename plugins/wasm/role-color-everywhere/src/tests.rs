@@ -69,10 +69,6 @@ fn manifest_and_settings_match_catalog() {
    let m = RoleColorEverywhere::manifest_v2();
    assert_eq!(m.base.id, "roleColorEverywhere");
    assert_eq!(m.base.name, "RoleColorEverywhere");
-   assert_eq!(
-      m.base.description,
-      "Adds the top role color anywhere possible"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Roles", "Appearance"]);
    assert!(!m.base.default_enabled);

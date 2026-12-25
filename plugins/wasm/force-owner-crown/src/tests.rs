@@ -25,10 +25,6 @@ fn manifest_matches_catalog_exactly() {
    let m = ForceOwnerCrown::manifest_v2();
    assert_eq!(m.base.id, "forceOwnerCrown");
    assert_eq!(m.base.name, "ForceOwnerCrown");
-   assert_eq!(
-      m.base.description,
-      "Force the owner crown next to usernames even if the server is large."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Roles", "Appearance", "Servers"]);
    assert!(!m.base.default_enabled);

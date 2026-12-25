@@ -39,14 +39,14 @@ pub struct SilentMessageToggleSettings {
    #[setting(
       key = "persistState",
       label = "Persist State",
-      description = "Whether to persist the state of the silent message toggle when changing channels",
+      description = "Keep sending silently after you open another channel",
       default = false
    )]
    pub persist_state: bool,
    #[setting(
       key = "autoDisable",
       label = "Auto Disable",
-      description = "Automatically disable the silent message toggle again after sending one",
+      description = "Go back to normal messages after one silent message",
       default = true
    )]
    pub auto_disable:  bool,
@@ -115,7 +115,7 @@ fn find_chat_pane_key(ancestors: &[UiAncestorInfo]) -> u64 {
 #[phencord_sdk::plugin_v2(
     id = "silentMessageToggle",
     name = "SilentMessageToggle",
-    description = "Adds a button to the chat bar to toggle sending a silent message.",
+    description = "Puts a bell button by the message box for sending without a notification",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

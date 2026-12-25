@@ -55,7 +55,7 @@ struct Stream {
 #[phencord_sdk::plugin_v2(
     id = "biggerStreamPreview",
     name = "BiggerStreamPreview",
-    description = "Opens the preview picture of a stream in full size from the menu of the person who streams",
+    description = "Adds an option to the menu of a person who streams that opens the preview picture in full size",
     authors = ["aerosstube"],
     tags = ["Media", "Appearance"],
     default_enabled = false,

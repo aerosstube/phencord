@@ -45,7 +45,7 @@ pub struct FixImagesQualitySettings {
    #[setting(
       key = "originalImagesInChat",
       label = "Original Images In Chat",
-      description = "Also load the original image in Chat. Original files are bigger, so chats use more traffic and memory",
+      description = "Load the originals of large images and GIFs too, which uses more data and memory",
       default = false,
       requires_restart = false
    )]
@@ -55,7 +55,7 @@ pub struct FixImagesQualitySettings {
 #[phencord_sdk::plugin_v2(
     id = "fixImagesQuality",
     name = "FixImagesQuality",
-    description = "Improves quality of images by loading them at their original resolution",
+    description = "Loads images up to about 2000 x 1200 pixels in full quality, and lossless previews of larger ones",
     authors = ["aerosstube"],
     tags = ["Media", "Appearance"],
     default_enabled = false,

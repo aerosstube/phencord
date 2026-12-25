@@ -139,7 +139,7 @@ pub fn encode_reaction_emoji_segment(emoji: &str) -> String {
 #[phencord_sdk::plugin_v2(
     id = "whoReacted",
     name = "WhoReacted",
-    description = "Renders the avatars of users who reacted to a message",
+    description = "Shows the names of up to three people next to each reaction",
     authors = ["aerosstube"],
     tags = ["Reactions", "Chat", "Appearance"],
     default_enabled = false,

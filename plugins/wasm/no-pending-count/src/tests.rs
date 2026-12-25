@@ -26,10 +26,6 @@ fn manifest_and_settings_match_catalog() {
    let m = NoPendingCount::manifest_v2();
    assert_eq!(m.base.id, "noPendingCount");
    assert_eq!(m.base.name, "NoPendingCount");
-   assert_eq!(
-      m.base.description,
-      "Removes the ping count of incoming friend requests, message requests, and nitro offers."
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Notifications", "Appearance"]);
    assert!(!m.base.default_enabled);

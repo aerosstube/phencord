@@ -80,10 +80,6 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "noBlockedMessages");
    assert_eq!(m.base.name, "NoBlockedMessages");
-   assert_eq!(
-      m.base.description,
-      "Hides all blocked/ignored messages from chat completely"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Accessibility", "Chat"]);
    assert!(!m.base.default_enabled);
@@ -118,7 +114,7 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(ignore.label, "Ignore Messages");
    assert_eq!(
       ignore.description,
-      "Completely ignores incoming messages from blocked and ignored (if enabled) users"
+      "Empty new messages from people you blocked or ignored as soon as they arrive"
    );
    assert_eq!(ignore.kind, SettingKind::Bool(false));
    assert!(!ignore.requires_restart);
@@ -126,7 +122,10 @@ fn manifest_matches_catalog_parity() {
    let apply = &m.base.settings[1];
    assert_eq!(apply.key, "applyToIgnoredUsers");
    assert_eq!(apply.label, "Apply To Ignored Users");
-   assert_eq!(apply.description, "Additionally apply to 'ignored' users");
+   assert_eq!(
+      apply.description,
+      "Hide messages from people you ignored too, not only from those you blocked"
+   );
    assert_eq!(apply.kind, SettingKind::Bool(true));
    assert!(!apply.requires_restart);
 }

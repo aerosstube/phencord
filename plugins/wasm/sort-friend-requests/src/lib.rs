@@ -102,7 +102,7 @@ pub struct SortFriendRequestsSettings {
    #[setting(
       key = "showDates",
       label = "Show Dates",
-      description = "Show dates on friend requests",
+      description = "Show the day each incoming friend request arrived",
       default = true,
       requires_restart = false
    )]
@@ -122,7 +122,7 @@ impl Default for SortFriendRequestsSettings {
 #[phencord_sdk::plugin_v2(
     id = "sortFriendRequests",
     name = "SortFriendRequests",
-    description = "Sorts friend requests by date of receipt",
+    description = "Shows when each friend request arrived and keeps the newest on top",
     authors = ["aerosstube"],
     tags = ["Friends", "Organisation"],
     default_enabled = false,

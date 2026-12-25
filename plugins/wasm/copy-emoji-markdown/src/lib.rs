@@ -51,7 +51,7 @@ const MAX_LABEL_BYTES: usize = 120;
 #[phencord_sdk::plugin_v2(
     id = "copyEmojiMarkdown",
     name = "CopyEmojiMarkdown",
-    description = "Allows you to copy emojis as formatted string (<:blobcatcozy:1026533070955872337>)",
+    description = "Adds a right-click option that copies the emoji of a message as text with their names and IDs",
     authors = ["aerosstube"],
     tags = ["Emotes", "Utility"],
     default_enabled = false,

@@ -46,7 +46,7 @@ struct PendingAction {
 #[phencord_sdk::plugin_v2(
     id = "pauseInvitesForever",
     name = "PauseInvitesForever",
-    description = "Pauses the invites of a server for 24 hours, the longest Discord allows, or resumes them.",
+    description = "Adds server menu entries that pause invites for a day or resume them",
     authors = ["aerosstube"],
     tags = ["Servers"],
     default_enabled = false,

@@ -90,7 +90,7 @@ fn switch(on: bool) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "noReplyMention",
     name = "NoReplyMention",
-    description = "Disables reply pings by default",
+    description = "Turns off the ping in every reply, except for people and roles you list",
     authors = ["aerosstube"],
     tags = ["Chat", "Notifications"],
     default_enabled = false,

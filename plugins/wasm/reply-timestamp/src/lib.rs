@@ -64,7 +64,7 @@ fn row_around(node: &UiNodeSnapshot) -> Option<&UiAncestorInfo> {
 #[phencord_sdk::plugin_v2(
     id = "replyTimestamp",
     name = "ReplyTimestamp",
-    description = "Shows a timestamp on replied-message previews",
+    description = "Shows above a reply when the original message was written",
     authors = ["aerosstube"],
     tags = ["Chat", "Appearance"],
     default_enabled = false,

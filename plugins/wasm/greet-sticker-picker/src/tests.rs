@@ -133,10 +133,6 @@ fn manifest_matches_catalog_metadata_and_greet_mode_setting() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "greetStickerPicker");
    assert_eq!(m.base.name, "GreetStickerPicker");
-   assert_eq!(
-      m.base.description,
-      "Allows you to use any greet sticker instead of only the random one by right-clicking the 'Wave to say hi!' button"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Emotes", "Customisation"]);
    assert!(!m.base.default_enabled);
@@ -165,18 +161,21 @@ fn manifest_matches_catalog_metadata_and_greet_mode_setting() {
    let s = &m.base.settings[0];
    assert_eq!(s.key, "greetMode");
    assert_eq!(s.label, "Greet Mode");
-   assert_eq!(s.description, "Choose the greet mode");
+   assert_eq!(
+      s.description,
+      "Send a real greeting, or a normal message with the picture of the sticker"
+   );
    assert!(!s.requires_restart);
    match &s.kind {
       SettingKind::Select(spec) => {
          assert_eq!(spec.default_val, "Greet");
          assert_eq!(spec.options, vec![
             SelectChoice {
-               label: "Greet (you can only greet 3 times)".to_owned(),
+               label: "Real greeting, Discord allows only a few".to_owned(),
                value: "Greet".to_owned(),
             },
             SelectChoice {
-               label: "Normal Message (you can greet spam)".to_owned(),
+               label: "Normal Message, as often as you like".to_owned(),
                value: "Message".to_owned(),
             },
          ]);

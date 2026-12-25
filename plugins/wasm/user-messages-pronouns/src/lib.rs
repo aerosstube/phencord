@@ -60,7 +60,7 @@ pub struct UserMessagesPronounsSettings {
    #[setting(
         key = "pronounsFormat",
         label = "Pronouns Format",
-        description = "The format for pronouns to appear in chat",
+        description = "How pronouns look next to the time of a message, he/him or He/Him",
         default = "LOWERCASE",
         options = [
             ("Lowercase", "LOWERCASE"),
@@ -72,7 +72,7 @@ pub struct UserMessagesPronounsSettings {
    #[setting(
       key = "showSelf",
       label = "Show Self",
-      description = "Enable or disable showing pronouns for yourself",
+      description = "Show your own pronouns next to your messages too",
       default = true,
       requires_restart = false
    )]
@@ -105,7 +105,7 @@ pub fn message_of_time(id_path: &[String]) -> Option<&str> {
 #[phencord_sdk::plugin_v2(
     id = "userMessagesPronouns",
     name = "UserMessagesPronouns",
-    description = "Adds pronouns to chat user messages",
+    description = "Shows people's pronouns next to the time of their messages",
     authors = ["aerosstube"],
     tags = ["Chat", "Appearance"],
     default_enabled = false,

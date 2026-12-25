@@ -72,7 +72,7 @@ const MAX_REQUESTS: usize = 8;
 #[phencord_sdk::plugin_v2(
     id = "messageLinkEmbeds",
     name = "MessageLinkEmbeds",
-    description = "Adds a preview to messages that link another message",
+    description = "Shows the author and text of a linked message under the link",
     authors = ["aerosstube"],
     tags = ["Chat", "Appearance"],
     default_enabled = false,

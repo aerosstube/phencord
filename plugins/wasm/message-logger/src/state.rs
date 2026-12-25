@@ -16,28 +16,28 @@ pub struct MessageLoggerSettings {
    #[setting(
       key = "logEdits",
       label = "Log Edits",
-      description = "Whether to log edited messages",
+      description = "Keep the old text of edited messages",
       default = true
    )]
    pub log_edits:       bool,
    #[setting(
       key = "inlineEdits",
       label = "Inline Edits",
-      description = "Whether to display edit history as part of message content",
+      description = "Show the old text above the message. Off shows it in a box under the message.",
       default = true
    )]
    pub inline_edits:    bool,
    #[setting(
       key = "ignoreBots",
       label = "Ignore Bots",
-      description = "Whether to ignore messages by bots",
+      description = "Show no old text for messages from bots",
       default = true
    )]
    pub ignore_bots:     bool,
    #[setting(
       key = "ignoreUsers",
       label = "Ignore Users",
-      description = "Comma-separated list of user IDs to ignore",
+      description = "IDs of people whose edits are not shown, separated by commas",
       default = "",
       placeholder = "123456789012345678, ..."
    )]
@@ -45,7 +45,7 @@ pub struct MessageLoggerSettings {
    #[setting(
       key = "ignoreChannels",
       label = "Ignore Channels",
-      description = "Comma-separated list of channel IDs to ignore",
+      description = "IDs of channels where edits are not shown, separated by commas",
       default = "",
       placeholder = "123456789012345678, ..."
    )]
@@ -53,7 +53,7 @@ pub struct MessageLoggerSettings {
    #[setting(
       key = "ignoreGuilds",
       label = "Ignore Guilds",
-      description = "Comma-separated list of guild IDs to ignore",
+      description = "IDs of servers where edits are not shown, separated by commas",
       default = "",
       placeholder = "123456789012345678, ..."
    )]

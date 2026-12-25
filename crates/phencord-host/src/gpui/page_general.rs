@@ -106,7 +106,7 @@ pub(super) fn render_general_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
       b.switch_row(
          "pc-sw-customcss",
          "Enable Custom CSS",
-         "Apply your configured QuickCSS",
+         "Use the styles from your QuickCSS file",
          cfg.custom_css_enabled,
          Action::ToggleCustomCss,
       ),

@@ -145,7 +145,7 @@ fn row(children: Vec<UiLeafElement>) -> UiOp {
 #[phencord_sdk::plugin_v2(
     id = "userVoiceShow",
     name = "UserVoiceShow",
-    description = "Shows an indicator when a user is in a Voice Channel",
+    description = "Shows which voice channel people are in, in the member list, on their profiles and after their names in chat",
     authors = ["aerosstube"],
     tags = ["Voice", "Appearance", "Friends"],
     default_enabled = false,

@@ -24,7 +24,7 @@ pub const POLICY_FLOOR_RELATIVE_TIME: u32 = 1 << 29;
 #[phencord_sdk::plugin_v2(
     id = "dontRoundMyTimestamps",
     name = "DontRoundMyTimestamps",
-    description = "Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y",
+    description = "Rounds times like \"8 years ago\" down, so 7.6 years ago reads 7 years ago",
     authors = ["aerosstube"],
     tags = ["Appearance", "Utility"],
     default_enabled = false,

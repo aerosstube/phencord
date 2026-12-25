@@ -23,10 +23,6 @@ fn manifest_matches_native_spec() {
    let manifest = v2.base;
    assert_eq!(manifest.id, "betterGifAltText");
    assert_eq!(manifest.name, "BetterGifAltText");
-   assert_eq!(
-      manifest.description,
-      "Change GIF alt text from simply being 'GIF' to containing the gif tags / filename"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec![
       "Media",

@@ -169,7 +169,7 @@ pub fn quick_mention_button_element(msg_id: u64, channel_id: u64) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "quickMention",
     name = "QuickMention",
-    description = "Adds a quick mention button to the message actions bar",
+    description = "Adds a button to messages that inserts a mention of the author into your text",
     authors = ["aerosstube"],
     tags = ["Chat", "Shortcuts"],
     default_enabled = false,

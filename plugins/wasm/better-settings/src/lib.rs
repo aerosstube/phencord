@@ -22,7 +22,7 @@ pub struct BetterSettingsConfig {
    #[setting(
       key = "disableFade",
       label = "Disable Fade",
-      description = "Open menus and pop-ups at once instead of fading them in",
+      description = "Skip the fade when menus and pop-ups open and close",
       default = true
    )]
    pub disable_fade: bool,
@@ -33,7 +33,7 @@ pub struct BetterSettingsConfig {
 #[phencord_sdk::plugin_v2(
     id = "betterSettings",
     name = "BetterSettings",
-    description = "Opens menus and pop-ups at once, without the fade. Settings and dialogs still fade in",
+    description = "Opens menus and pop-ups instantly, without the fade",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     needs_v2 = [ClientUiPolicy],

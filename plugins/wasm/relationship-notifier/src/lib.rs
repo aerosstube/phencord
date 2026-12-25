@@ -63,7 +63,7 @@ const MAX_RETRIES: u8 = 8;
 #[phencord_sdk::plugin_v2(
     id = "relationshipNotifier",
     name = "RelationshipNotifier",
-    description = "Notifies you when a friend, group chat, or server removes you.",
+    description = "Tells you who unfriended you and which servers or groups you lost",
     authors = ["aerosstube"],
     tags = ["Friends", "Notifications"],
     default_enabled = false,

@@ -72,7 +72,7 @@ pub struct ShowTimeoutDurationSettings {
    #[setting(
         key = "displayStyle",
         label = "Display Style",
-        description = "How to display the timeout duration. In the Tooltip shows a clock in the member list, the time appears when you point at it.",
+        description = "Where to show how long a timeout still lasts. With the tooltip there is only a clock in the member list to point at.",
         default = "ssalggnikool",
         options = [
             ("In the Tooltip", "tooltip"),
@@ -133,7 +133,7 @@ fn build_timeout_element(duration: &str, display_style: &str) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "showTimeoutDuration",
     name = "ShowTimeoutDuration",
-    description = "Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it",
+    description = "Shows how long a timeout still lasts, in the member list and after the name in chat",
     authors = ["aerosstube"],
     tags = ["Servers", "Utility"],
     default_enabled = false,

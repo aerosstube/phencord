@@ -78,7 +78,7 @@ use types::{
 #[phencord_sdk::plugin_v2(
     id = "accountPanelServerProfile",
     name = "AccountPanelServerProfile",
-    description = "Right click your account panel in the bottom left to view your profile in the current server",
+    description = "Opens your profile for the current server when you right-click your name at the bottom left",
     authors = ["aerosstube"],
     tags = ["Appearance", "Servers"],
     default_enabled = false,

@@ -29,7 +29,7 @@ pub struct LoudSettings {
    #[setting(key = "mode", label = "Mode", description = "Say \\"hi\\", or [a = b)", default = "1",
       options = [("Quiet", "0"), ("Very loud", "1")])]
    pub mode: String,
-   #[setting(key = "wait", label = "Wait", description = "Whether to wait", default = 1.5, min = 0.0, max = 60.0, unit = "s")]
+   #[setting(key = "wait", label = "Wait", description = "Wait.", default = 1.5, min = 0.0, max = 60.0, unit = "s")]
    pub wait: f64,
    #[setting(key = "boost", label = "Boost", description = "How much louder.", default = 2.0, min = 1.0, max = 5.0, unit = "x")]
    pub boost: f64,
@@ -116,6 +116,13 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((native.name, native.does, native.limits), ("FakeNitro", "Sends pictures.", ""))
         self.assertEqual((loud.settings[0].about, loud.silent, native.silent), ('Say "hi", or [a = b).', (), ()))
 
+    def test_a_plugin_is_described_in_whole_sentences(self):
+        for cell, does in (("Say hi", "Say hi."), ("Say hi.", "Say hi."), ("Say hi! *Not on Linux.*", "Say hi!")):
+            with tempfile.TemporaryDirectory() as folder:
+                root = small_repository(folder)
+                write(root / docs.LIST, LIST.replace("Show a [cat](https://example.com)", cell))
+                self.assertEqual(sp.read_plugins(root)[2].does, does)
+
     def test_settings_read_like_the_window_of_the_program(self):
         attribute = [
             ("Mode", "Very loud", ("Quiet", "Very loud")),
@@ -132,10 +139,7 @@ class ReadingTests(unittest.TestCase):
 
     def test_a_setting_says_what_it_does_in_a_sentence(self):
         self.assertEqual([setting.about for setting in sp.settings_of("loud", BY_ATTRIBUTE)[0]][:4], ['Say "hi", or [a = b).', "", "How much louder.", "IDs."])
-        self.assertEqual(sp.spoken_about("Whether to log edits", "Log"), "Log edits.")
         self.assertEqual([sp.spoken_about(words, "Web Socket Port") for words in ("", "Websocket port.")], ["", ""])
-        with mock.patch.dict(sp.ABOUT, {"loud.names": "Clearer words"}):
-            self.assertEqual({setting.label: setting.about for setting in sp.settings_of("loud", BY_ATTRIBUTE)[0]}["Names"], "Clearer words.")
 
     def test_settings_without_effect_are_named_apart(self):
         with mock.patch.dict(sp.WITHOUT_EFFECT, {"loud": ("wait", "all")}):
@@ -172,7 +176,7 @@ class ReadingTests(unittest.TestCase):
 class RepositoryTests(unittest.TestCase):
     def test_show_hidden_channels(self):
         plugin = PLUGINS["ShowHiddenChannels"]
-        choices = ("All hidden channels", "Only voice and stage channels", "Only voice and stage channels with users connected")
+        choices = ("All hidden channels", "Voice and stage channels", "Voice and stage channels with people in them")
         self.assertEqual(shown(plugin.settings), [("Channel Filter", "All hidden channels", choices)])
         self.assertEqual((plugin.slug, plugin.group), ("show-hidden-channels", "Servers and channels"))
         self.assertEqual(plugin.powers, (sp.POWERS["ClientPolicy"],))
@@ -238,15 +242,15 @@ class RepositoryTests(unittest.TestCase):
                 self.assertIn(f'key = "{key}"' if f'key = "{key}"' in code else f'"{key}".to_owned()', code, folder)
 
     def test_what_a_page_says_is_missing_is_still_missing(self):
-        """These gaps are told in ABOUT and WITHOUT_EFFECT. Whoever closes one in the code has to change the words too."""
+        """These gaps are told in the settings and in WITHOUT_EFFECT. Whoever closes one in the code has to change the words too."""
         music = sp.read_code(docs.ROOT / sp.WASM / "music-rich-presence")
         self.assertIn("build_music_rpc_snapshot(&settings, validated_lb, None)", music)
-        self.assertIn("not filled in yet", sp.ABOUT["music-rich-presence.statusName"])
+        self.assertIn("not filled in yet", {setting.label: setting.about for setting in PLUGINS["MusicRichPresence"].settings}["Status Name"])
         self.assertIn('format_fake_link(url, "sticker"', (docs.ROOT / sp.NATIVE / "outgoing.rs").read_text(encoding="utf-8"))
         # A field for settings keeps one line, so "one rule per line" would lead people wrong.
         fields = (docs.ROOT / "crates/phencord-host/src/native_input/state.rs").read_text(encoding="utf-8")
         self.assertIn("let multiline = field == InputField::OnlineThemeUrl;", fields)
-        self.assertFalse([name for name, words in sp.ABOUT.items() if "per line" in words])
+        self.assertFalse([plugin.name for plugin in PLUGINS.values() for setting in plugin.settings if "per line" in setting.about])
 
     def test_every_setting_of_every_plugin_is_read(self):
         for plugin in PLUGINS.values():
@@ -260,15 +264,20 @@ class RepositoryTests(unittest.TestCase):
                 if setting.choices:
                     self.assertIn(setting.default, setting.choices, plugin.name)
 
-    def test_clearer_words_belong_to_a_setting_people_see(self):
+    def test_the_settings_of_fakenitro_are_the_ones_of_its_window(self):
+        fields = re.findall(r"^   pub (\w+):", re.search(r"pub struct FakeNitroConfig \{(.*?)\n\}", sp.native_code(docs.ROOT), re.DOTALL)[1], re.MULTILINE)
         window = (docs.ROOT / sp.NATIVE_WINDOW).read_text(encoding="utf-8")
-        self.assertEqual({key for key in sp.ABOUT if key.startswith("fakenitro.")}, {f"fakenitro.{field}" for _, field in sp.NATIVE_SETTING.findall(window)})
-        for name in sp.ABOUT:
-            folder, key = name.split(".")
-            if folder != "fakenitro":
-                code = sp.read_code(docs.ROOT / sp.WASM / folder)
-                self.assertRegex(code, rf'\bkey(?: = |:\s+)"{key}"|_def\(\s*"{key}"', name)
-                self.assertNotIn(key, sp.WITHOUT_EFFECT.get(folder, ()), name)
+        self.assertEqual({field for *_, field in sp.NATIVE_SETTING.findall(window)}, set(fields) - {"enabled"})
+
+    def test_the_window_of_fakenitro_may_quote(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = small_repository(folder)
+            window = (root / sp.NATIVE_WINDOW).read_text(encoding="utf-8")
+            plain = '"Show emoji sent this way like real ones, only on your screen"'
+            self.assertIn(plain, window)
+            write(root / sp.NATIVE_WINDOW, window.replace(plain, '"Show \\"fake\\" emoji \\\n            like real ones"'))
+            native = sp.read_plugins(root)[1]
+        self.assertEqual({setting.label: setting.about for setting in native.settings}["Transform Emojis"], 'Show "fake" emoji like real ones.')
 
     def test_what_a_setting_does_is_said_in_plain_words(self):
         for plugin in PLUGINS.values():

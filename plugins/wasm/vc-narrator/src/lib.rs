@@ -99,7 +99,7 @@ pub fn classify_voice_state_transition(
 #[phencord_sdk::plugin(
     id = "vcNarrator",
     name = "VcNarrator",
-    description = "Announces when users join, leave, or move voice channels via narrator",
+    description = "Says out loud who joins or leaves your voice channel, and when you mute yourself",
     authors = ["aerosstube"],
     tags = ["Voice", "Accessibility"],
     default_enabled = false,

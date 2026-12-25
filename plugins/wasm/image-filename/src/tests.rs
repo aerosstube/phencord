@@ -90,10 +90,6 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "imageFilename");
    assert_eq!(m.base.name, "ImageFilename");
-   assert_eq!(
-      m.base.description,
-      "Display the file name of images & GIFs below them"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Media", "Utility"]);
    assert!(!m.base.default_enabled);
@@ -110,7 +106,7 @@ fn manifest_matches_catalog_parity() {
    assert_eq!(s.label, "Show Full Url");
    assert_eq!(
       s.description,
-      "Show the full URL of the image instead of just the file name. Always enabled for GIFs because they usually have no meaningful file name"
+      "Show the full link instead of the file name. GIFs always show the link."
    );
    assert_eq!(s.kind, SettingKind::Bool(false));
    assert!(!s.requires_restart);

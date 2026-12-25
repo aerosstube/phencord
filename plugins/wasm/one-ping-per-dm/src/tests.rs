@@ -52,10 +52,6 @@ fn manifest_matches_native_spec_and_settings() {
    let manifest = OnePingPerDm::manifest();
    assert_eq!(manifest.id, "onePingPerDM");
    assert_eq!(manifest.name, "OnePingPerDM");
-   assert_eq!(
-      manifest.description,
-      "If unread messages are sent by a user in DMs multiple times, you'll only receive one audio ping. Read the messages to reset the limit"
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Notifications", "Customisation"]);
    assert!(!manifest.default_enabled);

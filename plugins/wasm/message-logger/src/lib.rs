@@ -41,7 +41,7 @@ const HISTORY_EMBED_COLOR: u64 = 0xFAA61A;
 #[phencord_sdk::plugin(
     id = "messageLogger",
     name = "MessageLogger",
-    description = "Temporarily logs edited messages of other users.",
+    description = "Shows the crossed-out old text above messages that other people edited",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

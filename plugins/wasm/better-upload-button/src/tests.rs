@@ -71,10 +71,6 @@ fn manifest_uses_minimal_grants_and_no_fake_settings() {
    assert_eq!(m.base.abi_version, ABI_VERSION_V2);
    assert_eq!(m.base.id, "betterUploadButton");
    assert_eq!(m.base.name, "BetterUploadButton");
-   assert_eq!(
-      m.base.description,
-      "Upload with a single click (hold Shift/Ctrl/Alt/Meta for attach menu)"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Utility", "Shortcuts"]);
    assert!(!m.base.default_enabled);

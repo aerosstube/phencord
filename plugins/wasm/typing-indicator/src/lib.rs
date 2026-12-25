@@ -113,7 +113,7 @@ fn find_path_number(path: &[String], name: &str) -> Option<u64> {
 #[phencord_sdk::plugin_v2(
     id = "typingIndicator",
     name = "TypingIndicator",
-    description = "Adds an indicator if someone is typing on a channel.",
+    description = "Shows who is typing in your channels, as pictures and dots in the channel list and as dots beside servers and direct messages",
     authors = ["aerosstube"],
     tags = ["Notifications", "Appearance", "Servers"],
     default_enabled = false,

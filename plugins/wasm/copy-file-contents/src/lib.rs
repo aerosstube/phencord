@@ -72,7 +72,7 @@ pub fn copy_file_targets() -> Vec<UiTarget> {
 #[phencord_sdk::plugin_v2(
     id = "copyFileContents",
     name = "CopyFileContents",
-    description = "Adds a button to text file attachments to copy their contents",
+    description = "Puts a button on text and code files that copies everything inside",
     authors = ["aerosstube"],
     tags = ["Utility"],
     default_enabled = false,

@@ -47,7 +47,7 @@ use state::{
 #[phencord_sdk::plugin_v2(
     id = "spotifyControls",
     name = "SpotifyControls",
-    description = "Shows the track playing in the Spotify app with Previous, Play / Pause and Next buttons in Settings > Phencord",
+    description = "Adds Previous, Play and Next buttons for the Spotify app to Phencord settings",
     authors = ["aerosstube"],
     tags = ["Media", "Activity"],
     default_enabled = false,

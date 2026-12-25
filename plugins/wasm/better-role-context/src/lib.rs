@@ -183,7 +183,7 @@ struct StoreRoleJson {
 #[phencord_sdk::plugin_v2(
     id = "betterRoleContext",
     name = "BetterRoleContext",
-    description = "Adds options to copy role ID, copy role color, and view role permissions when right-clicking roles",
+    description = "Adds entries to a role's menu that copy its color and its list of permissions",
     authors = ["aerosstube"],
     tags = ["Roles", "Appearance"],
     default_enabled = false,

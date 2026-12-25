@@ -65,7 +65,7 @@ pub struct ShowHiddenThingsSettings {
    #[setting(
       key = "showTimeouts",
       label = "Show Timeouts",
-      description = "Mark timed-out people in the member list and in chat.",
+      description = "Mark timed-out people in the member list and in chat",
       default = true,
       requires_restart = false
    )]
@@ -73,7 +73,7 @@ pub struct ShowHiddenThingsSettings {
    #[setting(
       key = "showInvitesPaused",
       label = "Show Invites Paused",
-      description = "Show the invites paused tooltip in the server list.",
+      description = "Add a note to the tooltip of a server while its invites are paused",
       default = true,
       requires_restart = false
    )]
@@ -81,7 +81,7 @@ pub struct ShowHiddenThingsSettings {
    #[setting(
       key = "showModView",
       label = "Show Mod View",
-      description = "Show the member mod view context menu item in all servers.",
+      description = "Add Open in Mod View to the right-click menu of people on every server",
       default = true,
       requires_restart = false
    )]
@@ -127,7 +127,7 @@ fn timeout_mark() -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "showHiddenThings",
     name = "ShowHiddenThings",
-    description = "Displays various hidden & moderator-only things regardless of permissions.",
+    description = "Marks timed-out people, says in a server's tooltip when its invites are paused, and adds Open in Mod View to every member's menu",
     authors = ["aerosstube"],
     tags = ["Servers", "Utility"],
     default_enabled = false,

@@ -76,7 +76,7 @@ fn wasm_modal_header_actions(b: &Builder, plugin_id: &str, is_favorite: bool) ->
          if is_favorite {
             "Unfavorite plugin"
          } else {
-            "Favorite plugin - pins it to the top of the plugin list"
+            "Keep this plugin at the top of the list"
          },
          is_favorite,
          if is_favorite {

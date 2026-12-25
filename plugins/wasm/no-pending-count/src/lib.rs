@@ -24,7 +24,7 @@ pub struct NoPendingCountSettings {
    #[setting(
       key = "hideFriendRequestsCount",
       label = "Hide Friend Requests Count",
-      description = "Hide incoming friend requests count",
+      description = "Hide the number of people who want to be your friend",
       default = true,
       requires_restart = false
    )]
@@ -32,7 +32,7 @@ pub struct NoPendingCountSettings {
    #[setting(
       key = "hideMessageRequestsCount",
       label = "Hide Message Requests Count",
-      description = "Hide message requests count",
+      description = "Hide the number on Message Requests",
       default = true,
       requires_restart = false
    )]
@@ -40,7 +40,7 @@ pub struct NoPendingCountSettings {
    #[setting(
       key = "hidePremiumOffersCount",
       label = "Hide Premium Offers Count",
-      description = "Hide nitro offers count",
+      description = "Hide the badge for Nitro offers",
       default = true,
       requires_restart = false
    )]
@@ -97,7 +97,7 @@ fn is_unwanted_count(node: &UiNodeSnapshot, settings: NoPendingCountSettings) ->
 #[phencord_sdk::plugin_v2(
     id = "noPendingCount",
     name = "NoPendingCount",
-    description = "Removes the ping count of incoming friend requests, message requests, and nitro offers.",
+    description = "Hides the red numbers for friend requests, message requests and Nitro offers",
     authors = ["aerosstube"],
     tags = ["Notifications", "Appearance"],
     default_enabled = false,

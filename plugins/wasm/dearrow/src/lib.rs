@@ -72,7 +72,7 @@ pub struct DearrowSettings {
    #[setting(
       key = "hideButton",
       label = "Hide Button",
-      description = "Hides the Dearrow button from YouTube embeds",
+      description = "Leave out the button on YouTube cards that switches between the old and the new title",
       default = false,
       requires_restart = false
    )]
@@ -80,10 +80,10 @@ pub struct DearrowSettings {
    #[setting(
         key = "replaceElements",
         label = "Replace Elements",
-        description = "Choose which elements of the embed will be replaced. Pictures change only in messages loaded from now on.",
+        description = "What to replace on YouTube cards. Pictures change only in messages loaded from now on.",
         default = "0",
         options = [
-            ("Everything (Titles & Thumbnails)", "0"),
+            ("Titles and thumbnails", "0"),
             ("Titles", "1"),
             ("Thumbnails", "2"),
         ],
@@ -93,7 +93,7 @@ pub struct DearrowSettings {
    #[setting(
       key = "dearrowByDefault",
       label = "Dearrow By Default",
-      description = "Dearrow videos automatically",
+      description = "Replace titles and thumbnails right away. When this is off, the button of a card changes only its title.",
       default = true,
       requires_restart = false
    )]
@@ -136,7 +136,7 @@ pub fn dearrow_text_scopes() -> Vec<UiTarget> {
 #[phencord_sdk::plugin_v2(
     id = "dearrow",
     name = "Dearrow",
-    description = "Makes YouTube embed titles and thumbnails less sensationalist, powered by Dearrow",
+    description = "Swaps clickbait YouTube titles and pictures for ones suggested by DeArrow users, and a button on the card brings the title back",
     authors = ["aerosstube"],
     tags = ["Media", "Utility"],
     default_enabled = false,

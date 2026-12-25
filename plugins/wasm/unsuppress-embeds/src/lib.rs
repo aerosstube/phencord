@@ -90,7 +90,7 @@ pub fn is_message_bar(node: &UiNodeSnapshot) -> bool {
 #[phencord_sdk::plugin_v2(
     id = "unsuppressEmbeds",
     name = "UnsuppressEmbeds",
-    description = "Allows you to unsuppress embeds in messages",
+    description = "Adds a message button that hides link previews or brings them back",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

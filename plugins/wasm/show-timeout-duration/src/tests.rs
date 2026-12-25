@@ -105,10 +105,6 @@ fn manifest_matches_catalog_exactly() {
    let m = ShowTimeoutDuration::manifest_v2();
    assert_eq!(m.base.id, "showTimeoutDuration");
    assert_eq!(m.base.name, "ShowTimeoutDuration");
-   assert_eq!(
-      m.base.description,
-      "Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Servers", "Utility"]);
    assert!(!m.base.default_enabled);

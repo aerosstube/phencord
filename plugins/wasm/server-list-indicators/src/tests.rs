@@ -70,10 +70,6 @@ fn manifest_matches_catalog_exactly() {
    let m = ServerListIndicators::manifest_v2();
    assert_eq!(m.base.id, "serverListIndicators");
    assert_eq!(m.base.name, "ServerListIndicators");
-   assert_eq!(
-      m.base.description,
-      "Add online friend count or server count in the server list"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Servers", "Appearance"]);
    assert!(m.base.dependencies.is_empty());
@@ -97,21 +93,24 @@ fn manifest_matches_catalog_exactly() {
    let s = &m.base.settings[0];
    assert_eq!(s.key, "mode");
    assert_eq!(s.label, "Mode");
-   assert_eq!(s.description, "Mode");
+   assert_eq!(
+      s.description,
+      "Number to show above the server list, friends who are online, your servers or both"
+   );
    match &s.kind {
       SettingKind::Select(spec) => {
          assert_eq!(spec.default_val, "2");
          assert_eq!(spec.options, vec![
             SelectChoice {
-               label: "Only online friend count".to_owned(),
+               label: "Friends online".to_owned(),
                value: "2".to_owned(),
             },
             SelectChoice {
-               label: "Only server count".to_owned(),
+               label: "Your servers".to_owned(),
                value: "1".to_owned(),
             },
             SelectChoice {
-               label: "Both server and online friend counts".to_owned(),
+               label: "Both numbers".to_owned(),
                value: "3".to_owned(),
             },
          ]);

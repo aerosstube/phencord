@@ -71,7 +71,7 @@ pub struct PlatformIndicatorsSettings {
    #[setting(
       key = "list",
       label = "List",
-      description = "Show indicators in the member list",
+      description = "Show in the member list if people use a computer, a phone or a browser",
       default = true,
       requires_restart = false
    )]
@@ -79,7 +79,7 @@ pub struct PlatformIndicatorsSettings {
    #[setting(
       key = "badges",
       label = "Badges",
-      description = "Show indicators next to the name on profiles",
+      description = "Show icons for a computer, a phone or a browser next to the name on profiles",
       default = true,
       requires_restart = false
    )]
@@ -87,7 +87,7 @@ pub struct PlatformIndicatorsSettings {
    #[setting(
       key = "messages",
       label = "Messages",
-      description = "Show indicators after the names in chat.",
+      description = "Add emoji for a computer, a phone or a browser after names in chat",
       default = true,
       requires_restart = false
    )]
@@ -95,7 +95,7 @@ pub struct PlatformIndicatorsSettings {
    #[setting(
       key = "colorMobileIndicator",
       label = "Color Mobile Indicator",
-      description = "Whether to make the mobile indicator match the color of the user status. It is green otherwise.",
+      description = "Color the phone icon by status, yellow for Idle and red for Do Not Disturb. Off keeps it green.",
       default = true,
       requires_restart = false
    )]
@@ -235,7 +235,7 @@ fn parse_client_platforms(presence: PresencePayload) -> Option<(String, UserClie
 #[phencord_sdk::plugin_v2(
     id = "platformIndicators",
     name = "PlatformIndicators",
-    description = "Adds platform indicators (Desktop, Mobile, Web...) to users",
+    description = "Shows whether people use Discord on a computer, a phone or in a browser, in the member list, on profiles and after names in chat",
     authors = ["aerosstube"],
     tags = ["Appearance"],
     default_enabled = false,

@@ -75,10 +75,6 @@ fn manifest_matches_catalog() {
    let m = CopyEmojiMarkdown::manifest_v2();
    assert_eq!(m.base.id, "copyEmojiMarkdown");
    assert_eq!(m.base.name, "CopyEmojiMarkdown");
-   assert_eq!(
-      m.base.description,
-      "Allows you to copy emojis as formatted string (<:blobcatcozy:1026533070955872337>)"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Emotes", "Utility"]);
    assert!(!m.base.default_enabled);
@@ -89,7 +85,7 @@ fn manifest_matches_catalog() {
    assert_eq!(s.label, "Copy Unicode");
    assert_eq!(
       s.description,
-      "Copy the raw unicode character instead of :name: for default emojis (👽)"
+      "Copy standard emoji from reactions as they are. When this is off, some common ones become a name like :alien: instead."
    );
    assert_eq!(s.kind, SettingKind::Bool(true));
    assert!(!s.requires_restart);

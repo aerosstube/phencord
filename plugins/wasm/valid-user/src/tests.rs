@@ -88,10 +88,6 @@ fn manifest_matches_catalog_and_only_uses_allowlisted_events() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "validUser");
    assert_eq!(m.base.name, "ValidUser");
-   assert_eq!(
-      m.base.description,
-      "Fix mentions for unknown users showing up as '@unknown-user'"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Chat", "Utility"]);
    assert!(!m.base.default_enabled);

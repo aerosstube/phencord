@@ -63,16 +63,16 @@ pub struct DecorSettings {
    #[setting(
       key = "changeDecoration",
       label = "Change Decoration",
-      description = "",
+      description = "Code or cdn.decor.fieryflames.dev link of a decoration. It only adds Decor Active to your profile, with Agreed To Guidelines on.",
       default = "",
-      placeholder = "Decor preset hash or asset URL",
+      placeholder = "https://cdn.decor.fieryflames.dev/...",
       requires_restart = false
    )]
    pub change_decoration:    String,
    #[setting(
       key = "agreedToGuidelines",
       label = "Agreed To Guidelines",
-      description = "Agreed to guidelines",
+      description = "Agree to Decor's guidelines. This hides the line about them on your profile and lets Change Decoration work.",
       default = false,
       requires_restart = false
    )]
@@ -107,7 +107,7 @@ enum PendingKind {
 #[phencord_sdk::plugin_v2(
     id = "decor",
     name = "Decor",
-    description = "Create and use your own custom avatar decorations, or pick your favorite from the presets.",
+    description = "Shows a small Decor label on profiles of people who use the Decor service",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

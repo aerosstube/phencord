@@ -466,19 +466,27 @@ pub(super) fn render_themes_page(
                 root,
                 b.warning_card(
                     None,
-                    "This section is for advanced users. If you are having difficulties using it, use the Local Themes tab instead.",
+                    "This page is for people who know their way around themes. If it gives you trouble, Local Themes is easier.",
                 ),
             );
          let mut hint = b.dark_card(4.0);
-         hint = b.push_div(hint, b.card_title("Paste links to css files here"));
-         hint = b.push_div(hint, b.body_text("One link per line"));
-         hint = b.push_div(
-                hint,
-                b.body_text("You can prefix lines with @light or @dark to toggle them based on your Discord theme"),
-            );
+         hint = b.push_div(hint, b.card_title("Add links to .theme.css files"));
+         hint = b.push_div(hint, b.body_text("Every link goes on a line of its own."));
          hint = b.push_div(
             hint,
-            b.body_text("Make sure to use direct links to files (raw or github.io)!"),
+            b.body_text(
+               "Sync Online Themes saves the files into Local Themes, where you can turn one on.",
+            ),
+         );
+         hint = b.push_div(
+            hint,
+            b.body_text("@light and @dark in front of a link do nothing."),
+         );
+         hint = b.push_div(
+            hint,
+            b.body_text(
+               "A link has to open the file itself, like a raw link on GitHub or one on github.io.",
+            ),
          );
          root = b.push_div(root, hint);
 

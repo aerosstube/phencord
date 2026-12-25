@@ -53,7 +53,7 @@ pub struct ImageFilenameSettings {
    #[setting(
       key = "showFullUrl",
       label = "Show Full Url",
-      description = "Show the full URL of the image instead of just the file name. Always enabled for GIFs because they usually have no meaningful file name",
+      description = "Show the full link instead of the file name. GIFs always show the link.",
       default = false
    )]
    pub show_full_url: bool,
@@ -119,7 +119,7 @@ fn caption<'a>(entries: impl Iterator<Item = &'a MediaEntry>, full_url: bool) ->
 #[phencord_sdk::plugin_v2(
     id = "imageFilename",
     name = "ImageFilename",
-    description = "Display the file name of images & GIFs below them",
+    description = "Writes the file name, or the full link, below pictures and GIFs in chat",
     authors = ["aerosstube"],
     tags = ["Media", "Utility"],
     default_enabled = false,

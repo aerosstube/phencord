@@ -56,21 +56,21 @@ pub struct TypingTweaksSettings {
    #[setting(
       key = "showAvatars",
       label = "Show Avatars",
-      description = "Show avatars in the typing indicator",
+      description = "Put pictures of up to three people who are typing above the message box",
       default = true
    )]
    pub show_avatars:           bool,
    #[setting(
       key = "showRoleColors",
       label = "Show Role Colors",
-      description = "Show role colors in the typing indicator",
+      description = "Color the names of people who are typing by their role on the server",
       default = true
    )]
    pub show_role_colors:       bool,
    #[setting(
       key = "alternativeFormatting",
       label = "Alternative Formatting",
-      description = "Show a more useful message when several users are typing",
+      description = "Name two people and count the others when more than three are typing",
       default = true
    )]
    pub alternative_formatting: bool,
@@ -159,7 +159,7 @@ fn names_any_typist(snap: &UiTextSnapshot, people: &[&Typist]) -> bool {
 #[phencord_sdk::plugin_v2(
     id = "typingTweaks",
     name = "TypingTweaks",
-    description = "Show avatars and role colours in the typing indicator",
+    description = "Shows pictures of the people who are typing and colors their names by role",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

@@ -72,7 +72,7 @@ pub fn message_click_targets() -> Vec<UiTarget> {
 #[phencord_sdk::plugin_v2(
     id = "messageClickActions",
     name = "MessageClickActions",
-    description = "Hold Backspace and click to delete, double click to edit/reply",
+    description = "Deletes a message when you hold Backspace and click it, replies to one or edits your own when you double-click it",
     authors = ["aerosstube"],
     tags = ["Chat", "Shortcuts"],
     default_enabled = false,

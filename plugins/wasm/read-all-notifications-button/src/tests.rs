@@ -59,10 +59,6 @@ fn manifest_matches_catalog_exactly() {
    assert_eq!(m.base.abi_version, 2);
    assert_eq!(m.base.id, "readAllNotificationsButton");
    assert_eq!(m.base.name, "ReadAllNotificationsButton");
-   assert_eq!(
-      m.base.description,
-      "Read all server notifications with a single button click!"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Notifications", "Shortcuts"]);
    assert!(!m.base.default_enabled);

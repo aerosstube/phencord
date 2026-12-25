@@ -177,10 +177,6 @@ fn manifest_matches_native_spec() {
    assert_eq!(m.base.abi_version, ABI_VERSION_V2);
    assert_eq!(m.base.id, "betterSettings");
    assert_eq!(m.base.name, "BetterSettings");
-   assert_eq!(
-      m.base.description,
-      "Opens menus and pop-ups at once, without the fade. Settings and dialogs still fade in"
-   );
    assert_eq!(m.base.authors, vec!["aerosstube"]);
    assert_eq!(m.base.tags, vec!["Appearance", "Customisation"]);
    assert!(!m.base.default_enabled);

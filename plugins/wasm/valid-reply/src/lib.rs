@@ -96,7 +96,7 @@ fn quote(msg: &CachedMessage) -> UiElement {
 #[phencord_sdk::plugin_v2(
     id = "validReply",
     name = "ValidReply",
-    description = "Fixes \"Message could not be loaded\" upon hovering over the reply",
+    description = "Shows the original above a reply when Discord says it could not be loaded",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

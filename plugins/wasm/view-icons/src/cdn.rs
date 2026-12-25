@@ -14,7 +14,7 @@ pub struct ViewIconsSettings {
    #[setting(
         key = "format",
         label = "Format",
-        description = "Choose the image format to use for non-animated images. Animated images will always use .webp",
+        description = "File type of the picture that opens. Animated ones are always webp and avatar decorations always png.",
         default = "webp",
         options = [
             ("webp", "webp"),
@@ -28,7 +28,7 @@ pub struct ViewIconsSettings {
    #[setting(
         key = "imgSize",
         label = "Image Size",
-        description = "The image size to use",
+        description = "How large the picture opens, in pixels",
         default = "1024",
         options = [
             ("128", "128"),

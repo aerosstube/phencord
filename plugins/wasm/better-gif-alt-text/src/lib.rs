@@ -33,7 +33,7 @@ use serde_json::Value;
 #[phencord_sdk::plugin_v2(
     id = "betterGifAltText",
     name = "BetterGifAltText",
-    description = "Change GIF alt text from simply being 'GIF' to containing the gif tags / filename",
+    description = "Gives GIFs a description made from their file name or link",
     authors = ["aerosstube"],
     tags = ["Media", "Accessibility", "Customisation"],
     default_enabled = false,

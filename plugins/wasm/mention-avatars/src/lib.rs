@@ -62,14 +62,14 @@ pub struct MentionAvatarsSettings {
    #[setting(
       key = "showAtSymbol",
       label = "Show @ Symbol",
-      description = "Whether the @ symbol should be displayed on user mentions",
+      description = "Keep the @ in front of people's names in mentions",
       default = true
    )]
    pub show_at_symbol:  bool,
    #[setting(
       key = "showRoleIcons",
       label = "Show Role Icons",
-      description = "Show role icons next to role mentions when available",
+      description = "Put the icon of a role into its mention, if it has one",
       default = true
    )]
    pub show_role_icons: bool,
@@ -105,7 +105,7 @@ fn words() -> UiTarget {
 #[phencord_sdk::plugin_v2(
     id = "mentionAvatars",
     name = "MentionAvatars",
-    description = "Shows user avatars and role icons inside mentions",
+    description = "Puts a small picture into each mention, the avatar or the role's icon",
     authors = ["aerosstube"],
     tags = ["Appearance", "Customisation"],
     default_enabled = false,

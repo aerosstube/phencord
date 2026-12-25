@@ -133,7 +133,7 @@ struct PendingFetch {
 #[phencord_sdk::plugin_v2(
     id = "reviewDB",
     name = "ReviewDB",
-    description = "Review other users (Adds a new settings to profiles)",
+    description = "Shows a person's ReviewDB reviews on their profile",
     authors = ["aerosstube"],
     tags = ["Friends", "Servers"],
     default_enabled = false,

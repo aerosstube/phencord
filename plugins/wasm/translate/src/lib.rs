@@ -85,7 +85,7 @@ enum ComposerRead {
 #[phencord_sdk::plugin_v2(
     id = "translate",
     name = "Translate",
-    description = "Translate messages with Google Translate, DeepL or Kagi.",
+    description = "Shows a translation below a message when you right-click it and choose Translate, and turns your draft into another language with a button in the message box",
     authors = ["aerosstube"],
     tags = ["Chat", "Utility"],
     default_enabled = false,

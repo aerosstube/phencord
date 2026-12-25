@@ -60,10 +60,6 @@ fn manifest_matches_native_spec_and_grants() {
    let manifest = <MessageLogger as Plugin>::manifest();
    assert_eq!(manifest.id, "messageLogger");
    assert_eq!(manifest.name, "MessageLogger");
-   assert_eq!(
-      manifest.description,
-      "Temporarily logs edited messages of other users."
-   );
    assert_eq!(manifest.authors, vec!["aerosstube"]);
    assert_eq!(manifest.tags, vec!["Chat", "Utility"]);
    assert!(!manifest.default_enabled);

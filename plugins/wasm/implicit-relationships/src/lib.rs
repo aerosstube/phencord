@@ -56,7 +56,7 @@ pub struct ImplicitRelationshipsSettings {
    #[setting(
       key = "sortByAffinity",
       label = "Sort By Affinity",
-      description = "Whether to sort implicit relationships by their affinity to you.",
+      description = "List the people you interact with most first in /implicit-relationships. When this is off, names go from A to Z.",
       default = true,
       requires_restart = false
    )]
@@ -94,7 +94,7 @@ fn parse_command_limit(content: &str) -> Option<usize> {
 #[phencord_sdk::plugin_v2(
     id = "implicitRelationships",
     name = "ImplicitRelationships",
-    description = "Shows how close you are to people who are not your friends, in the member list and with /implicit-relationships",
+    description = "Shows how much you have to do with people who are not your friends. The member list gets a score, and /implicit-relationships names the closest ones.",
     authors = ["aerosstube"],
     tags = ["Friends", "Servers"],
     default_enabled = false,

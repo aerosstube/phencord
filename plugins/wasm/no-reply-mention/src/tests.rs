@@ -426,3 +426,98 @@ fn a_person_is_known_by_the_name_on_the_server() {
    let switch = h.dispatch_ui(&node("Mention ON"));
    assert!(switch.is_empty(), "Mia gets a ping, {switch:?}");
 }
+
+#[test]
+fn switching_from_silenced_to_whitelisted_reply_resets_tooltip_hint() {
+   let mut host = MockHostV2::for_plugin::<NoReplyMention>();
+   host.v1.set_string("userList", "42");
+   let mut h = TestHarnessV2::<NoReplyMention>::with_host(host);
+   h.enable().expect("enable");
+   seen_mia(&mut h);
+   let bob = json!({
+      "id": "8800000000000000003",
+      "channel_id": "1",
+      "guild_id": "9",
+      "author": { "id": "88", "username": "bob", "global_name": "Bob" },
+      "member": { "roles": [] }
+   });
+   assert_eq!(h.dispatch_incoming(&bob.to_string()), Verdict::Pass);
+
+   // Replying to Bob flips the switch and inverts its tooltip.
+   assert!(read(&mut h, 0, "Bob").is_empty());
+   assert!(!h.dispatch_ui(&node("Mention ON")).is_empty());
+   assert_eq!(read(&mut h, 1, HINTS[0]), [UiTextOp::SetText(
+      HINTS[1].to_owned()
+   )]);
+
+   // Switching to whitelisted Mia leaves the switch unflipped and keeps the
+   // original tooltip untouched.
+   assert_eq!(lay_out(&mut h, "Mention ON"), None);
+   assert!(read(&mut h, 1, HINTS[0]).is_empty());
+}
+
+#[test]
+fn same_display_name_in_another_server_does_not_invert_the_switch() {
+   let off = json!({ "parse": ["users", "roles", "everyone"], "replied_user": false });
+
+   // Two different users named "Mia" in guilds 9 and 10, only user 42 is
+   // whitelisted.
+   let mut host = MockHostV2::for_plugin::<NoReplyMention>();
+   host.v1.set_string("userList", "42");
+   let mut h = TestHarnessV2::<NoReplyMention>::with_host(host);
+   h.enable().expect("enable");
+   seen_mia(&mut h);
+   let other_mia_id = "8800000000000000010";
+   let other_mia = json!({
+      "id": other_mia_id,
+      "channel_id": "2",
+      "guild_id": "10",
+      "author": { "id": "99", "username": "mia.other", "global_name": "Mia" },
+      "member": { "roles": [] }
+   });
+   assert_eq!(h.dispatch_incoming(&other_mia.to_string()), Verdict::Pass);
+
+   // In guild 9, Mia is user 42 (whitelisted): switch stays unflipped.
+   h.host_mut().v1.active_guild_id = Some("9".to_owned());
+   assert_eq!(lay_out(&mut h, "Mention ON"), None);
+
+   // In guild 10, Mia is user 99 (silenced): switch flips to OFF, and clicking
+   // it to ON pings even if guild 9's Mia posts again before sending.
+   h.host_mut().v1.active_guild_id = Some("10".to_owned());
+   assert_eq!(lay_out(&mut h, "Mention OFF").as_deref(), Some("ON"));
+   seen_mia(&mut h);
+   let reply_10 = json!({
+      "content": "hi",
+      "message_reference": { "channel_id": "2", "guild_id": "10", "message_id": other_mia_id },
+      "allowed_mentions": off
+   })
+   .to_string();
+   let Verdict::Modified(sent) = h.dispatch_outgoing(&reply_10) else {
+      panic!("expected manual @ ON click in guild 10 to restore ping");
+   };
+   let sent: Value = serde_json::from_str(&sent).unwrap();
+   assert!(sent.get("allowed_mentions").is_none());
+
+   // Same user in two servers with a listed role only in guild 9.
+   let mut role_host = MockHostV2::for_plugin::<NoReplyMention>();
+   role_host.v1.set_string("roleList", "500");
+   let mut rh = TestHarnessV2::<NoReplyMention>::with_host(role_host);
+   rh.enable().expect("enable");
+   seen_mia(&mut rh);
+   let mia_guild_10 = json!({
+      "id": "8800000000000000011",
+      "channel_id": "2",
+      "guild_id": "10",
+      "author": { "id": "42", "username": "mia.k", "global_name": "Mia" },
+      "member": { "roles": [] }
+   });
+   assert_eq!(
+      rh.dispatch_incoming(&mia_guild_10.to_string()),
+      Verdict::Pass
+   );
+
+   rh.host_mut().v1.active_guild_id = Some("9".to_owned());
+   assert_eq!(lay_out(&mut rh, "Mention ON"), None);
+   rh.host_mut().v1.active_guild_id = Some("10".to_owned());
+   assert_eq!(lay_out(&mut rh, "Mention ON").as_deref(), Some("OFF"));
+}

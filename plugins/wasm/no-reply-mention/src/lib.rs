@@ -208,8 +208,11 @@ impl Plugin for NoReplyMention {
       }
       // Another plugin can answer somebody else without the line.
       let named = self.replying_to.as_deref().unwrap_or("");
+      let lookup_guild = ref_guild_id.or_else(|| cx.messages().active_guild_id().ok().flatten());
       let clicked = mentions.is_some();
-      if clicked && !(turned && self.targets.lookup_name(named).0 == author.0) {
+      if clicked
+         && !(turned && self.targets.lookup_name(named, lookup_guild.as_deref()).0 == author.0)
+      {
          return Verdict::Pass;
       }
       let Some(root) = msg.as_object_mut() else {
@@ -255,8 +258,15 @@ impl PluginV2 for NoReplyMention {
          return Vec::new();
       };
       let name = self.replying_to.as_deref().unwrap_or("");
+      let guild = cx.messages().active_guild_id().ok().flatten();
       // The sign and the word come last. The mouse over it brings a part more.
-      if node.child_count < 3 || !Self::silenced(cx.settings(), self.targets.lookup_name(name)) {
+      if node.child_count < 3
+         || !Self::silenced(
+            cx.settings(),
+            self.targets.lookup_name(name, guild.as_deref()),
+         )
+      {
+         self.turned = false;
          return Vec::new();
       }
       self.turned = true;
@@ -269,7 +279,7 @@ impl PluginV2 for NoReplyMention {
 
    fn on_ui_text(
       &mut self,
-      _cx: &mut CxV2<'_, Self::Settings>,
+      cx: &mut CxV2<'_, Self::Settings>,
       snap: &UiTextSnapshot,
    ) -> Vec<UiTextOp> {
       if !self.enabled {
@@ -282,7 +292,8 @@ impl PluginV2 for NoReplyMention {
             && !["ON", "OFF"].contains(&text)
             && snap.id_path.iter().any(|name| name.ends_with(LINE_ABOVE))
          {
-            let known = self.targets.lookup_name(text).0.is_some();
+            let guild = cx.messages().active_guild_id().ok().flatten();
+            let known = self.targets.lookup_name(text, guild.as_deref()).0.is_some();
             self.replying_to = known.then(|| text.to_owned());
          }
       } else if self.turned {

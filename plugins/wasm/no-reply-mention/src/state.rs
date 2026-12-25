@@ -190,8 +190,10 @@ struct CachedRoles {
 #[derive(Debug)]
 pub(crate) struct ReplyTargets {
    authors:    BoundedCache<String>,
-   /// Who has a name, and on which server.
+   /// Who has a name on a given server (or DM when guild is absent).
    names:      BoundedCache<(String, Option<String>)>,
+   /// Last-seen fallback when the host has not reported the active guild yet.
+   last_names: BoundedCache<(String, Option<String>)>,
    roles:      HashMap<(String, String), CachedRoles>,
    role_order: VecDeque<(String, String)>,
    role_bytes: usize,
@@ -202,10 +204,18 @@ impl Default for ReplyTargets {
       Self {
          authors:    BoundedCache::new(MAX_REPLY_TARGETS),
          names:      BoundedCache::new(MAX_NAMES),
+         last_names: BoundedCache::new(MAX_NAMES),
          roles:      HashMap::new(),
          role_order: VecDeque::new(),
          role_bytes: 0,
       }
+   }
+}
+
+fn name_key(guild_id: Option<&str>, name: &str) -> String {
+   match guild_id {
+      Some(guild) => format!("{guild}\0{name}"),
+      None => format!("\0{name}"),
    }
 }
 
@@ -267,16 +277,34 @@ impl ReplyTargets {
    }
 
    pub(crate) fn remember_name(&mut self, name: &str, author_id: &str, guild_id: Option<&str>) {
-      if name.len() <= MAX_ID_BYTES * 2 && author_id.len() <= MAX_ID_BYTES {
+      if name.len() <= MAX_ID_BYTES * 2
+         && author_id.len() <= MAX_ID_BYTES
+         && guild_id.is_none_or(|g| g.len() <= MAX_ID_BYTES)
+      {
          let who = (author_id.to_owned(), guild_id.map(str::to_owned));
-         self.names.insert(name.to_owned(), who);
+         self.names.insert(name_key(guild_id, name), who.clone());
+         self.last_names.insert(name.to_owned(), who);
       }
    }
 
-   /// The author the message box names, and their roles.
-   pub(crate) fn lookup_name(&self, name: &str) -> (Option<&str>, &[u64]) {
-      match self.names.get(name) {
-         Some((author, guild)) => (Some(author), self.roles_of(author, guild.as_deref())),
+   /// The author the message box names on `guild_id`, and their roles.
+   pub(crate) fn lookup_name(&self, name: &str, guild_id: Option<&str>) -> (Option<&str>, &[u64]) {
+      if let Some(guild) = guild_id {
+         if let Some((author, stored_guild)) = self.names.get(&name_key(Some(guild), name)) {
+            return (Some(author), self.roles_of(author, stored_guild.as_deref()));
+         }
+         if let Some((author, _)) = self.names.get(&name_key(None, name)) {
+            return (Some(author), self.roles_of(author, Some(guild)));
+         }
+         return (None, &[]);
+      }
+      if let Some((author, stored_guild)) = self.names.get(&name_key(None, name)) {
+         return (Some(author), self.roles_of(author, stored_guild.as_deref()));
+      }
+      match self.last_names.get(name) {
+         Some((author, stored_guild)) => {
+            (Some(author), self.roles_of(author, stored_guild.as_deref()))
+         },
          None => (None, &[]),
       }
    }

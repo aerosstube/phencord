@@ -258,7 +258,7 @@ impl Builder {
       text_col = self.push_div(
          text_col,
          self.text_line(
-            "Restart now to apply new plugins and their settings",
+            "What you changed takes effect once Discord has restarted",
             13.5,
             None,
             self.pal.text_primary,

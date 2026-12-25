@@ -16,7 +16,7 @@ pub(super) fn render_backup_page(b: &Builder, mut root: RawDiv) -> RawDiv {
       root,
       b.warning_card(
          Some("Warning"),
-         "Importing a settings file will overwrite your current settings.",
+         "What you import takes the place of the settings you have now.",
       ),
    );
 

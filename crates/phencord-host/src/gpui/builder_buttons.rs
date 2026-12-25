@@ -322,7 +322,7 @@ impl Builder {
             if is_favorite {
                "Unfavorite plugin"
             } else {
-               "Favorite plugin - pins it to the top of the plugin list"
+               "Keep this plugin at the top of the list"
             },
             is_favorite,
             if is_favorite {

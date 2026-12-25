@@ -176,31 +176,27 @@ impl Default for UpdateConfig {
 pub struct FakeNitroConfig {
    /// Master switch for the built-in FakeNitro plugin.
    pub enabled:                        bool,
-   /// Allows sending fake emojis (also bypasses missing permission to use
-   /// custom emojis).
+   /// Send emoji that need Nitro, even where custom emoji are not allowed.
    pub enable_emoji_bypass:            bool,
-   /// Size of the emojis when sending (16..=1024).
+   /// How large the emoji you send are, in pixels (16..=1024).
    pub emoji_size:                     u32,
-   /// Whether to transform incoming fake emoji links back into real emojis.
+   /// Show emoji sent this way like real ones, only on your screen.
    pub transform_emojis:               bool,
-   /// Allows sending fake stickers (also bypasses missing permission to use
-   /// stickers).
+   /// Send stickers that need Nitro, even where stickers are not allowed.
    pub enable_sticker_bypass:          bool,
-   /// Size of the stickers when sending (16..=1024).
+   /// How large the stickers you send are, in pixels (16..=1024).
    pub sticker_size:                   u32,
-   /// Whether to transform incoming fake sticker links back into real stickers.
+   /// Show stickers sent this way like real ones, only on your screen.
    pub transform_stickers:             bool,
-   /// Whether to transform fake stickers and emojis inside compound sentences.
+   /// Do the same in messages with other text.
    pub transform_compound_sentence:    bool,
-   /// Allow streaming in nitro quality (1080p / 1440p / Source / 60 FPS).
+   /// Share your screen in the quality that needs Nitro.
    pub enable_stream_quality_bypass:   bool,
-   /// Whether to use hyperlinks when sending fake emojis and stickers.
+   /// Hide the long address of the picture behind `hyperlink_text`.
    pub use_hyperlinks:                 bool,
-   /// What text the hyperlink should use (`{{NAME}}` is replaced with
-   /// emoji/sticker name).
+   /// `{{NAME}}` becomes the name of the emoji, or the word sticker.
    pub hyperlink_text:                 String,
-   /// Whether to disable the EMBED_LINKS permission check when sending fake
-   /// emojis/stickers.
+   /// Skip the warning in channels that show links without a picture.
    pub disable_embed_permission_check: bool,
    /// Unlock Nitro Client Themes and Custom Themes locally.
    pub enable_client_themes:           bool,

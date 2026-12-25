@@ -697,8 +697,14 @@ fn others_see_the_status_picked_during_a_game() {
    for account in [1, 2] {
       crate::plugins::note_ready_account(account, account as u64 * 10);
    }
-   for status in [Playing::ONLINE, Playing::DND, Playing::ONLINE] {
-      assert_eq!(Playing::seen(true, status), Playing::INVISIBLE);
+   for status in [
+      Playing::ONLINE,
+      Playing::DND,
+      Playing::INVISIBLE,
+      Playing::ONLINE,
+   ] {
+      let has_game = status != Playing::INVISIBLE;
+      assert_eq!(Playing::seen(has_game, status), Playing::INVISIBLE);
    }
 }
 

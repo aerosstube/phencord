@@ -95,7 +95,7 @@ impl View {
       [(x - left) / self.scale(), (y - top) / self.scale()]
    }
 
-   pub(super) fn place(&self) -> Place {
+   pub(crate) fn place(&self) -> Place {
       let [left, top] = self.corner();
       Place {
          scale: self.scale() * self.dpr,

@@ -18,16 +18,16 @@ use crate::picture::{
    },
 };
 
-const FRAME: f64 = 1.0 / 60.0;
+pub(super) const FRAME: f64 = 1.0 / 60.0;
 
 /// What the pictures of the screens are made of.
-const PLUGGED: Look = Look {
+pub(super) const PLUGGED: Look = Look {
    dyed: 1.0,
    brass: true,
    card: 0.0,
    ..Look::QUIET
 };
-const EMPTY: Look = Look {
+pub(super) const EMPTY: Look = Look {
    laid: Some(0.0),
    ..Look::QUIET
 };
@@ -36,7 +36,7 @@ const FADED: Look = Look {
    card: 0.46,
    ..PLUGGED
 };
-const FLYING: Look = Look {
+pub(super) const FLYING: Look = Look {
    flying: true,
    ..PLUGGED
 };
@@ -141,7 +141,7 @@ fn seen(scene: &Scene) -> Seen {
 }
 
 /// Lets the time run until all is still.
-fn settle(motion: &mut Motion, what: &str) {
+pub(super) fn settle(motion: &mut Motion, what: &str) {
    for _ in 0..60 * 40 {
       if !motion.advance(FRAME) {
          return;
@@ -151,17 +151,25 @@ fn settle(motion: &mut Motion, what: &str) {
 }
 
 /// The bird was in Discord, and then `look` came.
-fn begin(look: Look, calm: bool) -> Motion {
-   let mut motion = Motion::new(calm);
+fn begin_with(look: Look, calm: bool, is_festive: bool) -> Motion {
+   let mut motion = Motion::with_festive(calm, is_festive);
    motion.show_first(PLUGGED);
    motion.show(look);
    motion
 }
 
-fn settled(look: Look, what: &str) -> Motion {
-   let mut motion = begin(look, false);
+fn begin(look: Look, calm: bool) -> Motion {
+   begin_with(look, calm, false)
+}
+
+fn settled_with(look: Look, is_festive: bool, what: &str) -> Motion {
+   let mut motion = begin_with(look, false, is_festive);
    settle(&mut motion, what);
    motion
+}
+
+fn settled(look: Look, what: &str) -> Motion {
+   settled_with(look, false, what)
 }
 
 /// Cords that hang lower than wanted stay like that until all are pulled
@@ -296,19 +304,31 @@ fn a_broken_download_leaves_the_bird_as_far_as_it_was() {
 #[test]
 fn without_motion_everything_is_there_at_once() {
    let goals = goals();
-   for (from, before) in LOOKS.into_iter().chain(WORK) {
-      for (to, look, goal) in &goals {
-         if !can_follow(before, *look) {
-            continue;
+   for is_festive in [false, true] {
+      for (from, before) in LOOKS.into_iter().chain(WORK) {
+         for (to, look, goal) in &goals {
+            if !can_follow(before, *look) {
+               continue;
+            }
+            let mut motion = begin_with(before, true, is_festive);
+            for _ in 0..5 {
+               motion.advance(FRAME);
+            }
+            motion.show(*look);
+            let frames = (0..60).take_while(|_| motion.advance(FRAME)).count();
+            assert!(
+               frames < 12,
+               "festive={is_festive} {from} to {to} takes {frames} frames"
+            );
+            assert_eq!(
+               &seen(&motion.scene),
+               goal,
+               "festive={is_festive} {from} to {to}"
+            );
+            if is_festive {
+               assert_eq!(motion.scene.outfit.turn, 0.0, "{from} to {to}");
+            }
          }
-         let mut motion = begin(before, true);
-         for _ in 0..5 {
-            motion.advance(FRAME);
-         }
-         motion.show(*look);
-         let frames = (0..60).take_while(|_| motion.advance(FRAME)).count();
-         assert!(frames < 12, "{from} to {to} takes {frames} frames");
-         assert_eq!(&seen(&motion.scene), goal, "{from} to {to}");
       }
    }
 }
@@ -379,13 +399,21 @@ fn a_pin_does_not_wait_for_one_that_stays_away() {
 
 #[test]
 fn a_still_picture_is_not_painted_again() {
-   for (name, look) in LOOKS {
-      let mut motion = settled(look, name);
-      motion.scene.dirty = 0;
-      for _ in 0..30 {
-         assert!(!motion.advance(FRAME), "{name}");
+   for is_festive in [false, true] {
+      for (name, look) in LOOKS {
+         let mut motion = settled_with(look, is_festive, name);
+         if is_festive {
+            assert!(motion.scene.outfit.worn, "{name}: outfit should be on");
+         }
+         motion.scene.dirty = 0;
+         for _ in 0..30 {
+            assert!(
+               !motion.advance(FRAME),
+               "festive={is_festive} {name} kept moving"
+            );
+         }
+         assert_eq!(motion.scene.dirty, 0, "festive={is_festive} {name}");
       }
-      assert_eq!(motion.scene.dirty, 0, "{name}");
    }
 }
 
@@ -490,12 +518,16 @@ fn differing(a: &Image, b: &Image) -> usize {
    a.zip(b).filter(|(a, b)| a != b).count()
 }
 
-fn board(look: Look, view: View) -> Image {
-   let mut motion = Motion::new(true);
+fn board_with(look: Look, view: View, is_festive: bool) -> Image {
+   let mut motion = Motion::with_festive(true, is_festive);
    motion.resize(view);
    motion.show_first(look);
    while motion.advance(FRAME) {}
    motion.scene.paint_board()
+}
+
+fn board(look: Look, view: View) -> Image {
+   board_with(look, view, false)
 }
 
 #[test]
@@ -536,41 +568,57 @@ fn the_bird_has_its_own_colors() {
       height: 310.0,
       dpr:    1.0,
    };
-   // The upper half, where the wings are orange and red.
-   let warm = |look| {
-      let image = board(look, view);
-      let half = &image.pixels[..image.pixels.len() / 2];
-      let pixels = half.as_chunks::<4>().0;
-      pixels.iter().filter(|pixel| is_warm(pixel)).count()
-   };
-   let [without, plugged] = [Look::QUIET, PLUGGED].map(warm);
-   assert!(plugged > without + 2000, "{plugged} and {without}");
+   for is_festive in [false, true] {
+      // The upper half, where the wings are orange and red.
+      let warm = |look| {
+         let image = board_with(look, view, is_festive);
+         let half = &image.pixels[..image.pixels.len() / 2];
+         let pixels = half.as_chunks::<4>().0;
+         pixels.iter().filter(|pixel| is_warm(pixel)).count()
+      };
+      let [without, plugged] = [Look::QUIET, PLUGGED].map(warm);
+      assert!(
+         plugged > without + 2000,
+         "festive={is_festive}: {plugged} and {without}"
+      );
+   }
 }
 
 #[test]
 fn the_picture_fills_a_window_of_any_size() {
-   for (width, height, dpr) in [
-      // Windows gives a minimized window no size at all.
-      (0.0, 0.0, 1.0),
-      (1.0, 1.0, 1.0),
-      (700.0, 505.0, 1.25),
-      (859.5, 619.5, 1.5),
-      (300.0, 1200.0, 1.0),
-      (3000.0, 200.0, 1.0),
-   ] {
-      let what = format!("{width}x{height} at {dpr}");
-      let image = board(LOOKS[5].1, View { width, height, dpr });
-      let [columns, rows] = [width, height].map(|side: f64| (side * dpr).round().max(1.0) as u32);
-      assert!(
-         image.width.abs_diff(columns) <= 1,
-         "{what}: {}",
-         image.width
-      );
-      assert!(image.height.abs_diff(rows) <= 1, "{what}: {}", image.height);
-      assert_eq!(
-         image.pixels.len(),
-         (image.width * image.height * 4) as usize
-      );
+   for is_festive in [false, true] {
+      for (width, height, dpr) in [
+         // Windows gives a minimized window no size at all.
+         (0.0, 0.0, 1.0),
+         (1.0, 1.0, 1.0),
+         (700.0, 505.0, 1.25),
+         (859.5, 619.5, 1.5),
+         (300.0, 1200.0, 1.0),
+         (3000.0, 200.0, 1.0),
+      ] {
+         let what = format!("festive={is_festive} {width}x{height} at {dpr}");
+         let mut motion = Motion::with_festive(true, is_festive);
+         motion.resize(View { width, height, dpr });
+         motion.show_first(LOOKS[5].1);
+         while motion.advance(FRAME) {}
+         let image = motion.scene.paint_board();
+         if is_festive {
+            let (outfit, _) = motion.scene.take_outfit().expect(&what);
+            assert!(outfit.width > 0 && outfit.height > 0, "{what}");
+         }
+         let [columns, rows] =
+            [width, height].map(|side: f64| (side * dpr).round().max(1.0) as u32);
+         assert!(
+            image.width.abs_diff(columns) <= 1,
+            "{what}: {}",
+            image.width
+         );
+         assert!(image.height.abs_diff(rows) <= 1, "{what}: {}", image.height);
+         assert_eq!(
+            image.pixels.len(),
+            (image.width * image.height * 4) as usize
+         );
+      }
    }
 }
 
@@ -581,14 +629,19 @@ fn the_name_is_on_the_board() {
       height: 620.0,
       dpr:    1.0,
    };
-   let image = board(EMPTY, view);
-   let is_cream = |pixel: &[u8]| pixel[0] > 180 && pixel[1] > 200 && pixel[2] > 200;
-   let row = |y: usize| &image.pixels[y * 860 * 4..][..860 * 4];
-   let cream = (22..70)
-      .flat_map(|y| row(y)[96 * 4..280 * 4].as_chunks::<4>().0)
-      .filter(|pixel| is_cream(*pixel))
-      .count();
-   assert!(cream > 800, "{cream} pixels of the letters");
+   for is_festive in [false, true] {
+      let image = board_with(EMPTY, view, is_festive);
+      let is_cream = |pixel: &[u8]| pixel[0] > 180 && pixel[1] > 200 && pixel[2] > 200;
+      let row = |y: usize| &image.pixels[y * 860 * 4..][..860 * 4];
+      let cream = (22..70)
+         .flat_map(|y| row(y)[96 * 4..280 * 4].as_chunks::<4>().0)
+         .filter(|pixel| is_cream(*pixel))
+         .count();
+      assert!(
+         cream > 800,
+         "festive={is_festive}: {cream} pixels of the letters"
+      );
+   }
 }
 
 #[test]

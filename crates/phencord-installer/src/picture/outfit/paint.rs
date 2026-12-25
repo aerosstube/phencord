@@ -331,6 +331,18 @@ impl Scene {
       }
    }
 
+   /// Whether any festive PNG has been decoded for this scene.
+   #[cfg(test)]
+   pub fn has_festive_assets(&self) -> bool {
+      self.painted.festive.is_some()
+   }
+
+   /// The cached background board layer (without cords or shades).
+   #[cfg(test)]
+   pub(crate) fn painted_board_bytes(&self) -> &[u8] {
+      &self.painted.board
+   }
+
    /// What the bird wears, and where in the window it begins, in pixels.
    pub fn paint_outfit(&self) -> Option<(Image, [f64; 2])> {
       if !self.is_festive || !self.outfit.worn {

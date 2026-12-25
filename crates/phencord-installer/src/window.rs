@@ -193,6 +193,11 @@ impl Installer {
       }
    }
 
+   #[cfg(test)]
+   pub(crate) fn requested_frame(&self) -> bool {
+      self.moved_at.is_some()
+   }
+
    pub fn is_waiting(&self) -> bool {
       !self.has_picture
    }

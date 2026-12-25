@@ -28,12 +28,13 @@ fn the_bird_wears_its_hat_only_in_the_holidays() {
    let dressed = unpack(&folder.0, true).expect("pictures");
    assert_eq!(plain.board, dressed.board);
    assert_ne!(plain.bird, dressed.bird);
+   let place = folder.0.contained_cache_path(FOLDER).expect("folder");
    for (path, bytes) in [
       (&plain.board, BOARD),
       (&plain.bird, BIRD),
       (&dressed.bird, BIRD_IN_HAT),
    ] {
-      assert!(path.starts_with(&folder.0.cache_dir));
+      assert!(path.starts_with(&place), "{}", path.display());
       assert!(fs::read(path).expect("file") == bytes, "{}", path.display());
    }
 }

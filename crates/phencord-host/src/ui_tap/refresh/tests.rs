@@ -155,6 +155,7 @@ pub(crate) fn setup(post: Option<bool>, relayout: Option<bool>) -> MutexGuard<'s
    crate::ui_tap::WANTED_PLUGINS.store(false, Ordering::Release);
    crate::ui_tap::WANTED_THEME.store(false, Ordering::Release);
    crate::ui_tap::WANTED_BACKDROP.store(false, Ordering::Release);
+   crate::ui_tap::keep_boxes::test_hooks::reset();
    *crate::ui_tap::THEME_RULES
       .write()
       .unwrap_or_else(PoisonError::into_inner) = None;

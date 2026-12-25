@@ -74,14 +74,16 @@ use super::{
 };
 use crate::plugins::UiPlugin;
 
-const WINDOW: usize = 0x1000;
+pub(super) const WINDOW: usize = 0x1000;
 
 thread_local! {
     /// `Some(attached)` replaces patching the hooks in.
     static ATTACH: Cell<Option<bool>> = const { Cell::new(None) };
     static ATTACHES: Cell<u32> = const { Cell::new(0) };
     /// `Some(waits)` replaces asking whether this is the UI thread.
-    static WAITS: Cell<Option<bool>> = const { Cell::new(None) };
+    pub(super) static WAITS: Cell<Option<bool>> = const { Cell::new(None) };
+    /// `Some(wanted)` replaces `wasm_v2_io::has_any_ui_hook()`.
+    pub(super) static WASM_UI: Cell<Option<bool>> = const { Cell::new(None) };
     /// Runs while the faked hooks are patched in.
     static WHILE_PATCHING: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// `Some(found)` replaces `plugins::ui_plugins`.
@@ -126,10 +128,14 @@ pub(super) fn fake_attach_waits() -> Option<bool> {
    WAITS.get()
 }
 
+pub(super) fn fake_wasm_ui() -> Option<bool> {
+   WASM_UI.get()
+}
+
 /// A clean UI tap whose hooks attach, `off_ui_thread` telling whether this
 /// thread is another one than the UI thread. Messages are posted and the window
 /// refresh succeeds.
-fn setup_sync(off_ui_thread: bool) -> SetupGuard {
+pub(super) fn setup_sync(off_ui_thread: bool) -> SetupGuard {
    let guard = setup_with_theme_lock(Some(true), Some(true));
    WANTED_PLUGINS.store(false, Ordering::Release);
    WANTED_THEME.store(false, Ordering::Release);
@@ -145,16 +151,17 @@ fn setup_sync(off_ui_thread: bool) -> SetupGuard {
    ATTACH.set(Some(true));
    ATTACHES.set(0);
    WAITS.set(Some(off_ui_thread));
+   WASM_UI.set(Some(false));
    UI_PLUGINS.set(Some((Vec::new(), Arc::default())));
    PAINT_SYNCED.set(Some(Vec::new()));
    guard
 }
 
-fn attaches() -> u32 {
+pub(super) fn attaches() -> u32 {
    ATTACHES.get()
 }
 
-fn live() -> bool {
+pub(super) fn live() -> bool {
    ACTIVE.load(Ordering::Acquire)
 }
 
@@ -466,13 +473,13 @@ fn layout_follows_the_plugins_and_their_settings() {
 /// globals. Lock order matches `native_input::windows::tests`
 /// (`THEME_TEST_LOCK` before `refresh::tests::LOCK`), and `Drop` restores both
 /// globals even on panic.
-struct ThemeSyncTestGuard {
-   paths: PhencordPaths,
-   _sync: SetupGuard,
+pub(super) struct ThemeSyncTestGuard {
+   pub(super) paths: PhencordPaths,
+   _sync:            SetupGuard,
 }
 
 impl ThemeSyncTestGuard {
-   fn acquire(label: &str) -> Self {
+   pub(super) fn acquire(label: &str) -> Self {
       static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
       let sync = setup_sync(false);
       let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);

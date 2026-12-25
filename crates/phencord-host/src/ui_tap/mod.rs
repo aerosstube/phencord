@@ -17,6 +17,7 @@
 mod alloc;
 #[allow(dead_code)] pub(crate) mod anchors;
 mod hook;
+mod keep_boxes;
 mod listen;
 #[cfg(test)] pub(crate) use listen::presses_of_the_gear;
 pub(crate) use listen::{
@@ -251,6 +252,7 @@ pub unsafe fn init(base_live: usize, sigs: &GpuiSigs) {
       style_font_family_off.unwrap_or(usize::MAX),
       Ordering::Release,
    );
+   keep_boxes::init(base_live, t.keep_boxes_patch.clone());
    let _ = SYMS.set(TapSyms {
       div_layout: at(t.div_layout_rva),
       text_model: t.text_model_rva.map(at),
@@ -379,6 +381,17 @@ fn attach_waits_for_ui_thread() -> bool {
       return waits;
    }
    needs_attach() && crate::native_input::off_ui_thread()
+}
+
+/// Whether patching `keep_boxes` has to wait for Discord's UI thread (same
+/// reason as [`attach_waits_for_ui_thread`]: Windows patches code without
+/// stopping threads).
+fn keep_boxes_waits_for_ui_thread() -> bool {
+   #[cfg(test)]
+   if let Some(waits) = tests::fake_attach_waits() {
+      return waits;
+   }
+   crate::native_input::off_ui_thread()
 }
 
 /// Leaves patching to the UI thread, where [`on_ui_thread`] syncs again. A
@@ -520,9 +533,17 @@ pub(crate) fn on_theme_mode_changed() {
    }
 }
 
+fn wanted_wasm_ui() -> bool {
+   #[cfg(test)]
+   if let Some(wanted) = tests::fake_wasm_ui() {
+      return wanted;
+   }
+   crate::wasm_v2_io::has_any_ui_hook()
+}
+
 fn apply_wanted_locked(theme_changed: bool) {
    let wanted_plugins = WANTED_PLUGINS.load(Ordering::Acquire);
-   let wanted_wasm_ui = crate::wasm_v2_io::has_any_ui_hook();
+   let wanted_wasm_ui = wanted_wasm_ui();
    let wanted_theme = WANTED_THEME.load(Ordering::Acquire) && !element_rules_poisoned();
    let wanted_backdrop = WANTED_BACKDROP.load(Ordering::Acquire);
    let wanted = wanted_plugins || wanted_theme || wanted_wasm_ui || wanted_backdrop;
@@ -534,6 +555,17 @@ fn apply_wanted_locked(theme_changed: bool) {
       } else {
          attach()
       };
+   let want_boxes = live && (wanted_plugins || wanted_wasm_ui || wanted_theme);
+   let boxes_changed = if keep_boxes::needs_sync(want_boxes) {
+      if keep_boxes_waits_for_ui_thread() {
+         defer_attach();
+         false
+      } else {
+         keep_boxes::sync(want_boxes)
+      }
+   } else {
+      false
+   };
    let plugins_live = live && wanted_plugins;
    let (plugins, config) = if plugins_live {
       ui_plugins()
@@ -549,7 +581,7 @@ fn apply_wanted_locked(theme_changed: bool) {
       }
       relayout
    };
-   let relayout = plugin_relayout || (live && theme_changed) || (was_live != live);
+   let relayout = plugin_relayout || (live && theme_changed) || (was_live != live) || boxes_changed;
    ACTIVE.store(live, Ordering::SeqCst);
    if !live {
       refresh::tap_off(relayout);
@@ -645,4 +677,5 @@ pub fn host_window_changed() {
    refresh::host_window_changed();
 }
 
+#[cfg(test)] mod keep_boxes_tests;
 #[cfg(test)] mod tests;

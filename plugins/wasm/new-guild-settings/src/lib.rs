@@ -34,9 +34,9 @@ use serde_json::{
    Value,
 };
 
-/// Discord `UserGuildSettings` flag bit disabling opt-in channels (shows all
-/// channels).
-pub const USER_GUILD_SETTINGS_SHOW_ALL_CHANNELS_FLAG: u32 = 1 << 14;
+/// Discord calls this flag `OPT_IN_CHANNELS_OFF`. The next one, `1 << 14`, is
+/// `OPT_IN_CHANNELS_ON` and hides the channels a person has not chosen.
+pub const USER_GUILD_SETTINGS_SHOW_ALL_CHANNELS_FLAG: u32 = 1 << 13;
 const MAX_KNOWN_GUILDS: usize = 2048;
 const MAX_IN_FLIGHT_REQUESTS: usize = 8;
 

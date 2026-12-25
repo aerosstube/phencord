@@ -82,15 +82,23 @@ pub(super) unsafe fn install_media_pip_hooks(
    }
 }
 
+/// Discord's function for the saved size and corner while the player is open,
+/// for which both detours must be in place.
+fn saved_values() -> Option<ValuesFn> {
+   let saved_values = SAVED_VALUES_FN.load(Ordering::Acquire);
+   let is_open = is_policy_enabled(POLICY_PICTURE_IN_PICTURE)
+      && saved_values != 0
+      && ORIG_DRAWING.load(Ordering::Acquire) != 0
+      && ORIG_FLOATING.load(Ordering::Acquire) != 0;
+   // SAFETY: Found next to the two questions, it takes the session like them.
+   is_open.then(|| unsafe { std::mem::transmute::<usize, ValuesFn>(saved_values) })
+}
+
 /// Size, corner and state of the player. Without the experiment Discord says
 /// "no player" here without a look at the saved size and corner.
 unsafe extern "C" fn detour_drawing(session: *const c_void) -> u64 {
-   let saved_values = SAVED_VALUES_FN.load(Ordering::Acquire);
-   if saved_values != 0 && is_policy_enabled(POLICY_PICTURE_IN_PICTURE) {
-      // SAFETY: Discord's own function next to this one, it gets the session
-      // this one was called with.
-      let saved_values: ValuesFn = unsafe { std::mem::transmute(saved_values) };
-      // SAFETY: See above.
+   if let Some(saved_values) = saved_values() {
+      // SAFETY: It gets the session this one was called with.
       return unsafe { saved_values(session) } & !STATE_MASK | STATE_ON;
    }
    let tramp = ORIG_DRAWING.load(Ordering::Acquire);
@@ -104,7 +112,7 @@ unsafe extern "C" fn detour_drawing(session: *const c_void) -> u64 {
 }
 
 unsafe extern "C" fn detour_floating(session: *const c_void) -> u8 {
-   if is_policy_enabled(POLICY_PICTURE_IN_PICTURE) {
+   if saved_values().is_some() {
       return 1;
    }
    let tramp = ORIG_FLOATING.load(Ordering::Acquire);
@@ -178,6 +186,12 @@ mod tests {
       assert_eq!(answers(), (NO_PLAYER, 0));
       set_policy_state(POLICY_PICTURE_IN_PICTURE, 200, 0);
       // The saved size and corner stay, only the state changes.
+      assert_eq!(answers(), (SAVED | STATE_ON, 1));
+      for half in [&ORIG_DRAWING, &ORIG_FLOATING] {
+         let attached = half.swap(0, Ordering::AcqRel);
+         assert_eq!(answers(), (NO_PLAYER, 0), "only one of them is attached");
+         half.store(attached, Ordering::Release);
+      }
       assert_eq!(answers(), (SAVED | STATE_ON, 1));
       reset_policy_state();
       assert_eq!(answers(), (NO_PLAYER, 0));

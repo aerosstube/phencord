@@ -382,6 +382,13 @@ pub fn close_modal() {
    }
 }
 
+#[cfg(test)]
+pub(crate) fn open_modal_for_tests() {
+   *OPEN_PLUGIN_MODAL
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner) = Some(ModalState::Open(PluginModal::FakeNitro));
+}
+
 pub fn close_modal_immediate() {
    native_input::blur();
    clear_theme_param_errors(None);

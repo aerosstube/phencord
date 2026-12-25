@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use phencord_backdrop::toast::{
+   DismissKind,
    PromptHeaderMeta,
    PromptProgress,
    PromptTone,
@@ -398,23 +399,20 @@ pub(super) fn build_prompt_draft(
    Some(draft)
 }
 
-/// Shows the appropriate Discord-styled popup for either a Phencord release or
-/// a Phoenix compatibility event.
-pub(crate) fn present_banner_prompt(
+pub(super) fn build_prompt_spec(
    paths: PhencordPaths,
    banner: &UpdateBannerState,
    channel: UpdateChannel,
    force_show: bool,
-) {
-   let Some(draft) = build_prompt_draft(banner, channel, force_show) else {
-      return;
-   };
+) -> Option<UpdatePromptSpec> {
+   let draft = build_prompt_draft(banner, channel, force_show)?;
    let p_action = paths.clone();
    let p_dismiss = paths;
+   let primary_dismiss_target = draft.dismiss_target.clone();
    let dismiss_target = draft.dismiss_target;
    let action = draft.action;
 
-   let spec = UpdatePromptSpec {
+   Some(UpdatePromptSpec {
       tone:               draft.tone,
       title:              draft.title,
       busy_title:         draft.busy_title,
@@ -437,12 +435,27 @@ pub(crate) fn present_banner_prompt(
             PromptAction::UpdatePhencord => {
                let _ = start_native_update(p_action.clone());
             },
-            PromptAction::DismissOnly => {},
+            PromptAction::DismissOnly => {
+               handle_prompt_dismiss(&p_action, &primary_dismiss_target, DismissKind::Later);
+            },
          }
       }),
       on_dismiss:         Arc::new(move |kind| {
          handle_prompt_dismiss(&p_dismiss, &dismiss_target, kind);
       }),
+   })
+}
+
+/// Shows the appropriate Discord-styled popup for either a Phencord release or
+/// a Phoenix compatibility event.
+pub(crate) fn present_banner_prompt(
+   paths: PhencordPaths,
+   banner: &UpdateBannerState,
+   channel: UpdateChannel,
+   force_show: bool,
+) {
+   let Some(spec) = build_prompt_spec(paths, banner, channel, force_show) else {
+      return;
    };
    crate::holiday::after_the_question(move || show_update_prompt(spec));
 }

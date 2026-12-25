@@ -283,7 +283,7 @@ pub(super) unsafe extern "system" fn wnd_proc(
                         match hit {
                            PromptHit::PrimaryButton if *primary_dismisses => {
                               if sess.anim.start_exit(Instant::now()) {
-                                 fire_dismiss = Some((Arc::clone(on_dismiss), DismissKind::Later));
+                                 fire_update = Some(Arc::clone(on_update));
                                  start_exit = true;
                               }
                            },

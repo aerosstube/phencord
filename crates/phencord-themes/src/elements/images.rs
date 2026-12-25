@@ -109,24 +109,33 @@ pub(crate) fn resolve_rules_images_with(
    cache: &mut HashMap<String, Option<String>>,
    on_error: &mut dyn FnMut(&str, &str),
 ) {
+   let mut resolve_one = |raw: &str| -> Option<String> {
+      if let Some(cached) = cache.get(raw) {
+         return cached.clone();
+      }
+      let val = match resolve_pseudo_image_path(paths, raw) {
+         Ok(abs) => Some(abs),
+         Err(why) => {
+            on_error(raw, &why);
+            None
+         },
+      };
+      cache.insert(raw.to_owned(), val.clone());
+      val
+   };
+
    for rule in &mut rules.rules {
-      let Some(ref raw) = rule.style.content_image else {
-         continue;
-      };
-      let resolved = if let Some(cached) = cache.get(raw) {
-         cached.clone()
-      } else {
-         let val = match resolve_pseudo_image_path(paths, raw) {
-            Ok(abs) => Some(abs),
-            Err(why) => {
-               on_error(raw, &why);
-               None
-            },
-         };
-         cache.insert(raw.clone(), val.clone());
-         val
-      };
-      rule.style.content_image_path = resolved;
+      if let Some(ref raw) = rule.style.content_image {
+         rule.style.content_image_path = resolve_one(raw);
+      }
+      if !rule.style.content_picks.is_empty() {
+         rule.style.content_pick_paths = rule
+            .style
+            .content_picks
+            .iter()
+            .filter_map(|raw| resolve_one(raw))
+            .collect();
+      }
    }
 
    rules.has_before_content = rules

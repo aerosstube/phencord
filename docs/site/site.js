@@ -43,6 +43,7 @@ if (hint) {
   const dyes = JSON.parse(hint.dataset.dyes);
   const stops = document.querySelectorAll('#dye stop');
   let current = 0;
+  let coming;
   let living;
   const paint = (which) => {
     current = which % dyes.length;
@@ -55,7 +56,9 @@ if (hint) {
   stage.addEventListener('bird:dye', ({ detail }) => paint(detail.palette));
   // Something went wrong in the canvas, the drawing is there again.
   stage.addEventListener('bird:gone', () => {
-    living = undefined;
+    coming = living = undefined;
+    stage.style.removeProperty('--head');
+    stage.removeAttribute('data-gone');
     stage.closest('.hero').classList.remove('alive');
   });
   if (isPhone) hint.textContent = 'Tap the bird for other colors';
@@ -67,6 +70,7 @@ if (hint) {
   // What the living bird does on the first page. bird.js has painted it into its canvas and says so with `bird:ready`. Before that,
   // without WebAssembly and for people who want less motion, the drawing stays, and a click on it changes the colors as always.
   stage.addEventListener('bird:ready', async ({ detail: { bird } }) => {
+    coming = bird;
     const hero = stage.closest('.hero');
     const card = hero.querySelector('.card');
     const rest = (seconds) => new Promise((ok) => setTimeout(ok, seconds * 1000));
@@ -75,10 +79,13 @@ if (hint) {
     bird.setPalette(current);
     await Promise.allSettled(hero.getAnimations({ subtree: true }).filter((move) => move.animationName === 'lay').map((move) => move.finished));
     await rest(0.2);
+    // It can be gone again by now, and the drawing has to stay.
+    if (coming !== bird) return;
     hero.classList.add('alive');
     living = bird;
     // One wave runs from the beak to the tail and says that these are strings.
     await rest(0.4);
+    if (living !== bird) return;
     bird.playChord(2.6, 1.1, false);
     let touched = false;
     setTimeout(() => touched || bird.playChord(1.6, 1.3, true), 9000);

@@ -127,6 +127,69 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(self.see("choose1 ready1 done1", "calm")["long"], [0])
 
 
+# The first page with its bird. The steps say what happens: the living bird is there, the drawing has laid its cord, some time
+# passes, the bird is in the air, it is gone because something went wrong, somebody clicks. It prints after every step whether
+# the living bird is shown in place of the drawing, and in the end what the bird was asked for and what is left of its flight.
+BIRD = """
+const [script, steps] = [require('fs').readFileSync(process.argv[1], 'utf8'), process.argv[2].split(' ')];
+const listed = () => { const names = new Set(); return { names, add: (name) => names.add(name), remove: (name) => names.delete(name) }; };
+const element = (more) => ({ style: { set: {}, setProperty(name, value) { this.set[name] = value; }, removeProperty(name) { delete this.set[name]; } }, addEventListener(name, run) { this[name] = run; }, ...more });
+let laid; const timers = [], asked = [], marks = new Set(), stops = [{ style: {} }, { style: {} }];
+const card = element({ href: 'https://x/download/y', dataset: {}, querySelector: () => ({}) }), touch = element({});
+const hero = element({ classList: listed(), querySelector: () => card, getAnimations: () => [{ animationName: 'lay', finished: new Promise((ok) => (laid = ok)) }] });
+const stage = element({ offsetWidth: 860, closest: () => hero, toggleAttribute: (name) => marks.add(name), removeAttribute: (name) => marks.delete(name) });
+const hint = element({ dataset: { dyes: '[["a","b"],["c","d"]]' }, parentElement: element({ classList: listed() }) });
+const bird = new Proxy({}, { get: (_, name) => (...with_) => { asked.push(name); return Promise.resolve({ laid: 1 }); } });
+const found = { '.hint': hint, '.bird': stage, '.hero .touch': touch };
+const document = { querySelector: (selector) => found[selector] ?? null, querySelectorAll: (selector) => (selector === '#dye stop' ? stops : []) };
+new Function('document', 'navigator', 'matchMedia', 'setTimeout', script)(document, { userAgent: '' }, () => ({ matches: false }), (run) => timers.push(run));
+(async () => {
+  const shown = [];
+  const what = {
+    ready: () => void stage['bird:ready']({ detail: { bird } }),
+    laid: () => laid(),
+    wait: () => timers.splice(0).forEach((run) => run()),
+    air: () => void stage['bird:air']({ detail: { head: [500, 90, 0.5], up: true, flown: false } }),
+    gone: () => stage['bird:gone'](),
+    click: () => hint.click(),
+  };
+  for (const step of steps) {
+    what[step]();
+    for (let i = 0; i < 3; i++) await new Promise((ok) => setImmediate(ok));
+    shown.push(hero.classList.names.has('alive'));
+  }
+  console.log(JSON.stringify({ shown, asked, color: stops[0].style.stopColor ?? null, head: '--head' in stage.style.set, marks: [...marks] }));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "site.js needs Node.js to run")
+class BirdTests(unittest.TestCase):
+    def see(self, steps):
+        done = subprocess.run(["node", "-e", BIRD, str(SITE_JS), steps], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_the_living_bird_takes_its_place_when_the_drawing_is_done(self):
+        seen = self.see("ready laid wait wait click")
+        self.assertEqual(seen["shown"], [False, False, True, True, True])
+        self.assertEqual((seen["asked"], seen["color"]), (["setPreset", "setPalette", "playChord", "nextDye"], None))
+
+    def test_a_bird_that_is_gone_before_it_was_shown_leaves_the_drawing(self):
+        for steps in ("ready gone laid wait wait click", "ready laid gone wait wait click"):
+            seen = self.see(steps)
+            self.assertEqual((set(seen["shown"]), seen["asked"], seen["color"]), ({False}, ["setPreset", "setPalette"], "c"), steps)
+
+    def test_nobody_plays_on_a_bird_that_is_gone(self):
+        self.assertEqual(self.see("ready laid wait gone wait")["asked"], ["setPreset", "setPalette"])
+
+    def test_a_bird_that_is_gone_on_its_flight_leaves_nothing_behind(self):
+        self.assertTrue(self.see("ready laid wait wait air")["head"])
+        seen = self.see("ready laid wait wait air gone click")
+        self.assertEqual((seen["shown"][-1], seen["head"], seen["marks"], seen["color"]), (False, False, [], "c"))
+        self.assertNotIn("nextDye", seen["asked"])
+
+
 # The comparison with its cord at 66 hundredths. The steps say what happens: the mouse or a finger goes down, it pulls the cord
 # somewhere, it is let go, and some milliseconds pass. It prints the place that the cord gets, where one sees it after every
 # step, every way that it glides, in hundredths of the width and in milliseconds, and where the browser thinks that it is.

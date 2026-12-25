@@ -90,6 +90,14 @@ stop { transition: stop-color 0.6s; }
 .hero .phoenix { pointer-events: none; }
 .hero .touch { fill: none; }
 .hero.dyes .touch { pointer-events: all; cursor: pointer; }
+/* The stage of the living bird: 860 by 620 units, it begins at 500 of the 1360 and lies exactly on the drawing. Its canvas goes on
+   for --fall above and below, down to the edge of the window that follows, pins that spring out come to lie there. */
+.bird { --fall: calc(2.25rem + var(--wide) * 6 / 1360); position: absolute; left: 36.765%; top: 0; width: 63.235%; aspect-ratio: 860 / 620; pointer-events: none; }
+.bird [data-bird] { position: absolute; inset: calc(-1 * var(--fall)) 0; }
+/* Once the bird lives, the drawing below it goes away. The pin that holds the cord of the card stays. */
+.hero:not(.alive) .bird canvas { visibility: hidden; }
+.alive .bird { pointer-events: auto; }
+.alive > .phoenix:not(.over) { visibility: hidden; transition: visibility 0s 0.3s; }
 .run { stroke: url(#run); stroke-width: 2.4; vector-effect: non-scaling-stroke; }
 .run.dark { stroke: #05181e; stroke-opacity: 0.55; stroke-width: 3.8; }
 .run.shadow { stroke: #03161c; stroke-opacity: 0.34; transform: translate(6px, 9px); }
@@ -409,8 +417,8 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
 
 @media (max-width: 80rem) { .thread { --step: 3px; } }
 /* The words below the card take more lines there and reach out of the first screen. */
-@media (max-width: 84rem) { .hero + .compare { margin-top: 3.75rem; } }
-@media (max-width: 75rem) { .hero + .compare { margin-top: 5.5rem; } }
+@media (max-width: 84rem) { .bird { --fall: calc(3.75rem + var(--wide) * 6 / 1360); } .hero + .compare { margin-top: 3.75rem; } }
+@media (max-width: 75rem) { .bird { --fall: calc(5.5rem + var(--wide) * 6 / 1360); } .hero + .compare { margin-top: 5.5rem; } }
 /* Where a turn is thinner than its shadow, one line stands for two or three of them. */
 @media (min-width: 60.01rem) and (max-width: 72rem) {
   .thread { --step: 2px; --line: 4px; }
@@ -426,6 +434,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   /* The bird begins at 500 of the 1360 units, so this puts its left end to the edge. */
   .hero .phoenix { position: relative; width: calc(158.14% * var(--bird)); height: auto; margin-left: calc(-58.14% * var(--bird)); }
   .hero .over { display: none; }
+  .bird { --fall: 0px; left: 0; width: calc(100% * var(--bird)); }
   .hero .words { position: relative; bottom: 0; width: auto; padding: 1.25rem 0 1.9rem 2.2rem; }
   /* The pin is at a known share of the bird, and the cord ends as the first turn on the card. */
   .hero .down { --turn: calc(15.5 / 336 * var(--button)); --drop: calc(var(--wide) * 0.2095 * var(--bird)); display: block; position: absolute; z-index: -1; left: var(--turn); top: calc(-1 * var(--drop)); width: calc(var(--wide) * 0.3182 * var(--bird) - var(--turn)); height: var(--drop); overflow: visible; max-width: none; }
@@ -525,6 +534,8 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   html { scroll-behavior: smooth; }
   .laid { stroke-dasharray: 1 1; animation: lay 0.09s calc(0.3s + var(--i) * 0.085s) linear backwards; }
   @keyframes lay { from { stroke-dashoffset: 1; } }
+  .alive .bird canvas { animation: arrive 0.3s; }
+  @keyframes arrive { from { opacity: 0; } }
   .card, .both { transition: --card 0.2s cubic-bezier(0.2, 0.7, 0.3, 1), --tag 0.2s cubic-bezier(0.2, 0.7, 0.3, 1); }
   .card:active, .both:has(:active) { transition-duration: 0.08s; }
   .both .card { transition: none; }

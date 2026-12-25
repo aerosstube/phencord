@@ -34,6 +34,8 @@ DOWNLOAD = f"{GITHUB}/releases/latest/download/"
 FILES = {
     f"{SITE}/style.css": "style.css",
     f"{SITE}/site.js": "site.js",
+    f"{SITE}/new-year.css": "new-year.css",
+    f"{SITE}/new-year.js": "new-year.js",
     f"{SITE}/indexnow.txt": "indexnow.txt",
     "assets/phencord.svg": "media/phencord.svg",
     "assets/phencord-128.png": "media/phencord-128.png",
@@ -626,6 +628,7 @@ def build(url, proofs=(), release=None):
     # Only the pictures that a page or style.css names.
     used = set(re.findall(r"media/([\w-]+\.(?:webp|jpg))", "".join(text for text in files.values() if isinstance(text, str)) + (ROOT / SITE / "style.css").read_text(encoding="utf-8")))
     files |= {f"media/{name}": path for name in sorted(used) if (path := ROOT / SITE / "media" / name).exists()}
+    files |= {f"media/new-year/{path.name}": path for path in sorted((ROOT / SITE / "media/new-year").glob("*.webp"))}
     files["sitemap.xml"] = sitemap(made, url, last_changes(git_log()))
     files["robots.txt"] = f"User-agent: *\nAllow: /\n\nSitemap: {url}sitemap.xml\n"
     return files

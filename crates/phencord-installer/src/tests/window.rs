@@ -58,7 +58,7 @@ use crate::{
 
 /// In the middle of each button, the window has the size of the drawing.
 pub(super) const CARD: [f32; 2] = [628.0, 544.0];
-const TAG: [f32; 2] = [813.0, 544.0];
+pub(super) const TAG: [f32; 2] = [813.0, 544.0];
 /// The left wing, and a place without anything.
 const WING: [f32; 2] = [140.0, 200.0];
 const NOWHERE: [f32; 2] = [400.0, 560.0];

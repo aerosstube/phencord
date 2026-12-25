@@ -516,7 +516,7 @@ impl Render for Installer {
          .track_focus(&self.focus.board)
          .on_key_down(cx.listener(Self::press_key))
          .on_mouse_move(cx.listener(|this, event, _, cx| this.move_pointer(event, cx)))
-         .on_mouse_exit(cx.listener(|this, _, _, _| this.forget_pointer()))
+         .on_mouse_exit(cx.listener(|this, _, _, _| this.leave_board()))
          .on_click(cx.listener(|this, event, _, cx| this.click_board(event, cx)))
          .child(self.pictures(cx.entity()))
          .child(stage)

@@ -131,15 +131,22 @@ impl Winter {
       self.mouse = None;
    }
 
-   pub fn advance(&mut self, dt: f64) {
+   /// Moves the snow on and says whether it goes on moving. While it does not
+   /// snow, only what was swept off falls to its end.
+   pub fn advance(&mut self, dt: f64, is_snowing: bool) -> bool {
       if self.calm {
-         return;
+         return false;
       }
-      self.time += dt;
+      if is_snowing {
+         self.time += dt;
+      }
       for pile in &mut self.piles {
-         pile.grow(dt as f32 * FASTER);
+         if is_snowing {
+            pile.grow(dt as f32 * FASTER);
+         }
          pile.fall(dt as f32);
       }
+      is_snowing || self.piles.iter().any(|pile| !pile.grains().is_empty())
    }
 
    fn edge(which: usize, paper_width: f64) -> Edge {

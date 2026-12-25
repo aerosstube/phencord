@@ -347,11 +347,10 @@ impl Installer {
          let now = Instant::now();
          let since = |at: Instant| now.duration_since(at).as_secs_f64().min(0.05);
          let dt = self.moved_at.map_or(1.0 / 60.0, since);
-         let snowing = self.is_snowing(window);
-         if let Some(winter) = self.winter.as_mut().filter(|_| snowing) {
-            winter.advance(dt);
-         }
-         let moving = self.motion.advance(dt) | snowing;
+         let is_snowing = self.is_snowing(window);
+         let snow = self.winter.as_mut();
+         let snow_moves = snow.is_some_and(|winter| winter.advance(dt, is_snowing));
+         let moving = self.motion.advance(dt) | snow_moves;
          self.moved_at = moving.then_some(now);
          if moving {
             window.request_animation_frame();
@@ -463,6 +462,12 @@ impl Installer {
    pub fn forget_pointer(&mut self) {
       self.pointer = None;
       self.is_over_bird = false;
+   }
+
+   /// The pointer has left the window. Snow lies on the edges of the papers, so
+   /// it is swept by whoever only goes over one of them.
+   pub fn leave_board(&mut self) {
+      self.forget_pointer();
       if let Some(winter) = &mut self.winter {
          winter.forget_mouse();
       }

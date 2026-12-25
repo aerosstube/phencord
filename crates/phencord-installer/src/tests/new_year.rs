@@ -36,6 +36,7 @@ use super::{
    window::{
       CARD,
       Stage,
+      TAG,
       starts,
    },
 };
@@ -57,6 +58,7 @@ use crate::{
    view::quiet_places_for,
    winter::{
       CARD_SNOW,
+      SHEET_SNOW,
       Winter,
       flake_alpha,
       papers,
@@ -563,6 +565,66 @@ fn snow_sweeps_off_card_and_click_passes_through() {
    assert!(snow_mass(&winter) < start_mass * 0.25);
 }
 
+/// The mouse goes down into an open sheet and up again, over the snow on its
+/// edge. Discord starts meanwhile and is in front, and what was swept off does
+/// not stay in the air.
+#[test]
+fn snow_on_a_sheet_is_swept_and_falls_to_its_end() {
+   let mut stage = Stage::with_mode(vec![install(HERE, InstalledBuild::Current)], true, false);
+   stage.click(TAG);
+   for _ in 0..3 {
+      stage.cx.refresh().unwrap();
+      stage.cx.run_until_parked();
+   }
+   let (sheet, view) = stage.read(|installer| {
+      (
+         installer.sheet_at.expect("the sheet is open"),
+         installer.motion.scene.view,
+      )
+   });
+   let at = |y: f64| {
+      let [corner_x, corner_y] = view.corner();
+      point(
+         px(((sheet.x + 150.0) * view.scale() + corner_x) as f32),
+         px(((sheet.y + y) * view.scale() + corner_y) as f32),
+      )
+   };
+   for y in [-60.0, 40.0, -60.0] {
+      stage
+         .cx
+         .simulate_mouse_move(at(y), None, Modifiers::default());
+   }
+   stage.cx.run_until_parked();
+   let grains = |installer: &crate::window::Installer| {
+      installer.winter.as_ref().unwrap().piles[SHEET_SNOW]
+         .grains()
+         .len()
+   };
+   assert!(stage.read(grains) > 0, "the mouse crossed the edge twice");
+
+   stage.cx.deactivate_window();
+   stage.cx.refresh().unwrap();
+   stage.cx.run_until_parked();
+   assert!(stage.read(|installer| installer.requested_frame()));
+
+   let mut winter = Winter::new(false);
+   let spots = papers(true, true, Some(sheet));
+   let now = Instant::now();
+   winter.sweep_at([sheet.x + 150.0, sheet.y - 60.0], now, spots);
+   assert!(winter.sweep_at(
+      [sheet.x + 150.0, sheet.y + 40.0],
+      now + Duration::from_millis(16),
+      spots
+   ));
+   let (time, depth) = (winter.time, winter.piles[CARD_SNOW].stretches(207.0));
+   let frames = (0..200)
+      .take_while(|_| winter.advance(1.0 / 60.0, false))
+      .count();
+   assert!((10..199).contains(&frames), "{frames} frames");
+   assert_eq!(winter.time, time, "it does not snow meanwhile");
+   assert_eq!(winter.piles[CARD_SNOW].stretches(207.0), depth);
+}
+
 /// Test 9 (winter & window side): with reduced motion (`calm`), lying snow
 /// starts full (`Pile::full`), cannot be swept, produces no grains, does not
 /// advance falling snow, and requests zero animation frames.
@@ -594,7 +656,7 @@ fn calm_mode_keeps_full_lying_snow_with_no_falling_snow_or_frames() {
    // Advancing or sweeping in calm mode changes nothing.
    let mut winter = Winter::new(true);
    let before_time = winter.time;
-   winter.advance(1.0);
+   assert!(!winter.advance(1.0, true));
    assert_eq!(winter.time, before_time);
    let papers = papers(true, true, None);
    let now = Instant::now();

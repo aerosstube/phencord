@@ -623,3 +623,87 @@ fn reused_row_leaving_an_active_channel_for_a_quiet_one_requests_refresh() {
    assert_eq!(lab.host.refresh_requests, refreshed + 1);
    assert!(lab.lay_out(&row(7)).is_empty());
 }
+
+#[test]
+fn channel_actions_shows_dots_immediately_and_avoids_mh_duplicate() {
+   let mut lab = Lab::new();
+   lab.send(typing(RUST, MIA));
+
+   let mut actions = node("el", 42, Some(&format!("channel-actions-{RUST}")));
+   actions.view_id = Some(99);
+   let ops = lab.lay_out(&actions);
+   assert!(matches!(&ops[0], UiOp::InsertElement(put) if put.index == 0));
+   assert_eq!(parts(&ops), ["avatar:110000000000000002/0af9", "•••"]);
+
+   // Invalid or zero channel-actions suffixes are ignored.
+   for bad in [
+      "channel-actions-0",
+      "channel-actions-abc",
+      "channel-actions-",
+   ] {
+      assert!(lab.lay_out(&node("el", 1, Some(bad))).is_empty(), "{bad}");
+   }
+
+   // Once channel-actions-* has been observed, legacy mh.kchannel-list. nodes
+   // must not learn rows or draw a duplicate indicator on the parent row.
+   let refreshed = lab.host.refresh_requests;
+   assert!(
+      lab.lay_out(&name_in_row(7, "kch-130000000000000071.2"))
+         .is_empty()
+   );
+   assert_eq!(lab.host.refresh_requests, refreshed);
+   assert!(lab.lay_out(&row(7)).is_empty());
+}
+
+#[test]
+fn guild_rail_notify_does_not_suppress_channel_list_refresh() {
+   let mut lab = Lab::new();
+   let other_guild = LAB + 1;
+   let other_ch: u64 = 130000000000000099;
+   lab.send(ev(
+      "GUILD_CREATE",
+      json!({ "id": other_guild.to_string(), "channels": [{ "id": other_ch.to_string() }] }),
+   ));
+
+   // Server rail views are observed before any channel row has been seen.
+   let mut rail_lab = node("guild", LAB, Some("rail-guild"));
+   rail_lab.view_id = Some(41);
+   assert!(lab.lay_out(&rail_lab).is_empty());
+   let mut rail_other = node("guild", other_guild, Some("rail-guild"));
+   rail_other.view_id = Some(42);
+   assert!(lab.lay_out(&rail_other).is_empty());
+
+   // Typing in RUST has no tracked channel view yet: notifying the guild rail
+   // must still trigger a refresh so the channel list paints.
+   lab.host.notified_views.clear();
+   let refreshed = lab.host.refresh_requests;
+   lab.send(typing(RUST, MIA));
+   assert_eq!(lab.host.notified_views, vec![41]);
+   assert_eq!(lab.host.refresh_requests, refreshed + 1);
+
+   // Once RUST's channel-actions view is recorded, the channel list is notified
+   // directly and no full-window refresh is needed.
+   let mut actions = node("el", 42, Some(&format!("channel-actions-{RUST}")));
+   actions.view_id = Some(99);
+   assert!(!lab.lay_out(&actions).is_empty());
+   lab.host.notified_views.clear();
+   let refreshed = lab.host.refresh_requests;
+   lab.send(typing(RUST, LEO));
+   assert_eq!(lab.host.notified_views, vec![99, 41]);
+   assert_eq!(lab.host.refresh_requests, refreshed);
+
+   // Typing in another (non-visible) guild notifies its rail view without a
+   // full-window refresh.
+   lab.host.notified_views.clear();
+   let refreshed = lab.host.refresh_requests;
+   lab.send(ev(
+      "TYPING_START",
+      json!({
+         "channel_id": other_ch.to_string(),
+         "guild_id": other_guild.to_string(),
+         "user_id": MIA.to_string(),
+      }),
+   ));
+   assert_eq!(lab.host.notified_views, vec![42]);
+   assert_eq!(lab.host.refresh_requests, refreshed);
+}

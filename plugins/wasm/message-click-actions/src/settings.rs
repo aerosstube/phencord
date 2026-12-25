@@ -66,7 +66,8 @@ impl Settings for MessageClickActionsSettings {
          SettingDef {
             key:              "requireModifier".to_owned(),
             label:            "Require Modifier".to_owned(),
-            description:      "Edit or reply on a double-click only while you hold Shift or Ctrl"
+            description:
+               "Edit or reply on a double-click only while you hold Shift or Ctrl. Shift replies to your own message, Ctrl edits it."
                .to_owned(),
             kind:             SettingKind::Bool(false),
             requires_restart: false,

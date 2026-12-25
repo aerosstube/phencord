@@ -52,7 +52,7 @@ pub struct NoTrackSettings {
    #[setting(
       key = "enableSentry",
       label = "Enable Sentry",
-      description = "Let Discord send crash reports. Needs a restart.",
+      description = "Let Discord send crash reports",
       default = false,
       requires_restart = true
    )]

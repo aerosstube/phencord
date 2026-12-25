@@ -89,7 +89,7 @@ impl Settings for ReplaceGoogleSearchSettings {
             key:              "customEngineURL".to_owned(),
             label:            "Custom Engine URL".to_owned(),
             description:
-               "The search address of your own engine. What you search for is added at the end."
+               "The address Custom Engine opens, a public one with https://. What you search for is added at the end."
                   .to_owned(),
             kind:             SettingKind::String(StringSpec {
                default_val: String::new(),

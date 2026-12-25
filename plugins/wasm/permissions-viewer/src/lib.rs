@@ -76,7 +76,7 @@ pub struct PermissionsViewerSettings {
    #[setting(
         key = "permissionsSortOrder",
         label = "Permissions Sort Order",
-        description = "Which role is named when more than one gives the same permission",
+        description = "Which role Copy Permissions names when more than one gives the same permission, and which one View Roles starts with",
         default = "0",
         options = [
             ("Highest Role", "0"),

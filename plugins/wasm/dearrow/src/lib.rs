@@ -93,7 +93,7 @@ pub struct DearrowSettings {
    #[setting(
       key = "dearrowByDefault",
       label = "Dearrow By Default",
-      description = "Replace titles and thumbnails right away. When this is off, a video changes only after you press its button.",
+      description = "Replace titles and thumbnails right away. When this is off, the button of a card changes only its title.",
       default = true,
       requires_restart = false
    )]

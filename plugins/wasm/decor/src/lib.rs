@@ -63,16 +63,16 @@ pub struct DecorSettings {
    #[setting(
       key = "changeDecoration",
       label = "Change Decoration",
-      description = "The code or address of a decoration. It only puts Decor Active on your own profile, where only you see it.",
+      description = "Code or cdn.decor.fieryflames.dev link of a decoration. It only adds Decor Active to your profile, with Agreed To Guidelines on.",
       default = "",
-      placeholder = "Decor preset hash or asset URL",
+      placeholder = "https://cdn.decor.fieryflames.dev/...",
       requires_restart = false
    )]
    pub change_decoration:    String,
    #[setting(
       key = "agreedToGuidelines",
       label = "Agreed To Guidelines",
-      description = "Agree to Decor's guidelines, which hides the line about them on your profile",
+      description = "Agree to Decor's guidelines. This hides the line about them on your profile and lets Change Decoration work.",
       default = false,
       requires_restart = false
    )]

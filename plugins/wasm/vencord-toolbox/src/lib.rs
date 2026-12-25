@@ -85,7 +85,7 @@ fn button(action_id: &str, icon: &str, tooltip: &str, active: bool) -> UiElement
 #[phencord_sdk::plugin_v2(
     id = "vencordToolbox",
     name = "VencordToolbox",
-    description = "Adds a wrench above the chat with shortcuts to the plugins and Phencord settings, a reload of themes and plugins, and a copy of the debug info",
+    description = "Adds a wrench above the chat with shortcuts that open Phencord's settings and plugins, reload settings and themes and copy the debug info",
     authors = ["aerosstube"],
     tags = ["Utility", "Developers"],
     default_enabled = false,

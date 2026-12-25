@@ -85,7 +85,7 @@ fn manifest_matches_catalog() {
    assert_eq!(s.label, "Copy Unicode");
    assert_eq!(
       s.description,
-      "Copy standard emoji as they are. When this is off, some common ones become a name like :alien: instead."
+      "Copy standard emoji from reactions as they are. When this is off, some common ones become a name like :alien: instead."
    );
    assert_eq!(s.kind, SettingKind::Bool(true));
    assert!(!s.requires_restart);

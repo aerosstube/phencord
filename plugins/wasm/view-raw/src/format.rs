@@ -42,7 +42,7 @@ pub struct ViewRawSettings {
    #[setting(
       key = "showRawGuild",
       label = "Show Raw Guild",
-      description = "Add View Raw to the right-click menu of servers and channels",
+      description = "Add View Raw to the right-click menu of servers. Channels have it while this or Show Raw Message is on.",
       default = true
    )]
    pub show_raw_guild:       bool,

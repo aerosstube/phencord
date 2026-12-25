@@ -329,20 +329,15 @@ fn member_colors_stay_on_their_server_and_clear_when_a_role_is_removed() {
    layout_node(&mut h, "channel-list-box", Some(SERVER_A));
    assert_eq!(member_color(&mut h), Some(UiColor::Rgba(TEAL)));
 
-   // Role removed on Server A: member row lays out without a RoleDot.
-   let before_remove = h.host().v1.refresh_requests;
+   // The role goes. Discord lays out only this row, first the dot and then the
+   // name, and the dot does not come.
+   let refreshes = h.host().v1.refresh_requests;
    layout_node(&mut h, "member", Some(PERSON));
-   layout_node(&mut h, "member", Some(OTHER));
-   assert!(h.host().v1.refresh_requests > before_remove);
    assert_eq!(member_color(&mut h), None);
+   assert_eq!(member_color(&mut h), None);
+   assert_eq!(h.host().v1.refresh_requests, refreshes);
 
-   // Same for the last row in the list, flushed at the start of the next frame.
-   layout_node(&mut h, "member", Some(PERSON));
-   dot(&mut h, TEAL, &IN_LIST);
-   assert_eq!(member_color(&mut h), Some(UiColor::Rgba(TEAL)));
-   let before_next_frame = h.host().v1.refresh_requests;
-   layout_node(&mut h, "member", Some(PERSON));
-   layout_node(&mut h, "channel-list-box", Some(SERVER_A));
-   assert!(h.host().v1.refresh_requests > before_next_frame);
-   assert_eq!(member_color(&mut h), None);
+   // The other server is not concerned.
+   layout_node(&mut h, "channel-list-box", Some(SERVER_B));
+   assert_eq!(member_color(&mut h), Some(UiColor::Rgba(PEACH)));
 }

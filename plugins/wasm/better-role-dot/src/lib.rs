@@ -115,12 +115,9 @@ impl Colors {
       old != Some(rgb)
    }
 
-   fn remove(&mut self, name: &Colored) -> bool {
+   fn remove(&mut self, name: &Colored) {
       if self.map.remove(name).is_some() {
          self.order.retain(|existing| existing != name);
-         true
-      } else {
-         false
       }
    }
 }
@@ -212,19 +209,9 @@ fn name_in_text(snap: &UiTextSnapshot, open: Open) -> Option<Colored> {
 pub struct BetterRoleDot {
    enabled:        bool,
    open:           Open,
-   /// Member row laid out without a RoleDot seen inside it yet.
+   /// The member whose row is laid out, until its dot or its name comes.
    pending_member: Option<Colored>,
    colors:         Colors,
-}
-
-impl BetterRoleDot {
-   fn flush_pending_member(&mut self, cx: &mut CxV2<'_, BetterRoleDotSettings>) {
-      if let Some(member) = self.pending_member.take() {
-         if self.colors.remove(&member) {
-            let _ = cx.ui().request_refresh();
-         }
-      }
-   }
 }
 
 impl Plugin for BetterRoleDot {
@@ -301,22 +288,15 @@ impl PluginV2 for BetterRoleDot {
       }
       match (node.id_name.as_deref(), node.id_number) {
          (Some(CHANNEL_LIST_ID), Some(guild)) => {
-            self.flush_pending_member(cx);
             self.open = Open::Guild(guild);
             return Vec::new();
          },
          (Some(DM_LIST_ID), _) => {
-            self.flush_pending_member(cx);
             self.open = Open::Dms;
             return Vec::new();
          },
          (Some(MEMBER_ID), Some(user)) => {
-            self.flush_pending_member(cx);
-            if let Some(member) = member_colored(self.open, user) {
-               if self.colors.map.contains_key(&member) {
-                  self.pending_member = Some(member);
-               }
-            }
+            self.pending_member = member_colored(self.open, user);
             return Vec::new();
          },
          _ => {},
@@ -343,8 +323,17 @@ impl PluginV2 for BetterRoleDot {
       _cx: &mut CxV2<'_, Self::Settings>,
       snap: &UiTextSnapshot,
    ) -> Vec<UiTextOp> {
-      name_in_text(snap, self.open)
-         .and_then(|name| self.colors.map.get(&name))
+      let Some(name) = name_in_text(snap, self.open) else {
+         return Vec::new();
+      };
+      // The dot comes before the name. A row without one has lost its role.
+      if self.pending_member == Some(name) {
+         self.colors.remove(&name);
+      }
+      self
+         .colors
+         .map
+         .get(&name)
          .map(|rgb| UiTextOp::SetColor(UiColor::Rgba((rgb << 8) | 0xFF)))
          .into_iter()
          .collect()

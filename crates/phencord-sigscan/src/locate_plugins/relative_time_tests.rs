@@ -20,6 +20,10 @@ use super::{
 use crate::image::{
    Arch,
    BinaryFormat,
+   BinaryImage,
+   CodeRef,
+   PointerMode,
+   Section,
 };
 
 const FILE: &str = "libdiscord/crates/intl/src/relative.rs";
@@ -99,4 +103,118 @@ fn finds_neither_when_one_is_unclear() {
          assert_eq!(sigs.relative_time_next_rva, None, "{target:?}: {what}");
       }
    }
+}
+
+#[test]
+fn overflowing_unit_table_address_neither_panics_nor_wraps() {
+   // `next` sits at `0x100` and `adr x0, #-0x108` yields
+   // `0xFFFF_FFFF_FFFF_FFF8` (`UNITS[0]`). `UNITS[1..]` sits at VA `0..40`
+   // (below `.text`) so wrapping arithmetic would falsely match and unchecked
+   // addition overflows in debug.
+   let text_va = 0x100u64;
+   let mut text = Vec::new();
+   let mut starts = Vec::new();
+   let branch = |pc: u64, dst: u64| -> u32 {
+      0x9400_0000 | ((((dst as i64 - pc as i64) >> 2) as u32) & 0x03FF_FFFF)
+   };
+
+   // `next` (size 0x90): `adr x0, #-0x108` (`0x10FF_F7C0`), `bl time`, NOPs,
+   // `ret`.
+   let next_va = text_va;
+   starts.push(next_va);
+   let time_va = next_va + 0x90;
+   text.extend_from_slice(&0x10FF_F7C0u32.to_le_bytes());
+   text.extend_from_slice(&branch(next_va + 4, time_va).to_le_bytes());
+   for _ in 0..(0x90 / 4 - 3) {
+      text.extend_from_slice(&0xD503_201Fu32.to_le_bytes());
+   }
+   text.extend_from_slice(&0xD65F_03C0u32.to_le_bytes());
+
+   // `time` (size 0x180).
+   starts.push(time_va);
+   for _ in 0..(0x180 / 4 - 1) {
+      text.extend_from_slice(&0xD503_201Fu32.to_le_bytes());
+   }
+   text.extend_from_slice(&0xD65F_03C0u32.to_le_bytes());
+
+   // `text` (size 0x80): second caller of `time` in `relative.rs`.
+   let caller_va = text_va + text.len() as u64;
+   starts.push(caller_va);
+   text.extend_from_slice(&branch(caller_va, time_va).to_le_bytes());
+   for _ in 0..(0x80 / 4 - 2) {
+      text.extend_from_slice(&0xD503_201Fu32.to_le_bytes());
+   }
+   text.extend_from_slice(&0xD65F_03C0u32.to_le_bytes());
+
+   let unit0 = UNITS[0].to_bits().to_le_bytes();
+   let units_rest: Vec<u8> = UNITS[1..]
+      .iter()
+      .flat_map(|u| u.to_bits().to_le_bytes())
+      .collect();
+   let path_va = 0x20_0000u64;
+   let path_bytes = FILE.as_bytes();
+   let loc_va = 0x30_0000u64;
+   let mut data = Vec::new();
+   data.extend_from_slice(&path_va.to_le_bytes());
+   data.extend_from_slice(&(path_bytes.len() as u64).to_le_bytes());
+   data.extend_from_slice(&100u32.to_le_bytes());
+   data.extend_from_slice(&1u32.to_le_bytes());
+
+   let img = BinaryImage {
+      format:          BinaryFormat::MachO,
+      arch:            Arch::Arm64,
+      base_va:         0,
+      slide:           0,
+      pointer_mode:    PointerMode::Direct,
+      text:            Section {
+         name:       ".text".to_owned(),
+         va:         text_va,
+         bytes:      &text,
+         executable: true,
+      },
+      rodata:          vec![
+         Section {
+            name:       ".rodata.tail".to_owned(),
+            va:         u64::MAX - 7,
+            bytes:      &unit0,
+            executable: false,
+         },
+         Section {
+            name:       ".rodata.wrap".to_owned(),
+            va:         0,
+            bytes:      &units_rest,
+            executable: false,
+         },
+         Section {
+            name:       ".rodata.path".to_owned(),
+            va:         path_va,
+            bytes:      path_bytes,
+            executable: false,
+         },
+      ],
+      data:            vec![Section {
+         name:       ".data".to_owned(),
+         va:         loc_va,
+         bytes:      &data,
+         executable: false,
+      }],
+      function_starts: starts,
+      relocs:          Vec::new(),
+      build_id:        None,
+   };
+   let anchors = RelativeTimeAnchors::collect(&img);
+   let refs = vec![
+      CodeRef {
+         insn_va:   next_va,
+         target_va: loc_va,
+      },
+      CodeRef {
+         insn_va:   caller_va,
+         target_va: loc_va,
+      },
+   ];
+   let mut sigs = Wave3HookSigs::default();
+   populate_relative_time(&img, &anchors, &refs, &mut sigs);
+   assert_eq!(sigs.relative_time_rva, None);
+   assert_eq!(sigs.relative_time_next_rva, None);
 }

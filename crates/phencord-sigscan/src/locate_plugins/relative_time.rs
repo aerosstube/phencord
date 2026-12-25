@@ -112,7 +112,10 @@ fn locate_relative_time(
 fn reads_units(img: &BinaryImage<'_>, f: Func) -> bool {
    decode_func(img, f.0, f.1).into_iter().any(|step| {
       matches!(step.op, StepOp::Addr { target, .. } if (0..).zip(UNITS).all(|(idx, unit)| {
-         img.read_u64(target + idx * 8) == Some(unit.to_bits())
+         target
+            .checked_add(idx * 8)
+            .and_then(|va| img.read_u64(va))
+            == Some(unit.to_bits())
       }))
    })
 }

@@ -375,3 +375,42 @@ fn nothing_is_left_when_every_action_is_off_and_old_messages_are_forgotten() {
    }
    assert!(h.host().ui_targets.is_empty());
 }
+
+#[test]
+fn pending_reply_skips_other_active_channels_and_still_works_in_the_clicked_channel() {
+   let mut h = enabled();
+   without_discord(&mut h);
+   let _ = h.dispatch_incoming(&message(MSG, OTHER_ID, "Bob"));
+   let body = json!({ "content": "hi" }).to_string();
+
+   // Double-click in CH, then switch to another channel: Discord's outgoing
+   // JSON omits channel_id, so active_channel_id must stop a cross-channel
+   // reply reference.
+   assert!(double_click(&mut h, MSG, false, false));
+   h.host_mut().v1.active_channel_id = Some("130000000000000009".to_owned());
+   assert!(matches!(h.dispatch_outgoing(&body), Verdict::Pass));
+
+   // Returning to CH sends the pending reply as expected.
+   h.host_mut().v1.active_channel_id = Some(CH.to_owned());
+   let Verdict::Modified(replied) = h.dispatch_outgoing(&body) else {
+      panic!("expected reply in clicked channel");
+   };
+   let replied: Value = serde_json::from_str(&replied).unwrap();
+   assert_eq!(
+      replied["message_reference"],
+      json!({ "channel_id": CH, "message_id": MSG })
+   );
+
+   // When active_channel_id is unknown (None), double-click reply in the
+   // clicked channel still works.
+   assert!(double_click(&mut h, MSG, false, false));
+   h.host_mut().v1.active_channel_id = None;
+   let Verdict::Modified(fallback) = h.dispatch_outgoing(&body) else {
+      panic!("expected reply when active_channel_id is unknown");
+   };
+   let fallback: Value = serde_json::from_str(&fallback).unwrap();
+   assert_eq!(
+      fallback["message_reference"],
+      json!({ "channel_id": CH, "message_id": MSG })
+   );
+}

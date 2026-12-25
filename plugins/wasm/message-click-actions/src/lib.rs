@@ -431,15 +431,17 @@ impl PluginV2 for MessageClickActions {
 
    fn on_outgoing_message_v2(
       &mut self,
-      _cx: &mut CxV2<'_, Self::Settings>,
+      cx: &mut CxV2<'_, Self::Settings>,
       payload_json: &str,
    ) -> Verdict {
-      let replied = self
-         .reply_to
-         .as_ref()
-         .filter(|_| self.enabled)
-         .and_then(|to| reply::reply_to(payload_json, to));
-      match replied {
+      if !self.enabled {
+         return Verdict::Pass;
+      }
+      let Some(to) = self.reply_to.as_ref() else {
+         return Verdict::Pass;
+      };
+      let active = cx.messages().active_channel_id().ok().flatten();
+      match reply::reply_to(payload_json, to, active.as_deref()) {
          Some(payload) => {
             self.reply_to = None;
             Verdict::Modified(payload)

@@ -149,6 +149,11 @@ fn enable_and_disable_manage_ui_targets_and_state() {
 #[test]
 fn composer_button_uses_allowlisted_bell_icon_and_reflects_state() {
    let mut h = make_harness(false, true);
+   let nobody_may_write = UiNodeSnapshot {
+      child_count: 0,
+      ..composer_node(Some("#general"), None)
+   };
+   assert!(h.dispatch_ui(&nobody_may_write).is_empty());
    let ops_off = h.dispatch_ui(&composer_node(Some("#general"), None));
    assert_eq!(ops_off.len(), 1);
    match &ops_off[0] {

@@ -108,6 +108,11 @@ fn injects_preview_button_using_allowlisted_eye_icon() {
       },
       other => panic!("expected Eye IconButton, got {other:?}"),
    }
+   let nobody_may_write = UiNodeSnapshot {
+      child_count: 0,
+      ..composer_node()
+   };
+   assert!(harness.dispatch_ui(&nobody_may_write).is_empty());
 
    harness.disable();
    assert!(harness.host().ui_targets.is_empty());

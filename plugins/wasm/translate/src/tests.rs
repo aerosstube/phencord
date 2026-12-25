@@ -494,6 +494,11 @@ fn the_button_translates_what_the_box_says() {
    let mut h = Harness::new();
    h.enable().unwrap();
    h.set_setting("sentOutput", SettingValue::String("es".to_owned()));
+   let nobody_may_write = UiNodeSnapshot {
+      child_count: 0,
+      ..node(0)
+   };
+   assert!(h.dispatch_ui(&nobody_may_write).is_empty());
    let ops = h.dispatch_ui(&node(0));
    let [
       UiOp::InsertElement(UiInsert {

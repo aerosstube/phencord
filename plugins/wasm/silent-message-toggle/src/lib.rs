@@ -181,7 +181,8 @@ impl PluginV2 for SilentMessageToggle {
    }
 
    fn on_ui(&mut self, cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
-      if !self.enabled || node.matched_target_idx != 0 {
+      // Where one may not write, Discord leaves the row empty.
+      if !self.enabled || node.matched_target_idx != 0 || node.child_count == 0 {
          return Vec::new();
       }
       let pane_key = find_chat_pane_key(&node.ancestors);

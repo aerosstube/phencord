@@ -395,7 +395,8 @@ impl PluginV2 for Translate {
          return Vec::new();
       }
       match node.matched_target_idx {
-         TARGET_MESSAGE_BOX => vec![chat_bar_button(cx.settings())],
+         // Where one may not write, Discord leaves the row empty.
+         TARGET_MESSAGE_BOX if node.child_count > 0 => vec![chat_bar_button(cx.settings())],
          TARGET_MESSAGE_TEXT => {
             let Some(id) = ancestor_message_id(&node.ancestors) else {
                return Vec::new();

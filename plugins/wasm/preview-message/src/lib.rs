@@ -159,7 +159,8 @@ impl PluginV2 for PreviewMessage {
    }
 
    fn on_ui(&mut self, _cx: &mut CxV2<'_, Self::Settings>, node: &UiNodeSnapshot) -> Vec<UiOp> {
-      if !self.enabled || node.matched_target_idx != 0 {
+      // Where one may not write, Discord leaves the row empty.
+      if !self.enabled || node.matched_target_idx != 0 || node.child_count == 0 {
          return Vec::new();
       }
       vec![UiOp::InsertElement(UiInsert {

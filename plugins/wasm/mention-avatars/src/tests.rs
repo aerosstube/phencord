@@ -428,3 +428,57 @@ fn it_asks_for_what_the_host_calls_it_with() {
       GrantV2::DiscordStoreRead,
    ]);
 }
+
+#[test]
+fn a_member_answer_before_the_user_does_not_hide_their_picture() {
+   let stranger = "100000000000000009";
+   let mut harness = started();
+   hear(&mut harness, &format!("<@{stranger}> <@{MIA}>"));
+
+   // First draw the unknown mention before @Mia so look_up waits for all runs
+   // and only Member queries are sent so far.
+   write(&mut harness, "@Somebody", 0);
+   let of = |id: &str| StoreQuery::Member(GUILD.to_owned(), id.to_owned());
+   assert_eq!(harness.host().store_reads, vec![(1, vec![
+      of(stranger),
+      of(MIA),
+   ])]);
+
+   // The member answer arrives first with no server nickname, while User is
+   // still unknown.
+   let none = [0, 1].map(|query_index| {
+      StoreSnapshotEntry {
+         query_index,
+         found: true,
+         snapshot_json: Some(r#"{ "nick": null }"#.to_owned()),
+      }
+   });
+   harness.dispatch_store_response(1, Ok(&none));
+
+   // Once @Mia draws too, @Somebody must still resolve and ask for User.
+   write(&mut harness, "@Mia", 2);
+   write(&mut harness, "@Somebody", 0);
+   assert_eq!(harness.host().store_reads, vec![
+      (1, vec![of(stranger), of(MIA)]),
+      (2, vec![StoreQuery::User(stranger.to_owned())]),
+   ]);
+   answer(
+      &mut harness,
+      2,
+      Some(json!({ "username": "somebody", "global_name": "Somebody", "avatar": "bb22" })),
+   );
+   write(&mut harness, "@Somebody", 0);
+   assert_eq!(
+      picture(&mut harness, 0).as_deref(),
+      Some("avatar:100000000000000009/bb22")
+   );
+
+   // Once both user and member records are known, a mismatched link text is
+   // still rejected.
+   hear(
+      &mut harness,
+      &format!("||<@{stranger}>|| [@fake](https://a.b)"),
+   );
+   write(&mut harness, "@fake", 6);
+   assert_eq!(picture(&mut harness, 6), None);
+}

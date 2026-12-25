@@ -145,7 +145,9 @@ impl Known {
    /// has told yet.
    pub fn may_be(&self, guild: Option<&str>, mention: &Mention, name: &str) -> bool {
       let all_told = match (guild, mention) {
-         (Some(guild), Mention::User(id)) => self.nicks.contains_key(&member(guild, id)),
+         (Some(guild), Mention::User(id)) => {
+            self.people.contains_key(id) && self.nicks.contains_key(&member(guild, id))
+         },
          _ => false,
       };
       !all_told || self.is_called(guild, mention, name)

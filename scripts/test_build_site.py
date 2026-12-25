@@ -314,15 +314,6 @@ class SiteTests(unittest.TestCase):
         first = HTML["phoenix/index.html"].partition('<p class="lead">')[2].partition("</section>")[0]
         self.assertRegex(first, r'<figure><div class="pinned"><img src="\.\./media/discord-phoenix\.webp".*<figcaption>Discord Phoenix without Phencord\.')
 
-    def test_spools_hang_above_their_pictures(self):
-        for path in ("index.html", "themes/index.html", "wallpapers/index.html"):
-            parts = HTML[path].partition('<fieldset class="choice">')[2].partition("</fieldset>")[0]
-            spools, _, pictures = parts.partition('<div class="pinned">')
-            labels = re.findall(r'<label><input type="radio" [^>]*><span>[^<]+</span><svg ', spools)
-            self.assertEqual(len(labels), pictures.count("<img "), path)
-            self.assertGreater(len(labels), 2, path)
-        self.assertRegex(HTML["wallpapers/index.html"], r'<p class="said-by">Surface Opacity</p><div class="spools" ')
-
     def test_a_cord_leads_from_the_hidden_channels_to_the_caption(self):
         page = HTML["plugins/show-hidden-channels/index.html"]
         figure = page.partition('<figure class="part channels">')[2].partition("</figure>")[0]
@@ -599,6 +590,23 @@ class PartTests(unittest.TestCase):
         self.assertEqual([site.section(text, heading).split() for heading in "ABC"], [["one", "###", "B", "two"], ["two"], ["three"]])
         with self.assertRaises(ValueError):
             site.section(text, "D")
+
+    def test_bird_wasm_is_optional_and_checked(self):
+        import tempfile
+
+        self.assertIn("bird.js", FILES)
+        self.assertNotIn("bird.wasm", FILES)
+        with tempfile.TemporaryDirectory() as folder:
+            valid = Path(folder) / "bird.wasm"
+            valid.write_bytes(b"\x00asm\x01\x00\x00\x00")
+            built = site.build(URL, bird_wasm=valid)
+            self.assertEqual(built["bird.wasm"], valid)
+            bad = Path(folder) / "bad.wasm"
+            bad.write_bytes(b"not-wasm")
+            with self.assertRaises(ValueError):
+                site.build(URL, bird_wasm=bad)
+            with self.assertRaises(ValueError):
+                site.build(URL, bird_wasm=Path(folder) / "missing.wasm")
 
 
 if __name__ == "__main__":

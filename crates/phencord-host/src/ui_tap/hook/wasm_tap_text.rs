@@ -126,11 +126,13 @@ fn find_in_lowered_row(
 }
 
 /// The names from the root to a text. Behind the element of a message stands
-/// `chat-messages-<channel>-<message>`, the name it has for tests, because its
-/// id does not say the channel.
+/// `chat-messages-<channel>-<message>`, the name it has for tests, or
+/// `msg-<message>` from `msg#<id>` when no screen reader adds the automation
+/// id.
 fn path_with_message(
    names: &[Option<&str>],
    ancestors: &[(Option<&str>, Option<&str>, Option<&str>)],
+   message_id: Option<u64>,
 ) -> Vec<String> {
    let has_ids = |name: &&str| {
       name
@@ -139,11 +141,22 @@ fn path_with_message(
    };
    let message = ancestors
       .iter()
-      .find_map(|&(_, name, _)| name.filter(has_ids));
+      .find_map(|&(_, name, _)| name.filter(has_ids))
+      .map(str::to_owned)
+      .or_else(|| {
+         message_id
+            .filter(|&id| id != 0)
+            .map(|id| format!("msg-{id}"))
+      });
    names
       .iter()
       .flatten()
-      .flat_map(|&name| [Some(name), message.filter(|_| name == anchors::LEGACY_MSG)])
+      .flat_map(|&name| {
+         let extra = (name == anchors::LEGACY_MSG)
+            .then_some(message.as_deref())
+            .flatten();
+         [Some(name), extra]
+      })
       .flatten()
       .map(|s| clamp_utf8(s, MAX_SNAPSHOT_STR_BYTES))
       .collect()
@@ -169,7 +182,8 @@ fn place_of(
       Some(InRow::Time) => WitTextContext::Unknown,
       None => infer_text_context(ctx, &ancestors, &names),
    };
-   let mut id_path = path_with_message(&names, &ancestors);
+   let message_id = text.ancestor_message_id();
+   let mut id_path = path_with_message(&names, &ancestors, message_id);
    // Plugins know the author and the time by the ids they have in the other
    // rows.
    let prefix = match in_row {
@@ -177,7 +191,7 @@ fn place_of(
       Some(InRow::Time) => Some(anchors::MESSAGE_TIME_PREFIX),
       _ => None,
    };
-   if let (Some(prefix), Some(message)) = (prefix, text.ancestor_message_id()) {
+   if let (Some(prefix), Some(message)) = (prefix, message_id) {
       id_path.push(format!("{prefix}{message}"));
    }
    for name in TYPING_IN {
@@ -638,12 +652,19 @@ mod tests {
       let list = (Some("chat"), Some("chat-messages-list"), None);
       let plain = ["chat-messages", "msg", "el"];
       assert_eq!(
-         path_with_message(&path, &[(None, None, None), message, list]),
+         path_with_message(&path, &[(None, None, None), message, list], Some(42)),
          ["chat-messages", "msg", "chat-messages-13-42", "el"]
       );
-      assert_eq!(path_with_message(&path, &[list]), plain);
+      assert_eq!(path_with_message(&path, &[list], None), plain);
+      assert_eq!(path_with_message(&path, &[list], Some(0)), plain);
+      assert_eq!(path_with_message(&path, &[list], Some(42)), [
+         "chat-messages",
+         "msg",
+         "msg-42",
+         "el"
+      ]);
       let elsewhere = [Some("member"), Some("name")];
-      assert_eq!(path_with_message(&elsewhere, &[message]), [
+      assert_eq!(path_with_message(&elsewhere, &[message], Some(42)), [
          "member", "name"
       ]);
    }

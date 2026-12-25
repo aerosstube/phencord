@@ -285,3 +285,79 @@ fn editing_out_all_gifs_without_mentioning_gif_clears_cached_captions() {
    h.dispatch_incoming(&json!({ "id": "1001", "content": "never mind", "embeds": [] }).to_string());
    assert_eq!(line(&mut h, "GIF", "chat-row-1001.2.0.0.1"), None);
 }
+
+fn line_path(h: &mut TestHarnessV2<BetterGifAltText>, text: &str, path: &[&str]) -> Option<String> {
+   let ops = h.dispatch_ui_text(&UiTextSnapshot {
+      matched_scope_idx: 0,
+      text:              text.to_owned(),
+      context:           TextContext::Unknown,
+      has_plain_color:   true,
+      id_path:           path.iter().map(|&s| s.to_owned()).collect(),
+      ancestor_divs:     9,
+      runs:              Vec::new(),
+   });
+   match ops.as_slice() {
+      [] => None,
+      [UiTextOp::SetText(text)] => Some(text.clone()),
+      other => panic!("expected one SetText, got {other:?}"),
+   }
+}
+
+#[test]
+fn writes_the_description_below_a_gif_without_chat_row_id() {
+   let mut h = TestHarnessV2::<BetterGifAltText>::new();
+   h.enable().expect("enable");
+   h.dispatch_incoming(&gifs("1001", &[CAT]));
+   let cat = Some("GIF - cat sleeping tired".to_owned());
+
+   // Normal mode without screen reader emits `msg-<id>` and `{}/reveal` without
+   // `chat-row-<id>.<place>`.
+   let normal = ["chat-rows", "msg", "msg-1001", "{}/reveal", "el", "el"];
+   assert_eq!(line_path(&mut h, "GIF", &normal), cat);
+   // Also works if `chat-messages-<ch>-<id>` is present without `chat-row-`.
+   let with_auto = [
+      "chat-rows",
+      "msg",
+      "chat-messages-13-1001",
+      "{}/reveal",
+      "el",
+   ];
+   assert_eq!(line_path(&mut h, "GIF", &with_auto), cat);
+
+   // Never rewrites message text bodies, author/time nodes, or nodes outside
+   // `{}/reveal`.
+   assert_eq!(
+      line_path(&mut h, "GIF", &[
+         "msg",
+         "msg-1001",
+         "{}/reveal",
+         "message-content-1001",
+         "el"
+      ]),
+      None
+   );
+   assert_eq!(
+      line_path(&mut h, "GIF", &[
+         "msg",
+         "msg-1001",
+         "{}/reveal",
+         "one-text",
+         "el"
+      ]),
+      None
+   );
+   assert_eq!(line_path(&mut h, "GIF", &["msg", "msg-1001", "el"]), None);
+   assert_eq!(line_path(&mut h, "Tenor", &normal), None);
+
+   // Distinct multi-GIF messages without `chat-row-` stay untouched rather than
+   // assigning the wrong caption, while `chat-row-` still handles them.
+   h.dispatch_incoming(&gifs("1002", &[CAT, FOX]));
+   assert_eq!(
+      line_path(&mut h, "GIF", &["msg", "msg-1002", "{}/reveal", "el"]),
+      None
+   );
+   assert_eq!(
+      line(&mut h, "GIF", "chat-row-1002.2.0.0.1"),
+      Some("GIF - cat sleeping tired".to_owned())
+   );
+}

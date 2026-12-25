@@ -43,6 +43,12 @@ use state::{
 const COMPOSER: &str = "composer-area";
 const LINE_ABOVE: &str = "Toolbar";
 const TOOLTIPS: &str = "layers-tips";
+/// Elements of the reply bar that Discord always creates even without a screen
+/// reader.
+const REPLY_NAME: &str = "reply-name";
+const REPLY_MENTION_WRAP: &str = "reply-mention-wrap";
+const REPLY_MENTION_ICON: &str = "reply-mention-icon";
+const TARGET_MENTION_ICON: u16 = 2;
 /// The switch by its label, on and off.
 const SWITCH: [&str; 2] = ["Mention ON", "Mention OFF"];
 /// What it says when the mouse is over it.
@@ -52,15 +58,33 @@ const HINTS: [&str; 2] = [
 ];
 
 fn targets() -> Vec<UiTarget> {
-   SWITCH
-      .map(|label| UiTarget::Leaf(UiLeafTarget::Label(label.to_owned())))
-      .into()
+   vec![
+      UiTarget::Leaf(UiLeafTarget::Label(SWITCH[0].to_owned())),
+      UiTarget::Leaf(UiLeafTarget::Label(SWITCH[1].to_owned())),
+      UiTarget::Leaf(UiLeafTarget::Id(REPLY_MENTION_ICON.to_owned())),
+   ]
 }
 
 fn text_scopes() -> Vec<UiTarget> {
    [COMPOSER, TOOLTIPS]
       .map(|id| UiTarget::Leaf(UiLeafTarget::Id(id.to_owned())))
       .into()
+}
+
+/// The `@` icon inside `reply-mention-icon`, recolored when no screen reader
+/// labels the outer button.
+fn icon(on: bool) -> UiElement {
+   let color = UiColor::SemanticToken(if on { "link" } else { "muted" }.to_owned());
+   UiElement::Row(UiBoxSpec {
+      gap_px:     None,
+      padding_px: None,
+      children:   vec![UiLeafElement::Icon(UiIconSpec {
+         icon_name: "At".to_owned(),
+         size_px:   Some(16.0),
+         color:     Some(color),
+         tooltip:   None,
+      })],
+   })
 }
 
 /// The switch as Discord draws it.
@@ -101,13 +125,16 @@ fn switch(on: bool) -> UiElement {
 )]
 #[derive(Debug, Default)]
 pub struct NoReplyMention {
-   enabled:     bool,
-   targets:     ReplyTargets,
+   enabled:             bool,
+   targets:             ReplyTargets,
    /// The name above the message box.
-   replying_to: Option<String>,
+   replying_to:         Option<String>,
    /// The switch above the message box shows the opposite of what Discord
    /// thinks. Off is where it begins, a click turns the ping on.
-   turned:      bool,
+   turned:              bool,
+   /// Whether Discord's own mention toggle is currently OFF (clicked by the
+   /// user so the plugin shows `@ ON` and restores the ping).
+   discord_mention_off: bool,
 }
 
 impl NoReplyMention {
@@ -120,6 +147,15 @@ impl NoReplyMention {
             .any(|s| s.parse::<u64>().ok() == Some(rid))
       });
       (user_listed || role_listed) != settings.should_ping_listed
+   }
+
+   fn is_reply_silenced(&self, cx: &mut CxV2<'_, NoReplyMentionSettings>) -> bool {
+      let name = self.replying_to.as_deref().unwrap_or("");
+      let guild = cx.messages().active_guild_id().ok().flatten();
+      Self::silenced(
+         cx.settings(),
+         self.targets.lookup_name(name, guild.as_deref()),
+      )
    }
 }
 
@@ -194,6 +230,7 @@ impl Plugin for NoReplyMention {
       };
       let mentions = msg.get("allowed_mentions");
       let turned = std::mem::take(&mut self.turned);
+      self.discord_mention_off = false;
       if reference.is_empty() {
          return Verdict::Pass;
       }
@@ -253,23 +290,36 @@ impl PluginV2 for NoReplyMention {
       if !self.enabled {
          return Vec::new();
       }
+      if node.matched_target_idx == TARGET_MENTION_ICON {
+         if node.child_count == 0
+            || node
+               .ancestors
+               .iter()
+               .any(|a| a.label.as_deref().is_some_and(|l| SWITCH.contains(&l)))
+         {
+            return Vec::new();
+         }
+         if !self.is_reply_silenced(cx) {
+            self.turned = false;
+            return Vec::new();
+         }
+         self.turned = true;
+         return vec![
+            UiOp::RemoveChild(node.child_count - 1),
+            UiOp::PushElement(icon(self.discord_mention_off)),
+         ];
+      }
       let label = node.label.as_deref();
       let Some(off) = SWITCH.iter().position(|&s| Some(s) == label) else {
          return Vec::new();
       };
-      let name = self.replying_to.as_deref().unwrap_or("");
-      let guild = cx.messages().active_guild_id().ok().flatten();
       // The sign and the word come last. The mouse over it brings a part more.
-      if node.child_count < 3
-         || !Self::silenced(
-            cx.settings(),
-            self.targets.lookup_name(name, guild.as_deref()),
-         )
-      {
+      if node.child_count < 3 || !self.is_reply_silenced(cx) {
          self.turned = false;
          return Vec::new();
       }
       self.turned = true;
+      self.discord_mention_off = off == 1;
       vec![
          UiOp::RemoveChild(node.child_count - 1),
          UiOp::RemoveChild(node.child_count - 2),
@@ -286,12 +336,38 @@ impl PluginV2 for NoReplyMention {
          return Vec::new();
       }
       if snap.matched_scope_idx == 0 {
-         // The name stands right before the switch.
          let text = snap.text.as_str();
-         if !HINTS.contains(&text)
-            && !["ON", "OFF"].contains(&text)
-            && snap.id_path.iter().any(|name| name.ends_with(LINE_ABOVE))
+         // Without a screen reader, Discord still draws the `"ON"` / `"OFF"`
+         // label inside `reply-mention-wrap`, so flip it in place and sync the
+         // `@` icon color on transitions.
+         if matches!(text, "ON" | "OFF")
+            && snap.id_path.iter().any(|name| name == REPLY_MENTION_WRAP)
          {
+            let discord_off = text == "OFF";
+            let changed = self.discord_mention_off != discord_off;
+            self.discord_mention_off = discord_off;
+            if !self.is_reply_silenced(cx) {
+               self.turned = false;
+               return Vec::new();
+            }
+            self.turned = true;
+            if changed {
+               let _ = cx.ui().request_refresh();
+            }
+            let show_on = discord_off;
+            let color = UiColor::SemanticToken(if show_on { "link" } else { "muted" }.to_owned());
+            return vec![
+               UiTextOp::SetText(if show_on { "ON" } else { "OFF" }.to_owned()),
+               UiTextOp::SetColor(color),
+            ];
+         }
+         // The name stands right before the switch (`reply-name` always, or
+         // under `Toolbar` when a screen reader wraps the bar).
+         let in_reply_name = snap
+            .id_path
+            .iter()
+            .any(|name| name == REPLY_NAME || name.ends_with(LINE_ABOVE));
+         if !HINTS.contains(&text) && !["ON", "OFF"].contains(&text) && in_reply_name {
             let guild = cx.messages().active_guild_id().ok().flatten();
             let known = self.targets.lookup_name(text, guild.as_deref()).0.is_some();
             self.replying_to = known.then(|| text.to_owned());

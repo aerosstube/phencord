@@ -89,6 +89,9 @@ pub struct BackdropConfig {
    /// Blur radius in pixels (0 = sharp).
    pub blur:            f32,
    pub fit:             BackdropFit,
+   /// Snow falls in front of the picture.
+   #[serde(skip_serializing_if = "std::ops::Not::not")]
+   pub snow:            bool,
 }
 
 impl Default for BackdropConfig {
@@ -100,6 +103,7 @@ impl Default for BackdropConfig {
          surface_opacity: 0.72,
          blur:            0.0,
          fit:             BackdropFit::Cover,
+         snow:            false,
       }
    }
 }
@@ -115,6 +119,7 @@ pub struct BackdropTweak {
    pub surface_opacity: Option<f32>,
    pub blur:            Option<f32>,
    pub fit:             Option<BackdropFit>,
+   pub snow:            Option<bool>,
 }
 
 impl BackdropTweak {
@@ -124,6 +129,7 @@ impl BackdropTweak {
       backdrop.surface_opacity = self.surface_opacity.unwrap_or(backdrop.surface_opacity);
       backdrop.blur = self.blur.unwrap_or(backdrop.blur);
       backdrop.fit = self.fit.unwrap_or(backdrop.fit);
+      backdrop.snow = self.snow.unwrap_or(backdrop.snow);
    }
 
    fn sanitize(&mut self) {
@@ -146,6 +152,7 @@ pub enum BackdropChange {
    SurfaceOpacity(f32),
    Blur(f32),
    Fit(BackdropFit),
+   Snow(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +345,7 @@ impl PhencordConfig {
             BackdropChange::SurfaceOpacity(opacity) => backdrop.surface_opacity = opacity,
             BackdropChange::Blur(blur) => backdrop.blur = blur,
             BackdropChange::Fit(fit) => backdrop.fit = fit,
+            BackdropChange::Snow(snow) => backdrop.snow = snow,
          }
          return;
       };
@@ -348,6 +356,7 @@ impl PhencordConfig {
          BackdropChange::SurfaceOpacity(opacity) => tweak.surface_opacity = Some(opacity),
          BackdropChange::Blur(blur) => tweak.blur = Some(blur),
          BackdropChange::Fit(fit) => tweak.fit = Some(fit),
+         BackdropChange::Snow(snow) => tweak.snow = Some(snow),
       }
    }
 

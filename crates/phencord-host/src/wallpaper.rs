@@ -38,6 +38,7 @@ static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
    surface_opacity: None,
    blur:            None,
    fit:             None,
+   snow:            None,
 });
 static LAST_BACKDROP_STATE: Mutex<Option<(PhencordPaths, BackdropConfig, Option<BackdropConfig>)>> =
    Mutex::new(None);
@@ -169,6 +170,9 @@ fn apply_for_active_mode(
       }
       if let Some(fit) = bg.fit {
          effective_bg.fit = fit;
+      }
+      if let Some(snow) = bg.snow {
+         effective_bg.snow = snow && !phencord_backdrop::prefers_less_motion();
       }
    }
    BACKDROP_TWEAK

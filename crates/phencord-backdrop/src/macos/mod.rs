@@ -9,6 +9,7 @@
 #[macro_use]
 pub(crate) mod objc;
 mod metal;
+mod snow;
 mod view;
 
 use std::{
@@ -26,6 +27,7 @@ use std::{
 
 use anyhow::Result;
 use phencord_common::BackdropConfig;
+pub(crate) use snow::prefers_less_motion;
 
 use self::{
    metal::{
@@ -177,6 +179,7 @@ fn render_worker(state: Arc<WorkerState>) {
       let mut probe = WindowProbe {
          device:    metal.device,
          enable:    enabled,
+         snow:      cfg.snow,
          layer:     ptr::null_mut(),
          window:    0,
          width_px:  0,

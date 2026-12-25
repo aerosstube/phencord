@@ -2,6 +2,7 @@
 //! Discord's DirectComposition `HWND`, synced via `SetWinEventHook`, ~0% idle
 //! CPU).
 
+mod snow;
 mod sync;
 pub(crate) mod win32;
 mod win32_helpers;
@@ -27,6 +28,7 @@ use std::{
 
 use anyhow::Result;
 use phencord_common::BackdropConfig;
+pub(crate) use snow::prefers_less_motion;
 use sync::sync_on_worker;
 use win32::{
    BeginPaint,
@@ -305,6 +307,12 @@ unsafe extern "system" fn wnd_proc(
 ) -> isize {
    catch_unwind(AssertUnwindSafe(|| {
       match msg {
+         WM_TIMER if wparam == snow::TIMER_ID => {
+            // SAFETY: Dispatched on the backdrop worker thread for our owned
+            // `hwnd`.
+            unsafe { snow::step(hwnd) };
+            0
+         },
          WM_APP_SYNC | WM_TIMER => {
             // SAFETY: Dispatched on the backdrop worker thread for our owned
             // `hwnd`.

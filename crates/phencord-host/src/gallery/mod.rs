@@ -51,6 +51,7 @@ use phencord_themes::{
    built_in::{
       BUILT_IN,
       BuiltInTheme,
+      NEW_YEAR,
       built_in,
    },
    css::{
@@ -137,11 +138,11 @@ pub(crate) fn entries(paths: &PhencordPaths, mode: ThemeMode, refresh: fn()) -> 
       .read()
       .unwrap_or_else(PoisonError::into_inner)
       .clone()
-      .unwrap_or_else(|| Arc::new(own_themes(supports_wallpaper)))
+      .unwrap_or_else(|| Arc::new(own_themes(supports_wallpaper, crate::holiday::is_now())))
 }
 
-fn own_themes(supports_wallpaper: bool) -> Vec<Entry> {
-   BUILT_IN
+fn own_themes(supports_wallpaper: bool, holidays: bool) -> Vec<Entry> {
+   let mut themes: Vec<Entry> = BUILT_IN
       .iter()
       .map(|theme| {
          Entry {
@@ -155,7 +156,12 @@ fn own_themes(supports_wallpaper: bool) -> Vec<Entry> {
             kind:  Kind::Theme,
          }
       })
-      .collect()
+      .collect();
+   // Around New Year everybody looks for this one.
+   if holidays {
+      themes.sort_by_key(|theme| theme.file != NEW_YEAR);
+   }
+   themes
 }
 
 #[cfg(test)]
@@ -164,7 +170,7 @@ fn list(paths: &PhencordPaths) -> Vec<Entry> {
 }
 
 pub(crate) fn list_for(paths: &PhencordPaths, supports_wallpaper: bool) -> Vec<Entry> {
-   let mut list = own_themes(supports_wallpaper);
+   let mut list = own_themes(supports_wallpaper, crate::holiday::is_now());
    let mut used: HashSet<String> = BUILT_IN
       .iter()
       .flat_map(|theme| {

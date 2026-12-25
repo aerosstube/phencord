@@ -8,6 +8,7 @@ use std::{
    sync::{
       Arc,
       Mutex,
+      OnceLock,
       PoisonError,
    },
    time::{
@@ -75,9 +76,11 @@ fn holidays_at(unix: u64, zone: &LocalZone) -> Option<i32> {
    holidays_of(year.try_into().ok()?, month, day)
 }
 
-/// Whether today is one of the days around New Year.
+/// Whether Discord was started on one of the days around New Year. It stays the
+/// same until the next start, so nothing changes its place under the mouse.
 pub(crate) fn is_now() -> bool {
-   holidays_now().is_some()
+   static IS_NOW: OnceLock<bool> = OnceLock::new();
+   *IS_NOW.get_or_init(|| holidays_now().is_some())
 }
 
 fn holidays_now() -> Option<i32> {

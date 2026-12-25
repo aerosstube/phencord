@@ -75,6 +75,25 @@ fn noise_decoded(width: u32, height: u32) -> DecodedImage {
 }
 
 #[test]
+fn new_year_hangs_first_only_in_the_holidays() {
+   let files = |holidays| -> Vec<String> {
+      own_themes(true, holidays)
+         .into_iter()
+         .map(|theme| theme.file)
+         .collect()
+   };
+   let (usual, in_holidays) = (files(false), files(true));
+   assert!(usual.iter().eq(BUILT_IN.iter().map(|theme| theme.file)));
+   assert_eq!(in_holidays[0], NEW_YEAR);
+   assert_ne!(usual[0], NEW_YEAR);
+   assert!(
+      in_holidays[1..]
+         .iter()
+         .eq(usual.iter().filter(|file| *file != NEW_YEAR))
+   );
+}
+
+#[test]
 fn a_name_that_is_taken_gets_a_number() {
    let folder = Folder::new("free-name");
    assert_eq!(free_name(&folder.0, "sea.theme.css"), "sea.theme.css");

@@ -70,6 +70,7 @@ pub fn validate_pseudo_image_rel(raw: &str) -> Result<(), String> {
 /// root folder: checks prefix/extension rules, containment inside `paths.root`,
 /// regular file <= 16 MiB, and valid PNG/JPEG/WebP header <= 8192 px per side.
 pub fn resolve_pseudo_image_path(paths: &PhencordPaths, raw: &str) -> Result<String, String> {
+   let raw = raw.trim();
    validate_pseudo_image_rel(raw)?;
    let resolved = paths
       .resolve_contained(raw)

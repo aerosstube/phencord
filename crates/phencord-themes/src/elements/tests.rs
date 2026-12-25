@@ -1661,16 +1661,7 @@ fn parses_phencord_pick_resolves_paths_and_picks_by_instance_key() {
 
 #[test]
 fn content_takes_words_of_every_language() {
-   for text in [
-      "🎄",
-      " • ",
-      "Привет",
-      "a🎄",
-      "ab🎄",
-      "é🎄",
-      "日本",
-      "url(ж",
-   ] {
+   for text in ["🎄", " • ", "Привет", "a🎄", "ab🎄", "é🎄", "日本", "url(ж"] {
       let rules = parse_dark(&format!("#x::before {{ content: \"{text}\"; }}"));
       assert!(rules.problems.is_empty(), "{text}: {:?}", rules.problems);
       assert_eq!(rules.rules[0].style.content.as_deref(), Some(text));

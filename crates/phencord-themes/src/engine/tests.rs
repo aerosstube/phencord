@@ -409,6 +409,13 @@ fn reload_resolves_pseudo_images_once_enforces_security_and_never_touches_disk_d
       );
    }
 
+   // Spaces around a path belong to nobody's file name.
+   assert_eq!(
+      resolve_pseudo_image_path(&paths, " backgrounds/new-year/panel.png "),
+      resolve_pseudo_image_path(&paths, "backgrounds/new-year/panel.png")
+   );
+   assert!(resolve_pseudo_image_path(&paths, "backgrounds/new-year/panel.png").is_ok());
+
    // Traversal and symlink escape out of Phencord root are rejected.
    assert!(resolve_pseudo_image_path(&paths, "../outside/secret.png").is_err());
    #[cfg(unix)]

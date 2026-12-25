@@ -26,6 +26,7 @@ mod composer_decode;
 mod composer_hooks;
 mod composer_offsets;
 mod expression_view;
+mod expression_view_decode;
 #[cfg(test)] mod expression_view_tests;
 mod media_address;
 #[cfg(test)] mod media_address_tests;

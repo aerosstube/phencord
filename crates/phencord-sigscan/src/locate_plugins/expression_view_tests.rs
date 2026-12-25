@@ -29,6 +29,42 @@ const EMOJI_WIN: &str =
    "libdiscord/desktop/discord-desktop-expression-picker-view/src\\legacy_emoji.rs";
 const HINT: &str = "SEARCH_FOR_SUPER_REACTION";
 
+/// Saves `sret` in the prologue (`mov x20, x8` / `mov rbx, rcx` / `mov r15,
+/// rdi`).
+const SAVE_SRET: [Op; 3] = [
+   Op::Arm(&[0xAA08_03F4]),
+   Op::Pe(&[0x48, 0x89, 0xCB]),
+   Op::Elf(&[0x49, 0x89, 0xFF]),
+];
+/// Saves `(arg0, arg1, arg2)` before the first call in `gif_load`.
+const SAVE_THREE_ARGS: [Op; 3] = [
+   // mov x22, x2; mov x21, x1; mov x19, x0
+   Op::Arm(&[0xAA02_03F6, 0xAA01_03F5, 0xAA00_03F3]),
+   // mov r15, r8; mov [rbp+0x20], rdx; mov rbx, rcx
+   Op::Pe(&[0x4D, 0x89, 0xC7, 0x48, 0x89, 0x55, 0x20, 0x48, 0x89, 0xCB]),
+   // mov r12, rdx; mov r14, rsi; mov rbx, rdi
+   Op::Elf(&[0x49, 0x89, 0xD4, 0x49, 0x89, 0xF6, 0x48, 0x89, 0xFB]),
+];
+/// Stores `Option::<Query>::None` (`-1`) into the `arg1` slot before calling
+/// `gif_load`.
+const PASS_NONE_QUERY: [Op; 3] = [
+   // mov x8, #-1; str x8, [sp, #0x40]; add x1, sp, #0x40
+   Op::Arm(&[0x9280_0008, 0xF900_23E8, 0x9101_03E1]),
+   // lea rdx, [rbp+0x40]; mov qword ptr [rdx], -1
+   Op::Pe(&[
+      0x48, 0x8D, 0x55, 0x40, 0x48, 0xC7, 0x02, 0xFF, 0xFF, 0xFF, 0xFF,
+   ]),
+   // lea rsi, [rsp+0x40]; mov qword ptr [rsi], -1
+   Op::Elf(&[
+      0x48, 0x8D, 0x74, 0x24, 0x40, 0x48, 0xC7, 0x06, 0xFF, 0xFF, 0xFF, 0xFF,
+   ]),
+];
+/// Conditional branch (`cbz w8, +4` / `jne +0`).
+const COND_BRANCH: [Op; 3] = [
+   Op::Arm(&[0x3400_0028]),
+   Op::Pe(&[0x75, 0x00]),
+   Op::Elf(&[0x75, 0x00]),
+];
 /// `picker[0x47F..0x481] = [1, 0xFF]`, on Linux `[2, 0xFF]`.
 const HOME_PAGE: [Op; 3] = [
    // add x8, x20, #0x47f; mov w9, #0xff01; strh w9, [x8]
@@ -82,47 +118,65 @@ fn pickers(gif: &'static str, emoji: &'static str) -> Prog {
    vec![
       (
          "gif_new",
-         body(&[&[Op::Loc(gif), Op::Pad(0x200)], &HOME_PAGE, &COPY_GIF, &[
-            Op::Call("gif_load"),
-            Op::Call("gif_search"),
-            Op::Call("copy"),
+         body(&[
+            &SAVE_SRET,
+            &[Op::Loc(gif), Op::Pad(0x200)],
+            &HOME_PAGE,
+            &PASS_NONE_QUERY,
+            &[Op::Call("gif_load"), Op::Call("gif_search")],
+            &COPY_GIF,
+            &[Op::Call("copy")],
+         ]),
+      ),
+      (
+         "gif_load",
+         body(&[&SAVE_THREE_ARGS, &[
+            Op::Loc(gif),
+            Op::Loc2(gif),
+            Op::Pad(0x100),
          ]]),
       ),
-      ("gif_load", vec![
-         Op::Loc(gif),
-         Op::Loc2(gif),
-         Op::Pad(0x100),
-      ]),
-      ("gif_search", vec![Op::Loc(gif), Op::Pad(0x100)]),
+      (
+         "gif_search",
+         body(&[&SAVE_THREE_ARGS, &[Op::Loc(gif), Op::Pad(0x100)]]),
+      ),
       // Not called by the constructor.
-      ("gif_next_page", vec![
-         Op::Loc(gif),
-         Op::Loc2(gif),
-         Op::Pad(0x100),
-      ]),
+      (
+         "gif_next_page",
+         body(&[&SAVE_THREE_ARGS, &[
+            Op::Loc(gif),
+            Op::Loc2(gif),
+            Op::Pad(0x100),
+         ]]),
+      ),
       // Goes back to the home page, copies nothing.
       (
          "gif_show_home",
-         body(&[&[Op::Loc(gif), Op::Pad(0x200)], &HOME_PAGE]),
+         body(&[&SAVE_SRET, &[Op::Loc(gif), Op::Pad(0x200)], &HOME_PAGE]),
       ),
       // Moves a finished picker.
       (
          "gif_move",
-         body(&[&[Op::Loc(gif), Op::Pad(0x200)], &COPY_GIF, &[Op::Call(
-            "copy",
-         )]]),
+         body(&[&SAVE_SRET, &[Op::Loc(gif), Op::Pad(0x200)], &COPY_GIF, &[
+            Op::Call("copy"),
+         ]]),
       ),
       (
          "emoji_new",
-         body(
-            &[&[Op::Loc(emoji), Op::Pad(0x200)], &COPY_EMOJI, &[Op::Call(
-               "copy",
-            )]],
-         ),
+         body(&[
+            &SAVE_SRET,
+            &[Op::Loc(emoji), Op::Pad(0x200)],
+            &COPY_EMOJI,
+            &[Op::Call("copy")],
+         ]),
       ),
       (
          "emoji_draw",
-         body(&[&[Op::Loc(emoji), Op::Pad(0x200)], &COPY_GIF]),
+         body(
+            &[&SAVE_SRET, &[Op::Loc(emoji), Op::Pad(0x200)], &COPY_GIF, &[
+               Op::Call("copy"),
+            ]],
+         ),
       ),
       (
          "emoji_hint",
@@ -139,7 +193,10 @@ fn pickers(gif: &'static str, emoji: &'static str) -> Prog {
          Op::Call("draws_switch"),
          Op::Call("copy"),
       ]),
-      ("sends_burst", body(&[&SWITCH_READ, &[Op::Call("copy")]])),
+      (
+         "sends_burst",
+         body(&[&SWITCH_READ, &COND_BRANCH, &[Op::Call("copy")]]),
+      ),
       ("draws_switch", body(&[&SWITCH_READ, &[Op::Pad(0x100)]])),
       ("copy", vec![Op::Pad(0x20)]),
    ]
@@ -200,6 +257,13 @@ fn a_second_match_finds_nothing() {
 fn an_unclear_loader_is_no_gif_picker() {
    for target in targets() {
       let mut program = pickers(GIF, EMOJI);
+      let gif_new = program.iter_mut().find(|(n, _)| *n == "gif_new").unwrap();
+      let pos = gif_new
+         .1
+         .iter()
+         .position(|op| *op == Op::Call("gif_search"))
+         .unwrap();
+      gif_new.1.splice(pos..pos, PASS_NONE_QUERY);
       let search = program
          .iter_mut()
          .find(|(n, _)| *n == "gif_search")
@@ -235,5 +299,218 @@ fn a_missing_part_finds_nothing_of_that_picker() {
          ),
       );
       assert!(!sigs.has_gif_view() && !sigs.has_emoji_view(), "{target:?}");
+   }
+}
+
+#[test]
+fn gif_load_requires_none_query_and_three_saved_args() {
+   for target in targets() {
+      // Missing `-1` query setup at call site in `gif_new`.
+      let mut no_none = pickers(GIF, EMOJI);
+      let gif_new = no_none.iter_mut().find(|(n, _)| *n == "gif_new").unwrap();
+      gif_new.1 = body(&[
+         &SAVE_SRET,
+         &[Op::Loc(GIF), Op::Pad(0x200)],
+         &HOME_PAGE,
+         &[Op::Call("gif_load"), Op::Call("gif_search")],
+         &COPY_GIF,
+         &[Op::Call("copy")],
+      ]);
+      let (sigs, _) = scan(target, &no_none);
+      assert_eq!(
+         sigs.gif_view_load_rva, None,
+         "{target:?}: missing None query"
+      );
+
+      // `gif_load` saves only 2 args (`arg0` and `arg2`, omitting `arg1`).
+      let mut two_args = pickers(GIF, EMOJI);
+      let load = two_args.iter_mut().find(|(n, _)| *n == "gif_load").unwrap();
+      load.1 = vec![
+         Op::Arm(&[0xAA02_03F6, 0xAA00_03F3]),
+         Op::Pe(&[0x4D, 0x89, 0xC7, 0x48, 0x89, 0xCB]),
+         Op::Elf(&[0x49, 0x89, 0xD4, 0x48, 0x89, 0xFB]),
+         Op::Loc(GIF),
+         Op::Loc2(GIF),
+         Op::Pad(0x100),
+      ];
+      let (sigs, _) = scan(target, &two_args);
+      assert_eq!(
+         sigs.gif_view_load_rva, None,
+         "{target:?}: only two saved args"
+      );
+   }
+}
+
+#[test]
+fn emoji_view_requires_sret_and_copy_call() {
+   for target in targets() {
+      // No `sret` save in `emoji_new`.
+      let mut no_sret = pickers(GIF, EMOJI);
+      let emoji_new = no_sret.iter_mut().find(|(n, _)| *n == "emoji_new").unwrap();
+      emoji_new.1 = body(
+         &[&[Op::Loc(EMOJI), Op::Pad(0x200)], &COPY_EMOJI, &[Op::Call(
+            "copy",
+         )]],
+      );
+      let (sigs, _) = scan(target, &no_sret);
+      assert_eq!(sigs.emoji_view_new_rva, None, "{target:?}: no sret");
+
+      // `MovImm` into `arg2` without a following call.
+      let mut no_call = pickers(GIF, EMOJI);
+      let emoji_new = no_call.iter_mut().find(|(n, _)| *n == "emoji_new").unwrap();
+      emoji_new.1 = body(&[&SAVE_SRET, &[Op::Loc(EMOJI), Op::Pad(0x200)], &COPY_EMOJI]);
+      let (sigs, _) = scan(target, &no_call);
+      assert_eq!(sigs.emoji_view_new_rva, None, "{target:?}: no copy call");
+   }
+   // PE `__chkstk` probe (`mov eax, imm; call __chkstk`) before saving `sret`
+   // still resolves.
+   for target in targets()
+      .into_iter()
+      .filter(|(fmt, _)| *fmt == BinaryFormat::Pe)
+   {
+      let mut prog = pickers(GIF, EMOJI);
+      let emoji_new = prog.iter_mut().find(|(n, _)| *n == "emoji_new").unwrap();
+      emoji_new.1 = body(&[
+         &[Op::Pe(&[0xB8, 0x68, 0x31, 0x00, 0x00]), Op::Call("copy")],
+         &SAVE_SRET,
+         &[Op::Loc(EMOJI), Op::Pad(0x200)],
+         &COPY_EMOJI,
+         &[Op::Call("copy")],
+      ]);
+      let (sigs, names) = scan(target, &prog);
+      assert_eq!(sigs.emoji_view_new_rva, names.at("emoji_new"), "{target:?}");
+   }
+}
+
+#[test]
+fn sends_burst_rejects_mutators_extra_args_and_branchless_helpers() {
+   for target in targets() {
+      let cases: [(&str, Vec<Op>); 4] = [
+         (
+            "mutates arg0",
+            body(&[&SWITCH_READ, &COND_BRANCH, &[
+               // strb wzr, [x0, #0x10] / mov byte ptr [rcx+0x10], 0 / mov byte
+               // ptr [rdi+0x10], 0
+               Op::Arm(&[0x3900_401F]),
+               Op::Pe(&[0xC6, 0x41, 0x10, 0x00]),
+               Op::Elf(&[0xC6, 0x47, 0x10, 0x00]),
+               Op::Call("copy"),
+            ]]),
+         ),
+         (
+            "reads second argument",
+            body(&[
+               &[
+                  // mov x19, x1 / mov r14, rdx / mov r14, rsi
+                  Op::Arm(&[0xAA01_03F3]),
+                  Op::Pe(&[0x49, 0x89, 0xD6]),
+                  Op::Elf(&[0x49, 0x89, 0xF6]),
+               ],
+               &SWITCH_READ,
+               &COND_BRANCH,
+               &[Op::Call("copy")],
+            ]),
+         ),
+         (
+            "no conditional branch",
+            body(&[&SWITCH_READ, &[Op::Call("copy")]]),
+         ),
+         (
+            "reads burst only after call clobbered arg0",
+            body(&[&[Op::Call("copy")], &SWITCH_READ, &COND_BRANCH]),
+         ),
+      ];
+      for (what, ops) in cases {
+         let mut prog = pickers(GIF, EMOJI);
+         let sends = prog.iter_mut().find(|(n, _)| *n == "sends_burst").unwrap();
+         sends.1 = ops;
+         let (sigs, _) = scan(target, &prog);
+         assert_eq!(sigs.emoji_view_sends_burst_rva, None, "{target:?}: {what}");
+      }
+   }
+}
+
+#[test]
+fn byte_reads_checks_arch_base_register_and_index_clobber() {
+   // ARM64: ldrb from wrong base `x1` instead of `x0`, or overwritten index
+   // reg.
+   for (what, words) in [
+      ("wrong base register x1", &[0x5282_B448u32, 0x3868_6828][..]),
+      ("index register overwritten by mov imm", &[
+         0x5282_B448,
+         0x5280_0208,
+         0x3868_6808,
+      ]),
+      ("index register overwritten by mov reg", &[
+         0x5282_B448,
+         0xAA14_03E8,
+         0x3868_6808,
+      ]),
+   ] {
+      let mut prog = pickers(GIF, EMOJI);
+      let sends = prog.iter_mut().find(|(n, _)| *n == "sends_burst").unwrap();
+      sends.1 = body(&[&[Op::Arm(words)], &COND_BRANCH, &[Op::Call("copy")]]);
+      let (sigs, _) = scan((BinaryFormat::MachO, Arch::Arm64), &prog);
+      assert_eq!(sigs.emoji_view_sends_burst_rva, None, "arm64: {what}");
+   }
+
+   // Sibling branch in `emoji_hint` overwrites `picker` before jumping away;
+   // the branch target still reads `burst`.
+   for target in targets() {
+      let mut prog = pickers(GIF, EMOJI);
+      let hint = prog.iter_mut().find(|(n, _)| *n == "emoji_hint").unwrap();
+      hint.1 = vec![
+         // ldrb w9, [x0, #0xd8]; cbz w9, +12; mov x0, #0; b +12; mov w9,
+         // #0x15a2; ldrb w9, [x0, x9]
+         Op::Arm(&[
+            0x3943_6009,
+            0x3400_0069,
+            0xD280_0000,
+            0x1400_0003,
+            0x5282_B449,
+            0x3869_6809,
+         ]),
+         // cmp byte [rdx+0xd8], 0; je +4; xor edx, edx; jmp +7; cmp byte
+         // [rdx+0x15a2], 1
+         Op::Pe(&[
+            0x80, 0xBA, 0xD8, 0x00, 0x00, 0x00, 0x00, 0x74, 0x04, 0x31, 0xD2, 0xEB, 0x07, 0x80,
+            0xBA, 0xA2, 0x15, 0x00, 0x00, 0x01,
+         ]),
+         // cmp byte [rsi+0xd8], 0; je +4; xor esi, esi; jmp +7; cmp byte
+         // [rsi+0x15a2], 1
+         Op::Elf(&[
+            0x80, 0xBE, 0xD8, 0x00, 0x00, 0x00, 0x00, 0x74, 0x04, 0x31, 0xF6, 0xEB, 0x07, 0x80,
+            0xBE, 0xA2, 0x15, 0x00, 0x00, 0x01,
+         ]),
+         Op::Str(HINT),
+         Op::Pad(0x80),
+      ];
+      let (sigs, names) = scan(target, &prog);
+      assert_eq!(sigs.emoji_view_new_rva, names.at("emoji_new"), "{target:?}");
+      assert_eq!(sigs.emoji_view_burst_off, Some(0x15A2), "{target:?}");
+   }
+
+   // x86-64: raw bytes matching an ARM64 `ldrb` encoding after `mov esi,
+   // 0x15a2` must NOT be decoded as an ARM64 byte read.
+   for target in targets().into_iter().filter(|(_, a)| *a == Arch::X64) {
+      let mut prog = pickers(GIF, EMOJI);
+      let sends = prog.iter_mut().find(|(n, _)| *n == "sends_burst").unwrap();
+      sends.1 = body(&[
+         &[
+            // mov esi, 0x15a2; and [rax], cl; cmp al, al (word 0x3866_0820:
+            // rn=1, rm=6)
+            Op::Pe(&[0xBE, 0xA2, 0x15, 0x00, 0x00, 0x20, 0x08, 0x66, 0x38, 0xC0]),
+            // mov esi, 0x15a2; clc; or [rsi+0x38], ah (word 0x3866_08F8: rn=7,
+            // rm=6)
+            Op::Elf(&[0xBE, 0xA2, 0x15, 0x00, 0x00, 0xF8, 0x08, 0x66, 0x38]),
+         ],
+         &COND_BRANCH,
+         &[Op::Call("copy")],
+      ]);
+      let (sigs, _) = scan(target, &prog);
+      assert_eq!(
+         sigs.emoji_view_sends_burst_rva, None,
+         "{target:?}: x64 bytes must not decode as arm64 ldrb"
+      );
    }
 }

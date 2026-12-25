@@ -28,7 +28,14 @@ use super::{
       Func,
       size,
    },
-   composer_offsets::is_arm64_ldrb_reg,
+   expression_view_decode::{
+      byte_reads,
+      keeps_three_args,
+      passes_none_query,
+      reads_only_arg0,
+      saves_sret,
+      writes_reg,
+   },
    wave3::Wave3HookSigs,
    wave3b_part2::{
       location_slots_either,
@@ -44,6 +51,7 @@ use crate::{
       arg2_reg,
       decode_func,
       func_calls,
+      through_outlined,
    },
    image::{
       Arch,
@@ -124,8 +132,8 @@ pub(crate) fn populate_expression_view(
    }
 }
 
-/// The only function of `gif.rs` that writes the home page into a picker and
-/// copies a picker which ends right behind this byte.
+/// The only `sret` function of `gif.rs` that writes the home page into a
+/// picker and copies a picker which ends right behind this byte.
 fn locate_gif_view(
    img: &BinaryImage<'_>,
    anchors: &ExpressionViewAnchors,
@@ -137,6 +145,9 @@ fn locate_gif_view(
          continue;
       }
       let steps = decode_func(img, f.0, f.1);
+      if !saves_sret(img, &steps) {
+         continue;
+      }
       let lens = copied_lens(img, &steps);
       for page in home_page_writes(&steps) {
          for &len in lens.iter().filter(|&&len| ends_with(len, page)) {
@@ -148,17 +159,25 @@ fn locate_gif_view(
 }
 
 /// `load(&mut picker, Option<Query>, cx)` asks for the GIFs of the page on
-/// screen. The constructor calls two functions of `gif.rs`, this one is known
-/// by two places of the file in it, the other one has a single place.
+/// screen. The constructor calls it with `None` (`-1`) for the query, and the
+/// callee saves all three arguments and spans at least two locations of
+/// `gif.rs`.
 fn locate_gif_load(
    img: &BinaryImage<'_>,
    anchors: &ExpressionViewAnchors,
    all_refs: &[CodeRef],
    new: Func,
 ) -> Option<Func> {
-   let called: HashSet<u64> = func_calls(img, new.0, new.1)
-      .into_iter()
-      .map(|(_, to)| to)
+   let new_steps = decode_func(img, new.0, new.1);
+   let called_with_none: HashSet<u64> = new_steps
+      .iter()
+      .enumerate()
+      .filter_map(|(idx, step)| {
+         let StepOp::Call { target } = step.op else {
+            return None;
+         };
+         passes_none_query(img, &new_steps[..idx]).then(|| through_outlined(img, target))
+      })
       .collect();
    let places = |f: Func| {
       all_refs
@@ -171,7 +190,7 @@ fn locate_gif_load(
    unique(
       owner_funcs_all(img, all_refs, &[&anchors.gif_rs])
          .into_iter()
-         .filter(|&f| called.contains(&f.0) && places(f) >= 2)
+         .filter(|&f| called_with_none.contains(&f.0) && places(f) >= 2 && keeps_three_args(img, f))
          .collect(),
    )
 }
@@ -183,7 +202,7 @@ struct EmojiTail {
 }
 
 /// The hint in the search box tells where the switch is, the constructor is the
-/// only function of `legacy_emoji.rs` that copies a picker ending there.
+/// only `sret` function of `legacy_emoji.rs` that copies a picker ending there.
 fn locate_emoji_view(
    img: &BinaryImage<'_>,
    anchors: &ExpressionViewAnchors,
@@ -201,7 +220,11 @@ fn locate_emoji_view(
       if !NEW_SIZE_RANGE.contains(&size(f)) {
          continue;
       }
-      for len in copied_lens(img, &decode_func(img, f.0, f.1)) {
+      let steps = decode_func(img, f.0, f.1);
+      if !saves_sret(img, &steps) {
+         continue;
+      }
+      for len in copied_lens(img, &steps) {
          if ends_with(len, tail.burst as u64) {
             found.insert((f, len as usize, tail));
          }
@@ -211,7 +234,8 @@ fn locate_emoji_view(
 }
 
 /// `sends_burst(&picker) -> bool` asks the switch first, then the account. The
-/// picker calls it for every pick, and it is the only such small function.
+/// picker calls it for every pick, and it is the only such read-only 1-arg
+/// helper.
 fn locate_sends_burst(
    img: &BinaryImage<'_>,
    anchors: &ExpressionViewAnchors,
@@ -227,12 +251,24 @@ fn locate_sends_burst(
          .into_iter()
          .filter_map(|va| img.find_function(va).filter(|fr| fr.start == va))
          .map(|fr| (fr.start, fr.end))
-         .filter(|&f| {
-            size(f) <= SENDS_BURST_MAX_SIZE
-               && byte_reads(img, &decode_func(img, f.0, f.1), arg0_reg(img)) == [burst]
-         })
+         .filter(|&f| looks_like_sends_burst(img, f, burst))
          .collect(),
    )
+}
+
+fn looks_like_sends_burst(img: &BinaryImage<'_>, f: Func, burst: usize) -> bool {
+   if size(f) > SENDS_BURST_MAX_SIZE {
+      return false;
+   }
+   let steps = decode_func(img, f.0, f.1);
+   let has_branch = steps
+      .iter()
+      .any(|step| matches!(step.op, StepOp::CondBranch { .. }));
+   let has_ret = steps.iter().any(|step| matches!(step.op, StepOp::Ret));
+   has_branch
+      && has_ret
+      && byte_reads(img, &steps, arg0_reg(img)) == [burst]
+      && reads_only_arg0(img, &steps)
 }
 
 fn only<T: Ord>(found: BTreeSet<T>) -> Option<T> {
@@ -245,20 +281,29 @@ fn ends_with(len: u64, field: u64) -> bool {
    len > field && len - field <= VIEW_TAIL_MAX
 }
 
-/// Lengths given to `memcpy` as its third argument. The call itself is not
-/// asked for, on Linux it goes through a table.
+/// Lengths given to `memcpy` as its third argument right before a direct or
+/// GOT call.
 fn copied_lens(img: &BinaryImage<'_>, steps: &[Step]) -> BTreeSet<u64> {
    let len_reg = arg2_reg(img);
-   steps
-      .iter()
-      .filter_map(|step| {
-         match step.op {
-            StepOp::MovImm { reg, value } if reg == len_reg => Some(value),
-            _ => None,
+   let mut lens = BTreeSet::new();
+   for (idx, step) in steps.iter().enumerate() {
+      let StepOp::MovImm { reg, value } = step.op else {
+         continue;
+      };
+      if reg != len_reg || !VIEW_LEN_RANGE.contains(&value) || !value.is_multiple_of(8) {
+         continue;
+      }
+      for next in steps[idx + 1..].iter().take(4) {
+         if matches!(next.op, StepOp::Call { .. } | StepOp::IndirectBranch) {
+            lens.insert(value);
+            break;
          }
-      })
-      .filter(|len| VIEW_LEN_RANGE.contains(len) && len.is_multiple_of(8))
-      .collect()
+         if matches!(next.op, StepOp::Jump { .. } | StepOp::Ret) || writes_reg(img, next, len_reg) {
+            break;
+         }
+      }
+   }
+   lens
 }
 
 /// Offsets of the page byte in `mov word [picker + off - 1], 0xFF01`. On arm64
@@ -303,33 +348,4 @@ fn decode_hint(img: &BinaryImage<'_>, f: Func) -> Option<EmojiTail> {
    };
    (0 < intention && intention < EMOJI_INTENTION_MAX && burst > EMOJI_INTENTION_MAX)
       .then_some(EmojiTail { intention, burst })
-}
-
-/// Offsets of the single bytes read off `base`, in the order of the code.
-fn byte_reads(img: &BinaryImage<'_>, steps: &[Step], base: u8) -> Vec<usize> {
-   let mut reads = Vec::new();
-   let mut index: Option<(u8, u64)> = None;
-   for step in steps {
-      let read = match step.op {
-         StepOp::Load {
-            base: from,
-            offset,
-            size: 1,
-            ..
-         } if from == base => usize::try_from(offset).ok(),
-         StepOp::MovImm { reg, value } => {
-            index = Some((reg, value));
-            None
-         },
-         // `mov w9, #0x15a2; ldrb w9, [x0, x9]`, too far for an immediate.
-         StepOp::Other => {
-            index
-               .filter(|&(reg, _)| is_arm64_ldrb_reg(img, step.va, reg))
-               .and_then(|(_, value)| usize::try_from(value).ok())
-         },
-         _ => None,
-      };
-      reads.extend(read);
-   }
-   reads
 }

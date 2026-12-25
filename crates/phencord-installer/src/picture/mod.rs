@@ -2,15 +2,17 @@
 //! looks the same on every computer.
 
 pub mod bird;
-mod board;
+pub(crate) mod board;
 pub mod buttons;
 mod canvas;
 mod cord;
 mod flight;
+#[cfg(feature = "festive")] pub mod garland;
 pub mod layers;
 mod lines;
-mod logo;
+pub(crate) mod logo;
 pub mod motion;
+#[cfg(feature = "festive")] pub mod outfit;
 pub mod paint;
 pub mod paper;
 pub mod scene;

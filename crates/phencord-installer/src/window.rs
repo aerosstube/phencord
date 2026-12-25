@@ -23,6 +23,7 @@ use gpui::{
    PathPromptOptions,
    RenderImage,
    Window,
+   px,
 };
 use image::{
    Frame,
@@ -44,17 +45,20 @@ use crate::{
          Motion,
          TAG_BUTTON,
       },
+      paper::Spot,
       scene::{
          BOARD,
          CORDS,
          LABEL,
          LIVE,
          MAIN,
+         OUTFIT,
          SHADES,
          View,
       },
    },
    screens::Screen,
+   winter::Winter,
    words::{
       Fit,
       Fonts,
@@ -74,10 +78,13 @@ const PRESSED: f64 = -1.4;
 /// card, so an old one has to be given back.
 #[derive(Default)]
 pub(crate) struct Pictures {
-   pub board: Option<Arc<RenderImage>>,
-   pub card:  Option<Arc<RenderImage>>,
-   pub tag:   Option<Arc<RenderImage>>,
-   pub sheet: Option<Arc<RenderImage>>,
+   pub board:     Option<Arc<RenderImage>>,
+   pub card:      Option<Arc<RenderImage>>,
+   pub tag:       Option<Arc<RenderImage>>,
+   pub sheet:     Option<Arc<RenderImage>>,
+   /// With its place in pixels of the window.
+   pub outfit:    Option<Arc<RenderImage>>,
+   pub outfit_at: [f64; 2],
 }
 
 pub(crate) fn put(place: &mut Option<Arc<RenderImage>>, image: Image, window: &mut Window) {
@@ -128,13 +135,16 @@ pub(crate) struct Installer {
    moved_at:         Option<Instant>,
    /// The program has said what is installed.
    has_picture:      bool,
+   pub winter:       Option<Winter>,
+   pub sheet_at:     Option<Spot>,
    /// Does the commands. Tests only look at them.
    run:              Box<dyn Fn(Command)>,
 }
 
 impl Installer {
-   pub fn new(
+   pub fn with_festive(
       run: impl Fn(Command) + 'static,
+      is_festive: bool,
       window: &mut Window,
       cx: &mut Context<Self>,
    ) -> Self {
@@ -146,10 +156,17 @@ impl Installer {
          this.focus.board.focus(window, cx)
       })
       .detach();
+      let calm = cx.reduce_motion();
+      if is_festive && !calm {
+         cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
+         cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())
+            .detach();
+      }
       Self {
          screen: model.screen(),
          model,
-         motion: Motion::new(cx.reduce_motion()),
+         motion: Motion::with_festive(calm, is_festive),
          fonts: Fonts::of_this_computer(cx),
          fit: Fit::default(),
          pictures: Pictures::default(),
@@ -170,8 +187,15 @@ impl Installer {
          pointer: None,
          moved_at: None,
          has_picture: false,
+         winter: is_festive.then(|| Winter::new(calm)),
+         sheet_at: None,
          run: Box::new(run),
       }
+   }
+
+   #[cfg(test)]
+   pub(crate) fn requested_frame(&self) -> bool {
+      self.moved_at.is_some()
    }
 
    pub fn is_waiting(&self) -> bool {
@@ -301,6 +325,15 @@ impl Installer {
 
    // ---- Time ----
 
+   pub(crate) fn is_snowing(&self, window: &Window) -> bool {
+      let size = window.viewport_size();
+      size.width > px(0.0)
+         && size.height > px(0.0)
+         && window.is_window_active()
+         && window.visibility().is_visible()
+         && self.winter.as_ref().is_some_and(|winter| !winter.calm)
+   }
+
    /// Moves the picture on and paints what has changed. It runs with every
    /// frame, and the frames only come while something moves.
    pub fn go_on(&mut self, window: &mut Window) {
@@ -313,7 +346,12 @@ impl Installer {
       if self.has_picture {
          let now = Instant::now();
          let since = |at: Instant| now.duration_since(at).as_secs_f64().min(0.05);
-         let moving = self.motion.advance(self.moved_at.map_or(1.0 / 60.0, since));
+         let dt = self.moved_at.map_or(1.0 / 60.0, since);
+         let snowing = self.is_snowing(window);
+         if let Some(winter) = self.winter.as_mut().filter(|_| snowing) {
+            winter.advance(dt);
+         }
+         let moving = self.motion.advance(dt) | snowing;
          self.moved_at = moving.then_some(now);
          if moving {
             window.request_animation_frame();
@@ -330,7 +368,20 @@ impl Installer {
       if scene.dirty & LABEL != 0 {
          put(&mut self.pictures.tag, scene.paint_tag(), window);
       }
-      scene.dirty &= !(MAIN | LABEL);
+      if scene.dirty & OUTFIT != 0 {
+         match scene.take_outfit() {
+            Some((image, at)) => {
+               put(&mut self.pictures.outfit, image, window);
+               self.pictures.outfit_at = at;
+            },
+            None => {
+               if let Some(old) = self.pictures.outfit.take() {
+                  let _ = window.drop_image(old);
+               }
+            },
+         }
+      }
+      scene.dirty &= !(MAIN | LABEL | OUTFIT);
       self.fit_words(window);
    }
 
@@ -412,6 +463,9 @@ impl Installer {
    pub fn forget_pointer(&mut self) {
       self.pointer = None;
       self.is_over_bird = false;
+      if let Some(winter) = &mut self.winter {
+         winter.forget_mouse();
+      }
    }
 
    pub fn click_board(&mut self, event: &ClickEvent, cx: &mut Context<Self>) {

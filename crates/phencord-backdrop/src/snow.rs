@@ -417,7 +417,3 @@ mod painted {
       }
    }
 }
-
-#[cfg(test)]
-#[path = "snow_tests.rs"]
-mod tests;

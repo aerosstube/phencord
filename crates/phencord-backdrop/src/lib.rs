@@ -16,6 +16,8 @@ pub(crate) mod render_cpu;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 #[forbid(unsafe_code)]
 mod snow;
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod snow_tests;
 pub mod toast;
 
 #[cfg(all(unix, not(target_os = "macos")))]

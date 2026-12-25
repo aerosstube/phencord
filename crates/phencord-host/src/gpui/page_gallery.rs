@@ -5,6 +5,7 @@ use phencord_backdrop::card::{
    CARD_HEIGHT,
    CARD_WIDTH,
    FRAME,
+   Frame,
 };
 use phencord_common::{
    PhencordConfig,
@@ -19,6 +20,7 @@ use phencord_themes::ThemeEngine;
 use super::{
    actions::Action,
    builder::Builder,
+   builder_page::ROW_GAP,
    raw_div::RawDiv,
    state::OpenSelect,
    style::{
@@ -26,7 +28,6 @@ use super::{
       BtnSize,
       BtnVariant,
       CURSOR_POINTER,
-      FG_ICON_MUTED,
       FLEX_WRAP,
       JUSTIFY_CENTER,
       POSITION_ABSOLUTE,
@@ -43,6 +44,19 @@ use crate::{
       Kind,
    },
    native_input,
+};
+
+/// Three cards stand beside each other on a page as wide as Discord's own.
+const SHOWN: f32 = 11.0 / 12.0;
+const WIDTH: f32 = CARD_WIDTH * SHOWN;
+const HEIGHT: f32 = CARD_HEIGHT * SHOWN;
+/// The framed picture on a card.
+const PICTURE: Frame = Frame {
+   x:      FRAME.x * SHOWN,
+   y:      FRAME.y * SHOWN,
+   width:  FRAME.width * SHOWN,
+   height: FRAME.height * SHOWN,
+   radius: FRAME.radius * SHOWN,
 };
 
 /// Ring around the picture that is on, the same as Discord's own Appearance
@@ -138,18 +152,21 @@ pub(super) fn render_gallery(
 ) -> RawDiv {
    let mode = ThemeEngine::global().active_mode();
    let entries = gallery::entries(paths, mode, native_input::schedule_ui_refresh);
-   let shown = crate::wallpaper::shown();
-   let plan = gallery_plan(
-      &entries,
-      phencord_backdrop::supports_wallpaper(),
-      shown.is_some(),
-   );
+   let supports_wallpaper = phencord_backdrop::supports_wallpaper();
+   let shown = crate::wallpaper::shown().filter(|_| supports_wallpaper);
+   let own_backdrop = ThemeEngine::global().active_backdrop();
+   let theme_snows = own_backdrop.is_some_and(|own| own.snow == Some(true));
+   let falling = shown.as_ref().filter(|_| theme_snows);
+   if let Some(snow) = snow(b, falling.map(|backdrop| backdrop.snow)) {
+      root = b.push_div(root, snow);
+   }
+   let plan = gallery_plan(&entries, supports_wallpaper, shown.is_some());
    for section in plan.sections {
       let mut wall = b.style_div(b.flex(b.raw_div()), |s| {
          s.flex_wrap(FLEX_WRAP);
          s.gap(4.0, 12.0);
          // The frames line up with the text, the shadows stick out.
-         s.margin(0.0, 0.0, 0.0, -FRAME.x);
+         s.margin(0.0, 0.0, 0.0, -PICTURE.x);
       });
       for entry in section.entries {
          let is_on =
@@ -163,7 +180,7 @@ pub(super) fn render_gallery(
    }
    if plan.show_wallpaper {
       if let Some(backdrop) = shown {
-         root = b.push_div(root, wallpaper(b, &backdrop));
+         root = b.push_div(root, wallpaper(b, &backdrop, theme_snows));
       }
    }
    b.push_div(root, files(b))
@@ -200,7 +217,7 @@ fn picture(b: &Builder, entry: &Entry, is_on: bool) -> RawDiv {
          "Theme info",
          22.0,
          None,
-         Some(FG_ICON_MUTED),
+         Some(b.icon_colors()),
          Action::OpenThemeInfo(entry.file.clone()),
       );
       label = b.push_button(label, b.with_custom_icon_size(info, 18.0));
@@ -224,7 +241,7 @@ fn free_nail(b: &Builder) -> RawDiv {
 
 fn under_the_nail(b: &Builder, frame: RawDiv, label: RawDiv) -> RawDiv {
    let mut column = b.style_div(b.flex_col(b.flex(b.raw_div())), |s| {
-      s.width(gpui_px(CARD_WIDTH));
+      s.width(gpui_px(WIDTH));
       s.flex_shrink(0.0);
    });
    column = b.push_div(column, frame);
@@ -236,11 +253,11 @@ fn under_the_nail(b: &Builder, frame: RawDiv, label: RawDiv) -> RawDiv {
 fn hanging(b: &Builder, card: &str, action: Action) -> RawDiv {
    let mut frame = b.style_div(b.raw_div(), |s| {
       s.position(POSITION_RELATIVE);
-      s.size(gpui_px(CARD_WIDTH), gpui_px(CARD_HEIGHT));
+      s.size(gpui_px(WIDTH), gpui_px(HEIGHT));
       s.cursor(CURSOR_POINTER);
    });
    if let Some(path) = gallery::card(card) {
-      let size = [CARD_WIDTH, CARD_HEIGHT];
+      let size = [WIDTH, HEIGHT];
       match b.file_img("phencord-theme-card", &path.to_string_lossy(), size) {
          Some(img) => frame = b.push_div(frame, img),
          None => frame = b.push_div(frame, plain_frame(b)),
@@ -260,14 +277,14 @@ fn plain_frame(b: &Builder) -> RawDiv {
 
 /// A box over the picture that is `around` points larger on every side.
 fn over_the_frame(b: &Builder, around: f32) -> RawDiv {
-   let radius = FRAME.radius + around;
+   let radius = PICTURE.radius + around;
    b.style_div(b.raw_div(), |s| {
       s.position(POSITION_ABSOLUTE);
       s.inset(
-         FRAME.y - around,
-         CARD_WIDTH - FRAME.x - FRAME.width - around,
-         CARD_HEIGHT - FRAME.y - FRAME.height - around,
-         FRAME.x - around,
+         PICTURE.y - around,
+         WIDTH - PICTURE.x - PICTURE.width - around,
+         HEIGHT - PICTURE.y - PICTURE.height - around,
+         PICTURE.x - around,
       );
       s.corner_radii(radius, radius, radius, radius);
    })
@@ -285,10 +302,10 @@ fn check(b: &Builder) -> RawDiv {
    let badge = b.style_div(b.flex(b.raw_div()), |s| {
       s.position(POSITION_ABSOLUTE);
       s.inset(
-         FRAME.y - half + 2.0,
-         CARD_WIDTH - FRAME.x - FRAME.width - half + 5.0,
-         CARD_HEIGHT - FRAME.y - half - 2.0,
-         FRAME.x + FRAME.width - half - 5.0,
+         PICTURE.y - half + 2.0,
+         WIDTH - PICTURE.x - PICTURE.width - half + 5.0,
+         HEIGHT - PICTURE.y - half - 2.0,
+         PICTURE.x + PICTURE.width - half - 5.0,
       );
       s.corner_radii(half, half, half, half);
       s.bg(b.pal.accent);
@@ -300,8 +317,26 @@ fn check(b: &Builder) -> RawDiv {
    b.push_div(badge, mark)
 }
 
+/// The snow of a theme that brings some, above all pictures: whoever was given
+/// the New Year's look finds it at once. `falling` is whether it falls, `None`
+/// where it cannot.
+fn snow(b: &Builder, falling: Option<bool>) -> Option<RawDiv> {
+   let body = b.push_div(b.v_stack(ROW_GAP), falling_snow(b, falling?));
+   Some(b.page_section("Snow", "", body))
+}
+
+fn falling_snow(b: &Builder, is_on: bool) -> RawDiv {
+   b.switch_row(
+      "pc-th-snow",
+      "Falling snow",
+      "It falls behind the messages while Discord is in front",
+      is_on,
+      Action::ToggleSnow,
+   )
+}
+
 /// Settings of the wallpaper that is on.
-fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
+fn wallpaper(b: &Builder, backdrop: &BackdropConfig, theme_snows: bool) -> RawDiv {
    let mut body = b.v_stack(16.0);
    body = b.push_div(
       body,
@@ -313,16 +348,9 @@ fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
          Action::ToggleBackdrop,
       ),
    );
-   body = b.push_div(
-      body,
-      b.switch_row(
-         "pc-th-snow",
-         "Falling snow",
-         "It falls behind the messages while Discord is in front",
-         backdrop.snow,
-         Action::ToggleSnow,
-      ),
-   );
+   if !theme_snows {
+      body = b.push_div(body, falling_snow(b, backdrop.snow));
+   }
    let percent = |share: f32| (share * 100.0).round() as u16;
    let numbers = [
       Number {

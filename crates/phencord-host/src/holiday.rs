@@ -75,6 +75,11 @@ fn holidays_at(unix: u64, zone: &LocalZone) -> Option<i32> {
    holidays_of(year.try_into().ok()?, month, day)
 }
 
+/// Whether today is one of the days around New Year.
+pub(crate) fn is_now() -> bool {
+   holidays_now().is_some()
+}
+
 fn holidays_now() -> Option<i32> {
    let unix = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
    let zone = LocalZone::load().unwrap_or(LocalZone::fixed(0));

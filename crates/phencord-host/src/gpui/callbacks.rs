@@ -28,7 +28,6 @@ use super::{
    },
    dispatch::dispatch_action,
    dispatch_async::spawn_update_check,
-   os_dialogs::relaunch_discord,
    raw_div::{
       RcFnVtbl,
       SharedString,
@@ -50,8 +49,6 @@ pub(super) static BUTTON_FN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(button_callback a
 pub(super) static SELECT_FN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(select_callback as *const c_void);
 pub(super) static BACKDROP_MD_VTBL: RcFnVtbl =
    RcFnVtbl::sized(backdrop_mouse_down as *const c_void, 0, 1);
-pub(super) static RESTART_MD_VTBL: RcFnVtbl =
-   RcFnVtbl::sized(restart_mouse_down as *const c_void, 0, 1);
 // `size = 0` is mandatory for `Vec<Box<dyn Fn(...)>>` listeners: Discord's
 // `Box::drop` skips `__rust_dealloc` when `vtable.size == 0`, preventing a
 // cross-allocator/double-free SIGABRT on our pinned `box_ptr_for_action`
@@ -193,31 +190,6 @@ unsafe extern "C" fn backdrop_mouse_down(
       close_modal();
       crate::settings::notify_app(app);
       crate::settings::refresh_window(window);
-   });
-}
-
-unsafe extern "C" fn restart_mouse_down(
-   _self_ptr: *const c_void,
-   _event: *const c_void,
-   phase: u8,
-   hitbox: *const c_void,
-   window: *mut c_void,
-   _app: *mut c_void,
-) {
-   if phase == 0 || hitbox.is_null() || window.is_null() {
-      return;
-   }
-   let _ = std::panic::catch_unwind(|| {
-      let Some(sym) = SYMBOLS.get() else {
-         return;
-      };
-      let Some(is_hovered) = sym.hitbox_is_hovered else {
-         return;
-      };
-      if unsafe { is_hovered(hitbox, window) } == 0 {
-         return;
-      }
-      relaunch_discord();
    });
 }
 

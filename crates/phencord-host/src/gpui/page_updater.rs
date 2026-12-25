@@ -25,6 +25,7 @@ use phencord_updater::{
 use super::{
    actions::Action,
    builder::Builder,
+   builder_page::ROW_GAP,
    raw_div::RawDiv,
    state::OpenSelect,
    style::{
@@ -104,37 +105,37 @@ fn render_phoenix_compat_section(b: &Builder, banner: &UpdateBannerState) -> Raw
          .to_owned()
    };
 
-   let installed_line = match (installed_ver.as_deref(), installed_ch.as_deref()) {
-      (Some(v), Some(ch)) => format!("Installed Discord: Phoenix {v} ({ch})"),
-      (Some(v), None) => format!("Installed Discord: Phoenix {v}"),
-      (None, Some(ch)) => format!("Installed Discord: Phoenix ({ch})"),
-      (None, None) => "Installed Discord: Phoenix".to_owned(),
+   let installed = match (installed_ver.as_deref(), installed_ch.as_deref()) {
+      (Some(v), Some(ch)) => format!("Phoenix {v} ({ch})"),
+      (Some(v), None) => format!("Phoenix {v}"),
+      (None, Some(ch)) => format!("Phoenix ({ch})"),
+      (None, None) => "Phoenix".to_owned(),
    };
-   let discord_line = match phx.latest_upstream_version.as_deref() {
-      Some(up) => format!("{installed_line}  ·  Latest on Discord: {up}"),
-      None => installed_line,
-   };
-
-   let tested_base = if SUPPORTED_PHOENIX_VERSION.is_empty() {
-      "Tested Discord build: unknown".to_owned()
+   let tested = if SUPPORTED_PHOENIX_VERSION.is_empty() {
+      "unknown"
    } else {
-      format!("Tested Discord build: {SUPPORTED_PHOENIX_VERSION}")
+      SUPPORTED_PHOENIX_VERSION
    };
-   let tested_line = match phx.release_supported_version.as_deref() {
-      Some(rv) => format!("{tested_base}  ·  Latest release supports: {rv}"),
-      None => tested_base,
-   };
-
-   let hooks_line = if live_degraded.is_empty() {
-      if total_hooks > 0 {
-         format!("Runtime hooks: all {active_hooks}/{total_hooks} active")
-      } else {
-         "Runtime hooks: initializing".to_owned()
-      }
+   let hooks = if !live_degraded.is_empty() {
+      let degraded = format_degraded_summary(&live_degraded);
+      format!("{active_hooks} of {total_hooks} active, degraded: {degraded}")
+   } else if total_hooks > 0 {
+      format!("all {total_hooks} active")
    } else {
-      let deg_summary = format_degraded_summary(&live_degraded);
-      format!("Runtime hooks: {active_hooks}/{total_hooks} active  ·  Degraded: {deg_summary}")
+      "initializing".to_owned()
    };
+   let facts = [
+      ("Installed Discord", Some(installed)),
+      ("Latest on Discord", phx.latest_upstream_version.clone()),
+      ("Tested Discord build", Some(tested.to_owned())),
+      (
+         "Latest release supports",
+         phx.release_supported_version.clone(),
+      ),
+      ("Runtime hooks", Some(hooks)),
+   ]
+   .into_iter()
+   .filter_map(|(label, value)| Some((label, value?)));
 
    let (card_bg, card_border) = if is_warn {
       (b.pal.warn_bg, b.pal.warn_border)
@@ -142,18 +143,12 @@ fn render_phoenix_compat_section(b: &Builder, banner: &UpdateBannerState) -> Raw
       (b.pal.card_bg, b.pal.card_border)
    };
 
-   let mut card = b.card(6.0, 14.0, 16.0, card_bg, card_border);
-   card = b.push_div(
-      card,
-      b.text_line(status_heading, 16.0, Some(600.0), b.pal.text_strong),
-   );
-   card = b.push_div(
-      card,
-      b.text_line(&summary_text, 14.0, None, b.pal.text_primary),
-   );
-   card = b.push_div(card, b.muted_text(&discord_line));
-   card = b.push_div(card, b.muted_text(&tested_line));
-   card = b.push_div(card, b.muted_text(&hooks_line));
+   let mut words = b.v_stack(2.0);
+   words = b.push_div(words, b.card_title(status_heading));
+   words = b.push_div(words, b.body_text(&summary_text));
+   let mut card = b.card(12.0, 14.0, 16.0, card_bg, card_border);
+   card = b.push_div(card, words);
+   card = b.push_div(card, b.facts(facts));
    b.page_section("Discord Phoenix", "", card)
 }
 
@@ -206,7 +201,7 @@ pub(super) fn render_updater_page(b: &Builder, mut root: RawDiv, cfg: &PhencordC
 }
 
 fn checks(b: &Builder, cfg: &PhencordConfig) -> RawDiv {
-   let mut body = b.v_stack(16.0);
+   let mut body = b.v_stack(ROW_GAP);
    body = b.push_div(
       body,
       b.switch_row(
@@ -229,7 +224,7 @@ fn checks(b: &Builder, cfg: &PhencordConfig) -> RawDiv {
             .map(|(hours, label)| (hours.to_string(), label, Action::SetCheckEvery(hours))),
          Action::SelectCheckEvery,
       );
-      body = b.push_div(body, b.field("How often", select));
+      body = b.push_div(body, b.setting("How often", "", Some(select)));
    }
    body = b.push_div(
       body,
@@ -286,7 +281,8 @@ fn updates(b: &Builder, banner: &UpdateBannerState, channel: UpdateChannel) -> R
                channel.label()
             )
          },
-         UpdateKind::UpToDate => "Up to Date!".to_owned(),
+         UpdateKind::UpToDate if banner.last_checked_unix.is_none() => "Not checked yet".to_owned(),
+         UpdateKind::UpToDate => "Up to date".to_owned(),
          UpdateKind::NewRelease => {
             banner
                .message

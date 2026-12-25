@@ -226,6 +226,41 @@ impl BirdController {
       self.motion.resize(View { width, height, dpr });
    }
 
+   /// The stage begins at `left`, `top` of the canvas and has this scale, so
+   /// the bird can leave it. `thick` is the thickness of a cord on the stage.
+   pub fn resize_stage(&mut self, size: [f64; 3], corner: [f64; 2], scale: f64, thick: f64) {
+      let given = [
+         size[0], size[1], size[2], corner[0], corner[1], scale, thick,
+      ];
+      if !given.iter().all(|number| number.is_finite()) || scale <= 0.0 {
+         return;
+      }
+      let view = View {
+         width:  size[0].max(0.0),
+         height: size[1].max(0.0),
+         dpr:    size[2].clamp(0.5, 4.0),
+      };
+      let scene = &mut self.motion.scene;
+      scene.has_card = false;
+      scene.thick = thick.clamp(0.5, 6.0);
+      scene.resize_aside(view, Some((corner, scale)));
+   }
+
+   /// The eye now and how much larger the head is than on its pins, in units of
+   /// the stage. What the bird wears is held by it.
+   pub fn head(&self) -> [f64; 3] {
+      let scene = &self.motion.scene;
+      let [eye, beak] = [scene.bird.eye, scene.bird.beak];
+      let [now, home] = [&scene.in_air, &scene.bird.pins];
+      let size = (now[beak][0] - now[eye][0]) / (home[beak][0] - home[eye][0]);
+      [now[eye][0], now[eye][1], size]
+   }
+
+   #[cfg(test)]
+   pub fn motion_beak(&self) -> [f64; 2] {
+      self.motion.scene.beak()
+   }
+
    /// Sets the target look. When `instant` is true (or on the very first call),
    /// uses `Motion::show_first` like `Installer::show` in `window.rs`.
    pub fn show(&mut self, look: Look, dyeable: bool, instant: bool) {
@@ -437,7 +472,7 @@ impl BirdController {
       if !x.is_finite() || !y.is_finite() {
          return 0;
       }
-      let to = self.motion.scene.view.to_stage([x, y]);
+      let to = self.motion.scene.to_stage([x, y]);
       let from = self.pointer.replace(to);
       let plucked = from.is_some_and(|from| self.motion.pluck(from, to));
       self.is_over_bird = self.dyeable && self.motion.scene.is_over_bird(to);
@@ -471,7 +506,7 @@ impl BirdController {
       if !x.is_finite() || !y.is_finite() || !self.dyeable {
          return false;
       }
-      let at = self.motion.scene.view.to_stage([x, y]);
+      let at = self.motion.scene.to_stage([x, y]);
       if !self.motion.scene.is_over_bird(at) {
          return false;
       }
@@ -516,7 +551,12 @@ impl BirdController {
       if !board_dirty {
          return false;
       }
-      let mut image = scene.paint_board();
+      // A page that gives the bird a stage has a ground of its own.
+      let mut image = if scene.aside.is_some() {
+         scene.paint_bird()
+      } else {
+         scene.paint_board()
+      };
       // Installer stores BGRA for native GPUI windows; Canvas 2D wants RGBA.
       for pixel in image.pixels.as_chunks_mut::<4>().0 {
          pixel.swap(0, 2);

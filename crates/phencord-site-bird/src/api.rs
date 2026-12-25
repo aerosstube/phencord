@@ -64,6 +64,16 @@ pub fn resize(handle: u32, width: f64, height: f64, dpr: f64) {
    with(handle, (), |bird| bird.resize(width, height, dpr));
 }
 
+pub fn resize_stage(handle: u32, size: [f64; 3], corner: [f64; 2], scale: f64, thick: f64) {
+   with(handle, (), |bird| {
+      bird.resize_stage(size, corner, scale, thick)
+   });
+}
+
+pub fn head(handle: u32, which: u32) -> f64 {
+   with(handle, 0.0, |bird| bird.head()[which.min(2) as usize])
+}
+
 pub fn show_preset(handle: u32, preset: u32, instant: u32) -> u32 {
    with(handle, 0, |bird| {
       let Some((look, dyeable)) = preset_look(preset) else {

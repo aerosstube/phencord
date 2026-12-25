@@ -384,3 +384,92 @@ fn api_handles_edge_inputs_and_dt_clamp_safely() {
    assert_eq!(api::pluck_stage(h2, 100.0, 100.0, 100.0, 300.0), 1);
    api::destroy(h2);
 }
+
+/// The board alone, then with the bird, and the bird without the board.
+fn three_pictures(frames: usize) -> [Vec<u8>; 3] {
+   let mut motion = Motion::new(false);
+   motion.resize(View {
+      width:  430.0,
+      height: 310.0,
+      dpr:    1.0,
+   });
+   motion.show_first(PLUGGED);
+   motion.show(FLYING);
+   for _ in 0..frames {
+      motion.advance(FRAME);
+   }
+   motion.scene.seen = 0.0;
+   let board = motion.scene.paint_board().pixels;
+   motion.scene.seen = 1.0;
+   let whole = motion.scene.paint_board().pixels;
+   [board, whole, motion.scene.paint_bird().pixels]
+}
+
+#[test]
+fn the_bird_without_its_board_looks_the_same_on_it() {
+   for frames in [1, 90] {
+      let [board, whole, bird] = three_pictures(frames);
+      let mut open = 0;
+      for ((under, both), over) in board.chunks(4).zip(whole.chunks(4)).zip(bird.chunks(4)) {
+         let alpha = f64::from(over[3]) / 255.0;
+         open += usize::from(over[3] == 0);
+         for k in 0..3 {
+            let laid = f64::from(over[k]) * alpha + f64::from(under[k]) * (1.0 - alpha);
+            assert!(
+               (laid - f64::from(both[k])).abs() <= 3.0,
+               "{laid} {}",
+               both[k]
+            );
+         }
+      }
+      assert!(open * 3 > board.len() / 4, "{open} pixels are open");
+   }
+}
+
+#[test]
+fn the_stage_lies_where_the_page_says() {
+   let mut bird = BirdController::new(true);
+   bird.resize_stage([600.0, 500.0, 1.0], [100.0, 120.0], 0.5, 1.3);
+   bird.show(PLUGGED, true, true);
+   bird.advance(FRAME);
+   assert_eq!((bird.width(), bird.height()), (600, 500));
+   // Nothing is painted left of the stage and above it.
+   let alpha = |x: usize, y: usize| bird.rgba()[(y * 600 + x) * 4 + 3];
+   assert!((0..500).all(|y| (0..100).all(|x| alpha(x, y) == 0)));
+   assert!((0..120).all(|y| (0..600).all(|x| alpha(x, y) == 0)));
+   // The free cord hangs from the beak down to the card, and there is none
+   // here.
+   let [x, y] = bird.motion_beak();
+   let below = |down: f64| {
+      (
+         (100.0 + x * 0.5) as usize,
+         (120.0 + (y + down) * 0.5) as usize,
+      )
+   };
+   let (x, y) = below(300.0);
+   assert_eq!(alpha(x, y), 0);
+   let [x, y, size] = bird.head();
+   assert_eq!(size, 1.0);
+   assert_eq!(
+      bird.pointer_move(100.0 + x * 0.5, 120.0 + y * 0.5) & PTR_OVER_BIRD,
+      PTR_OVER_BIRD
+   );
+}
+
+#[test]
+fn the_head_leads_the_way_in_the_air() {
+   let mut bird = BirdController::new(false);
+   bird.resize_stage([215.0, 155.0, 1.0], [0.0, 0.0], 0.25, 1.3);
+   bird.show(PLUGGED, true, true);
+   bird.advance(FRAME);
+   let home = bird.head();
+   bird.fly();
+   for _ in 0..60 * 7 {
+      bird.advance(FRAME);
+   }
+   let away = bird.head();
+   assert!(
+      away[0] > home[0] && away[1] < home[1] && away[2] > 1.05,
+      "{home:?} {away:?}"
+   );
+}

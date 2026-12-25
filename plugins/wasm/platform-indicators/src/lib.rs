@@ -87,7 +87,7 @@ pub struct PlatformIndicatorsSettings {
    #[setting(
       key = "messages",
       label = "Messages",
-      description = "Show indicators after the names in chat. Applies to messages loaded from now on.",
+      description = "Show indicators after the names in chat.",
       default = true,
       requires_restart = false
    )]

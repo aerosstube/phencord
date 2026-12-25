@@ -24,7 +24,7 @@ A few Vencord plugins are missing because Discord now does the same on its own, 
 
 | | Windows | Mac, Apple Silicon | Mac, Intel | Linux |
 |---|:--:|:--:|:--:|:--:|
-| Plugins that do something useful today | 141 | 140 | 69 | 51 |
+| Plugins that do something useful today | 141 | 140 | 69 | 50 |
 
 ✓ works, *part* partly works, - does not work there. Windows and Linux here mean standard 64-bit PCs. On Windows on ARM and Linux on ARM, Phencord has no settings pages yet, so plugins cannot be turned on there.
 
@@ -63,7 +63,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **CustomCommands** | Turns short commands like /hello into text you saved, even when you edit a message. *Write a command as name=text in the plugin settings first.* | ✓ | ✓ | ✓ | ✓ |
 | **MessageClickActions** | Deletes a message when you hold Backspace and click it, replies to one or edits your own when you double-click it. *Editing works only on Apple Silicon for now. Elsewhere there is no reply bar, a note tells you that your next message is the reply.* | part | ✓ | - | - |
 | **NoMaskedUrlPaste** | Pastes a link over selected text as is, without making the text clickable | ✓ | ✓ | ✓ | - |
-| **NoReplyMention** | Turns off the ping in every reply, except for people and roles you list. *Click @ OFF above the message box to ping anyway. On an Intel Mac Discord goes on showing @ ON there.* | ✓ | ✓ | ✓ | ✓ |
+| **NoReplyMention** | Turns off the ping in every reply, except for people and roles you list. *Click @ OFF above the message box to ping anyway. On an Intel Mac Discord shows @ ON all the time and you cannot ping. On Linux your lists do nothing.* | ✓ | ✓ | part | part |
 | **PreviewMessage** | Adds an eye button that shows your unsent message in a small pop-up. *One short line of text, without images or embeds.* | ✓ | ✓ | - | - |
 | **QuickMention** | Adds a button to messages that inserts a mention of the author into your text | ✓ | ✓ | - | - |
 | **QuickReply** | Lets you use Ctrl+Up and Ctrl+Down to choose a message to reply to. *Only a small notice shows which message you chose. macOS may already use these keys.* | ✓ | ✓ | - | - |
@@ -103,7 +103,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **DirectFileDownload** | Saves attachments straight to your Downloads folder, without a browser tab. *Works with common picture, audio and video files, PDF, TXT, JSON and ZIP, up to 64 MB. On an Intel Mac there is no menu entry and no message.* | ✓ | ✓ | part | - |
 | **FixImagesQuality** | Loads images up to about 2000 x 1200 pixels in full quality, and lossless previews of larger ones. *Uses more data. Pictures that are already loaded stay as they are. On Linux only the previews are better.* | ✓ | ✓ | ✓ | part |
 | **HideMedia** | Adds a button that hides the pictures, files, stickers and embeds of one message | ✓ | ✓ | - | ✓ |
-| **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat | ✓ | ✓ | - | part |
+| **ImageFilename** | Writes the file name, or the full link, below pictures and GIFs in chat | ✓ | ✓ | - | - |
 | **ImageLink** | Keeps the address visible when a message holds nothing but a picture link. *Messages from before you turned it on change only after a restart. When you send such a link, an invisible character goes out with it.* | ✓ | ✓ | ✓ | part |
 | **ImageZoom** | Zooms in on images in the viewer up to 50x, with adjustable scroll speed | ✓ | ✓ | ✓ | ✓ |
 | **NoMosaic** | Shows the pictures in a message one below the other, uncropped, instead of tiling them | ✓ | ✓ | - | ✓ |
@@ -178,7 +178,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **CustomRPC** | Shows an activity you write yourself, with your own text, pictures and two buttons. *Needs the ID of your own application from the Discord Developer Portal.* | ✓ | ✓ | ✓ | ✓ |
 | **GameActivityToggle** | Puts a button beside your microphone that hides the game you are playing. *Others stop seeing the game with your next status update. A second switch, for Spotify, is on the Phencord page. An Intel Mac has only the two switches there.* | ✓ | ✓ | part | - |
 | **IgnoreActivities** | Keeps chosen games, music or streams out of the status others see. *Nothing is hidden at first. Once you add an app to Ids List, all apps that are not on it are hidden, unless you set List Mode to Blacklist.* | ✓ | ✓ | ✓ | - |
-| **MusicRichPresence** | Shows the song you are listening to as your activity. *Needs an API key from a Last.fm Pro account and your username, or just a ListenBrainz username. Shows nothing while Spotify is your activity, unless you turn off Hide With Spotify.* | ✓ | ✓ | ✓ | ✓ |
+| **MusicRichPresence** | Shows the song you are listening to as your activity. *Needs an API key from a Last.fm Pro account and your username, or just a ListenBrainz username. Shows nothing while Spotify is your activity, unless you turn off Hide With Spotify. On Linux it cannot see your other activities.* | ✓ | ✓ | ✓ | part |
 
 ## Privacy
 
@@ -200,7 +200,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **BetterSettings** | Opens menus and pop-ups instantly, without the fade. *The Settings screen and dialogs still fade in.* | ✓ | ✓ | - | - |
 | **ClientTheme** | Recolors Discord from a single color that you choose. | ✓ | ✓ | - | ✓ |
 | **ColorSighted** | Draws online, idle, busy and offline status as plain colored dots without symbols | ✓ | ✓ | ✓ | ✓ |
-| **IrcColors** | Gives every person's name its own steady color in chat and the member list | ✓ | ✓ | - | ✓ |
+| **IrcColors** | Gives every person's name its own steady color in chat and the member list. *On Linux the setting that limits it to direct messages leaves all names uncolored.* | ✓ | ✓ | - | part |
 | **LoadingQuotes** | Replaces the lines on the loading screen with jokes or your own text. *Discord shows that screen only when it has nothing saved yet, for example after you log in.* | ✓ | ✓ | ✓ | ✓ |
 | **NoF1** | Stops the F1 key from opening Discord's help | ✓ | ✓ | ✓ | - |
 | **NoTypingAnimation** | Freezes the moving dots shown while someone types | ✓ | ✓ | ✓ | - |
@@ -215,7 +215,7 @@ The list was written from the code of each plugin and checked against Discord 2.
 | **NewGuildSettings** | Mutes every server you join and applies the notification settings you chose | ✓ | ✓ | - | - |
 | **NoPendingCount** | Hides the red numbers for friend requests, message requests and Nitro offers | ✓ | ✓ | - | ✓ |
 | **NoSystemBadge** | Removes the unread badge from the Dock, the taskbar and the tray icon | ✓ | ✓ | ✓ | - |
-| **NotificationVolume** | Makes message, call and interface sounds quieter than voices, by the percentage you set. *On an Intel Mac it only changes notification sounds.* | ✓ | ✓ | part | - |
+| **NotificationVolume** | Makes message, call and interface sounds quieter than voices, by the percentage you set. *On an Intel Mac it only changes the ringing of calls and the notifications of macOS.* | ✓ | ✓ | part | - |
 | **ReadAllNotificationsButton** | Puts a check mark above the Home button that marks every server as read | ✓ | ✓ | - | - |
 | **OnePingPerDM** | Plays one sound per direct or group chat until you read it | ✓ | ✓ | - | - |
 | **RelationshipNotifier** | Tells you who unfriended you and which servers or groups you lost. *Also reports friends you removed, requests you declined and servers you left yourself.* | ✓ | ✓ | ✓ | - |

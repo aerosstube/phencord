@@ -24,7 +24,7 @@ pub struct UserVoiceShowSettings {
    #[setting(
       key = "showInMessages",
       label = "Show In Messages",
-      description = "Show a user's Voice Channel indicator after the names in chat. Applies to messages loaded from now on.",
+      description = "Show a user's Voice Channel indicator after the names in chat.",
       default = true,
       requires_restart = false
    )]

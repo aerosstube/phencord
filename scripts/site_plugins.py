@@ -132,7 +132,7 @@ ABOUT = {
     "custom-rpc.endTime": "Unix time in seconds, used when Timestamp Mode is Custom",
     "custom-rpc.imageBig": "The name of a picture in your application, or a link that starts with https",
     "custom-rpc.imageSmall": "The name of a picture in your application, or a link that starts with https",
-    "dearrow.replaceElements": "What to replace. Applies to messages loaded from now on",
+    "dearrow.replaceElements": "What to replace. Pictures change only in messages loaded from now on",
     "dearrow.dearrowByDefault": "Replace titles and thumbnails right away",
     "decor.changeDecoration": "The code or address of a decoration. It only puts Decor Active on your own profile, where only you see it",
     "decor.agreedToGuidelines": "Agree to Decor's guidelines, which hides the line about them on profiles",
@@ -167,7 +167,7 @@ ABOUT = {
     "implicit-relationships.sortByAffinity": "Put the people you interact with most on top. Off sorts by name",
     "irc-colors.lightness": "Change it if the colors are too light or too dark",
     "irc-colors.saturation": "Change it if the colors are too strong or too dull",
-    "irc-colors.applyColorOnlyInDms": "Meant to color names only in direct messages, but leaves all names uncolored for now",
+    "irc-colors.applyColorOnlyInDms": "Color names only in direct messages",
     "loading-quotes.enablePluginPresetQuotes": "Use the jokes that come with the plugin",
     "loading-quotes.additionalQuotes": "Your own lines, separated by the character below",
     "loading-quotes.additionalQuotesDelimiter": "The character between your lines",
@@ -245,7 +245,7 @@ ABOUT = {
     "text-replace.stringRules": 'One rule such as find=>replace, or several as [{"find":"a","replace":"b"}]',
     "text-replace.regexRules": "The same with regular expressions, such as /pattern/gi=>replace",
     "unlocked-avatar-zoom.zoomMultiplier": "How much further you can zoom in",
-    "user-voice-show.showInMessages": "Show the channel next to names in chat. Applies to messages loaded from now on",
+    "user-voice-show.showInMessages": "Show the channel next to names in chat",
     "usrbg.nitroFirst": "USRBG banner also marks people who have a Nitro banner",
     "vc-narrator.voice": "Name of a voice on your computer. Empty uses the standard voice",
     "vc-narrator.volume": "How loud the voice is. 1 is the loudest",
@@ -531,13 +531,15 @@ def native_code(root):
 
 
 def read_rows(root):
-    """The rows of docs/PLUGINS.md as (heading, name, text of the plugin, marks), without marks for those that wait."""
+    """The rows of docs/PLUGINS.md as (heading, name, text of the plugin, marks)."""
     group, rows = "", []
     for line in (root / docs.LIST).read_text(encoding="utf-8").splitlines():
         if heading := HEADING.match(line):
             group = heading[1]
         if row := docs.ROW.match(line):
             marks = docs.MARKS.match(line)
+            if not marks:
+                raise ValueError(f"{docs.LIST} does not say where {row[1]} works")
             rows.append((group, row[1], line[row.end() : marks.start(1)].strip(" |"), marks.groups()))
     return rows
 

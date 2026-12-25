@@ -43,6 +43,7 @@ pub use elements::{
    OverflowVal,
    PathNode,
    PositionVal,
+   PseudoEffect,
    RuleTarget,
    resolve_pseudo_image_path,
    validate_pseudo_image_rel,

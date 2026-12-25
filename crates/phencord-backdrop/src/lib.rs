@@ -180,6 +180,23 @@ pub fn prefers_less_motion() -> bool {
    }
 }
 
+/// Whether Discord is currently the foreground application. Must be called on
+/// the UI thread on macOS.
+pub fn is_discord_in_front() -> bool {
+   #[cfg(target_os = "macos")]
+   {
+      macos::is_discord_in_front()
+   }
+   #[cfg(target_os = "windows")]
+   {
+      windows::is_discord_in_front()
+   }
+   #[cfg(all(unix, not(target_os = "macos")))]
+   {
+      true
+   }
+}
+
 /// The wallpaper behind Discord with its settings.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn shown_picture() -> Option<(std::sync::Arc<DecodedImage>, BackdropConfig)> {

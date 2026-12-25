@@ -157,7 +157,8 @@ pub(super) fn render_gallery(
    let own_backdrop = ThemeEngine::global().active_backdrop();
    let theme_snows = own_backdrop.is_some_and(|own| own.snow == Some(true));
    let falling = shown.as_ref().filter(|_| theme_snows);
-   if let Some(snow) = snow(b, falling.map(|backdrop| backdrop.snow)) {
+   let lying = should_show_lying_snow_row().then(|| crate::wallpaper::effective_lying_snow(cfg));
+   if let Some(snow) = snow(b, falling.map(|backdrop| backdrop.snow), lying) {
       root = b.push_div(root, snow);
    }
    let plan = gallery_plan(&entries, supports_wallpaper, shown.is_some());
@@ -184,6 +185,13 @@ pub(super) fn render_gallery(
       }
    }
    b.push_div(root, files(b))
+}
+
+/// Whether the theme in use lays snow on parts of the window.
+pub(super) fn should_show_lying_snow_row() -> bool {
+   ThemeEngine::global()
+      .active_element_rules()
+      .is_some_and(|rules| rules.has_snow_effect())
 }
 
 fn picture(b: &Builder, entry: &Entry, is_on: bool) -> RawDiv {
@@ -318,10 +326,19 @@ fn check(b: &Builder) -> RawDiv {
 }
 
 /// The snow of a theme that brings some, above all pictures: whoever was given
-/// the New Year's look finds it at once. `falling` is whether it falls, `None`
-/// where it cannot.
-fn snow(b: &Builder, falling: Option<bool>) -> Option<RawDiv> {
-   let body = b.push_div(b.v_stack(ROW_GAP), falling_snow(b, falling?));
+/// the New Year's look finds it at once. `falling` and `lying` are whether it
+/// falls and lies, `None` where it cannot.
+fn snow(b: &Builder, falling: Option<bool>, lying: Option<bool>) -> Option<RawDiv> {
+   if falling.is_none() && lying.is_none() {
+      return None;
+   }
+   let mut body = b.v_stack(ROW_GAP);
+   if let Some(is_on) = falling {
+      body = b.push_div(body, falling_snow(b, is_on));
+   }
+   if let Some(is_on) = lying {
+      body = b.push_div(body, lying_snow(b, is_on));
+   }
    Some(b.page_section("Snow", "", body))
 }
 
@@ -332,6 +349,16 @@ fn falling_snow(b: &Builder, is_on: bool) -> RawDiv {
       "It falls behind the messages while Discord is in front",
       is_on,
       Action::ToggleSnow,
+   )
+}
+
+fn lying_snow(b: &Builder, is_on: bool) -> RawDiv {
+   b.switch_row(
+      "pc-th-lying-snow",
+      "Lying snow",
+      "It piles up on the edges until you sweep it off with the mouse",
+      is_on,
+      Action::ToggleLyingSnow,
    )
 }
 

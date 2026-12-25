@@ -48,6 +48,7 @@ pub use props::{
    ObjectFitVal,
    OverflowVal,
    PositionVal,
+   PseudoEffect,
 };
 use rule_index::RuleIndex;
 pub use selector::{
@@ -175,6 +176,16 @@ impl ElementRules {
    /// surface.
    pub fn has_any_rules(&self) -> bool {
       !self.rules.is_empty()
+   }
+
+   /// Returns `true` when at least one `::before` / `::after` rule uses
+   /// `-phencord-effect: snow` with a renderable image.
+   pub fn has_snow_effect(&self) -> bool {
+      self.rules.iter().any(|r| {
+         matches!(r.selector.target, RuleTarget::Before | RuleTarget::After)
+            && r.style.effect == Some(PseudoEffect::Snow)
+            && (r.style.content_image_path.is_some() || !r.style.content_pick_paths.is_empty())
+      })
    }
 
    /// Returns `true` when at least one container, hover, or
@@ -404,6 +415,24 @@ pub(crate) fn compile_element_rules(
                Ok(()) => total_props += 1,
                Err(why) => out.push_problem(&block.file, decl.line, why),
             }
+         }
+
+         if style.effect.is_some() && style.content_image.is_none() {
+            out.push_problem(
+               &block.file,
+               block.line,
+               "-phencord-effect requires content: url(...) in the same rule",
+            );
+            style.effect = None;
+         }
+         if !style.content_picks.is_empty() && style.content_image.is_none() {
+            out.push_problem(
+               &block.file,
+               block.line,
+               "-phencord-pick requires content: url(...) in the same rule",
+            );
+            style.content_picks.clear();
+            style.content_pick_paths.clear();
          }
 
          if style.is_empty() {

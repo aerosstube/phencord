@@ -82,6 +82,9 @@ unsafe extern "C" fn switch_callback(
          Action::ToggleSnow => {
             mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::Snow(on)));
          },
+         Action::ToggleLyingSnow => {
+            mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::LyingSnow(on)));
+         },
          Action::ToggleStartupTimings => {
             mutate_config_and_reload(|cfg| cfg.show_startup_timings = on);
          },

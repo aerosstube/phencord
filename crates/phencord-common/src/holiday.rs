@@ -216,10 +216,16 @@ mod tests {
    #[test]
    fn the_old_look_survives_the_file_and_is_checked() {
       let mut config = own_look();
+      config.backdrop.lying_snow = false;
       config.start_in_holidays(Some(2027), THEME);
       let text = serde_json::to_string(&config).unwrap();
-      let read: PhencordConfig = serde_json::from_str(&text).unwrap();
+      let mut read: PhencordConfig = serde_json::from_str(&text).unwrap();
       assert_eq!(read, config);
+      read.take_holiday_off();
+      assert!(
+         !read.backdrop.lying_snow,
+         "holiday restore must preserve prior lying_snow setting"
+      );
 
       let before = config.holiday.before.as_mut().unwrap();
       before.theme = Some("../../evil.css".to_owned());
@@ -274,6 +280,7 @@ mod tests {
             blur:            18.0,
             fit:             BackdropFit::Contain,
             snow:            true,
+            lying_snow:      false,
          },
          ..PhencordConfig::default()
       };

@@ -97,6 +97,25 @@ pub(crate) fn prefers_less_motion() -> bool {
    }
 }
 
+/// Whether Discord is currently the active foreground application. Must run on
+/// AppKit's main thread.
+pub(crate) fn is_discord_in_front() -> bool {
+   // SAFETY: `NSApplication.sharedApplication` and `isActive` are standard
+   // main-thread AppKit queries that tolerate nil receivers safely.
+   unsafe {
+      let app_cls = cls(c"NSApplication");
+      if app_cls.is_null() {
+         return true;
+      }
+      let app: Id = msg_send!(app_cls, sel(c"sharedApplication") => Id);
+      if app.is_null() {
+         return true;
+      }
+      let in_front: i8 = msg_send!(app, sel(c"isActive") => i8);
+      in_front != 0
+   }
+}
+
 /// Makes the snow in front of `wallpaper` fit its `size`, or takes it away. It
 /// stands still while another program is in front.
 ///

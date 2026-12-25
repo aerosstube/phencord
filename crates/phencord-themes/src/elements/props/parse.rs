@@ -7,20 +7,24 @@ use super::{
    FlexDir,
    FlexWrapVal,
    PositionVal,
-   values::{
+   content::{
       ParsedContent,
+      parse_content_url_list,
+      parse_content_value,
+      parse_object_fit,
+      parse_pseudo_effect,
+   },
+   values::{
       apply_border_shorthand,
       apply_edges_shorthand,
       apply_radii_shorthand,
       has_important,
       parse_align,
       parse_bounded_f32,
-      parse_content_value,
       parse_font_family,
       parse_font_weight,
       parse_justify,
       parse_length,
-      parse_object_fit,
       parse_overflow,
       parse_two_lengths,
       strip_quoted_text,
@@ -35,7 +39,10 @@ use crate::{
 fn target_allows_prop(target: RuleTarget, prop: &str) -> bool {
    match target {
       RuleTarget::Container | RuleTarget::ContainerHover => {
-         prop != "content" && prop != "object-fit"
+         prop != "content"
+            && prop != "object-fit"
+            && prop != "-phencord-effect"
+            && prop != "-phencord-pick"
       },
       RuleTarget::Before | RuleTarget::After => true,
       RuleTarget::Text | RuleTarget::Icon => prop == "color",
@@ -409,6 +416,11 @@ pub fn apply_declaration(
          }
       },
       "object-fit" => style.object_fit = Some(parse_object_fit(val)?),
+      "-phencord-effect" => style.effect = Some(parse_pseudo_effect(val)?),
+      "-phencord-pick" => {
+         style.content_picks = parse_content_url_list(val)?;
+         style.content_pick_paths.clear();
+      },
       "font-family" => style.font_family = Some(parse_font_family(val)?),
       "font-size" => style.font_size = Some(parse_length(val, false, false)?),
       "font-weight" => style.font_weight = Some(parse_font_weight(val)?),
@@ -500,6 +512,8 @@ fn is_known_property(prop: &str) -> bool {
          | "overflow-y"
          | "content"
          | "object-fit"
+         | "-phencord-effect"
+         | "-phencord-pick"
          | "font-family"
          | "font-size"
          | "font-weight"

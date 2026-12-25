@@ -98,7 +98,7 @@ pub(super) unsafe fn follow(hwnd: *mut c_void, is_wanted: bool) {
    }
 }
 
-fn is_discord_in_front() -> bool {
+pub(crate) fn is_discord_in_front() -> bool {
    let mut process = 0;
    // SAFETY: no preconditions, a null window leaves `process` as it is.
    unsafe {

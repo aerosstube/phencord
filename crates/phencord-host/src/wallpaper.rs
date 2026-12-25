@@ -30,6 +30,7 @@ use crate::{
 
 static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static HAS_ACTIVE_THEME: AtomicBool = AtomicBool::new(false);
 static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
 /// The user's changes to the wallpaper of the theme that is on.
 static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
@@ -39,6 +40,7 @@ static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
    blur:            None,
    fit:             None,
    snow:            None,
+   lying_snow:      None,
 });
 static LAST_BACKDROP_STATE: Mutex<Option<(PhencordPaths, BackdropConfig, Option<BackdropConfig>)>> =
    Mutex::new(None);
@@ -113,6 +115,7 @@ fn apply_config_with_motion(
    less_motion: bool,
    apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
 ) {
+   HAS_ACTIVE_THEME.store(config.active_theme.is_some(), Ordering::Release);
    *BACKDROP_TWEAK
       .lock()
       .unwrap_or_else(PoisonError::into_inner) = config
@@ -129,6 +132,21 @@ fn apply_config_with_motion(
       less_motion,
       apply_backend,
    );
+}
+
+/// Effective `lying_snow` toggle for the active theme (defaults to `true`) or
+/// plain Discord without a theme.
+pub(crate) fn effective_lying_snow(config: &PhencordConfig) -> bool {
+   match config.active_theme.as_deref() {
+      Some(theme) => {
+         config
+            .theme_backdrops
+            .get(theme)
+            .and_then(|tweak| tweak.lying_snow)
+            .unwrap_or(true)
+      },
+      None => config.backdrop.lying_snow,
+   }
 }
 
 /// The colors that Discord wears now, for our own window over it.
@@ -209,6 +227,9 @@ fn apply_for_active_mode_with(
    // Merge active-mode `--phencord-bg-*` overrides with explicit `config.json`
    // backdrop settings.
    let mut effective_bg = base_bg.clone();
+   if HAS_ACTIVE_THEME.load(Ordering::Acquire) {
+      effective_bg.lying_snow = true;
+   }
    if let Some(bg) = ThemeEngine::global().active_backdrop() {
       if effective_bg.image.is_none() {
          if let Some(ref img) = bg.image {
@@ -241,10 +262,11 @@ fn apply_for_active_mode_with(
          effective_bg.snow = snow && !less_motion;
       }
    }
-   BACKDROP_TWEAK
+   let tweak = *BACKDROP_TWEAK
       .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .apply(&mut effective_bg);
+      .unwrap_or_else(PoisonError::into_inner);
+   tweak.apply(&mut effective_bg);
+   crate::lying_snow::sync_settings(effective_bg.lying_snow, effective_bg.snow);
 
    {
       let mut state = LAST_BACKDROP_STATE

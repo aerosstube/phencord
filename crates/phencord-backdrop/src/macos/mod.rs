@@ -27,7 +27,10 @@ use std::{
 
 use anyhow::Result;
 use phencord_common::BackdropConfig;
-pub(crate) use snow::prefers_less_motion;
+pub(crate) use snow::{
+   is_discord_in_front,
+   prefers_less_motion,
+};
 
 use self::{
    metal::{

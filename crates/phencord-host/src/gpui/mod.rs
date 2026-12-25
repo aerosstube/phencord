@@ -30,11 +30,13 @@ mod os_dialogs;
 #[forbid(unsafe_code)] mod page_plugins;
 #[forbid(unsafe_code)] mod page_themes;
 #[forbid(unsafe_code)] mod page_updater;
+mod pseudo_snow;
 mod raw_div;
 #[forbid(unsafe_code)] mod state;
 mod style;
 mod symbols;
 #[cfg(test)] mod tests;
+#[cfg(test)] mod tests_snow;
 #[cfg(test)] mod tests_wasm;
 mod ui_kit;
 

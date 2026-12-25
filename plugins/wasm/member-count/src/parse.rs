@@ -54,6 +54,15 @@ pub(crate) struct GuildPayload {
    pub voice_states:               Vec<VoiceStatePayload>,
 }
 
+impl GuildPayload {
+   pub fn name(&self) -> Option<String> {
+      let properties = self.properties.as_ref();
+      properties
+         .and_then(|p| p.name.clone())
+         .or_else(|| self.name.clone())
+   }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct VoiceStatePayload {
    #[serde(default, deserialize_with = "deserialize_opt_id")]

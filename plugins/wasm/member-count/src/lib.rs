@@ -168,6 +168,7 @@ fn line(guild: &GuildMemberCountEntry, show_voice: bool) -> UiElement {
         "READY",
         "READY_SUPPLEMENTAL",
         "GUILD_CREATE",
+        "GUILD_UPDATE",
         "GUILD_DELETE",
         "VOICE_STATE_UPDATE",
         "VOICE_STATE_UPDATE_BATCH",
@@ -247,14 +248,11 @@ impl MemberCount {
    }
 
    fn insert_guild(&mut self, guild: GuildPayload) {
+      let name = guild.name();
       let Some(id) = guild.id else {
          return;
       };
-      let name = guild
-         .properties
-         .and_then(|p| p.name)
-         .or(guild.name)
-         .unwrap_or_else(|| id.clone());
+      let name = name.unwrap_or_else(|| id.clone());
       let total = guild.member_count.unwrap_or(0);
       let mut online = match guild.approximate_presence_count.unwrap_or(0) {
          0 => guild.presences,
@@ -361,6 +359,17 @@ impl MemberCount {
                return false;
             };
             self.insert_guild(data);
+            true
+         },
+         "GUILD_UPDATE" => {
+            let Ok(data) = serde_json::from_str::<GuildPayload>(&event.payload_json) else {
+               return false;
+            };
+            let known = data.id.as_deref().and_then(|id| self.guilds.get_mut(id));
+            let (Some(known), Some(name)) = (known, data.name()) else {
+               return false;
+            };
+            known.name = name;
             true
          },
          "GUILD_DELETE" => {

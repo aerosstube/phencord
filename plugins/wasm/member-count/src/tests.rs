@@ -203,6 +203,11 @@ fn the_tooltip_of_a_server_tells_its_counts() {
       tooltip(&mut h, "A name that fills both lines of the tooltip"),
       "(6 members) A name that fills both lines of the tooltip"
    );
+
+   // A server that gets another name.
+   h.dispatch_gateway(&gw("GUILD_UPDATE", json!({ "id": "1", "name": "Den" })));
+   assert_eq!(tooltip(&mut h, "Den"), "Den (40 of 1,200 online)");
+   assert_eq!(tooltip(&mut h, "Lab"), "Lab");
 }
 
 #[test]

@@ -118,26 +118,21 @@ thread_local! {
    static ACTIVE_INDEX: RefCell<Option<Arc<ScanIndex>>> = const { RefCell::new(None) };
 }
 
-pub(crate) struct IndexGuard<'a> {
-   prev: Option<Arc<ScanIndex>>,
-   img:  PhantomData<&'a ()>,
-}
+/// Takes the index of this thread away at the end of a search, also after a
+/// panic. Stays on its thread.
+pub(crate) struct IndexGuard<'a>(PhantomData<(&'a (), *const ())>);
 
 impl Drop for IndexGuard<'_> {
    fn drop(&mut self) {
-      let prev = self.prev.take();
-      let _ = ACTIVE_INDEX.try_with(|cell| {
-         *cell.borrow_mut() = prev;
-      });
+      let _ = ACTIVE_INDEX.try_with(RefCell::take);
    }
 }
 
+/// Builds the index for `img`. It takes the place of an earlier one, whose
+/// searches walk their image again.
 pub(crate) fn enter<'a>(img: &'a BinaryImage<'_>) -> IndexGuard<'a> {
-   let index = Arc::new(ScanIndex::build(img));
-   IndexGuard {
-      prev: ACTIVE_INDEX.with(|cell| cell.borrow_mut().replace(index)),
-      img:  PhantomData,
-   }
+   ACTIVE_INDEX.set(Some(Arc::new(ScanIndex::build(img))));
+   IndexGuard(PhantomData)
 }
 
 #[cfg(test)]

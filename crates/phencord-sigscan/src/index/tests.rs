@@ -790,7 +790,7 @@ fn index_scope_clears_after_locate_all_after_panic_and_rejects_other_images() {
 
    // Active guard for `img1` must not answer queries for `img2`.
    {
-      let _outer = enter(&img1);
+      let outer = enter(&img1);
       assert!(has_active_index());
       let targets = HashSet::from([TEXT_VA + 0x20]);
       assert_eq!(func_decode::find_callers(&img1, &targets), vec![(
@@ -802,16 +802,17 @@ fn index_scope_clears_after_locate_all_after_panic_and_rejects_other_images() {
          TEXT_VA + 0x20
       )]);
 
-      // Nested guard restores outer guard on drop.
-      {
-         let _inner = enter(&img2);
-         assert!(has_active_index());
-         assert_eq!(func_decode::find_callers(&img2, &targets), vec![(
-            TEXT_VA + 16,
-            TEXT_VA + 0x20
-         )]);
-      }
-      assert!(has_active_index());
+      // A second index takes the place of the first one. Whichever guard goes
+      // first, no index outlives the borrow of its image.
+      let inner = enter(&img2);
+      assert_eq!(func_decode::find_callers(&img2, &targets), vec![(
+         TEXT_VA + 16,
+         TEXT_VA + 0x20
+      )]);
+      drop(outer);
+      assert!(!has_active_index());
+      drop(inner);
+      assert!(!has_active_index());
       assert_eq!(func_decode::find_callers(&img1, &targets), vec![(
          TEXT_VA,
          TEXT_VA + 0x20

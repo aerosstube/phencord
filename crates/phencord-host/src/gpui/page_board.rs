@@ -125,15 +125,20 @@ pub(super) fn state_line(
       Some(name) => format!("{name} theme"),
       None => "No theme".to_owned(),
    };
+   // The patch for a new Discord is a new Phencord as well.
+   let is_out =
+      banner.kind == UpdateKind::NewRelease || banner.phoenix.status.has_installable_patch();
    let update = match (banner.kind, banner.latest_version.as_deref()) {
-      (UpdateKind::NewRelease, Some(version)) => {
+      (_, Some(version)) if is_out => {
          Some(format!(
             "Phencord {} is out",
             version.trim_start_matches('v')
          ))
       },
-      (UpdateKind::NewRelease, None) => Some("A new Phencord is out".to_owned()),
-      (UpdateKind::PhoenixUpdated, _) => Some("Waiting for a patch".to_owned()),
+      (_, None) if is_out => Some("A new Phencord is out".to_owned()),
+      (UpdateKind::NewRelease | UpdateKind::PhoenixUpdated, _) => {
+         Some("Waiting for a patch".to_owned())
+      },
       (UpdateKind::UpToDate, _) => {
          let is_known = banner.last_checked_unix.is_some() && banner.last_error.is_none();
          is_known.then(|| "Up to date".to_owned())
@@ -175,6 +180,16 @@ mod tests {
          state_line(0, None, &new),
          "No plugins on  ·  No theme  ·  Phencord 0.4.0 is out"
       );
+   }
+
+   #[test]
+   fn a_patch_that_is_out_is_named() {
+      use phencord_updater::PhoenixCompatStatus;
+      let mut broken = banner(UpdateKind::PhoenixUpdated, Some("0.4.1"), true);
+      broken.phoenix.status = PhoenixCompatStatus::DegradedWaitingForPatch;
+      assert!(state_line(0, None, &broken).ends_with("Waiting for a patch"));
+      broken.phoenix.status = PhoenixCompatStatus::DegradedPatchReady;
+      assert!(state_line(0, None, &broken).ends_with("Phencord 0.4.1 is out"));
    }
 
    #[test]

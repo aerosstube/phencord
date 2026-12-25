@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the website from docs/site, docs/PLUGINS.md, docs/ADVANCED.md, README.md and the code of the plugins.
 
-    python3 scripts/build_site.py --out target/site --url https://aerosstube.github.io/phencord/ --release latest.json
+    python3 scripts/build_site.py --out target/site --url https://phencord.com/ --release latest.json
 
 latest.json is https://api.github.com/repos/aerosstube/phencord/releases/latest. The pages link to each other with relative addresses, so the result also opens from a folder.
 """
@@ -176,7 +176,7 @@ def theme_page(theme, parts):
         "others": "".join(f'<li><a href="/{other.path}">{cord.spool(other.colors)}<span>{other.name}</span></a></li>' for other in SHOWN if other != theme),
     }
     title = f"{theme.name} theme for Discord Phoenix - Phencord"
-    description = f"See {theme.name} in a real Discord Phoenix window, copy the address of its .theme.css file and turn it on with Phencord."
+    description = f"See {theme.name} in a real Discord Phoenix window. Built into Phencord, so you can turn it on in settings without downloading a file."
     body = fill((ROOT / SITE / "pages/theme.html").read_text(encoding="utf-8"), values)
     trails = (trail(("Themes", "themes/"), (theme.name, theme.path)),)
     return Page(theme.path, title, description, body, ("docs/site/pages/theme.html",), trails, "social-themes.jpg")
@@ -634,7 +634,7 @@ def build(url, proofs=(), release=None):
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("--out", required=True, type=Path, help="folder for the site, it is emptied first")
-    args.add_argument("--url", default="https://aerosstube.github.io/phencord/", help="address of the first page")
+    args.add_argument("--url", default="https://phencord.com/", help="address of the first page")
     args.add_argument("--google", default="", help="code that proves to Google who owns the site")
     args.add_argument("--bing", default="", help="the same for Bing")
     args.add_argument("--release", type=Path, help="what GitHub says about the newest release, for the sizes and the day")

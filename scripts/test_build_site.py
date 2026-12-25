@@ -185,6 +185,20 @@ class SiteTests(unittest.TestCase):
         for link in [*PAGES["404.html"].links, *PAGES["404.html"].files]:
             self.assertRegex(link, r"^(https://|/some/path/|#main$)", link)
 
+    def test_the_site_lives_at_phencord_com(self):
+        script = (site.ROOT / "scripts/build_site.py").read_text(encoding="utf-8")
+        self.assertIn('default="https://phencord.com/"', script)
+        for rel in ("README.md", "scripts/build_site.py", ".github/workflows/pages.yml", "CONTRIBUTING.md"):
+            self.assertNotIn("aerosstube.github.io/phencord", (site.ROOT / rel).read_text(encoding="utf-8"), rel)
+        self.assertIn("https://phencord.com/", (site.ROOT / "README.md").read_text(encoding="utf-8"))
+        root_files = site.build("https://phencord.com/")
+        self.assertIn('<link rel="canonical" href="https://phencord.com/">', root_files["index.html"])
+        self.assertIn("Sitemap: https://phencord.com/sitemap.xml", root_files["robots.txt"])
+        for link in [*Reader(root_files["404.html"]).links, *Reader(root_files["404.html"]).files]:
+            self.assertRegex(link, r"^(https://|/|#main$)", link)
+        for path, text in HTML.items():
+            self.assertNotIn("aerosstube.github.io/phencord", text, path)
+
     def test_only_the_first_page_proves_who_owns_the_site(self):
         self.assertIn('<meta name="google-site-verification" content="abc">', HTML["index.html"])
         self.assertNotIn("msvalidate.01", HTML["index.html"])

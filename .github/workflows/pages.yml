@@ -2,7 +2,7 @@ name: Site
 
 # Puts the site from docs/site on GitHub Pages after a release, so it describes what people download.
 # Started by hand it takes the branch that was chosen there, for a correction between two releases.
-# It is skipped until the variable SITE_URL holds the address, https://aerosstube.github.io/phencord/ for example.
+# It is skipped until the variable SITE_URL holds the address, https://phencord.com/ for example.
 
 on:
   workflow_run:

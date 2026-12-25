@@ -9,6 +9,7 @@ use super::{
    JustifyVal,
    LengthVal,
    MAX_CONTENT_BYTES,
+   ObjectFitVal,
    OverflowVal,
 };
 use crate::color::{
@@ -329,6 +330,95 @@ pub(super) fn parse_bounded_f32(val: &str, lo: f32, hi: f32, prop: &str) -> Resu
       return Err(format!("{prop} must be between {lo} and {hi}, got '{val}'"));
    }
    Ok(n)
+}
+
+/// Maximum UTF-8 byte length of a relative path inside `content: url(...)`.
+const MAX_CONTENT_URL_BYTES: usize = 512;
+
+/// Parsed value of `content` on `::before` / `::after`.
+pub(super) enum ParsedContent {
+   Text(String),
+   Image(String),
+}
+
+pub(super) fn parse_object_fit(val: &str) -> Result<ObjectFitVal, String> {
+   match val.to_ascii_lowercase().as_str() {
+      "fill" => Ok(ObjectFitVal::Fill),
+      "contain" => Ok(ObjectFitVal::Contain),
+      "cover" => Ok(ObjectFitVal::Cover),
+      _ => {
+         Err(format!(
+            "object-fit must be fill, contain, or cover; got '{val}'"
+         ))
+      },
+   }
+}
+
+pub(super) fn parse_content_value(val: &str) -> Result<ParsedContent, String> {
+   let trimmed = val.trim();
+   if trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("url(") {
+      return parse_content_url(trimmed).map(ParsedContent::Image);
+   }
+   parse_content_string(trimmed).map(ParsedContent::Text)
+}
+
+fn parse_content_url(val: &str) -> Result<String, String> {
+   let Some(inner_raw) = val.get(4..).and_then(|s| s.strip_suffix(')')) else {
+      return Err(format!("invalid content url() value '{val}'"));
+   };
+   let inner = inner_raw.trim();
+   if inner.is_empty() {
+      return Err("empty url() in content".to_owned());
+   }
+   let bytes = inner.as_bytes();
+   let path = if bytes[0] == b'"' || bytes[0] == b'\'' {
+      let quote = bytes[0];
+      if bytes.len() < 2 || bytes[bytes.len() - 1] != quote {
+         return Err(format!("unclosed quote in content url() '{val}'"));
+      }
+      let unquoted = &inner[1..inner.len() - 1];
+      let mut out = String::with_capacity(unquoted.len());
+      let mut chars = unquoted.chars();
+      while let Some(c) = chars.next() {
+         if c == '\\' {
+            let Some(next) = chars.next() else {
+               return Err("dangling escape in content url()".to_owned());
+            };
+            // Preserve backslashes unless escaping a quote so Windows-style
+            // `\\server\share` prefixes stay intact for path validation.
+            if next == '"' || next == '\'' {
+               out.push(next);
+            } else {
+               out.push('\\');
+               out.push(next);
+            }
+         } else if c == quote as char {
+            return Err(format!("unescaped quote inside content url() '{val}'"));
+         } else {
+            out.push(c);
+         }
+      }
+      out
+   } else {
+      if inner
+         .chars()
+         .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')'))
+      {
+         return Err(format!("invalid unquoted content url() '{val}'"));
+      }
+      inner.to_owned()
+   };
+   let trimmed = path.trim();
+   if trimmed.is_empty() {
+      return Err("empty url() in content".to_owned());
+   }
+   if trimmed.len() > MAX_CONTENT_URL_BYTES {
+      return Err(format!(
+         "content url() exceeds {MAX_CONTENT_URL_BYTES} byte limit ({} bytes)",
+         trimmed.len()
+      ));
+   }
+   Ok(trimmed.to_owned())
 }
 
 pub(super) fn parse_content_string(val: &str) -> Result<String, String> {

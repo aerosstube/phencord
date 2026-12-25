@@ -39,10 +39,13 @@ pub use elements::{
    JustifyVal,
    LengthVal,
    MatchedDivStyles,
+   ObjectFitVal,
    OverflowVal,
    PathNode,
    PositionVal,
    RuleTarget,
+   resolve_pseudo_image_path,
+   validate_pseudo_image_rel,
 };
 pub use engine::{
    BACKDROP_MARKS,

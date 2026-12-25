@@ -5,32 +5,52 @@
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltInTheme {
    /// Name of its file in `themes/`.
-   pub file:      &'static str,
-   pub css:       &'static str,
-   pub wallpaper: Option<BuiltInWallpaper>,
+   pub file:        &'static str,
+   pub css:         &'static str,
+   pub wallpaper:   Option<BuiltInWallpaper>,
+   /// Theme decoration images from `themes/decorations/<theme>/`, unpacked to
+   /// `backgrounds/<theme>/`.
+   pub decorations: &'static [BuiltInAsset],
 }
 
-/// The picture behind a theme, `path` is counted from Phencord's folder.
+/// One bundled picture of a built-in theme, `path` is counted from Phencord's
+/// folder.
 #[derive(Clone, Copy, Debug)]
-pub struct BuiltInWallpaper {
+pub struct BuiltInAsset {
    pub path:  &'static str,
    pub bytes: &'static [u8],
 }
 
+pub type BuiltInWallpaper = BuiltInAsset;
+
 macro_rules! theme {
    ($name:literal) => {
       BuiltInTheme {
-         file:      concat!($name, ".theme.css"),
-         css:       include_str!(concat!("../../../themes/", $name, ".theme.css")),
-         wallpaper: None,
+         file:        concat!($name, ".theme.css"),
+         css:         include_str!(concat!("../../../themes/", $name, ".theme.css")),
+         wallpaper:   None,
+         decorations: &[],
       }
    };
-   ($name:literal, $wallpaper:literal) => {
+   ($name:literal, $wallpaper:literal $(, decorations: [$($dec:literal),* $(,)?])?) => {
       BuiltInTheme {
-         wallpaper: Some(BuiltInWallpaper {
+         wallpaper:   Some(BuiltInWallpaper {
             path:  concat!("backgrounds/", $wallpaper),
             bytes: include_bytes!(concat!("../../../themes/backgrounds/", $wallpaper)),
          }),
+         decorations: &[
+            $($(
+               BuiltInAsset {
+                  path:  concat!("backgrounds/", $name, "/", $dec),
+                  bytes: include_bytes!(concat!(
+                     "../../../themes/decorations/",
+                     $name,
+                     "/",
+                     $dec
+                  )),
+               },
+            )*)?
+         ],
          ..theme!($name)
       }
    };

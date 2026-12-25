@@ -2,7 +2,10 @@ mod semantic;
 #[cfg(test)] mod tests;
 
 use std::{
-   collections::BTreeMap,
+   collections::{
+      BTreeMap,
+      HashMap,
+   },
    fs::{
       self,
       File,
@@ -300,7 +303,16 @@ impl ThemeEngine {
          .as_deref()
          .and_then(|f| cfg.theme_params.get(f))
          .unwrap_or(&empty_params);
-      let sheet = parse_theme_sheet(&theme_css, theme_file, quickcss.as_deref(), overrides);
+      let mut sheet = parse_theme_sheet(&theme_css, theme_file, quickcss.as_deref(), overrides);
+      let mut image_cache: HashMap<String, Option<String>> = HashMap::new();
+      sheet
+         .dark
+         .elements
+         .resolve_content_images_with_cache(paths, &mut image_cache);
+      sheet
+         .light
+         .elements
+         .resolve_content_images_with_cache(paths, &mut image_cache);
 
       for prob in &sheet.dark.elements.problems {
          log::warn!("{prob}");

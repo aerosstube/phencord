@@ -309,3 +309,185 @@ fn reports_phase2_element_rules_and_active_font_faces() {
       FontFaceSrc::Local("LightFace".to_owned())
    );
 }
+
+fn tiny_valid_png() -> Vec<u8> {
+   // Minimal valid 1x1 RGBA PNG.
+   fn crc32(data: &[u8]) -> u32 {
+      let mut crc = 0xFFFF_FFFFu32;
+      for &b in data {
+         crc ^= u32::from(b);
+         for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+         }
+      }
+      !crc
+   }
+   fn chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+      let mut out = Vec::with_capacity(12 + payload.len());
+      out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+      out.extend_from_slice(kind);
+      out.extend_from_slice(payload);
+      let mut crc_in = Vec::with_capacity(4 + payload.len());
+      crc_in.extend_from_slice(kind);
+      crc_in.extend_from_slice(payload);
+      out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+      out
+   }
+   let mut buf = b"\x89PNG\r\n\x1a\n".to_vec();
+   let mut ihdr = Vec::new();
+   ihdr.extend_from_slice(&4u32.to_be_bytes());
+   ihdr.extend_from_slice(&4u32.to_be_bytes());
+   ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+   buf.extend_from_slice(&chunk(b"IHDR", &ihdr));
+   buf.extend_from_slice(&chunk(b"IDAT", &[]));
+   buf.extend_from_slice(&chunk(b"IEND", &[]));
+   buf
+}
+
+fn synthetic_png_dim(w: u32, h: u32) -> Vec<u8> {
+   let mut buf = tiny_valid_png();
+   buf[16..20].copy_from_slice(&w.to_be_bytes());
+   buf[20..24].copy_from_slice(&h.to_be_bytes());
+   buf
+}
+
+#[test]
+fn reload_resolves_pseudo_images_once_enforces_security_and_never_touches_disk_during_match() {
+   use crate::elements::{
+      PathNode,
+      resolve_pseudo_image_path,
+      validate_pseudo_image_rel,
+   };
+
+   let base =
+      std::env::temp_dir().join(format!("phencord-theme-img-resolve-{}", std::process::id()));
+   let _ = fs::remove_dir_all(&base);
+   let root = base.join("root");
+   let outside = base.join("outside");
+   fs::create_dir_all(&outside).unwrap();
+   let paths = PhencordPaths::from_root(root.clone());
+   paths.ensure_dirs().unwrap();
+
+   let dec_dir = paths.backgrounds_dir.join("new-year");
+   fs::create_dir_all(&dec_dir).unwrap();
+   let ok_file = dec_dir.join("panel.png");
+   fs::write(&ok_file, tiny_valid_png()).unwrap();
+   let bad_dim = dec_dir.join("huge.png");
+   fs::write(&bad_dim, synthetic_png_dim(8193, 32)).unwrap();
+   let bad_hdr = dec_dir.join("corrupt.png");
+   fs::write(&bad_hdr, b"not-an-image").unwrap();
+   let bad_ext = dec_dir.join("vector.svg");
+   fs::write(&bad_ext, b"<svg/>").unwrap();
+   let out_file = outside.join("secret.png");
+   fs::write(&out_file, tiny_valid_png()).unwrap();
+
+   // Rejected prefixes & extensions before disk access.
+   for bad in [
+      "http://evil.test/a.png",
+      "https://evil.test/a.png",
+      "HTTP://EVIL.TEST/a.png",
+      "httpfoo.png",
+      "file:///etc/passwd.png",
+      "FILE://localhost/a.png",
+      "\\\\server\\share\\a.png",
+      "\\rooted\\a.png",
+      "/etc/passwd.png",
+      "C:\\Windows\\a.png",
+      "backgrounds/new-year/vector.svg",
+      "backgrounds/new-year/anim.gif",
+      "backgrounds/new-year/noext",
+      "",
+   ] {
+      assert!(
+         validate_pseudo_image_rel(bad).is_err(),
+         "must reject '{bad}'"
+      );
+      assert!(
+         resolve_pseudo_image_path(&paths, bad).is_err(),
+         "resolve must reject '{bad}'"
+      );
+   }
+
+   // Traversal and symlink escape out of Phencord root are rejected.
+   assert!(resolve_pseudo_image_path(&paths, "../outside/secret.png").is_err());
+   #[cfg(unix)]
+   {
+      let link = dec_dir.join("escape.png");
+      std::os::unix::fs::symlink(&out_file, &link).unwrap();
+      assert!(resolve_pseudo_image_path(&paths, "backgrounds/new-year/escape.png").is_err());
+   }
+   // Oversized dimension, corrupt header, and missing file are rejected.
+   assert!(resolve_pseudo_image_path(&paths, "backgrounds/new-year/huge.png").is_err());
+   assert!(resolve_pseudo_image_path(&paths, "backgrounds/new-year/corrupt.png").is_err());
+   assert!(resolve_pseudo_image_path(&paths, "backgrounds/new-year/missing.png").is_err());
+
+   // Reload resolves valid image into absolute path and suppresses invalid
+   // ones.
+   fs::write(
+      paths.themes_dir.join("holiday.theme.css"),
+      r#"
+#ok::before { content: url("backgrounds/new-year/panel.png"); object-fit: cover; width: 100%; height: 26px; }
+#bad-dim::before { content: url("backgrounds/new-year/huge.png"); }
+#bad-url::after { content: url("https://example.com/a.png"); }
+#bad-ext::before { content: url("backgrounds/new-year/vector.svg"); }
+#bad-miss::after { content: url("backgrounds/new-year/missing.png"); }
+"#,
+   )
+   .unwrap();
+
+   let eng = ThemeEngine::new_empty();
+   let cfg = PhencordConfig {
+      active_theme: Some("holiday.theme.css".to_owned()),
+      ..Default::default()
+   };
+   let _ = eng.reload_from_config(&paths, &cfg).unwrap().unwrap();
+   let rules = eng.active_element_rules().expect("active element rules");
+   assert!(rules.needs_div_hook());
+
+   let node = |id| {
+      [PathNode {
+         id:          Some(id),
+         is_div:      true,
+         child_index: Some(1),
+         child_count: Some(1),
+      }]
+   };
+   let canon_ok = fs::canonicalize(&ok_file).unwrap();
+   let canon_str = canon_ok.to_str().unwrap();
+
+   // Delete the file from disk AFTER reload to prove `match_div` never touches
+   // disk and serves the pre-resolved absolute path directly.
+   fs::remove_file(&ok_file).unwrap();
+   let matched_ok = rules
+      .match_div(&node("ok"))
+      .before
+      .expect("valid image emits");
+   assert_eq!(matched_ok.content_image_path.as_deref(), Some(canon_str));
+   assert_eq!(matched_ok.object_fit, Some(crate::ObjectFitVal::Cover));
+
+   assert!(rules.match_div(&node("bad-dim")).before.is_none());
+   assert!(rules.match_div(&node("bad-url")).after.is_none());
+   assert!(rules.match_div(&node("bad-ext")).before.is_none());
+   assert!(rules.match_div(&node("bad-miss")).after.is_none());
+
+   // Theme with ONLY invalid image pseudo-elements sets `needs_div_hook() ==
+   // false`.
+   fs::write(
+      paths.themes_dir.join("only-bad.theme.css"),
+      r#"#x::before { content: url("backgrounds/new-year/missing.png"); }"#,
+   )
+   .unwrap();
+   let bad_cfg = PhencordConfig {
+      active_theme: Some("only-bad.theme.css".to_owned()),
+      ..Default::default()
+   };
+   let _ = eng.reload_from_config(&paths, &bad_cfg).unwrap().unwrap();
+   let bad_rules = eng.active_element_rules().expect("rules present");
+   assert!(
+      !bad_rules.needs_div_hook(),
+      "invalid-only pseudo image rules must not activate div hook"
+   );
+
+   let _ = fs::remove_dir_all(&base);
+}

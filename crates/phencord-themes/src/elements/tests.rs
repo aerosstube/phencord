@@ -1303,3 +1303,144 @@ fn positional_container_color_does_not_derive_text_rule_or_glyph_hook() {
       None
    );
 }
+
+#[test]
+fn parses_pseudo_content_url_and_object_fit_and_rejects_invalid_targets() {
+   let css = r#"
+#a::before {
+   content: url("backgrounds/new-year/panel.webp");
+   position: absolute; left: 0; top: -10px; width: 100%; height: 26px;
+   object-fit: cover;
+}
+#b::after {
+   content: url('backgrounds/snow.png');
+   object-fit: contain;
+}
+#c::before {
+   content: URL(backgrounds/tree.jpg);
+   object-fit: FILL;
+}
+#d::before {
+   content: "url(literal-text)";
+}
+#override::before { content: "text-first"; }
+#override::before { content: url("backgrounds/wins.png"); }
+#override2::before { content: url("backgrounds/first.png"); }
+#override2::before { content: "text-wins"; }
+"#;
+   let rules = parse_dark(css);
+   assert!(rules.problems.is_empty(), "{:?}", rules.problems);
+   assert_eq!(
+      rules.rules[0].style.content_image.as_deref(),
+      Some("backgrounds/new-year/panel.webp")
+   );
+   assert_eq!(rules.rules[0].style.content, None);
+   assert_eq!(rules.rules[0].style.object_fit, Some(ObjectFitVal::Cover));
+   assert_eq!(
+      rules.rules[1].style.content_image.as_deref(),
+      Some("backgrounds/snow.png")
+   );
+   assert_eq!(rules.rules[1].style.object_fit, Some(ObjectFitVal::Contain));
+   assert_eq!(
+      rules.rules[2].style.content_image.as_deref(),
+      Some("backgrounds/tree.jpg")
+   );
+   assert_eq!(rules.rules[2].style.object_fit, Some(ObjectFitVal::Fill));
+   assert_eq!(
+      rules.rules[3].style.content.as_deref(),
+      Some("url(literal-text)")
+   );
+   assert_eq!(rules.rules[3].style.content_image, None);
+
+   let node = |id| {
+      [PathNode {
+         id:          Some(id),
+         is_div:      true,
+         child_index: Some(1),
+         child_count: Some(1),
+      }]
+   };
+   assert!(rules.match_div(&node("a")).before.is_none());
+   assert_eq!(
+      rules.match_div(&node("d")).before.and_then(|s| s.content),
+      Some("url(literal-text)".to_owned())
+   );
+   assert!(rules.match_div(&node("override")).before.is_none());
+   assert_eq!(
+      rules
+         .match_div(&node("override2"))
+         .before
+         .and_then(|s| s.content),
+      Some("text-wins".to_owned())
+   );
+
+   let bad_css = r#"
+#box { content: url("backgrounds/a.png"); }
+#box:hover { content: url("backgrounds/a.png"); }
+#box::image { content: url("backgrounds/a.png"); }
+#box::box { content: url("backgrounds/a.png"); }
+#box::text { content: url("backgrounds/a.png"); }
+#box::icon { content: url("backgrounds/a.png"); }
+#box svg { content: url("backgrounds/a.png"); }
+#box > node { content: url("backgrounds/a.png"); }
+#box { object-fit: cover; }
+#box:hover { object-fit: cover; }
+#box::image { object-fit: cover; }
+#bad1::before { content: url(); }
+#bad2::before { content: url(""); }
+#bad4::before { content: url(a.png b.png); }
+#bad5::before { content: url("a.png") "x"; }
+#bad6::before { content: "x"; object-fit: scale-down; }
+#bad7::before { content: "x"; object-fit: none; }
+"#;
+   let bad = parse_dark(bad_css);
+   assert_eq!(bad.problems.len(), 17, "{:?}", bad.problems);
+
+   // Mismatched quotes inside url() also produce a rule error.
+   let unclosed = parse_dark(r#"#bad3::before { content: url("a.png'); }"#);
+   assert_eq!(unclosed.problems.len(), 1, "{:?}", unclosed.problems);
+
+   // Deduplicated warning: same missing image referenced across multiple rules
+   // and both modes produces exactly one warning per failing file.
+   let dir = std::env::temp_dir().join(format!("phencord-elem-warn-dedup-{}", std::process::id()));
+   let _ = std::fs::remove_dir_all(&dir);
+   let paths = phencord_common::PhencordPaths::from_root(dir.clone());
+   paths.ensure_dirs().unwrap();
+   let mut sheet = parse_theme_sheet(
+      r#"
+#a::before { content: url("backgrounds/missing.png"); }
+#a::after { content: url("backgrounds/missing.png"); }
+#b::before { content: url("backgrounds/other-missing.webp"); }
+"#,
+      "dedup.theme.css",
+      None,
+      &Default::default(),
+   );
+   let mut cache = std::collections::HashMap::new();
+   let mut warned = Vec::new();
+   super::images::resolve_rules_images_with(
+      &mut sheet.dark.elements,
+      &paths,
+      &mut cache,
+      &mut |raw, _| {
+         warned.push(raw.to_owned());
+      },
+   );
+   super::images::resolve_rules_images_with(
+      &mut sheet.light.elements,
+      &paths,
+      &mut cache,
+      &mut |raw, _| {
+         warned.push(raw.to_owned());
+      },
+   );
+   assert_eq!(
+      warned,
+      vec![
+         "backgrounds/missing.png".to_owned(),
+         "backgrounds/other-missing.webp".to_owned(),
+      ],
+      "each failing file must log exactly one warning across all rules and both modes"
+   );
+   let _ = std::fs::remove_dir_all(&dir);
+}

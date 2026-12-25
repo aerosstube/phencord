@@ -257,6 +257,11 @@ pub(crate) fn on_foreground_changed(in_front: bool) {
 }
 
 #[cfg(test)]
+pub(crate) fn is_falling() -> bool {
+   FALLING_ENABLED.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
 pub(crate) mod test_helpers {
    use super::pile::{
       Grain,

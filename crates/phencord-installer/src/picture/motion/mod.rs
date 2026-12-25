@@ -133,23 +133,15 @@ pub(super) fn approach(value: f64, to: f64, step: f64) -> f64 {
 }
 
 impl Motion {
-   pub fn new(calm: bool) -> Self {
-      #[cfg(feature = "festive")]
-      {
-         Self::with_festive(calm, false)
-      }
-      #[cfg(not(feature = "festive"))]
-      {
-         Self::from_scene(calm, Scene::new())
-      }
-   }
-
    #[cfg(feature = "festive")]
    pub fn with_festive(calm: bool, is_festive: bool) -> Self {
-      Self::from_scene(calm, Scene::with_festive(is_festive))
+      let mut motion = Self::new(calm);
+      motion.scene.is_festive = is_festive;
+      motion
    }
 
-   fn from_scene(calm: bool, scene: Scene) -> Self {
+   pub fn new(calm: bool) -> Self {
+      let scene = Scene::new();
       Self {
          calm,
          hover: [0.0; 2],

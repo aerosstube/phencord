@@ -177,13 +177,6 @@ pub struct Scene {
 }
 
 impl Scene {
-   #[cfg(feature = "festive")]
-   pub fn with_festive(is_festive: bool) -> Self {
-      let mut scene = Self::new();
-      scene.is_festive = is_festive;
-      scene
-   }
-
    pub fn new() -> Self {
       let bird = Bird::new();
       let count = bird.stretches();

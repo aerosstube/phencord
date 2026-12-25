@@ -183,8 +183,8 @@ impl Outfit {
       }
       self.spin += turn;
       for (tail, push) in self.tails.iter_mut().zip([0.5, 0.8]) {
-         for i in 1..=LINKS {
-            tail.old[i][0] += push * turn.signum() * i as f64 / LINKS as f64;
+         for (i, link) in tail.old.iter_mut().enumerate().skip(1) {
+            link[0] += push * turn.signum() * i as f64 / LINKS as f64;
          }
       }
       self.still = 0;

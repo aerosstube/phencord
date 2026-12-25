@@ -331,12 +331,6 @@ impl Scene {
       }
    }
 
-   /// Whether any festive PNG has been decoded for this scene.
-   #[cfg(test)]
-   pub fn has_festive_assets(&self) -> bool {
-      self.painted.festive.is_some()
-   }
-
    /// What the bird wears, and where in the window it begins, in pixels.
    pub fn paint_outfit(&self) -> Option<(Image, [f64; 2])> {
       if !self.is_festive || !self.outfit.worn {

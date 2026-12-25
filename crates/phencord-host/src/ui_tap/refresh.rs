@@ -300,11 +300,21 @@ fn arm_earliest_os_timer(now: Instant) -> bool {
    }
 }
 
+/// Windows has one timer for all of this, and it was stopped before
+/// [`on_trailing`] runs. On macOS a later call is still on its way when an
+/// earlier one comes.
+const HAS_ONE_TIMER: bool = cfg!(target_os = "windows");
+
 /// Runs on the UI thread when the unified trailing timer fires: dispatches
 /// learned-container refreshes, lying-snow frames/growth, and backed-off cold
 /// repaints, then re-arms the OS timer for any remaining later deadline.
 pub(super) fn on_trailing(now: Instant) {
-   if ARMED_DUE.get().is_some_and(|armed| now >= armed) {
+   on_trailing_with(now, HAS_ONE_TIMER);
+}
+
+fn on_trailing_with(now: Instant, has_one_timer: bool) {
+   // A timer of Windows can come a little too early, it is set again then.
+   if has_one_timer || ARMED_DUE.get().is_some_and(|armed| now >= armed) {
       ARMED_DUE.set(None);
    }
    let snow_pending = SNOW_DUE.get().is_some();

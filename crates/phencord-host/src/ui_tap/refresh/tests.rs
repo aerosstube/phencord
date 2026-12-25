@@ -35,6 +35,7 @@ use super::{
    host_window_changed,
    learned,
    on_trailing,
+   on_trailing_with,
    on_ui_thread,
    request_refresh,
    saw_main_window,
@@ -602,10 +603,23 @@ fn snow_and_learned_share_single_os_timer_without_clobbering_either_deadline() {
    // Stale earlier callback after switching to a later snow timer is ignored.
    schedule_snow_after_at(t0 + ms(250), ms(4000));
    assert_eq!(take_timers(), [ms(4000)]);
-   on_trailing(t0 + ms(270));
+   on_trailing_with(t0 + ms(270), false);
    assert!(
       take_timers().is_empty(),
       "stale early wakeup must not clobber armed 4s snow timer"
    );
+   cancel_snow_timer();
+}
+
+#[test]
+fn a_timer_that_comes_too_early_is_set_again_where_it_was_the_only_one() {
+   let _g = setup_with_theme_lock(Some(true), Some(true));
+   set_main_window(WINDOW);
+   let t0 = Instant::now();
+   let frame = Duration::from_nanos(16_666_667);
+   schedule_snow_after_at(t0, frame);
+   assert_eq!(take_timers(), [frame]);
+   on_trailing_with(t0 + ms(16), true);
+   assert_eq!(take_timers(), [frame - ms(16)]);
    cancel_snow_timer();
 }

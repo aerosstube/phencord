@@ -1,6 +1,7 @@
 //! The board with the bird: a picture that is painted by the processor, so it
 //! looks the same on every computer.
 
+#[allow(dead_code)] mod apart;
 pub mod bird;
 pub(crate) mod board;
 pub mod buttons;

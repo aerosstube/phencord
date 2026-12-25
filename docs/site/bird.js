@@ -81,7 +81,7 @@ function presetId(name) {
 class BirdRunner {
   constructor(canvas, wasm, calm, onUpdate) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.ctx = canvas.getContext('2d');
     this.e = wasm.exports;
     this.h = this.e.bird_new(calm ? 1 : 0);
     this.onUpdate = onUpdate;
@@ -106,12 +106,13 @@ class BirdRunner {
     this.cachedImage = null;
   }
 
-  resize(width, height, dpr) {
+  resize(width, height, dpr, stage) {
     if (!(width > 0 && height > 0)) return;
     this.width = width;
     this.height = height;
     this.dpr = dpr;
-    this.e.bird_resize(this.h, width, height, dpr);
+    if (stage) this.e.bird_resize_stage(this.h, width, height, dpr, stage.left, stage.top, stage.scale, stage.thick);
+    else this.e.bird_resize(this.h, width, height, dpr);
     this.needsPaint = true;
     this.schedule();
   }
@@ -238,7 +239,7 @@ class BirdRunner {
         }
         break;
       case 'resize':
-        this.resize(cmd.width, cmd.height, cmd.dpr);
+        this.resize(cmd.width, cmd.height, cmd.dpr, cmd.stage);
         return;
       case 'active':
         this.setActive(cmd.active);
@@ -273,6 +274,10 @@ class BirdRunner {
     const painted = Boolean(flags & STEP_PAINTED);
     this.moving = Boolean(flags & STEP_MOVING);
     this.flown = Boolean(flags & STEP_FLOWN);
+    if (this.e.bird_lift(this.h) > 0 || this.wasUp) {
+      this.wasUp = this.e.bird_lift(this.h) > 0;
+      this.onUpdate('air', { head: [0, 1, 2].map((which) => this.e.bird_head(this.h, which)), up: this.wasUp, flown: this.flown });
+    }
     if (painted || forcePaint) {
       this.blit();
       this.needsPaint = false;
@@ -380,7 +385,7 @@ if (IS_WORKER) {
         const wasm = await WebAssembly.instantiate(mod, {});
         runner = new BirdRunner(msg.canvas, wasm, msg.calm, (kind, data) => reply(kind, { data }));
         runner.setActive(msg.active);
-        runner.resize(msg.width, msg.height, msg.dpr);
+        runner.resize(msg.width, msg.height, msg.dpr, msg.stage);
         for (const cmd of msg.queue) runner.applyCommand(cmd);
         reply('ready', { data: runner.snapshot() });
       } catch (err) {
@@ -518,6 +523,10 @@ export function mountBird(el, options = {}) {
       if (canvas) canvas.style.cursor = data.overBird ? 'pointer' : '';
       return;
     }
+    if (kind === 'air') {
+      el.dispatchEvent(new CustomEvent('bird:air', { bubbles: true, detail: data }));
+      return;
+    }
     if (data) lastSnapshot = { ...lastSnapshot, ...data, mode };
     if (kind === 'firstFrame') showCanvas();
     if (kind === 'dye') {
@@ -559,13 +568,20 @@ export function mountBird(el, options = {}) {
     const width = Math.round(rect.width);
     const height = Math.round(rect.height);
     const dpr = computeDpr(width, height, window.devicePixelRatio || 1, maxDpr, mode === 'worker');
-    return { width, height, dpr };
+    return { width, height, dpr, stage: stageOf(rect) };
+  };
+  // `data-bird-stage` names the element around this one that the stage covers. The canvas may be larger, the bird flies there.
+  const stageOf = (rect) => {
+    const stage = el.dataset.birdStage && el.closest(el.dataset.birdStage);
+    if (!stage) return null;
+    const box = stage.getBoundingClientRect();
+    return { left: box.left - rect.left, top: box.top - rect.top, scale: box.width / 860, thick: parseFloat(getComputedStyle(el).getPropertyValue('--thick')) || 1.3 };
   };
 
   const pushResize = () => {
     if (!started || destroyed) return;
-    const { width, height, dpr } = measure();
-    if (width > 0 && height > 0) send({ type: 'resize', width, height, dpr });
+    const { width, height, dpr, stage } = measure();
+    if (width > 0 && height > 0) send({ type: 'resize', width, height, dpr, stage });
   };
 
   let onDprChange = null;
@@ -701,7 +717,7 @@ export function mountBird(el, options = {}) {
 
     const tryMainThread = async () => {
       mode = 'main';
-      const { width, height, dpr } = measure();
+      const { width, height, dpr, stage } = measure();
       try {
         const mod = await loadWasmModule(wasmUrl);
         if (destroyed) return;
@@ -709,7 +725,7 @@ export function mountBird(el, options = {}) {
         if (destroyed) return;
         runner = new BirdRunner(canvas, wasm, calm, handleUpdate);
         runner.setActive(isActive());
-        runner.resize(width || 860, height || 620, dpr);
+        runner.resize(width || 860, height || 620, dpr, stage);
         for (const cmd of queue.splice(0)) runner.applyCommand(cmd);
         if (calm && runner.frames === 0) runner.tick(FIRST_DT, true);
       } catch {
@@ -721,7 +737,7 @@ export function mountBird(el, options = {}) {
     if (canUseWorker(canvas, workerOpt)) {
       try {
         mode = 'worker';
-        const { width, height, dpr } = measure();
+        const { width, height, dpr, stage } = measure();
         const offscreen = canvas.transferControlToOffscreen();
         worker = new Worker(import.meta.url, { type: 'module' });
         worker.onmessage = (event) => {
@@ -767,6 +783,7 @@ export function mountBird(el, options = {}) {
             width: width || 860,
             height: height || 620,
             dpr,
+            stage,
             queue: queue.splice(0),
           },
           [offscreen],

@@ -71,5 +71,5 @@ WITH_WALLPAPER = (
     Wallpaper("above-the-clouds", "Above the Clouds", "Peaks over a sea of clouds in the first sun.", ("#f4f8fa", "#c3dae7", "#8fb2c6", "#ffb070", "#5d7d92"), mode="light"),
     Wallpaper("new-year", "New Year", "A knitted sweater, a garland of pompoms, and snow you can sweep away with the mouse.", ("#bd352a", "#f4f1ea", "#1c6b4f", "#f2b84b", "#0e2e37"),
               "In light mode Discord wears another sweater, ice blue with white snow.",
-              "From December 15 to January 14 Phencord puts this theme on by itself, once, and asks if you want to keep it. The falling snow and the snow that lies on the edges have a switch each."),
+              "From December 15 to January 25 Phencord puts this theme on by itself, once, and asks if you want to keep it. The falling snow and the snow that lies on the edges have a switch each."),
 )

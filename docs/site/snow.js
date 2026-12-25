@@ -271,7 +271,7 @@
   // Season, URL override and storage helpers.
   function isHoliday(date = new Date()) {
     const month = date.getMonth() + 1, day = date.getDate();
-    return (month === 12 && day >= 15) || (month === 1 && day <= 14);
+    return (month === 12 && day >= 15) || (month === 1 && day <= 25);
   }
 
   function shouldRun(options = {}) {

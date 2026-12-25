@@ -27,7 +27,10 @@ use super::{
       FreeCord,
       Loop,
    },
-   layers::Painted,
+   layers::{
+      Painted,
+      THICK,
+   },
    lines::{
       Place,
       Way,
@@ -172,6 +175,13 @@ pub struct Scene {
 
    // ---- Pixels ----
    pub view:           View,
+   /// Where the stage begins and its scale, when it is not in the middle of the
+   /// view.
+   pub aside:          Option<(Point, f64)>,
+   /// The free cord goes to a card. Without one it is seen in the air only.
+   pub has_card:       bool,
+   /// How thick a cord is, in units of the stage.
+   pub thick:          f64,
    pub dirty:          Layers,
    pub(super) painted: Painted,
 }
@@ -241,9 +251,34 @@ impl Scene {
             height: STAGE_H,
             dpr:    1.0,
          },
+         aside: None,
+         has_card: true,
+         thick: THICK,
          dirty: EVERYTHING,
          painted: Painted::new(),
          bird,
+      }
+   }
+
+   pub fn corner(&self) -> Point {
+      self
+         .aside
+         .map_or_else(|| self.view.corner(), |(corner, _)| corner)
+   }
+
+   pub fn scale(&self) -> f64 {
+      self
+         .aside
+         .map_or_else(|| self.view.scale(), |(_, scale)| scale)
+   }
+
+   pub(super) fn place(&self) -> Place {
+      let [left, top] = self.corner();
+      let dpr = self.view.dpr;
+      Place {
+         scale: self.scale() * dpr,
+         left:  left * dpr,
+         top:   top * dpr,
       }
    }
 

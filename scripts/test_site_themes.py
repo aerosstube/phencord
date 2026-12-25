@@ -48,7 +48,7 @@ class ThemePagesTests(unittest.TestCase):
             self.assertIn(f'href="../themes/{theme.slug}/">{theme.name}</a>', links)
             self.assertIn(f"<h2>It has a {theme.other_mode} side too</h2>", page)
         self.assertEqual([theme.slug for theme in site.WITH_WALLPAPER if theme.mode == "light"], ["above-the-clouds"])
-        self.assertIn("From December 15 to January 14", HTML["themes/new-year/index.html"])
+        self.assertIn("From December 15 to January 25", HTML["themes/new-year/index.html"])
 
 
 if __name__ == "__main__":

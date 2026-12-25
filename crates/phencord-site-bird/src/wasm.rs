@@ -28,6 +28,27 @@ pub extern "C" fn bird_resize(handle: u32, width: f64, height: f64, dpr: f64) {
 }
 
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn bird_resize_stage(
+   handle: u32,
+   width: f64,
+   height: f64,
+   dpr: f64,
+   left: f64,
+   top: f64,
+   scale: f64,
+   thick: f64,
+) {
+   api::resize_stage(handle, [width, height, dpr], [left, top], scale, thick);
+}
+
+/// 0 and 1 are the place of the eye, 2 is the size of the head.
+#[no_mangle]
+pub extern "C" fn bird_head(handle: u32, which: u32) -> f64 {
+   api::head(handle, which)
+}
+
+#[no_mangle]
 pub extern "C" fn bird_show_preset(handle: u32, preset: u32, instant: u32) -> u32 {
    api::show_preset(handle, preset, instant)
 }

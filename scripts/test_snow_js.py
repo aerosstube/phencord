@@ -232,8 +232,8 @@ const dates = [
   ['2026-12-15', isHoliday(new Date(2026, 11, 15))],
   ['2026-12-31', isHoliday(new Date(2026, 11, 31))],
   ['2027-01-01', isHoliday(new Date(2027, 0, 1))],
-  ['2027-01-14', isHoliday(new Date(2027, 0, 14))],
-  ['2027-01-15', isHoliday(new Date(2027, 0, 15))],
+  ['2027-01-25', isHoliday(new Date(2027, 0, 25))],
+  ['2027-01-26', isHoliday(new Date(2027, 0, 26))],
   ['2027-07-01', isHoliday(new Date(2027, 6, 1))],
 ];
 const flags = {
@@ -526,7 +526,7 @@ class SnowBehaviorTests(unittest.TestCase):
         self.assertTrue(got["flakeMoved"])
         self.assertEqual(got["dates"], [
             ["2026-12-14", False], ["2026-12-15", True], ["2026-12-31", True],
-            ["2027-01-01", True], ["2027-01-14", True], ["2027-01-15", False], ["2027-07-01", False],
+            ["2027-01-01", True], ["2027-01-25", True], ["2027-01-26", False], ["2027-07-01", False],
         ])
         self.assertEqual(got["flags"], {"julyForced": True, "julyDefault": False, "decForcedOff": False, "decDefault": True})
 

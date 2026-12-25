@@ -12,6 +12,12 @@
 <link rel="apple-touch-icon" href="/media/phencord-128.png">
 <link rel="stylesheet" href="/style.css">
 <noscript><style>.filter, .compare input, .pull i { display: none; }</style></noscript>
+<script>
+{ const day = new Date(), wish = new URLSearchParams(location.search).get('newyear');
+  if (wish ? wish === '1' : (day.getMonth() === 11 && day.getDate() > 14) || (day.getMonth() === 0 && day.getDate() < 26)) {
+    document.documentElement.dataset.newYear = '';
+    document.write('<link rel="stylesheet" href="/new-year.css"><script src="/new-year.js" defer><\/script>'); } }
+</script>
 <script src="/site.js" defer></script>
 </head>
 <body>

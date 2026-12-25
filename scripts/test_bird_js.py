@@ -11,7 +11,7 @@ BIRD = """
 import { pathToFileURL } from 'node:url';
 const [file, scenario] = process.argv.slice(1);
 const calls = [], events = [], fetches = [], rafQueue = new Map(), listeners = { win: {}, doc: {} };
-let nextRaf = 1, nowMs = 1000, movingFrames = scenario === 'moving' ? 3 : 1, palette = 0, w = 860, h = 620, dpr = 2;
+let nextRaf = 1, nowMs = 1000, movingFrames = scenario === 'moving' ? 3 : 1, palette = 0, w = 860, h = 620, dpr = 2, lift = 0;
 let rect = scenario === 'offscreen' ? { left: 0, top: 2000, width: 860, height: 620, bottom: 2620, right: 860 } : { left: 10, top: 20, width: 860, height: 620, bottom: 640, right: 870 };
 let visibility = 'visible', isCalm = scenario === 'calm', resizeCb = null, ioCb = null, dprListeners = [];
 
@@ -31,6 +31,10 @@ const makeEl = (tag) => {
 };
 const host = makeEl('DIV');
 host.dataset.bird = '';
+if (scenario === 'stage') {
+  host.dataset.birdStage = '.bird';
+  host.closest = (selector) => (selector === '.bird' ? { getBoundingClientRect: () => ({ left: 110, top: 60, width: 430, height: 310 }) } : null);
+}
 const fallback = makeEl('IMG');
 host.appendChild(fallback);
 
@@ -39,7 +43,7 @@ globalThis.ImageData = class { constructor(data, width, height) { this.data = da
 globalThis.requestAnimationFrame = (cb) => { const id = nextRaf++; rafQueue.set(id, cb); return id; };
 globalThis.cancelAnimationFrame = (id) => { rafQueue.delete(id); };
 globalThis.performance = { now: () => nowMs };
-globalThis.getComputedStyle = () => ({ position: 'static' });
+globalThis.getComputedStyle = () => ({ position: 'static', getPropertyValue: (name) => (name === '--thick' ? ' 2.1' : '') });
 globalThis.ResizeObserver = class { constructor(cb) { resizeCb = cb; } observe() {} disconnect() { calls.push(['ro.disconnect']); } };
 globalThis.IntersectionObserver = class { constructor(cb) { ioCb = cb; } observe() {} disconnect() { calls.push(['io.disconnect']); } };
 globalThis.matchMedia = (q) => ({
@@ -77,6 +81,8 @@ if (scenario === 'no-wasm') {
     bird_free: (id) => calls.push(['free', id]),
     bird_set_calm: (_h, c) => calls.push(['calm', c]),
     bird_resize: (_h, rw, rh, rd) => { w = Math.round(rw * rd); h = Math.round(rh * rd); calls.push(['resize', rw, rh, +rd.toFixed(2)]); },
+    bird_resize_stage: (_h, rw, rh, rd, ...stage) => { w = Math.round(rw * rd); h = Math.round(rh * rd); calls.push(['stage', rw, rh, rd, ...stage]); },
+    bird_head: (_h, which) => [460, 120, 1.1][which],
     bird_show_preset: (_h, p, inst) => calls.push(['preset', p, inst]),
     bird_set_look: (...a) => calls.push(['look', ...a.slice(1)]),
     bird_start_laying: (_h, d, s) => { movingFrames = 2; calls.push(['startLaying', d, s]); },
@@ -103,7 +109,7 @@ if (scenario === 'no-wasm') {
     bird_dyed_share: () => 1,
     bird_palette: () => palette,
     bird_away_pins: () => 0,
-    bird_lift: () => 0,
+    bird_lift: () => lift,
     bird_is_over_bird: () => 0,
     bird_is_flown: () => 0,
     bird_is_calm: () => (isCalm ? 1 : 0),
@@ -160,6 +166,16 @@ if (scenario === 'no-wasm' || scenario === 'calm' || scenario === '404') {
   stepRaf();
   const settledRafs = rafQueue.size;
   console.log(JSON.stringify({ r1, hiddenRafs, resumedRafs, awayRafs, settledRafs }));
+} else if (scenario === 'stage') {
+  stepRaf();
+  lift = 1;
+  bird.fly();
+  stepRaf();
+  lift = 0;
+  stepRaf();
+  bird.land();
+  stepRaf();
+  console.log(JSON.stringify({ stage: calls.filter((c) => c[0] === 'stage')[0], plain: calls.filter((c) => c[0] === 'resize').length, air: events.filter((e) => e[0] === 'bird:air').map((e) => e[1]) }));
 } else if (scenario === 'controls') {
   bird.startLaying({ dyed: true, slack: 0.2 });
   bird.setShare(0.4, { slack: 0.5, dyed: 0 });
@@ -209,6 +225,15 @@ class BirdTests(unittest.TestCase):
         done = subprocess.run(["node", "--input-type=module", "-e", BIRD, str(BIRD_JS), scenario], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
+
+    def test_the_stage_may_be_smaller_than_the_canvas_and_the_page_hears_of_the_flight(self):
+        seen = self.run_bird("stage")
+        # Width, height, density, then where the stage begins, its scale and how thick a cord is there.
+        self.assertEqual(seen["stage"][1:3] + seen["stage"][4:], [860, 620, 100, 40, 0.5, 2.1])
+        self.assertEqual(seen["plain"], 0)
+        # Two frames: one in the air and the one in which it is over.
+        self.assertEqual([air["up"] for air in seen["air"]], [True, False])
+        self.assertEqual(seen["air"][0]["head"], [460, 120, 1.1])
 
     def test_static_fallback_stays_without_wasm_or_under_reduced_motion_or_on_404(self):
         for scenario, mode, expected_fetches in (("no-wasm", "no-wasm", 0), ("calm", "still", 0), ("404", "fallback", 1)):

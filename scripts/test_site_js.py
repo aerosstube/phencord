@@ -243,11 +243,11 @@ class HolidaySnowLoaderTests(unittest.TestCase):
         return json.loads(done.stdout)
 
     def test_snow_is_not_fetched_outside_the_holidays(self):
-        for iso in ("2026-12-14T12:00:00", "2027-01-15T12:00:00", "2027-07-01T12:00:00"):
+        for iso in ("2026-12-14T12:00:00", "2027-01-26T12:00:00", "2027-07-01T12:00:00"):
             self.assertEqual(self.loaded(iso), [], iso)
 
     def test_snow_loads_async_during_the_holidays_and_resolves_relative_paths(self):
-        for iso in ("2026-12-15T12:00:00", "2026-12-25T12:00:00", "2027-01-14T12:00:00"):
+        for iso in ("2026-12-15T12:00:00", "2026-12-25T12:00:00", "2027-01-25T12:00:00"):
             self.assertEqual(self.loaded(iso, "", "../../site.js"), [{"src": "../../snow.js", "async": True}], iso)
         self.assertEqual(self.loaded("2026-12-25T12:00:00", "", "/some/path/site.js"), [{"src": "/some/path/snow.js", "async": True}])
 

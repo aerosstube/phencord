@@ -32,15 +32,12 @@ GITHUB = f"https://github.com/{release_notes.REPO}"
 DOWNLOAD = f"{GITHUB}/releases/latest/download/"
 # Files that go to the site as they are.
 FILES = {
-    f"{SITE}/style.css": "style.css",
-    f"{SITE}/site.js": "site.js",
-    f"{SITE}/snow.js": "snow.js",
-    f"{SITE}/bird.js": "bird.js",
-    f"{SITE}/indexnow.txt": "indexnow.txt",
+    **{f"{SITE}/{name}": name for name in ("style.css", "site.js", "new-year.css", "new-year.js", "snow.js", "bird.js", "indexnow.txt")},
     "assets/phencord.svg": "media/phencord.svg",
     "assets/phencord-128.png": "media/phencord-128.png",
     "assets/phencord-logo.svg": "media/phencord-logo.svg",
 }
+LIVING_BIRD = '<script type="module" src="/bird.js"></script>\n'
 ICON = "assets/phencord.ico"
 SYSTEMS = {"windows": "Windows", "apple": "Apple Silicon Mac", "intel": "Intel Mac", "linux": "Linux"}
 STATES = {"yes": "Works", "part": "Partly works", "no": "Does not work"}
@@ -655,10 +652,14 @@ def build(url, proofs=(), release=None, bird_wasm=None):
     for page in made:
         parts = {"title": escape(page.title), "description": escape(page.description), "head": head(page, url, proofs), "materials": materials, "github": GITHUB, "body": page.body}
         html = fill(layout, parts).replace(f'<a href="/{page.path}">', f'<a href="/{page.path}" aria-current="page">')
+        if bird_wasm is None:
+            # Without its program the bird stays a drawing, and nobody has to ask for it.
+            html = html.replace(LIVING_BIRD, "")
         files[page.path if page.path.endswith(".html") else f"{page.path}index.html"] = relative(html, page, url)
     # Only the pictures that a page or style.css names.
     used = set(re.findall(r"media/([\w-]+\.(?:webp|jpg))", "".join(text for text in files.values() if isinstance(text, str)) + (ROOT / SITE / "style.css").read_text(encoding="utf-8")))
     files |= {f"media/{name}": path for name in sorted(used) if (path := ROOT / SITE / "media" / name).exists()}
+    files |= {f"media/new-year/{path.name}": path for path in sorted((ROOT / SITE / "media/new-year").glob("*.webp"))}
     files["sitemap.xml"] = sitemap(made, url, last_changes(git_log()))
     files["robots.txt"] = f"User-agent: *\nAllow: /\n\nSitemap: {url}sitemap.xml\n"
     return files

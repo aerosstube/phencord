@@ -8,6 +8,7 @@ pub mod elf;
 #[forbid(unsafe_code)] pub mod func_decode;
 pub mod image;
 #[forbid(unsafe_code)] pub mod imports;
+#[forbid(unsafe_code)] pub(crate) mod index;
 #[forbid(unsafe_code)] pub mod locate;
 #[forbid(unsafe_code)] pub mod locate_actions;
 #[forbid(unsafe_code)] pub mod locate_fakenitro;

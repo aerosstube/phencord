@@ -554,18 +554,26 @@ fn plugin_that_fails_on_ready_goes_on_without_it() {
 #[test]
 fn plugin_that_fails_on_a_server_is_not_told_about_it_again() {
    const ID: &str = "faultyPlugin";
-   let (mut host, backend) = host_with_faulty();
-   host.enable_plugin(ID).expect("enable");
-   let account = account();
-   hear(&host, account[0].0, &account[0].1);
-   backend.set_string(ID, "mode", "panic_trap");
-   let mode = SettingValue::String("panic_trap".to_owned());
-   host.dispatch_setting_changed(ID, "mode", &mode);
-   hear(&host, "GUILD_CREATE", &account[2].1);
-   assert_eq!(host.plugin_health(ID), PluginHealth::NeedsRestart);
-   tell(&host, "ok");
-   assert!(host.is_active(ID));
-   assert_eq!(heard(&backend).len(), 3);
+   for event in ["GUILD_CREATE", "GUILD_MEMBER_LIST_UPDATE"] {
+      let (mut host, backend) = host_with_faulty();
+      host.enable_plugin(ID).expect("enable");
+      let account = account();
+      hear(&host, account[0].0, &account[0].1);
+      backend.set_string(ID, "mode", "panic_trap");
+      let mode = SettingValue::String("panic_trap".to_owned());
+      host.dispatch_setting_changed(ID, "mode", &mode);
+      let (_, payload) = account.iter().find(|(name, _)| *name == event).unwrap();
+      hear(&host, event, payload);
+      assert_eq!(
+         host.plugin_health(ID),
+         PluginHealth::NeedsRestart,
+         "{event}"
+      );
+      host.run_waiting_events(1);
+      tell(&host, "ok");
+      assert!(host.is_active(ID), "{event}");
+      assert_eq!(heard(&backend).len(), 3, "{event}");
+   }
 }
 
 #[test]
@@ -713,6 +721,16 @@ fn plugin_that_hears_only_of_members_gets_the_list_that_is_open() {
    };
    draw("channel-list-box", 200_000_000_000_000_000);
    assert_eq!([draw("member", ME + 5), draw("member", ME + 6)], [1, 0]);
+
+   // More than it has memory for.
+   host.dispatch_gateway_event(&GatewayEvent {
+      name:            "GUILD_MEMBER_UPDATE".to_owned(),
+      payload_json:    "x".repeat(17 * 1024 * 1024),
+      current_user_id: None,
+   });
+   assert_eq!(draw("member", ME + 5), 0, "it started over");
+   draw("channel-list-box", 200_000_000_000_000_000);
+   assert_eq!(draw("member", ME + 5), 1, "and got the list again");
 }
 
 #[test]

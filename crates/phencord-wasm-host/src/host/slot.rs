@@ -98,20 +98,20 @@ pub(super) struct PluginSlot {
 }
 
 pub(super) struct SlotStatus {
-   pub(super) source:      PluginSource,
-   pub(super) breaker:     CircuitBreaker,
+   pub(super) source:     PluginSource,
+   pub(super) breaker:    CircuitBreaker,
    /// `instance` holds a live store.
-   pub(super) running:     bool,
+   pub(super) running:    bool,
    /// Chosen to run and not started yet.
-   pub(super) starting:    bool,
+   pub(super) starting:   bool,
    /// `enable()` of the next instance runs, which may ask for something.
-   pub(super) enabling:    bool,
-   /// The plugin reads a description of the account.
-   pub(super) reads_ready: bool,
+   pub(super) enabling:   bool,
+   /// The plugin reads a part of what it is told again when it starts over.
+   pub(super) reads_past: bool,
    /// The plugin starts, and hears about the signed-in accounts before anything
    /// else that waits for it.
-   wants_accounts:         bool,
-   inbox:                  Inbox,
+   wants_accounts:        bool,
+   inbox:                 Inbox,
 }
 
 struct PluginCode {
@@ -190,7 +190,7 @@ impl PluginSlot {
             running: false,
             starting: false,
             enabling: false,
-            reads_ready: false,
+            reads_past: false,
             wants_accounts: false,
             inbox: Inbox::default(),
          }),
@@ -300,7 +300,7 @@ impl PluginSlot {
    }
 
    /// Whether something of what Discord said before is for the plugin.
-   fn reads_past(&self) -> bool {
+   pub(super) fn reads_past(&self) -> bool {
       self.reads_session() || self.subscribes_to_gateway_event(MEMBER_LIST_UPDATE)
    }
 

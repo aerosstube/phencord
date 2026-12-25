@@ -410,9 +410,9 @@ impl LivePlugins {
          .record_trap(self.backend.now_ms(), reason.clone());
       status.drop_messages();
       // What it failed on would only stop it for good.
-      let starts_over = !status.reads_ready;
+      let starts_over = !status.reads_past;
       drop(status);
-      if starts_over && outcome == BreakerOutcome::NeedsRestart && slot.reads_session() {
+      if starts_over && outcome == BreakerOutcome::NeedsRestart && slot.reads_past() {
          // Discord may wait for this call, so another thread tells it.
          slot.want_accounts();
          self.wake_up.store(true, Ordering::Release);

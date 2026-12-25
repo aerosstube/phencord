@@ -365,3 +365,102 @@ fn bounds_caches_and_ignores_bots_and_invalid_payloads() {
       .expect("bob");
    assert!(bob.display_name.len() <= 128);
 }
+
+#[test]
+fn many_servers_and_chatter_do_not_evict_dm_contacts_or_their_names() {
+   let mut h = TestHarnessV2::<ImplicitRelationships>::new();
+   h.enable().expect("enable");
+
+   h.dispatch_gateway(&gw(
+      "READY",
+      json!({
+          "user": { "id": SELF_ID, "username": "me" },
+          "users": [
+              { "id": ALICE_ID, "global_name": "Zoe" },
+              { "id": BOB_ID, "username": "bob" },
+              { "id": FRIEND_ID, "username": "friend" },
+              { "id": BLOCKED_ID, "username": "blocked" }
+          ],
+          "relationships": [
+              { "id": FRIEND_ID, "type": 1 },
+              { "id": BLOCKED_ID, "type": 2 }
+          ],
+          "private_channels": [
+              { "id": DM_CH_1, "type": 1, "recipient_ids": [ALICE_ID, FRIEND_ID] },
+              { "id": GROUP_CH_1, "type": 3, "recipient_ids": [BOB_ID, BLOCKED_ID] }
+          ],
+          "guilds": []
+      }),
+   ));
+
+   // Many servers arrive after READY with more than MAX_TRACKED_USERS members
+   // and presences, including Alice in one of them.
+   let mut next_id = 500_000_000_000_000_000u64;
+   for g in 0..20u64 {
+      let gid = (210_000_000_000_000_000 + g).to_string();
+      let mut members = Vec::new();
+      let mut presences = Vec::new();
+      if g == 0 {
+         members.push(json!({ "user": { "id": ALICE_ID } }));
+      }
+      for _ in 0..35 {
+         let uid = next_id.to_string();
+         next_id += 1;
+         members.push(json!({ "user": { "id": uid, "username": format!("m{next_id}") } }));
+         let pid = next_id.to_string();
+         next_id += 1;
+         presences.push(json!({ "user": { "id": pid, "username": format!("p{next_id}") } }));
+      }
+      h.dispatch_gateway(&gw(
+         "GUILD_CREATE",
+         json!({ "id": gid, "members": members, "presences": presences }),
+      ));
+   }
+
+   // Strangers from GUILD_CREATE must not take up signal slots or push out Zoe
+   // and bob.
+   assert_eq!(h.plugin().tracker().tracked_signal_count(), 2);
+   assert_eq!(
+      toast_for(&mut h, "/implicit-relationships"),
+      "Zoe (60), bob (20)"
+   );
+
+   // Busy servers with > MAX_TRACKED_USERS message authors (plus friends and
+   // mentions between strangers) stay bounded and still keep Zoe and bob
+   // intact.
+   for i in 0..(MAX_TRACKED_USERS + 50) as u64 {
+      let uid = (700_000_000_000_000_000 + i).to_string();
+      let other = (800_000_000_000_000_000 + i).to_string();
+      h.dispatch_gateway(&gw(
+         "MESSAGE_CREATE",
+         json!({
+             "channel_id": GUILD_CH_1,
+             "guild_id": GUILD_1,
+             "author": { "id": uid, "username": format!("chatter{i}") },
+             "mentions": [{ "id": other, "username": format!("mentioned{i}") }]
+         }),
+      ));
+   }
+   h.dispatch_gateway(&message(FRIEND_ID, "friend"));
+   h.dispatch_gateway(&message(BLOCKED_ID, "blocked"));
+
+   assert!(h.plugin().tracker().tracked_signal_count() <= MAX_TRACKED_USERS);
+   let report = toast_for(&mut h, "/implicit-relationships 2");
+   assert!(report.starts_with("Zoe (60), bob (20)"), "{report}");
+   let row = |id: &str| {
+      UiNodeSnapshot {
+         id_number: id.parse().ok(),
+         ..node("member")
+      }
+   };
+   assert!(matches!(
+       h.dispatch_ui(&row(ALICE_ID)).as_slice(),
+       [UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t)))] if t.text == "Affinity 60"
+   ));
+   assert!(matches!(
+       h.dispatch_ui(&row(BOB_ID)).as_slice(),
+       [UiOp::PushElement(UiElement::Leaf(UiLeafElement::Text(t)))] if t.text == "Affinity 20"
+   ));
+   assert!(h.dispatch_ui(&row(FRIEND_ID)).is_empty());
+   assert!(h.dispatch_ui(&row(BLOCKED_ID)).is_empty());
+}

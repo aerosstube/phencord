@@ -9,8 +9,17 @@ import site_cord as cord
 SITE = Path(__file__).resolve().parent.parent / "docs/site"
 # What the picture of a plugin shows, media/plugin-<slug>.webp, the spot to look at and where the end of the cord goes.
 LIVE = json.loads((SITE / "plugins.json").read_text(encoding="utf-8"))
-# How wide a picture is shown, so that a browser can take the smaller file.
-WIDTHS = {"full": "(min-width: 78rem) 70rem, 92vw", "half": "(min-width: 72rem) 46rem, 92vw", "list": "(min-width: 40rem) 19rem, 92vw"}
+# Next to NAME.webp, which has two pixels for every point it is shown at, there are NAME-800.webp and often NAME-1600.webp.
+SMALLER = (800, 1600)
+# How wide a picture is shown, so that a browser takes the smallest file that is sharp there. Phones show only the left part
+# of the pictures that lie on each other, as high as the screen is wide.
+WIDTHS = {
+    "full": "(min-width: 78rem) 70rem, 92vw",
+    "stack": "(max-width: 40rem) 147vw, (min-width: 78rem) 70rem, 92vw",
+    "wide": "(min-width: 93rem) 85rem, 92vw",
+    "half": "(min-width: 72rem) 46rem, 92vw",
+    "list": "(min-width: 40rem) 19rem, 92vw",
+}
 
 
 def picture_size(path):
@@ -27,8 +36,10 @@ def picture_size(path):
 def image(name, alt, width="full", extra="", lazy=True):
     size = picture_size(SITE / "media" / f"{name}.webp")
     later = ' loading="lazy"' if lazy else ""
+    files = [(f"{name}-{pixels}", pixels) for pixels in SMALLER if (SITE / "media" / f"{name}-{pixels}.webp").exists()] + [(name, size[0])]
+    choice = ", ".join(f"/media/{file}.webp {pixels}w" for file, pixels in files)
     return (
-        f'<img src="/media/{name}.webp" srcset="/media/{name}-800.webp 800w, /media/{name}.webp {size[0]}w" sizes="{WIDTHS[width]}"'
+        f'<img src="/media/{name}.webp" srcset="{choice}" sizes="{WIDTHS[width]}"'
         f' width="{size[0]}" height="{size[1]}" alt="{escape(alt)}" decoding="async"{later}{extra}>'
     )
 
@@ -39,7 +50,7 @@ def shot(name, alt, width="full", color=""):
 
 def compare(with_it, without, alt, alt_without):
     """Two pictures of one window with a cord between them. style.css says where the cord hangs at first."""
-    pictures = image(without, alt_without, lazy=False) + image(with_it, alt, extra=' class="with"', lazy=False)
+    pictures = image(without, alt_without, "stack", lazy=False) + image(with_it, alt, "stack", ' class="with"', lazy=False)
     handle = '<span class="pull" aria-hidden="true"><i></i></span><input type="range" min="0" max="100" value="46" aria-label="How much of the window shows Phencord">'
     return cord.held(f'<div class="stack">{pictures}</div>') + handle
 
@@ -48,12 +59,18 @@ def figure(name, alt, caption):
     return f'<figure>{shot(name, alt)}<figcaption>{caption}</figcaption></figure>'
 
 
+def live_size(slug):
+    """How large a cutout is shown. Its file has two pixels for every point, so that it is sharp on every screen."""
+    width, height = picture_size(SITE / "media" / f"plugin-{slug}.webp")
+    return width // 2, height // 2
+
+
 def live(slug):
     """A cutout of a real window with a loop of cord around what the plugin has changed."""
     if slug not in LIVE:
         return ""
     words = LIVE[slug]["words"]
-    width, height = picture_size(SITE / "media" / f"plugin-{slug}.webp")
+    width, height = live_size(slug)
     picture = f'<img src="/media/plugin-{slug}.webp" width="{width}" height="{height}" alt="{escape(words)}" decoding="async">'
     laid = {name: LIVE[slug][name] for name in ("spot", "tail") if name in LIVE[slug]}
     around = cord.loop(size=(width, height), **laid) if laid else ""

@@ -127,10 +127,32 @@ class SiteTests(unittest.TestCase):
                 file = FILES[target(path, image["src"])[0]]
                 self.assertIn("alt", image, path)
                 if file.suffix == ".webp":
-                    self.assertEqual((int(image["width"]), int(image["height"])), pictures.picture_size(file), image["src"])
+                    # A cutout is shown at half of its size.
+                    times = 2 if file.name.startswith("plugin-") else 1
+                    self.assertEqual((times * int(image["width"]), times * int(image["height"])), pictures.picture_size(file), image["src"])
                     self.assertGreater(len(image["alt"]), 20, image["src"])
                 for small in re.findall(r"(\S+) (\d+)w", image.get("srcset", "")):
                     self.assertEqual(pictures.picture_size(FILES[target(path, small[0])[0]])[0], int(small[1]), small[0])
+
+    def test_pictures_are_sharp_on_sharp_screens(self):
+        """The largest file has about two pixels for every point, and a smaller one is there for screens that need no more."""
+        shown = {(image["src"].rpartition("/")[2], image["sizes"], image["srcset"]) for page in PAGES.values() for image in page.images if "srcset" in image}
+        self.assertGreater(len(shown), 10)
+        for name, sizes, files in shown:
+            points = 16 * float(re.search(r"\) ([\d.]+)rem, 92vw$", sizes)[1])
+            pixels = [int(wide) for wide in re.findall(r" (\d+)w", files)]
+            self.assertEqual(pixels, sorted(set(pixels)), name)
+            self.assertGreaterEqual(pixels[-1], 1.85 * points, name)
+            self.assertLessEqual(min(wide for wide in pixels if wide >= points), 1.5 * max(points, 600), name)
+
+    def test_phones_get_a_file_for_the_part_that_they_show(self):
+        """There style.css cuts pictures that lie on each other to a square, so they are wider than the screen."""
+        for path in ("index.html", "themes/index.html", "wallpapers/index.html"):
+            stacks = re.findall(r'<div class="stack">(.*?)</div>', HTML[path])
+            self.assertTrue(stacks, path)
+            for image in re.findall(r"<img [^>]+>", "".join(stacks)):
+                size, wide, high = re.search(r'sizes="\(max-width: 40rem\) (\d+)vw, .*? width="(\d+)" height="(\d+)"', image).groups()
+                self.assertAlmostEqual(int(size), 92 * int(wide) / int(high), delta=1, msg=image)
 
     def test_search_engines_can_tell_the_pages_apart(self):
         titles = {path: tag(path, r"<title>(.*?)</title>") for path in HTML}
@@ -302,7 +324,7 @@ class SiteTests(unittest.TestCase):
         self.assertEqual(set(pictures.LIVE), set(files))
         self.assertLessEqual(set(pictures.LIVE), slugs - set(site.PICTURES))
         for slug, path in files.items():
-            self.assertLessEqual(path.stat().st_size, 40_000, slug)
+            self.assertLessEqual(path.stat().st_size, 60_000, slug)
             self.assertIn(path, FILES.values(), slug)
 
     def test_a_cutout_says_what_it_shows(self):
@@ -324,7 +346,7 @@ class SiteTests(unittest.TestCase):
             self.assertEqual('<svg class="pointer"' in figure, "spot" in shown, slug)
             if "spot" in shown:
                 width, height = map(int, re.search(r'<svg class="pointer" viewBox="0 0 (\d+) (\d+)"', figure).groups())
-                self.assertEqual((width, height), pictures.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp"), slug)
+                self.assertEqual((2 * width, 2 * height), pictures.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp"), slug)
                 points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
                 self.assertTrue(all(1 <= x <= width - 1 and 1 <= y <= height - 1 for x, y in points), slug)
 
@@ -335,7 +357,7 @@ class SiteTests(unittest.TestCase):
                 self.assertNotIn("tail", shown, slug)
                 continue
             figure = HTML[f"plugins/{slug}/index.html"].partition('<figure class="part live">')[2].partition("</figure>")[0]
-            width, height = pictures.picture_size(site.ROOT / site.SITE / f"media/plugin-{slug}.webp")
+            width, height = pictures.live_size(slug)
             points = [tuple(map(float, point.split())) for point in re.search(r'<path class="cord" d="M([^"]+)"', figure)[1].split("L")]
             pins = [tuple(map(float, pin)) for pin in re.findall(r'<use href="#pin" x="([-\d.]+)" y="([-\d.]+)"', figure)]
             # The pin holds the end of the cord, so the page has the tail that plugins.json asks for.

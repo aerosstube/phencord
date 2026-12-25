@@ -52,7 +52,7 @@ WALLPAPERS = (30, 60, 72)
 # Plugins that a picture shows at work: the file, how wide it is shown and its text.
 PICTURES = {
     "show-hidden-channels": ("channels", "list", "The channel list of Discord Phoenix with ShowHiddenChannels. Two text channels and a voice channel have a lock and the name No Access"),
-    "who-reacted": ("discord-phoenix-with-phencord", "full", "WhoReacted in Discord Phoenix. The names Mia, Leo and Nora appear next to each reaction"),
+    "who-reacted": ("discord-phoenix-with-phencord", "wide", "WhoReacted in Discord Phoenix. The names Mia, Leo and Nora appear next to each reaction"),
 }
 # The size of the channel list and where the hidden channels are in it.
 CHANNELS, HIDDEN = (302, 645), (156, 366, 546)
@@ -132,7 +132,7 @@ def picture_of(plugin):
 def choice(kind, options, legend, color, caption=""):
     """Spools above pictures of one window, one is shown. `options` are file, label, what the button shows and the text of the picture."""
     said = f'<p class="said-by">{caption}</p>' if caption else ""
-    pictures = "".join(image(name, alt) for name, _, _, alt in options)
+    pictures = "".join(image(name, alt, "stack") for name, _, _, alt in options)
     buttons = "".join(
         f'<label><input type="radio" name="{kind}"{" checked" if i == 0 else ""}><span>{escape(label)}</span>{art}</label>'
         for i, (_, label, art, _) in enumerate(options)

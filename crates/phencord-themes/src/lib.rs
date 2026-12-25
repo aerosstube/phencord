@@ -12,6 +12,7 @@ pub mod fonts;
 pub mod highlight;
 #[forbid(unsafe_code)] pub mod params;
 #[forbid(unsafe_code)] mod read;
+#[forbid(unsafe_code)] pub mod shipped;
 
 pub use color::Color;
 pub use css::{

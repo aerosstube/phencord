@@ -286,14 +286,14 @@ fn unpack_writes_theme_decorations_preserves_edits_and_list_hides_theme_subdirs(
    let folder = Folder::new("gallery-decor-unpack");
    let paths = folder.paths();
 
-   unpack_theme(&paths, &theme).unwrap();
+   unpack_theme(&paths, &theme, SHIPPED).unwrap();
    let dec_file = paths.backgrounds_dir.join("test-holiday").join("flake.png");
    assert!(dec_file.is_file());
    assert_eq!(fs::read(&dec_file).unwrap(), TINY_PNG);
 
    // Existing user file with the same name is never overwritten.
    fs::write(&dec_file, b"user-custom-flake").unwrap();
-   unpack_theme(&paths, &theme).unwrap();
+   unpack_theme(&paths, &theme, SHIPPED).unwrap();
    assert_eq!(fs::read(&dec_file).unwrap(), b"user-custom-flake");
 
    // Files inside `backgrounds/<theme>/` NEVER appear under "My pictures".
@@ -318,9 +318,76 @@ fn unpack_writes_theme_decorations_preserves_edits_and_list_hides_theme_subdirs(
       fs::create_dir_all(&esc_paths.backgrounds_dir).unwrap();
       std::os::unix::fs::symlink(&outside.0, esc_paths.backgrounds_dir.join("test-holiday"))
          .unwrap();
-      assert!(unpack_theme(&esc_paths, &theme).is_err());
+      assert!(unpack_theme(&esc_paths, &theme, SHIPPED).is_err());
       assert!(!outside.0.join("flake.png").exists());
    }
+}
+
+const TEST_CSS: &str = "themes/test.theme.css";
+const TEST_HAT: &str = "backgrounds/test/hat.webp";
+const FIRST_CSS: &str = "/**\n * @name Test\n */\n:root { --v: 1; }\n";
+const SECOND_CSS: &str = "/**\n * @name Test\n */\n:root { --v: 2; }\n";
+
+/// Unpacks the second version of a theme into a folder. Only the first one has
+/// been in a release.
+fn unpack_second(paths: &PhencordPaths) {
+   use phencord_themes::{
+      built_in::BuiltInAsset,
+      shipped::fingerprint,
+   };
+
+   let theme = BuiltInTheme {
+      file:        "test.theme.css",
+      css:         SECOND_CSS,
+      wallpaper:   None,
+      decorations: &[BuiltInAsset {
+         path:  TEST_HAT,
+         bytes: b"hat 2",
+      }],
+   };
+   let css = fingerprint(TEST_CSS, FIRST_CSS.as_bytes());
+   let hat = fingerprint(TEST_HAT, b"hat 1");
+   let shipped: Versions<'_> = &[(TEST_CSS, &[&css]), (TEST_HAT, &[&hat])];
+   unpack_theme(paths, &theme, shipped).unwrap();
+}
+
+#[test]
+fn unpack_replaces_files_from_an_older_phencord_and_no_others() {
+   let folder = Folder::new("gallery-versions");
+   let paths = folder.paths();
+   let [css, hat] = [TEST_CSS, TEST_HAT].map(|path| paths.root.join(path));
+   let windows = |css: &str| css.replace('\n', "\r\n");
+   fs::create_dir_all(hat.parent().unwrap()).unwrap();
+
+   for older in [FIRST_CSS.to_owned(), windows(FIRST_CSS)] {
+      fs::write(&css, older).unwrap();
+      fs::write(&hat, "hat 1").unwrap();
+      unpack_second(&paths);
+      assert_eq!(fs::read_to_string(&css).unwrap(), SECOND_CSS);
+      assert_eq!(fs::read_to_string(&hat).unwrap(), "hat 2");
+   }
+
+   for kept in [windows(SECOND_CSS), FIRST_CSS.replace("--v: 1", "--v: 3")] {
+      fs::write(&css, &kept).unwrap();
+      fs::write(&hat, "a hat of my own").unwrap();
+      unpack_second(&paths);
+      assert_eq!(fs::read_to_string(&css).unwrap(), kept);
+      assert_eq!(fs::read_to_string(&hat).unwrap(), "a hat of my own");
+   }
+}
+
+#[cfg(unix)]
+#[test]
+fn unpack_leaves_a_link_and_the_file_behind_it_alone() {
+   let folder = Folder::new("gallery-link");
+   let paths = folder.paths();
+   let own = paths.themes_dir.join("my-test.theme.css");
+   let link = paths.root.join(TEST_CSS);
+   fs::write(&own, FIRST_CSS).unwrap();
+   std::os::unix::fs::symlink(&own, &link).unwrap();
+   unpack_second(&paths);
+   assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+   assert_eq!(fs::read_to_string(&own).unwrap(), FIRST_CSS);
 }
 
 #[test]

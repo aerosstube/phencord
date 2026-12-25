@@ -45,7 +45,11 @@ use anyhow::{
 use phencord_backdrop::picture;
 use phencord_common::{
    PhencordPaths,
-   private_file::write_private_atomic,
+   private_file::{
+      is_symlink,
+      read_private,
+      write_private_atomic,
+   },
 };
 use phencord_themes::{
    built_in::{
@@ -60,6 +64,11 @@ use phencord_themes::{
       parse_theme_header,
       parse_theme_sheet,
    },
+   shipped::{
+      SHIPPED,
+      Versions,
+      is_older_version,
+   },
 };
 
 /// Goes up when the cards are drawn in another way.
@@ -69,6 +78,8 @@ const CARDS_FOLDER: &str = "theme-cards";
 pub(crate) const FREE_NAIL: &str = "+";
 const THEME_ENDING: &str = ".theme.css";
 const MAX_THEME_BYTES: u64 = 2 * 1024 * 1024;
+/// No file of a built-in theme is longer.
+const MAX_BUILT_IN_BYTES: u64 = 16 * 1024 * 1024;
 /// More than anybody looks through, a folder with a whole photo library in it
 /// must not keep a processor busy.
 const MAX_FILES: usize = 60;
@@ -510,34 +521,34 @@ pub(crate) fn has_wallpaper(paths: &PhencordPaths, file: &str) -> bool {
    })
 }
 
-/// Writes the files of a built-in theme that are not in the user's folders yet.
-/// Other themes are there already.
+/// Writes the files of a built-in theme that are not in the user's folders yet,
+/// and replaces those from an older Phencord that nobody has edited. Other
+/// themes are there already.
 pub(crate) fn unpack(paths: &PhencordPaths, file: &str) -> Result<()> {
    let Some(theme) = built_in(file) else {
       return Ok(());
    };
-   unpack_theme(paths, theme)
+   unpack_theme(paths, theme, SHIPPED)
 }
 
-fn unpack_theme(paths: &PhencordPaths, theme: &BuiltInTheme) -> Result<()> {
-   let files = [(format!("themes/{}", theme.file), theme.css.as_bytes())];
-   let wallpaper = theme
-      .wallpaper
-      .map(|wallpaper| (wallpaper.path.to_owned(), wallpaper.bytes));
-   let decorations = theme
-      .decorations
-      .iter()
-      .map(|asset| (asset.path.to_owned(), asset.bytes));
-   for (path, bytes) in files.into_iter().chain(wallpaper).chain(decorations) {
+fn unpack_theme(paths: &PhencordPaths, theme: &BuiltInTheme, shipped: Versions<'_>) -> Result<()> {
+   for (path, bytes) in theme.files() {
       let full = paths
          .resolve_contained(&path)
          .with_context(|| format!("{path} leads out of Phencord's folder"))?;
-      if !full.exists() {
-         if let Some(folder) = full.parent() {
-            fs::create_dir_all(folder)?;
+      if full.exists() {
+         // What a link of the user's leads to is not Phencord's.
+         let replace = !is_symlink(&paths.root.join(&path))
+            && read_private(&full, MAX_BUILT_IN_BYTES)
+               .is_some_and(|old| is_older_version(shipped, &path, &old, bytes));
+         if !replace {
+            continue;
          }
-         write_private_atomic(&full, bytes)?;
+         log::info!("themes: {path} gets its new version");
+      } else if let Some(folder) = full.parent() {
+         fs::create_dir_all(folder)?;
       }
+      write_private_atomic(&full, bytes)?;
    }
    Ok(())
 }

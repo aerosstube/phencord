@@ -78,6 +78,7 @@ fn spawn_prompt_recheck(paths: PhencordPaths) {
 
          let has_patch = banner_clone.phoenix.status.has_installable_patch()
             || banner_clone.kind == UpdateKind::NewRelease;
+         super::on_manual_check_finished(channel, &banner_clone, has_patch);
          if has_patch {
             present_banner_prompt(paths, &banner_clone, channel, true);
          } else if let Some(err) = banner_clone.last_error.as_deref() {

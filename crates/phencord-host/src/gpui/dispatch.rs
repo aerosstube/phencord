@@ -319,6 +319,7 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
             1 => UpdateChannel::Nightly,
             _ => UpdateChannel::Beta,
          };
+         crate::self_update::note_ui_channel_switch(ch);
          mutate_config_and_reload(|cfg| {
             cfg.updates.channel = ch.as_str().to_owned();
             cfg.updates.dismissed_version = None;

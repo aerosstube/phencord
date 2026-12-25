@@ -63,6 +63,9 @@ const WM_SYSKEYUP: u32 = 0x0105;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_RBUTTONDOWN: u32 = 0x0204;
 const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const WM_IME_CHAR: u32 = 0x0286;
 const WM_PHENCORD_REFRESH: u32 = 0x8000 + 0x0417; // WM_APP + 0x417
 const WM_PHENCORD_SYNC_NO_F1: u32 = 0x8000 + 0x0418; // WM_APP + 0x418
@@ -313,6 +316,12 @@ unsafe extern "system" fn subclass_proc(
    // calls use the live `hwnd`.
    let handled = std::panic::catch_unwind(|| unsafe {
       match msg {
+         WM_POWERBROADCAST => {
+            if matches!(wparam, PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC) {
+               crate::self_update::on_system_wake();
+            }
+            false
+         },
          WM_KILLFOCUS => {
             keybinds::clear_all_held_keys();
             false

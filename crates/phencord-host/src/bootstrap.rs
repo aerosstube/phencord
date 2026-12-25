@@ -268,6 +268,7 @@ pub(crate) fn apply_all_user_config_scoped(paths: &PhencordPaths, scope: watcher
    if scope.contains(watcher::ReloadScope::CONFIG) {
       fakenitro::apply_config(&cfg.fake_nitro);
       plugins::apply_native_config(&cfg);
+      self_update::on_update_config_changed(paths, &cfg.updates);
    }
 
    let cfg_arc = std::sync::Arc::new(cfg);
@@ -697,10 +698,8 @@ pub(crate) fn bootstrap_entry() {
          );
 
          // Background update check -> drives Discord-style interactive update
-         // popup.
-         if upd_cfg.auto_check {
-            self_update::spawn_startup_update_check(paths, upd_cfg);
-         }
+         // popup and periodic 6-hour / wake checks.
+         self_update::start_background_updater(paths, upd_cfg);
       });
 }
 

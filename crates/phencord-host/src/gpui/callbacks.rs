@@ -386,6 +386,7 @@ unsafe extern "C" fn select_callback(
          },
          Action::SelectUpdateChannel => {
             let ch = UpdateChannel::parse(val);
+            crate::self_update::note_ui_channel_switch(ch);
             mutate_config_and_reload(|cfg| {
                cfg.updates.channel = ch.as_str().to_owned();
                cfg.updates.dismissed_version = None;

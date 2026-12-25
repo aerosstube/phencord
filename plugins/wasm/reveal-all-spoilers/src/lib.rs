@@ -146,9 +146,8 @@ fn emit_reveal_payload(cx: &mut CxV2<'_, NoSettings>, json_payload: String) {
 #[derive(Debug, Default)]
 pub struct RevealAllSpoilersPlugin {
    active:   bool,
-   /// Channel (when known) and message of the spoilers drawn so far, newest
-   /// last.
-   covered:  VecDeque<(Option<u64>, u64)>,
+   /// Channel and message of the spoilers drawn so far, the newest last.
+   covered:  VecDeque<(u64, u64)>,
    /// Channels where every spoiler was asked for.
    revealed: VecDeque<u64>,
 }
@@ -158,7 +157,7 @@ impl RevealAllSpoilersPlugin {
       self.active
    }
 
-   fn note_covered(&mut self, channel: Option<u64>, message: u64) {
+   fn note_covered(&mut self, channel: u64, message: u64) {
       if self.covered.contains(&(channel, message)) {
          return;
       }
@@ -179,26 +178,19 @@ impl RevealAllSpoilersPlugin {
       }
       emit_reveal_payload(cx, format!(r#"{{"channel_id":"{channel}"}}"#));
       self.covered.retain(|&(at, message)| {
-         let here = at == Some(channel);
+         let here = at == channel;
          if here {
             reveal_message(cx, message);
          }
          !here
       });
    }
+}
 
-   /// Uncovers the channel of `message` when `automation_id` did not carry the
-   /// channel ID (normal mode without screen reader).
-   fn reveal_channel_of_message(&mut self, cx: &mut CxV2<'_, NoSettings>, message: u64) {
-      emit_reveal_payload(cx, format!(r#"{{"channel_of_msg":"{message}"}}"#));
-      self.covered.retain(|&(at, covered_msg)| {
-         let here = at.is_none();
-         if here {
-            reveal_message(cx, covered_msg);
-         }
-         !here
-      });
-   }
+/// Uncovers the channel of a message whose row does not name it. Which other
+/// messages belong to that channel only the host can tell.
+fn reveal_channel_of_message(cx: &mut CxV2<'_, NoSettings>, message: u64) {
+   emit_reveal_payload(cx, format!(r#"{{"channel_of_msg":"{message}"}}"#));
 }
 
 fn reveal_message(cx: &mut CxV2<'_, NoSettings>, message: u64) {
@@ -251,11 +243,13 @@ impl PluginV2 for RevealAllSpoilersPlugin {
       let Some((channel, message)) = message_of(node) else {
          return Vec::new();
       };
-      if channel.is_some_and(|ch| self.revealed.contains(&ch)) {
-         reveal_message(cx, message);
-         return Vec::new();
+      if let Some(channel) = channel {
+         if self.revealed.contains(&channel) {
+            reveal_message(cx, message);
+            return Vec::new();
+         }
+         self.note_covered(channel, message);
       }
-      self.note_covered(channel, message);
       vec![UiOp::AttachMouseDown(UiMouseBinding {
          action_id:    ACTION_REVEAL_SPOILERS.to_owned(),
          button:       MouseButton::Left,
@@ -284,7 +278,7 @@ impl PluginV2 for RevealAllSpoilersPlugin {
                if let Some(channel) = number(&ev.payload_json) {
                   self.reveal_channel(cx, channel);
                } else if let Some(message) = number(&ev.target_id) {
-                  self.reveal_channel_of_message(cx, message);
+                  reveal_channel_of_message(cx, message);
                }
             },
          }

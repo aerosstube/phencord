@@ -98,6 +98,22 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("- **host** do not blame the watcher for a slow disk (`d4e5f6a`)", text[other:])
         self.assertIn("- Update the picture (`e5f6a7b`)", text[other:])
 
+    def test_a_name_in_a_commit_mentions_nobody(self):
+        log = (
+            "a1b2c3d feat(plugins): let ValidUser find out whom @unknown-user means\n"
+            "b2c3d4e fix: read @types/node and `@everyone` right\n"
+            "c3d4e5f Write to somebody@example.com about @here"
+        )
+        lines = [line for _, line in rn.parse_commits(log)]
+        self.assertEqual(
+            lines,
+            [
+                "- **plugins** let ValidUser find out whom `@unknown-user` means (`a1b2c3d`)",
+                "- read `@types/node` and `@everyone` right (`b2c3d4e`)",
+                "- Write to somebody@example.com about `@here` (`c3d4e5f`)",
+            ],
+        )
+
     def test_other_files_are_folded_below_the_changes(self):
         text = notes()
         self.assertLess(text.index("## Fixed"), text.index("releases/download/v0.3.6/checksums.sha256"))

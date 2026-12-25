@@ -22,6 +22,13 @@ INSTALLERS = (
 )
 SECTIONS = (("feat", "New"), ("perf", "Faster"), ("fix", "Fixed"))
 SUBJECT = re.compile(r"^(?P<kind>[a-z]+)(?:\((?P<scope>[^)]+)\))?!?: (?P<text>.+)$")
+CODE_OR_NAME = re.compile(r"`[^`]*`|(?<![\w@])@\w[\w./-]*")
+
+
+def mention_nobody(text):
+    """Puts every @name into code marks. GitHub would tell a stranger with this name
+    about the release and list them as a contributor."""
+    return CODE_OR_NAME.sub(lambda found: found[0] if found[0][0] == "`" else f"`{found[0]}`", text)
 
 
 def parse_commits(log):
@@ -31,6 +38,7 @@ def parse_commits(log):
         if not line.strip():
             continue
         sha, subject = line.split(" ", 1)
+        subject = mention_nobody(subject)
         match = SUBJECT.match(subject)
         if not match:
             commits.append((None, f"- {subject} (`{sha}`)"))

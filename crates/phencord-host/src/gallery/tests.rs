@@ -378,16 +378,29 @@ fn unpack_replaces_files_from_an_older_phencord_and_no_others() {
 
 #[cfg(unix)]
 #[test]
-fn unpack_leaves_a_link_and_the_file_behind_it_alone() {
+fn unpack_leaves_links_and_what_lies_behind_them_alone() {
+   use std::os::unix::fs::symlink;
+
    let folder = Folder::new("gallery-link");
    let paths = folder.paths();
+   // One in place of a file, and one in place of a folder.
    let own = paths.themes_dir.join("my-test.theme.css");
+   let own_folder = paths.backgrounds_dir.join("my-test");
    let link = paths.root.join(TEST_CSS);
+   let folder_link = paths.backgrounds_dir.join("test");
    fs::write(&own, FIRST_CSS).unwrap();
-   std::os::unix::fs::symlink(&own, &link).unwrap();
+   fs::create_dir(&own_folder).unwrap();
+   fs::write(own_folder.join("hat.webp"), "hat 1").unwrap();
+   symlink(&own, &link).unwrap();
+   symlink(&own_folder, &folder_link).unwrap();
+
    unpack_second(&paths);
-   assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+   for link in [link, folder_link] {
+      assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+   }
    assert_eq!(fs::read_to_string(&own).unwrap(), FIRST_CSS);
+   let hat = fs::read_to_string(own_folder.join("hat.webp")).unwrap();
+   assert_eq!(hat, "hat 1");
 }
 
 #[test]

@@ -537,8 +537,8 @@ fn unpack_theme(paths: &PhencordPaths, theme: &BuiltInTheme, shipped: Versions<'
          .resolve_contained(&path)
          .with_context(|| format!("{path} leads out of Phencord's folder"))?;
       if full.exists() {
-         // What a link of the user's leads to is not Phencord's.
-         let replace = !is_symlink(&paths.root.join(&path))
+         // What lies behind a link of the user's is not Phencord's.
+         let replace = !is_behind_link(&paths.root, &path)
             && read_private(&full, MAX_BUILT_IN_BYTES)
                .is_some_and(|old| is_older_version(shipped, &path, &old, bytes));
          if !replace {
@@ -551,6 +551,15 @@ fn unpack_theme(paths: &PhencordPaths, theme: &BuiltInTheme, shipped: Versions<'
       write_private_atomic(&full, bytes)?;
    }
    Ok(())
+}
+
+/// Whether the file at `path` or one of its folders inside of `root` is a link.
+fn is_behind_link(root: &Path, path: &str) -> bool {
+   let mut place = root.to_path_buf();
+   Path::new(path).iter().any(|part| {
+      place.push(part);
+      is_symlink(&place)
+   })
 }
 
 /// Copies a picture from anywhere into the backgrounds folder and makes a theme

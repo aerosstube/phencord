@@ -602,18 +602,20 @@ mod tests {
 
       // 1. Fresh local config (holiday year 0) must not adopt foreign holiday
       //    year or `before` from an imported settings bundle.
-      let mut foreign = PhencordConfig::default();
-      foreign.active_theme = Some("midnight.theme.css".to_owned());
-      foreign.holiday = Holiday {
-         year:   2027,
-         before: Some(Before {
-            theme:    Some("foreign-old.theme.css".to_owned()),
-            backdrop: BackdropConfig {
-               enabled: true,
-               image: Some("backgrounds/foreign.png".to_owned()),
-               ..BackdropConfig::default()
-            },
-         }),
+      let foreign = PhencordConfig {
+         active_theme: Some("midnight.theme.css".to_owned()),
+         holiday: Holiday {
+            year:   2027,
+            before: Some(Before {
+               theme:    Some("foreign-old.theme.css".to_owned()),
+               backdrop: BackdropConfig {
+                  enabled: true,
+                  image: Some("backgrounds/foreign.png".to_owned()),
+                  ..BackdropConfig::default()
+               },
+            }),
+         },
+         ..PhencordConfig::default()
       };
       let bundle = SettingsBundle {
          version:          "0.3.9".to_owned(),
@@ -638,14 +640,16 @@ mod tests {
       };
       local.save(&paths.config_file).unwrap();
 
-      let mut import2 = PhencordConfig::default();
-      import2.active_theme = Some("gruvbox-dark.theme.css".to_owned());
-      import2.holiday = Holiday {
-         year:   2030,
-         before: Some(Before {
-            theme:    Some("other.theme.css".to_owned()),
-            backdrop: BackdropConfig::default(),
-         }),
+      let import2 = PhencordConfig {
+         active_theme: Some("gruvbox-dark.theme.css".to_owned()),
+         holiday: Holiday {
+            year:   2030,
+            before: Some(Before {
+               theme:    Some("other.theme.css".to_owned()),
+               backdrop: BackdropConfig::default(),
+            }),
+         },
+         ..PhencordConfig::default()
       };
       apply_settings_json(&paths, &serde_json::to_string(&import2).unwrap()).unwrap();
       let saved2 = PhencordConfig::load_or_default(&paths.config_file).unwrap();
@@ -683,8 +687,10 @@ mod tests {
       let paths = PhencordPaths::from_root(dir.clone());
       paths.ensure_dirs().unwrap();
 
-      let mut imported = PhencordConfig::default();
-      imported.active_theme = Some("northern-lights.theme.css".to_owned());
+      let imported = PhencordConfig {
+         active_theme: Some("northern-lights.theme.css".to_owned()),
+         ..PhencordConfig::default()
+      };
       let bundle = SettingsBundle {
          version:          "0.3.9".to_owned(),
          exported_at_unix: 1,
@@ -707,8 +713,10 @@ mod tests {
       );
 
       // Importing a non-built-in theme succeeds without creating files.
-      let mut custom = PhencordConfig::default();
-      custom.active_theme = Some("user-custom-only.theme.css".to_owned());
+      let custom = PhencordConfig {
+         active_theme: Some("user-custom-only.theme.css".to_owned()),
+         ..PhencordConfig::default()
+      };
       apply_settings_json(&paths, &serde_json::to_string(&custom).unwrap()).unwrap();
       assert!(!paths.themes_dir.join("user-custom-only.theme.css").exists());
 

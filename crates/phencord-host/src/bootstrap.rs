@@ -706,8 +706,10 @@ mod tests {
       fs::remove_file(&wallpaper_path).unwrap();
       fs::remove_file(&decoration_path).unwrap();
 
-      let mut cfg = PhencordConfig::default();
-      cfg.active_theme = Some(phencord_themes::built_in::NEW_YEAR.to_owned());
+      let cfg = PhencordConfig {
+         active_theme: Some(phencord_themes::built_in::NEW_YEAR.to_owned()),
+         ..PhencordConfig::default()
+      };
 
       // Safe mode (either via flag or config) must not write files back.
       unpack_active_theme_at_start(&paths, &cfg, true);

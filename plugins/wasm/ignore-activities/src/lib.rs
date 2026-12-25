@@ -89,8 +89,8 @@ pub struct IgnoreActivitiesSettings {
       key = "ignoredActivities",
       label = "Ignored Activities",
       description = "IDs or names of apps that are always hidden, separated by commas",
-      default = "[]",
-      placeholder = "JSON array of ignored activity IDs or names"
+      default = "",
+      placeholder = "Spotify, Minecraft"
    )]
    pub ignored_activities: String,
 }
@@ -137,8 +137,9 @@ fn collect_ignored_entry(item: &Value, set: &mut BTreeSet<String>) {
 
 fn parse_ignored_activities_set(raw_str: &str) -> BTreeSet<String> {
    let mut set = BTreeSet::new();
-   let trimmed = raw_str.trim();
-   if trimmed.is_empty() || trimmed == "[]" {
+   // The field used to hold `[]` at first, and what people typed went after it.
+   let trimmed = raw_str.trim().trim_start_matches("[]").trim_start();
+   if trimmed.is_empty() {
       return set;
    }
    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(trimmed) {

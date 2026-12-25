@@ -9,6 +9,7 @@ use phencord_sdk::{
    LogLevel,
    PluginV2,
    PresenceFilterPolicy,
+   SettingKind,
    SettingReader,
    SettingValue,
    testing::MockHost,
@@ -179,7 +180,7 @@ fn default_settings() -> IgnoreActivitiesSettings {
       ignore_listening:   false,
       ignore_watching:    false,
       ignore_competing:   false,
-      ignored_activities: "[]".to_owned(),
+      ignored_activities: String::new(),
    }
 }
 
@@ -210,6 +211,34 @@ fn manifest_v2_and_ignored_list_hides_by_id_or_name() {
 
    plugin.disable_with_host(&mut host);
    assert!(host.filter.is_none());
+}
+
+#[test]
+fn names_typed_into_the_field_hide_their_apps() {
+   let field = &<IgnoreActivities as PluginV2>::manifest_v2().base.settings[8];
+   let SettingKind::String(spec) = &field.kind else {
+      panic!("{field:?}");
+   };
+   assert_eq!(
+      (field.key.as_str(), spec.default_val.as_str()),
+      ("ignoredActivities", "")
+   );
+
+   // The last two are what older versions made of the same words.
+   for typed in [
+      spec.placeholder.as_str(),
+      "[]Spotify, Minecraft",
+      " [] spotify,minecraft",
+   ] {
+      let mut host = PresenceMockHost::new();
+      let mut plugin = IgnoreActivities::default();
+      let mut settings = default_settings();
+      settings.ignored_activities = typed.to_owned();
+      plugin.sync_with_host(&settings, &mut host);
+      let hidden = ["Spotify", "Minecraft", "Lab Game"]
+         .map(|name| plugin.should_filter_outbound_activity(0, name, None));
+      assert_eq!(hidden, [true, true, false], "{typed}");
+   }
 }
 
 #[test]

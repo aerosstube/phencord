@@ -90,10 +90,36 @@ pub(super) fn render_gallery(
       }
       root = b.push_div(root, b.page_section(title, note, wall));
    }
+   let has_lying_snow = should_show_lying_snow_row();
    if let Some(backdrop) = crate::wallpaper::shown() {
-      root = b.push_div(root, wallpaper(b, &backdrop));
+      root = b.push_div(root, wallpaper(b, &backdrop, has_lying_snow));
+   } else if has_lying_snow {
+      let body = b.push_div(
+         b.v_stack(16.0),
+         lying_snow_row(b, crate::wallpaper::effective_lying_snow(cfg)),
+      );
+      root = b.push_div(root, b.page_section("Snow", "", body));
    }
    b.push_div(root, files(b))
+}
+
+/// Whether the active theme defines at least one `-phencord-effect: snow` rule.
+pub(super) fn should_show_lying_snow_row() -> bool {
+   ThemeEngine::global()
+      .active_element_rules()
+      .is_some_and(|rules| rules.has_snow_effect())
+}
+
+/// Switch row for lying snow on element edges (kept self-contained so layout
+/// designers can relocate it cleanly).
+fn lying_snow_row(b: &Builder, on: bool) -> RawDiv {
+   b.switch_row(
+      "pc-th-lying-snow",
+      "Lying snow",
+      "Piles up on the edges, your mouse sweeps it away",
+      on,
+      Action::ToggleLyingSnow,
+   )
 }
 
 fn picture(b: &Builder, entry: &Entry, is_on: bool) -> RawDiv {
@@ -228,7 +254,7 @@ fn check(b: &Builder) -> RawDiv {
 }
 
 /// Settings of the wallpaper that is on.
-fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
+fn wallpaper(b: &Builder, backdrop: &BackdropConfig, has_lying_snow: bool) -> RawDiv {
    let mut body = b.v_stack(16.0);
    body = b.push_div(
       body,
@@ -250,6 +276,9 @@ fn wallpaper(b: &Builder, backdrop: &BackdropConfig) -> RawDiv {
          Action::ToggleSnow,
       ),
    );
+   if has_lying_snow {
+      body = b.push_div(body, lying_snow_row(b, backdrop.lying_snow));
+   }
    let percent = |share: f32| (share * 100.0).round() as u16;
    let numbers = [
       Number {

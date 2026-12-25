@@ -77,6 +77,14 @@ pub enum BackdropFit {
    Stretch,
 }
 
+fn default_true() -> bool {
+   true
+}
+
+fn is_true(v: &bool) -> bool {
+   *v
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BackdropConfig {
@@ -95,6 +103,9 @@ pub struct BackdropConfig {
    /// Snow falls in front of the picture.
    #[serde(skip_serializing_if = "std::ops::Not::not")]
    pub snow:            bool,
+   /// Snow lies on panel edges for themes using `-phencord-effect: snow`.
+   #[serde(default = "default_true", skip_serializing_if = "is_true")]
+   pub lying_snow:      bool,
 }
 
 impl Default for BackdropConfig {
@@ -107,6 +118,7 @@ impl Default for BackdropConfig {
          blur:            0.0,
          fit:             BackdropFit::Cover,
          snow:            false,
+         lying_snow:      true,
       }
    }
 }
@@ -139,6 +151,8 @@ pub struct BackdropTweak {
    pub blur:            Option<f32>,
    pub fit:             Option<BackdropFit>,
    pub snow:            Option<bool>,
+   #[serde(default, skip_serializing_if = "Option::is_none")]
+   pub lying_snow:      Option<bool>,
 }
 
 impl BackdropTweak {
@@ -149,6 +163,7 @@ impl BackdropTweak {
       backdrop.blur = self.blur.unwrap_or(backdrop.blur);
       backdrop.fit = self.fit.unwrap_or(backdrop.fit);
       backdrop.snow = self.snow.unwrap_or(backdrop.snow);
+      backdrop.lying_snow = self.lying_snow.unwrap_or(backdrop.lying_snow);
    }
 
    fn sanitize(&mut self) {
@@ -172,6 +187,7 @@ pub enum BackdropChange {
    Blur(f32),
    Fit(BackdropFit),
    Snow(bool),
+   LyingSnow(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -381,6 +397,7 @@ impl PhencordConfig {
             BackdropChange::Blur(blur) => backdrop.blur = blur,
             BackdropChange::Fit(fit) => backdrop.fit = fit,
             BackdropChange::Snow(snow) => backdrop.snow = snow,
+            BackdropChange::LyingSnow(lying_snow) => backdrop.lying_snow = lying_snow,
          }
          return;
       };
@@ -392,6 +409,7 @@ impl PhencordConfig {
          BackdropChange::Blur(blur) => tweak.blur = Some(blur),
          BackdropChange::Fit(fit) => tweak.fit = Some(fit),
          BackdropChange::Snow(snow) => tweak.snow = Some(snow),
+         BackdropChange::LyingSnow(lying_snow) => tweak.lying_snow = Some(lying_snow),
       }
    }
 

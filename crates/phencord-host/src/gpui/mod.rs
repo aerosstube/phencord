@@ -34,6 +34,7 @@ mod raw_div;
 mod style;
 mod symbols;
 #[cfg(test)] mod tests;
+#[cfg(test)] mod tests_snow;
 #[cfg(test)] mod tests_wasm;
 mod ui_kit;
 

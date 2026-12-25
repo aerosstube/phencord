@@ -989,3 +989,47 @@ fn waking_up_asks_by_the_chosen_interval() {
       assert_eq!(s.next_action(t0() + 2 * HOUR, MIN), expected, "{every:?}");
    }
 }
+
+#[test]
+fn lengthening_interval_during_wake_grace_cancels_stale_overdue_check() {
+   let mut s = checked(HOUR, Duration::ZERO, Duration::ZERO);
+   // Laptop slept 2 hours: overdue for 1h interval, sets 5s wake grace timer.
+   assert!(s.on_system_wake(t0() + 2 * HOUR, MIN));
+   assert_eq!(
+      s.next_action(t0() + 2 * HOUR, MIN),
+      SchedulerAction::Wait(WAKE_GRACE_DELAY)
+   );
+   // User changes interval to 24h before wake grace fires -> no longer overdue.
+   assert!(wants(&mut s, Some(24 * HOUR)));
+   assert_eq!(
+      s.next_action(t0() + 2 * HOUR, MIN + WAKE_GRACE_DELAY),
+      SchedulerAction::Wait(22 * HOUR)
+   );
+}
+
+#[test]
+fn changing_interval_while_check_inflight_keeps_result_and_uses_new_interval() {
+   let mut s = UpdateScheduler::new(
+      Some(6 * HOUR),
+      UpdateChannel::Beta,
+      "aerosstube/phencord".to_owned(),
+      Duration::ZERO,
+      None,
+   );
+   let started_gen = s.config_gen();
+   assert!(wants(&mut s, Some(HOUR)));
+   let outcome = AutoCheckOutcome {
+      channel:          UpdateChannel::Beta,
+      github_repo:      "aerosstube/phencord".to_owned(),
+      banner:           mk_uptodate_banner(UpdateChannel::Beta),
+      notify_on_update: true,
+   };
+   assert_eq!(
+      s.complete_auto_check(started_gen, t0(), 2 * SEC, Duration::ZERO, &outcome),
+      CheckDecision::Apply {
+         publish_banner: true,
+         show_prompt:    false,
+      }
+   );
+   assert_eq!(s.next_action(t0(), 2 * SEC), SchedulerAction::Wait(HOUR));
+}

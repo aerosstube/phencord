@@ -68,127 +68,14 @@ pub fn is_safe_param_value(val: &str) -> bool {
    val.len() <= MAX_THEME_PARAM_VALUE_LEN && val.bytes().all(|b| b >= 0x20 && b != 0x7F)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BackdropFit {
-   #[default]
-   Cover,
-   Contain,
-   Stretch,
-}
+#[path = "backdrop_config.rs"] mod backdrop_config;
 
-fn default_true() -> bool {
-   true
-}
-
-fn is_true(v: &bool) -> bool {
-   *v
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BackdropConfig {
-   pub enabled:         bool,
-   /// Path relative to Phencord home (e.g. "backgrounds/wallpaper.jpg") or
-   /// absolute path.
-   pub image:           Option<String>,
-   /// Dim overlay alpha in 0.0..=1.0 (higher = darker tint over image for
-   /// readability).
-   pub dim:             f32,
-   /// UI surface opacity override in 0.0..=1.0 when backdrop is active.
-   pub surface_opacity: f32,
-   /// Blur radius in pixels (0 = sharp).
-   pub blur:            f32,
-   pub fit:             BackdropFit,
-   /// Snow falls in front of the picture.
-   #[serde(skip_serializing_if = "std::ops::Not::not")]
-   pub snow:            bool,
-   /// Snow lies on panel edges for themes using `-phencord-effect: snow`.
-   #[serde(default = "default_true", skip_serializing_if = "is_true")]
-   pub lying_snow:      bool,
-}
-
-impl Default for BackdropConfig {
-   fn default() -> Self {
-      Self {
-         enabled:         false,
-         image:           None,
-         dim:             0.35,
-         surface_opacity: 0.72,
-         blur:            0.0,
-         fit:             BackdropFit::Cover,
-         snow:            false,
-         lying_snow:      true,
-      }
-   }
-}
-
-impl BackdropConfig {
-   pub(crate) fn sanitize(&mut self) {
-      let usual = Self::default();
-      let within = |value: f32, usual: f32, low, high| {
-         if value.is_finite() {
-            value.clamp(low, high)
-         } else {
-            usual
-         }
-      };
-      self.dim = within(self.dim, usual.dim, 0.0, 1.0);
-      self.surface_opacity = within(self.surface_opacity, usual.surface_opacity, 0.1, 1.0);
-      self.blur = within(self.blur, usual.blur, 0.0, 64.0);
-   }
-}
-
-/// What the user changed about the wallpaper of one theme. It wins over what
-/// the theme says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BackdropTweak {
-   /// Colors only, without the picture.
-   pub hidden:          bool,
-   pub dim:             Option<f32>,
-   pub surface_opacity: Option<f32>,
-   pub blur:            Option<f32>,
-   pub fit:             Option<BackdropFit>,
-   pub snow:            Option<bool>,
-   #[serde(default, skip_serializing_if = "Option::is_none")]
-   pub lying_snow:      Option<bool>,
-}
-
-impl BackdropTweak {
-   pub fn apply(&self, backdrop: &mut BackdropConfig) {
-      backdrop.enabled &= !self.hidden;
-      backdrop.dim = self.dim.unwrap_or(backdrop.dim);
-      backdrop.surface_opacity = self.surface_opacity.unwrap_or(backdrop.surface_opacity);
-      backdrop.blur = self.blur.unwrap_or(backdrop.blur);
-      backdrop.fit = self.fit.unwrap_or(backdrop.fit);
-      backdrop.snow = self.snow.unwrap_or(backdrop.snow);
-      backdrop.lying_snow = self.lying_snow.unwrap_or(backdrop.lying_snow);
-   }
-
-   fn sanitize(&mut self) {
-      let within = |value: Option<f32>, low, high| {
-         value
-            .filter(|value| value.is_finite())
-            .map(|value| value.clamp(low, high))
-      };
-      self.dim = within(self.dim, 0.0, 1.0);
-      self.surface_opacity = within(self.surface_opacity, 0.1, 1.0);
-      self.blur = within(self.blur, 0.0, 64.0);
-   }
-}
-
-/// One setting of the wallpaper.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BackdropChange {
-   Shown(bool),
-   Dim(f32),
-   SurfaceOpacity(f32),
-   Blur(f32),
-   Fit(BackdropFit),
-   Snow(bool),
-   LyingSnow(bool),
-}
+pub use backdrop_config::{
+   BackdropChange,
+   BackdropConfig,
+   BackdropFit,
+   BackdropTweak,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -234,6 +121,20 @@ pub struct UpdateConfig {
 }
 
 impl UpdateConfig {
+   pub const MIN_CHECK_EVERY_HOURS: u32 = 1;
+   pub const MAX_CHECK_EVERY_HOURS: u32 = 7 * 24;
+
+   /// Clamps `check_every_hours` to the supported `1..=168` range.
+   pub const fn clamp_check_every_hours(hours: u32) -> u32 {
+      if hours < Self::MIN_CHECK_EVERY_HOURS {
+         Self::MIN_CHECK_EVERY_HOURS
+      } else if hours > Self::MAX_CHECK_EVERY_HOURS {
+         Self::MAX_CHECK_EVERY_HOURS
+      } else {
+         hours
+      }
+   }
+
    /// Normalizes the configured release channel to `"beta"` or `"nightly"`
    /// (migrates legacy `"stable"` to `"beta"`).
    pub fn normalized_channel(&self) -> &'static str {
@@ -246,10 +147,11 @@ impl UpdateConfig {
    /// Time between two automatic checks, `None` when there are none.
    pub fn check_every(&self) -> Option<Duration> {
       const HOUR: u64 = 60 * 60;
-      const WEEK: u32 = 7 * 24;
-      self
-         .auto_check
-         .then(|| Duration::from_secs(u64::from(self.check_every_hours.clamp(1, WEEK)) * HOUR))
+      self.auto_check.then(|| {
+         Duration::from_secs(
+            u64::from(Self::clamp_check_every_hours(self.check_every_hours)) * HOUR,
+         )
+      })
    }
 }
 
@@ -420,6 +322,8 @@ impl PhencordConfig {
       self.holiday.sanitize();
       self.fake_nitro.emoji_size = self.fake_nitro.emoji_size.clamp(16, 1024);
       self.fake_nitro.sticker_size = self.fake_nitro.sticker_size.clamp(16, 1024);
+      self.updates.check_every_hours =
+         UpdateConfig::clamp_check_every_hours(self.updates.check_every_hours);
       self.updates.channel = self.updates.normalized_channel().to_owned();
       let repo = self.updates.github_repo.trim();
       if repo.is_empty() || repo.eq_ignore_ascii_case("phencord/phencord") {

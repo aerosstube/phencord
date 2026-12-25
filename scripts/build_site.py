@@ -24,7 +24,7 @@ import site_cord as cord
 import site_markdown as markdown
 import site_plugins
 from site_pictures import compare, figure, image, live, shot
-from site_themes import SHOWN, THEMES
+from site_themes import SHOWN, THEMES, WITH_WALLPAPER
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = "docs/site"
@@ -34,6 +34,8 @@ DOWNLOAD = f"{GITHUB}/releases/latest/download/"
 FILES = {
     f"{SITE}/style.css": "style.css",
     f"{SITE}/site.js": "site.js",
+    f"{SITE}/snow.js": "snow.js",
+    f"{SITE}/bird.js": "bird.js",
     f"{SITE}/indexnow.txt": "indexnow.txt",
     "assets/phencord.svg": "media/phencord.svg",
     "assets/phencord-128.png": "media/phencord-128.png",
@@ -139,18 +141,22 @@ def choice(kind, options, legend, color, caption=""):
         for i, (_, label, art, _) in enumerate(options)
     )
     return (
-        f'<fieldset class="choice"><legend>{legend}</legend>{said}<div class="spools">{buttons}</div>'
+        f'<fieldset class="choice"><legend>{legend}</legend>{said}<div class="spools" style="--all:{len(options)}">{buttons}</div>'
         f'{cord.held(f"""<div class="stack">{pictures}</div>""", color)}</fieldset>'
     )
 
 
-def themes():
-    options = [(theme.picture, theme.name.removesuffix(" Dark"), cord.spool(theme.colors), picture_words(theme)) for theme in SHOWN]
-    return choice("theme", options, "Theme shown in the picture", "rose")
+def themes(kind, shown, color):
+    options = [(theme.picture, theme.name.removesuffix(" Dark"), cord.spool(theme.colors), picture_words(theme)) for theme in shown]
+    return choice(kind, options, "Theme shown in the picture", color)
 
 
-def picture_words(theme):
-    return f"Discord Phoenix with the {theme.name} theme"
+def picture_words(theme, mode=""):
+    return f"Discord Phoenix with the {theme.name} theme{mode and f' in {mode} mode'}"
+
+
+def other_themes(theme, shown):
+    return "".join(f'<li><a href="/{other.path}">{cord.spool(other.colors)}<span>{other.name}</span></a></li>' for other in shown if other != theme)
 
 
 def theme_rows():
@@ -173,13 +179,32 @@ def theme_page(theme, parts):
         "author": theme.author,
         "home": theme.home,
         "file": theme.file,
-        "others": "".join(f'<li><a href="/{other.path}">{cord.spool(other.colors)}<span>{other.name}</span></a></li>' for other in SHOWN if other != theme),
+        "others": other_themes(theme, SHOWN),
     }
     title = f"{theme.name} theme for Discord Phoenix - Phencord"
     description = f"See {theme.name} in a real Discord Phoenix window. Built into Phencord, so you can turn it on in settings without downloading a file."
     body = fill((ROOT / SITE / "pages/theme.html").read_text(encoding="utf-8"), values)
     trails = (trail(("Themes", "themes/"), (theme.name, theme.path)),)
     return Page(theme.path, title, description, body, ("docs/site/pages/theme.html",), trails, "social-themes.jpg")
+
+
+def wallpaper_theme_page(theme, parts):
+    values = {
+        **parts,
+        "name": theme.name,
+        "words": theme.words,
+        "other-mode": theme.other_mode,
+        "follows": theme.follows,
+        "more": f"<p>{theme.more}</p>" if theme.more else "",
+        "picture": shot(theme.picture, picture_words(theme), color="coral").replace(' loading="lazy"', ' fetchpriority="high"', 1),
+        "other-side": shot(f"{theme.picture}-{theme.other_mode}", picture_words(theme, theme.other_mode), "half", "lilac"),
+        "others": other_themes(theme, WITH_WALLPAPER),
+    }
+    title = f"{theme.name} theme for Discord Phoenix - Phencord"
+    description = f"{theme.words.partition('.')[0]}. A dark and light wallpaper theme in Phencord, the mod for Discord Phoenix."
+    body = fill((ROOT / SITE / "pages/theme-wallpaper.html").read_text(encoding="utf-8"), values)
+    trails = (trail(("Themes", "themes/"), (theme.name, theme.path)),)
+    return Page(theme.path, title, description, body, ("docs/site/pages/theme-wallpaper.html",), trails, "social-themes.jpg")
 
 
 def wallpapers():
@@ -510,7 +535,9 @@ def pages(release=None):
         "shot": shot,
         "figure": figure,
         "compare": compare,
-        "themes": themes(),
+        "wallpaper-themes": themes("theme", WITH_WALLPAPER, "coral"),
+        "wallpaper-theme-links": in_a_row([f'<a href="/{theme.path}">{theme.name}</a>' for theme in WITH_WALLPAPER]),
+        "color-themes": themes("colors", SHOWN, "rose"),
         "theme-rows": theme_rows(),
         "wallpapers": wallpapers(),
         "window": window,
@@ -538,7 +565,8 @@ def pages(release=None):
         if name in ("vencord", "phoenix"):
             data.append(questions_of(body))
         made.append(Page(path, title, description, body, tuple(head["sources"].split()), tuple(data), head.get("image", Page.image)))
-    return made + [theme_page(theme, parts) for theme in SHOWN] + [plugin_page(plugin, plugins, parts) for plugin in plugins]
+    made += [wallpaper_theme_page(theme, parts) for theme in WITH_WALLPAPER] + [theme_page(theme, parts) for theme in SHOWN]
+    return made + [plugin_page(plugin, plugins, parts) for plugin in plugins]
 
 
 def absolute(value, url):
@@ -613,11 +641,16 @@ def small_icon(data, sizes=(16, 32, 48)):
     return head + body
 
 
-def build(url, proofs=(), release=None):
+def build(url, proofs=(), release=None, bird_wasm=None):
     """The files of the site as path: text, bytes or the file to copy."""
     layout = (ROOT / SITE / "layout.html").read_text(encoding="utf-8")
     materials = cord.gradients() + (ROOT / SITE / "materials.svg").read_text(encoding="utf-8") + cord.card() + cord.tag() + cord.corners()
     files = {target: ROOT / source for source, target in FILES.items()} | {"favicon.ico": small_icon((ROOT / ICON).read_bytes())}
+    if bird_wasm is not None:
+        wasm = Path(bird_wasm)
+        if not wasm.is_file() or wasm.read_bytes()[:4] != b"\x00asm":
+            raise ValueError(f"--bird-wasm is not a valid WebAssembly module: {wasm}")
+        files["bird.wasm"] = wasm
     made = pages(release)
     for page in made:
         parts = {"title": escape(page.title), "description": escape(page.description), "head": head(page, url, proofs), "materials": materials, "github": GITHUB, "body": page.body}
@@ -638,12 +671,13 @@ def main():
     args.add_argument("--google", default="", help="code that proves to Google who owns the site")
     args.add_argument("--bing", default="", help="the same for Bing")
     args.add_argument("--release", type=Path, help="what GitHub says about the newest release, for the sizes and the day")
+    args.add_argument("--bird-wasm", type=Path, help="compiled phencord-site-bird WebAssembly file; omit for static pictures only")
     args = args.parse_args()
     if not re.fullmatch(r"https://[\w.-]+/(?:[\w.-]+/)*", args.url):
         sys.exit(f"--url has to start with https:// and end with /: {args.url}")
 
     release = read_release(args.release.read_text(encoding="utf-8")) if args.release else None
-    files = build(args.url, (("google-site-verification", args.google), ("msvalidate.01", args.bing)), release)
+    files = build(args.url, (("google-site-verification", args.google), ("msvalidate.01", args.bing)), release, args.bird_wasm)
     if args.out.exists():
         shutil.rmtree(args.out)
     for path, content in files.items():

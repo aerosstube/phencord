@@ -168,6 +168,19 @@ pub(crate) fn apply_all_user_config(paths: &PhencordPaths) {
    apply_all_user_config_scoped(paths, watcher::ReloadScope::ALL);
 }
 
+/// Restores missing files (CSS, wallpaper, decorations) of an active built-in
+/// theme once at startup without overwriting files the user kept or edited.
+fn unpack_active_theme_at_start(paths: &PhencordPaths, cfg: &PhencordConfig, safe_mode: bool) {
+   if safe_mode || cfg.safe_mode {
+      return;
+   }
+   if let Some(theme) = cfg.active_theme.as_deref() {
+      if let Err(e) = crate::gallery::unpack(paths, theme) {
+         log::warn!("themes: failed to restore built-in theme {theme}: {e:#}");
+      }
+   }
+}
+
 /// Applies the theme, fonts and backdrop once Discord runs.
 ///
 /// `run_plugin_boot` applied everything about plugins before that. Doing it
@@ -503,6 +516,7 @@ pub(crate) fn bootstrap_entry() {
          }
 
          crate::holiday::at_start(&paths, &mut cfg);
+         unpack_active_theme_at_start(&paths, &cfg, safe_mode);
          apply_initial_user_config(&paths, &cfg);
          watcher::spawn_file_watcher(paths.clone());
          let _ = crate::startup_timings::record_startup_timing("bootstrap:ready");
@@ -665,5 +679,54 @@ mod tests {
          ..PhencordConfig::default()
       };
       assert!(!should_block_crash_reports_at_boot(&safe_cfg));
+   }
+
+   #[test]
+   fn unpack_active_theme_at_start_restores_missing_assets_unless_safe_mode() {
+      let root = env::temp_dir().join(format!("phencord-boot-unpack-theme-{}", std::process::id()));
+      let _ = fs::remove_dir_all(&root);
+      let paths = PhencordPaths::from_root(root.clone());
+      paths.ensure_dirs().unwrap();
+
+      crate::gallery::unpack(&paths, phencord_themes::built_in::NEW_YEAR).unwrap();
+      let css_path = paths.themes_dir.join("new-year.theme.css");
+      let wallpaper_path = paths.backgrounds_dir.join("new-year.webp");
+      let decoration_path = paths.backgrounds_dir.join("new-year").join("hat.webp");
+      assert!(css_path.is_file());
+      assert!(wallpaper_path.is_file());
+      assert!(decoration_path.is_file());
+
+      // Keep a user edit in the theme file and delete the wallpaper +
+      // decoration.
+      let custom_css = format!(
+         "{}\n/* user edit */\n",
+         fs::read_to_string(&css_path).unwrap()
+      );
+      fs::write(&css_path, &custom_css).unwrap();
+      fs::remove_file(&wallpaper_path).unwrap();
+      fs::remove_file(&decoration_path).unwrap();
+
+      let mut cfg = PhencordConfig::default();
+      cfg.active_theme = Some(phencord_themes::built_in::NEW_YEAR.to_owned());
+
+      // Safe mode (either via flag or config) must not write files back.
+      unpack_active_theme_at_start(&paths, &cfg, true);
+      assert!(!wallpaper_path.exists());
+      assert!(!decoration_path.exists());
+
+      let mut safe_cfg = cfg.clone();
+      safe_cfg.safe_mode = true;
+      unpack_active_theme_at_start(&paths, &safe_cfg, false);
+      assert!(!wallpaper_path.exists());
+      assert!(!decoration_path.exists());
+
+      // Normal startup restores missing wallpaper and decorations while leaving
+      // existing user-edited CSS untouched.
+      unpack_active_theme_at_start(&paths, &cfg, false);
+      assert!(wallpaper_path.is_file());
+      assert!(decoration_path.is_file());
+      assert_eq!(fs::read_to_string(&css_path).unwrap(), custom_css);
+
+      let _ = fs::remove_dir_all(&root);
    }
 }

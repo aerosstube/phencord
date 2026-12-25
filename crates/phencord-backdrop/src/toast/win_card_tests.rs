@@ -163,3 +163,56 @@ fn every_kind_of_card_has_its_own_icon() {
       assert!(icons[i + 1..].iter().all(|other| other != icon), "{i}");
    }
 }
+
+#[test]
+fn holiday_prompt_texts_stay_on_card_and_do_not_overlap() {
+   let mode = prompt(|mode| {
+      let WinRenderMode::Prompt {
+         tone,
+         title,
+         header_meta,
+         body,
+         primary_label,
+         secondary_label,
+         ..
+      } = mode
+      else {
+         return;
+      };
+      *tone = PromptTone::Holiday;
+      *title = "Happy New Year!".to_owned();
+      *header_meta = PromptHeaderMeta::StatusBadges {
+         subject: "New Year theme".to_owned(),
+         status:  "Put on for you".to_owned(),
+      };
+      *body = "Discord got a knitted sweater, and it is snowing. Your mouse sweeps the snow \
+               away. Keep it on?"
+         .to_owned();
+      *primary_label = "Keep It On".to_owned();
+      *secondary_label = Some("Take It Off".to_owned());
+   });
+   let (_, texts) = drawn(&mode, 1.0);
+   assert!(texts.iter().any(|t| t.text == "Happy New Year!"));
+   assert!(texts.iter().any(|t| t.text == "New Year theme"));
+   assert!(texts.iter().any(|t| t.text == "Put on for you"));
+   assert!(texts.iter().any(|t| t.text == "Keep It On"));
+   assert!(texts.iter().any(|t| t.text == "Take It Off"));
+   for text in &texts {
+      let PromptRect {
+         x,
+         y,
+         width,
+         height,
+      } = text.rect;
+      assert!(
+         x >= 0.0 && y >= 0.0 && x + width <= SIZE[0] && y + height <= SIZE[1],
+         "{text:?} leaves the card"
+      );
+   }
+   for pair in texts.windows(2) {
+      if pair[0].rect.y == pair[1].rect.y {
+         let end = pair[0].rect.x + pair[0].rect.width;
+         assert!(end <= pair[1].rect.x, "{pair:?}");
+      }
+   }
+}

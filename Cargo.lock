@@ -5652,6 +5652,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "phencord-site-bird"
+version = "0.3.8"
+dependencies = [
+ "resvg",
+ "tiny-skia",
+]
+
+[[package]]
 name = "phencord-themes"
 version = "0.3.8"
 dependencies = [

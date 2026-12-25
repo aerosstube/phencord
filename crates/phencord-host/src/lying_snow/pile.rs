@@ -90,6 +90,9 @@ impl Pile {
 
    /// The grains fall for `time`.
    pub(crate) fn fall(&mut self, time: f32) {
+      if !time.is_finite() || time <= 0.0 {
+         return;
+      }
       let time = time.clamp(0.0, 0.1);
       for grain in &mut self.grains {
          grain.speed[1] += GRAVITY * time;
@@ -107,6 +110,9 @@ impl Pile {
    /// What lies on an edge that is `width` long. A place without snow is in no
    /// stretch.
    pub(crate) fn stretches(&self, width: f32) -> Vec<Stretch> {
+      if !(width > 0.0 && width.is_finite()) {
+         return Vec::new();
+      }
       let mut found: Vec<Stretch> = Vec::new();
       let mut add = |from: f32, to: f32, lack: f32| {
          let depth = ((self.depth - lack) / DEPTH_STEP).round().max(0.0) * DEPTH_STEP;
@@ -137,7 +143,9 @@ impl Pile {
       time: f32,
       [width, height]: [f32; 2],
    ) -> bool {
-      if width < 1.0 || ![from, to].iter().flatten().all(|at| at.is_finite()) {
+      if !(width >= 1.0 && width.is_finite() && height > 0.0 && height.is_finite())
+         || ![from, to].iter().flatten().all(|at| at.is_finite())
+      {
          return false;
       }
       let way = [to[0] - from[0], to[1] - from[1]];
@@ -160,8 +168,15 @@ impl Pile {
 
    /// All of it falls down, as from something small that was hit.
    pub(crate) fn drop_all(&mut self, push: f32, size: [f32; 2]) -> bool {
+      if !(size[0] >= 1.0 && size[0].is_finite() && size[1] > 0.0 && size[1].is_finite()) {
+         return false;
+      }
       self.fit(size[0]);
-      let push = push.clamp(-FASTEST_PUSH, FASTEST_PUSH);
+      let push = if push.is_finite() {
+         push.clamp(-FASTEST_PUSH, FASTEST_PUSH)
+      } else {
+         0.0
+      };
       self.take([push, 0.0], size, |_| 0.0)
    }
 

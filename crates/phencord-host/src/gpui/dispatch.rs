@@ -272,10 +272,8 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
             } else {
                src.to_string_lossy().into_owned()
             };
-            mutate_config_and_reload(|cfg| {
-               cfg.backdrop.image = Some(stored);
-               cfg.backdrop.enabled = true;
-            });
+            crate::holiday::withdraw();
+            mutate_config_and_reload(|cfg| apply_chosen_wallpaper(cfg, stored));
             set_notice(format!("Background wallpaper set to {fname}."));
             native_input::schedule_ui_refresh();
          });
@@ -318,6 +316,7 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
          dispatch_async::spawn_update_check(&paths);
       },
       Action::SetCheckEvery(hours) => {
+         let hours = phencord_common::config::UpdateConfig::clamp_check_every_hours(hours);
          mutate_config_and_reload(|cfg| cfg.updates.check_every_hours = hours);
          *OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner) = OpenSelect::None;
       },
@@ -461,6 +460,14 @@ pub(super) fn apply_wear_to_config(
       cfg.backdrop.enabled = false;
       cfg.backdrop.image = None;
    }
+}
+
+/// Applies the result of `ChooseWallpaperImage` onto `cfg` and ends any open
+/// holiday question so the next start keeps the user's chosen picture.
+pub(super) fn apply_chosen_wallpaper(cfg: &mut phencord_common::PhencordConfig, stored: String) {
+   cfg.keep_look();
+   cfg.backdrop.image = Some(stored);
+   cfg.backdrop.enabled = true;
 }
 
 /// Puts a theme of the gallery on, `None` takes the one that is on off.

@@ -56,7 +56,14 @@ impl<'a> Canvas<'a> {
       fill: Color,
       border: Option<Color>,
    ) {
-      let radius = radius.min(rect.width / 2.0).min(rect.height / 2.0);
+      if !rect.width.is_finite()
+         || !rect.height.is_finite()
+         || rect.width <= 0.0
+         || rect.height <= 0.0
+      {
+         return;
+      }
+      let radius = radius.max(0.0).min(rect.width / 2.0).min(rect.height / 2.0);
       let middle = [rect.x + rect.width / 2.0, rect.y + rect.height / 2.0];
       let half = [rect.width / 2.0 - radius, rect.height / 2.0 - radius];
       let outside = move |[x, y]: [f64; 2]| {
@@ -108,7 +115,17 @@ impl<'a> Canvas<'a> {
    /// Paints where `outside` is negative. It tells how many points a place is
    /// away from the edge.
    fn shape(&mut self, area: PromptRect, color: Color, outside: impl Fn([f64; 2]) -> f64) {
-      let height = self.pixels.len() / 4 / self.width.max(1);
+      if self.width == 0
+         || !self.scale.is_finite()
+         || self.scale <= 0.0
+         || !area.x.is_finite()
+         || !area.y.is_finite()
+         || !area.width.is_finite()
+         || !area.height.is_finite()
+      {
+         return;
+      }
+      let height = self.pixels.len() / 4 / self.width;
       let range = |from: f64, size: f64, end: usize| {
          let first = (from * self.scale - 1.0).floor().max(0.0) as usize;
          let last = ((from + size) * self.scale + 1.0).ceil().max(0.0) as usize;
@@ -227,5 +244,37 @@ mod tests {
          canvas.line(&[[-5.0, -5.0], [90.0, 90.0]], 4.0, WHITE);
          canvas.line(&[], 4.0, WHITE);
       });
+   }
+
+   #[test]
+   fn invalid_scale_width_and_empty_rects_do_not_panic() {
+      let mut pixels = [7u8, 8, 9, 255].repeat(40 * 20);
+      let before = pixels.clone();
+      for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+         let mut canvas = Canvas::new(&mut pixels, 40, scale);
+         canvas.round_box(
+            PromptRect::new(2.0, 2.0, 10.0, 10.0),
+            2.0,
+            WHITE,
+            Some(WHITE),
+         );
+         canvas.line(&[[1.0, 1.0], [10.0, 10.0]], 2.0, WHITE);
+      }
+      assert_eq!(pixels, before);
+
+      let mut empty = Vec::new();
+      let mut zero_width = Canvas::new(&mut empty, 0, 1.0);
+      zero_width.round_box(PromptRect::new(0.0, 0.0, 10.0, 10.0), 2.0, WHITE, None);
+
+      let mut canvas = Canvas::new(&mut pixels, 40, 1.0);
+      for rect in [
+         PromptRect::new(2.0, 2.0, 0.0, 10.0),
+         PromptRect::new(2.0, 2.0, -5.0, 10.0),
+         PromptRect::new(f64::NAN, 2.0, 10.0, 10.0),
+         PromptRect::new(2.0, 2.0, f64::INFINITY, 10.0),
+      ] {
+         canvas.round_box(rect, 2.0, WHITE, Some(WHITE));
+      }
+      assert_eq!(pixels, before);
    }
 }

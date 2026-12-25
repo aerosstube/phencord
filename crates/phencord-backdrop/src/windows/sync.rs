@@ -148,6 +148,7 @@ unsafe fn sync_wallpaper(wp_hwnd: *mut c_void) {
          st.drawn_gen = gen;
          (timer, vis, bmp)
       });
+      snow::forget_picture();
       // SAFETY: All `LOCAL` borrows are dropped before any Win32 call or
       // `set_drawn` callback.
       unsafe {

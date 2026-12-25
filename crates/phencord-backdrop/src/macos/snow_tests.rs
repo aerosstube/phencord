@@ -83,6 +83,124 @@ fn flakes_stand_still_and_go_on_from_there() {
       assert!((time() - stopped).abs() < 0.03, "it jumped");
       wait();
       assert!(time() - stopped > 0.05, "it does not go on");
+
+      // Second pause/resume cycle keeps local time continuous too.
+      let_fall(snow, false);
+      let stopped2 = time();
+      assert!(stopped2 > stopped + 0.04);
+      wait();
+      assert!((time() - stopped2).abs() < 1.0e-3, "moved in 2nd pause");
+      let_fall(snow, true);
+      assert!((time() - stopped2).abs() < 0.03, "jumped on 2nd resume");
+      wait();
+      assert!(time() - stopped2 > 0.05, "stalled after 2nd resume");
+   }
+}
+
+#[test]
+fn resize_and_disable_release_old_layers_and_images_and_handle_bad_sizes() {
+   #[link(name = "CoreFoundation", kind = "framework")]
+   unsafe extern "C" {
+      fn CFRetain(cf: *mut c_void) -> *mut c_void;
+      fn CFGetRetainCount(cf: *mut c_void) -> isize;
+   }
+
+   // `prefers_less_motion` executes cleanly from a test thread.
+   let _ = prefers_less_motion();
+
+   // SAFETY: Offscreen CALayers used only by this thread inside autorelease
+   // pools.
+   unsafe {
+      let _outer = AutoreleasePool::new();
+      let wallpaper = new_wallpaper();
+
+      // 1. Same-size sync does NOT churn/recreate sublayers.
+      sync(wallpaper, size(1000.0, 700.0), true);
+      let first_before: Id;
+      let first_after: Id;
+      let img1: *mut c_void;
+      {
+         let _inspect = AutoreleasePool::new();
+         let snow = find(wallpaper);
+         assert!(!snow.is_null());
+         let subs: Id = msg_send!(snow, sel(c"sublayers") => Id);
+         first_before = msg_send!(subs, sel(c"firstObject") => Id);
+         sync(wallpaper, size(1000.0, 700.0), true);
+         let subs_after: Id = msg_send!(find(wallpaper), sel(c"sublayers") => Id);
+         first_after = msg_send!(subs_after, sel(c"firstObject") => Id);
+         img1 = msg_send!(first_before, sel(c"contents") => *mut c_void);
+         assert!(!img1.is_null());
+         CFRetain(img1);
+      }
+      assert_eq!(
+         first_before, first_after,
+         "same size must not rebuild flakes"
+      );
+
+      // 2. Resizing releases ALL old flakes and their CGImages immediately
+      //    without waiting for the caller's outer autorelease pool to drain.
+      assert!(CFGetRetainCount(img1) > 1);
+      for step in 0..10 {
+         let w = 600.0 + f64::from(step) * 55.0;
+         let h = 450.0 + f64::from(step) * 35.0;
+         sync(wallpaper, size(w, h), true);
+         assert_eq!(number_of_layers(wallpaper), 1);
+         assert_eq!(
+            number_of_layers(find(wallpaper)),
+            snowfall(w as f32, h as f32).count()
+         );
+      }
+      assert_eq!(
+         CFGetRetainCount(img1),
+         1,
+         "old flake layers leaked CGImage after resize"
+      );
+      CFRelease(img1);
+
+      // 3. Turning off snow mid-snowfall immediately clears sublayers and
+      //    releases their CGImage references.
+      let retained_snow: Id;
+      let img2: *mut c_void;
+      {
+         let _inspect = AutoreleasePool::new();
+         let s = find(wallpaper);
+         retained_snow = msg_send!(s, sel(c"retain") => Id);
+         let subs: Id = msg_send!(s, sel(c"sublayers") => Id);
+         let flake: Id = msg_send!(subs, sel(c"firstObject") => Id);
+         img2 = msg_send!(flake, sel(c"contents") => *mut c_void);
+         CFRetain(img2);
+         assert!(CFGetRetainCount(img2) > 1);
+      }
+      sync(wallpaper, size(1000.0, 700.0), false);
+      assert_eq!(number_of_layers(wallpaper), 0);
+      assert_eq!(number_of_layers(retained_snow), 0);
+      assert_eq!(
+         CFGetRetainCount(img2),
+         1,
+         "turning snow off leaked flake CGImage"
+      );
+      CFRelease(img2);
+      msg_send!(retained_snow, sel(c"release") => ());
+
+      // 4. Zero, negative, and non-finite sizes remove snow cleanly.
+      sync(wallpaper, size(800.0, 600.0), true);
+      assert_eq!(number_of_layers(wallpaper), 1);
+      for bad in [
+         size(0.0, 600.0),
+         size(800.0, 0.0),
+         size(-100.0, -100.0),
+         size(f64::NAN, 600.0),
+         size(f64::INFINITY, 600.0),
+      ] {
+         sync(wallpaper, bad, true);
+         assert_eq!(
+            number_of_layers(wallpaper),
+            0,
+            "bad size ({}, {})",
+            bad.width,
+            bad.height
+         );
+      }
    }
 }
 

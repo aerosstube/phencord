@@ -123,8 +123,10 @@ fn dispatch_menu_click(plugin_id: &str, item_id: &str, target: &MenuTarget) {
    if !has_active_grant_v2(GrantV2::ContextMenus) {
       return;
    }
-   with_plugins((), |p| {
-      p.dispatch_menu_click(plugin_id, item_id, target);
+   super::v2_stream_preview::during_menu_click(|| {
+      with_plugins((), |p| {
+         p.dispatch_menu_click(plugin_id, item_id, target);
+      });
    });
 }
 

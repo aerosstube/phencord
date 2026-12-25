@@ -56,7 +56,7 @@ struct Stream {
     default_enabled = false,
     requires_restart = false,
     needs = [Gateway, Notifications],
-    needs_v2 = [ContextMenus, SettingsPanelSnapshot],
+    needs_v2 = [ContextMenus, SettingsPanelSnapshot, DiscordRestRead],
     gateway_events = [
         "READY",
         "READY_SUPPLEMENTAL",

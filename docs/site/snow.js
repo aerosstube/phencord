@@ -537,6 +537,7 @@
     }
 
     function scanElements() {
+      if (!running) return;
       for (let i = piles.length - 1; i >= 0; i--) {
         const item = piles[i];
         if (item.el.isConnected === false) {

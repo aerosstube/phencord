@@ -423,8 +423,15 @@ if (mode === 'core') {
   const stoppedWithoutStorage = !ctrl.isRunning();
   // Starting with persisted stopped=0 starts idle.
   const env2 = makeDom({ storageMode: 'stopped' });
+  env2.addSnowEl({ 'data-snow': 'card.webp', 'data-snow-height': '30', 'data-snow-edge': '16' }, { left: 0, top: 100, width: 300, height: 80, right: 300, bottom: 180 });
   const ctrl2 = snow.createSnow({ window: env2.win, document: env2.doc, navigator: env2.nav, performance: env2.perf, storage: env2.storage });
-  console.log(JSON.stringify({ beforeHidden, whileHiddenRafs, drawsWhileHidden, resumedRafs, offDepthWhileAway, offDepthAfterReturn, stoppedWithoutStorage, persistedIdle: !ctrl2.isRunning() && env2.canvases().length === 0 && env2.toggle().textContent === 'Start the snow' }));
+  // The page says that its pictures of snow are ready now. That does not start anything.
+  ctrl2.refresh();
+  const idlePiles = ctrl2.getPiles().length;
+  const persistedIdle = !ctrl2.isRunning() && env2.canvases().length === 0 && env2.toggle().textContent === 'Start the snow';
+  ctrl2.start();
+  const startedPiles = ctrl2.getPiles().length;
+  console.log(JSON.stringify({ idlePiles, startedPiles, beforeHidden, whileHiddenRafs, drawsWhileHidden, resumedRafs, offDepthWhileAway, offDepthAfterReturn, stoppedWithoutStorage, persistedIdle }));
 }
 """
 
@@ -554,6 +561,7 @@ class SnowBehaviorTests(unittest.TestCase):
         self.assertEqual(got["offDepthWhileAway"], 0.25)
         self.assertGreater(got["offDepthAfterReturn"], 0.3)
         self.assertTrue(got["stoppedWithoutStorage"] and got["persistedIdle"])
+        self.assertEqual((got["idlePiles"], got["startedPiles"]), (0, 1))
 
 
 if __name__ == "__main__":

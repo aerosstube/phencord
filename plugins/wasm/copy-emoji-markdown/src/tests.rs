@@ -536,3 +536,32 @@ fn external_animated_reaction_remove_matches_partial_gateway_payloads() {
       }
    ]);
 }
+
+#[test]
+fn partial_update_without_content_keeps_content_emojis_until_edited_out() {
+   let mut h = TestHarnessV2::<CopyEmojiMarkdown>::new();
+   h.enable().unwrap();
+
+   let mid = "930000000000000001";
+   hear(
+      &mut h,
+      r#"{"id":"930000000000000001","content":"<:blobcat:1026533070955872337> https://example.com"}"#,
+   );
+   assert_eq!(h.dispatch_build_menu_items(&msg_target(mid)).len(), 1);
+
+   // Link preview unfurl omits content; the menu keeps the emoji.
+   hear(
+      &mut h,
+      r#"{"id":"930000000000000001","embeds":[{"url":"https://example.com"}]}"#,
+   );
+   let items = h.dispatch_build_menu_items(&msg_target(mid));
+   assert_eq!(items.len(), 1);
+   assert_eq!(items[0].label, "Copy <:blobcat:1026533070955872337>");
+
+   // Editing the text to remove the emoji clears the menu.
+   hear(
+      &mut h,
+      r#"{"id":"930000000000000001","content":"just a link"}"#,
+   );
+   assert!(h.dispatch_build_menu_items(&msg_target(mid)).is_empty());
+}

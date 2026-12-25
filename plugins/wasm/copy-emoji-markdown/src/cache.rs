@@ -288,15 +288,21 @@ impl EmojiCache {
       out
    }
 
-   /// Takes in what Discord knows about a message now. An edited one can come
-   /// without its reactions.
+   /// Takes in what Discord knows about a message now. A partial update can
+   /// omit `content` or `reactions`.
    pub(crate) fn record_message(&mut self, msg: &MessagePayload) {
       let Some(id) = msg.id.as_deref().and_then(validate_snowflake) else {
          return;
       };
-      let mut content = Vec::new();
-      extract_custom_emojis_from_content(msg.content.as_deref().unwrap_or_default(), &mut content);
       let known = self.messages.get(id);
+      let content = match msg.content.as_deref() {
+         Some(text) => {
+            let mut out = Vec::new();
+            extract_custom_emojis_from_content(text, &mut out);
+            out
+         },
+         None => known.map(|e| e.content.clone()).unwrap_or_default(),
+      };
       let mut entry = CachedMessageEmojis {
          content,
          reactions: match msg.reactions.as_deref() {

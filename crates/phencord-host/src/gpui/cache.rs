@@ -236,7 +236,7 @@ pub fn flush_pending_config_save() {
       if let Some(cfg) = latest_cfg {
          crate::plugins::apply_native_config(&cfg);
          crate::wasm_bridge::enqueue_sync_config(cfg_gen, Arc::clone(&cfg));
-         crate::bootstrap::notify_effective_backdrop_to_theme_hook();
+         crate::wallpaper::tell_theme_hook();
       }
    }
 }
@@ -459,7 +459,7 @@ pub fn on_native_input_changed(field: InputField, value: &str, submitted: bool) 
                   } else {
                      crate::plugins::apply_native_config(&cfg);
                      crate::wasm_bridge::enqueue_sync_config(cfg_gen, Arc::new(cfg));
-                     crate::bootstrap::notify_effective_backdrop_to_theme_hook();
+                     crate::wallpaper::tell_theme_hook();
                   }
                }
             }

@@ -942,6 +942,7 @@ fn mock_symbols() -> &'static GpuiSymbols {
       img_from_url:              Some(mock_from_url),
       img_into_element:          Some(mock_into_elem),
       div_child_img:             Some(mock_child_img),
+      img_file_kind:             None,
       select_new:                None,
       select_options:            None,
       select_options_takes_vec:  false,

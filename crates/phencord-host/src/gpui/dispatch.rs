@@ -284,12 +284,6 @@ pub(super) fn dispatch_action(action: Action, window: *mut c_void, app: *mut c_v
             native_input::schedule_ui_refresh();
          });
       },
-      Action::ClearWallpaperImage => {
-         mutate_config_and_reload(|cfg| {
-            cfg.backdrop.image = None;
-            cfg.backdrop.enabled = false;
-         });
-      },
       Action::SetWallpaperBlur(px) => {
          let blur = BackdropChange::Blur(f32::from(px));
          mutate_config_and_reload(|cfg| cfg.change_backdrop(blur));

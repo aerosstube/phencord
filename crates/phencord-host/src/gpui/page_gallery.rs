@@ -93,7 +93,7 @@ pub(super) fn render_gallery(
       }
       root = b.push_div(root, b.page_section(title, note, wall));
    }
-   if let Some(backdrop) = crate::bootstrap::shown_backdrop() {
+   if let Some(backdrop) = crate::wallpaper::shown() {
       root = b.push_div(root, wallpaper(b, &backdrop));
    }
    b.push_div(root, files(b))

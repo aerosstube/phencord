@@ -14,6 +14,7 @@ mod keybinds_tests;
 #[forbid(unsafe_code)]
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 mod macos_keys;
+#[cfg(target_os = "macos")] mod macos_notify;
 mod state;
 #[cfg(test)] mod tests;
 mod text;

@@ -150,11 +150,6 @@ unsafe extern "C" fn switch_callback(
                });
             }
          },
-         Action::ToggleTheme(file) => {
-            mutate_config_and_reload(|cfg| {
-               cfg.active_theme = if on { Some(file.clone()) } else { None };
-            });
-         },
          Action::ToggleThemeParamBool(theme_file, param_name) => {
             mutate_config_and_reload(|cfg| {
                cfg.set_theme_param(

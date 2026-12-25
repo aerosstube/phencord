@@ -34,7 +34,6 @@ use super::{
       run_full_update_check,
    },
    clear_update_status,
-   platform,
    present_banner_prompt,
    scheduler::{
       AutoCheckOutcome,
@@ -202,7 +201,6 @@ fn ensure_thread_started(g: &mut GlobalUpdater) {
 /// Initializes the background updater after bootstrap and starts the
 /// `"phencord-updater"` thread when `auto_check` is enabled.
 pub(crate) fn start_background_updater(paths: PhencordPaths, fallback_cfg: UpdateConfig) {
-   platform::register_system_wake_observer();
    let upd_cfg = PhencordConfig::load_or_default(&paths.config_file)
       .map(|c| c.updates)
       .unwrap_or(fallback_cfg);
@@ -295,8 +293,8 @@ pub(super) fn record_session_dismissal(target: &DismissTarget) {
    g.scheduler.record_dismissal(key);
 }
 
-/// Invoked from OS wake hooks (`NSWorkspaceDidWakeNotification` on macOS,
-/// `WM_POWERBROADCAST` on Windows).
+/// Called by `native_input` when the computer wakes up
+/// (`NSWorkspaceDidWakeNotification` on macOS, `WM_POWERBROADCAST` on Windows).
 #[cfg_attr(
    not(any(target_os = "macos", target_os = "windows", test)),
    allow(dead_code)

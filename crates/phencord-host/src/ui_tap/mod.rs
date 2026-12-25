@@ -503,7 +503,7 @@ pub(crate) fn on_theme_mode_changed() {
                   loop {
                      while THEME_SYNC_PENDING.swap(false, Ordering::SeqCst) {
                         sync_theme();
-                        crate::bootstrap::reapply_backdrop_for_active_mode();
+                        crate::wallpaper::reapply_for_active_mode();
                      }
                      LINUX_SYNC_RUNNING.store(false, Ordering::SeqCst);
                      if !THEME_SYNC_PENDING.load(Ordering::SeqCst)
@@ -605,7 +605,7 @@ pub fn on_ui_thread() {
    repainted |= crate::theme_node::on_ui_thread();
    if theme_pending {
       sync_theme();
-      crate::bootstrap::reapply_backdrop_for_active_mode();
+      crate::wallpaper::reapply_for_active_mode();
       repainted = true;
    } else if sync_deferred {
       let _guard = ATTACH_LOCK.lock().unwrap_or_else(PoisonError::into_inner);

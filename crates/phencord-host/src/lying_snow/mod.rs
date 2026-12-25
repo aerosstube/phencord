@@ -40,6 +40,10 @@ static FALLING_ENABLED: AtomicBool = AtomicBool::new(false);
 /// Whether the active theme's element rules currently contain any
 /// `-phencord-effect: snow` rule.
 static THEME_HAS_SNOW: AtomicBool = AtomicBool::new(false);
+/// The rules of a theme with lying snow have arrived, but not yet the settings
+/// that say whether snow falls as well. Discord may draw a frame in between,
+/// and a pile made there would start at its full height.
+static SETTINGS_AWAITED: AtomicBool = AtomicBool::new(false);
 /// Incremented whenever lying snow or snow rules are turned off from any
 /// thread so the UI thread clears `STORE` and cancels its timer even across a
 /// fast off-and-back-on switch.
@@ -122,12 +126,13 @@ pub(crate) fn scale_vertical(style: &ElementStyle, depth: f32) -> (LengthVal, Le
 /// Syncs independent `lying` and `falling` snow toggles (called from
 /// `wallpaper.rs` on any thread).
 pub(crate) fn sync_settings(lying: bool, falling: bool) {
-   let prev_lying = LYING_ENABLED.swap(lying, Ordering::AcqRel);
    FALLING_ENABLED.store(falling, Ordering::Release);
+   let prev_lying = LYING_ENABLED.swap(lying, Ordering::AcqRel);
+   let was_awaited = SETTINGS_AWAITED.swap(false, Ordering::AcqRel);
    if !lying {
       CLEAR_GEN.fetch_add(1, Ordering::AcqRel);
    }
-   if prev_lying != lying {
+   if prev_lying != lying || was_awaited {
       crate::ui_tap::request_theme_repaint();
    }
 }
@@ -136,12 +141,18 @@ pub(crate) fn sync_settings(lying: bool, falling: bool) {
 /// rule (called from `ui_tap::sync_theme`).
 pub(crate) fn on_theme_rules_changed(has_snow_rules: bool) {
    let prev = THEME_HAS_SNOW.swap(has_snow_rules, Ordering::AcqRel);
+   if has_snow_rules && !prev {
+      SETTINGS_AWAITED.store(true, Ordering::Release);
+   }
    if !has_snow_rules && prev {
       CLEAR_GEN.fetch_add(1, Ordering::AcqRel);
    }
 }
 
 fn current_settings() -> SnowSettings {
+   if SETTINGS_AWAITED.load(Ordering::Acquire) {
+      return SnowSettings::OFF;
+   }
    SnowSettings {
       lying:       LYING_ENABLED.load(Ordering::Acquire),
       falling:     FALLING_ENABLED.load(Ordering::Acquire),
@@ -261,5 +272,39 @@ pub(crate) mod test_helpers {
       let mut p = Pile::full(7);
       let _ = p.drop_all(12.0, [46.0, 10.0]);
       p.grains().to_vec()
+   }
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   #[test]
+   fn no_pile_is_made_before_it_is_known_whether_snow_falls() {
+      const KEY: u64 = 0x5E77_1ED0;
+      let _lock = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let depth_with = |falling: bool| {
+         on_theme_rules_changed(false);
+         sync_settings(true, !falling);
+         on_theme_rules_changed(true);
+         assert_eq!(
+            prepare_frame(KEY, Some(200.0), 10.0),
+            None,
+            "a frame between the rules and the settings"
+         );
+         sync_settings(true, falling);
+         let plan = prepare_frame(KEY, Some(200.0), 10.0).expect("snow lies now");
+         on_theme_rules_changed(false);
+         match plan.stretches {
+            SnowStretches::FullWidth { depth } => depth,
+            other => panic!("nobody has swept it: {other:?}"),
+         }
+      };
+      assert_eq!(depth_with(false), 1.0);
+      if !phencord_backdrop::prefers_less_motion() {
+         assert!(depth_with(true) < 0.5, "it piles up slowly");
+      }
    }
 }

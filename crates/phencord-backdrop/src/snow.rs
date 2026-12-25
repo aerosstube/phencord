@@ -4,8 +4,16 @@
 //! Core Animation move them, Windows has none of that and paints them into the
 //! picture it shows. All lengths are points, times are seconds.
 
-/// Flakes at one distance from the eye.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+   Dot,
+   /// Three bars with round ends through one middle.
+   Star,
+}
+
+/// Flakes of one shape at one distance from the eye.
 pub(crate) struct Kind {
+   shape:             Shape,
    /// How many of them hang over an area of 1000 by 1000 points.
    crowd:             f32,
    /// The smallest and the largest, a larger one is closer and falls faster.
@@ -18,31 +26,43 @@ pub(crate) struct Kind {
    swing:             f32,
 }
 
-pub(crate) const KINDS: [Kind; 3] = [
+pub(crate) const KINDS: [Kind; 4] = [
    Kind {
-      crowd:  130.0,
-      radius: [0.9, 1.8],
-      speed:  [17.0, 27.0],
-      alpha:  [0.40, 0.80],
-      blur:   0.6,
-      swing:  5.0,
+      shape:  Shape::Dot,
+      crowd:  110.0,
+      radius: [0.8, 1.7],
+      speed:  [15.0, 26.0],
+      alpha:  [0.60, 0.95],
+      blur:   0.5,
+      swing:  4.0,
    },
    Kind {
-      crowd:  75.0,
-      radius: [2.1, 3.9],
-      speed:  [34.0, 54.0],
-      alpha:  [0.60, 0.95],
-      blur:   0.6,
-      swing:  11.0,
+      shape:  Shape::Dot,
+      crowd:  52.0,
+      radius: [1.8, 3.1],
+      speed:  [28.0, 46.0],
+      alpha:  [0.80, 1.00],
+      blur:   0.35,
+      swing:  9.0,
+   },
+   Kind {
+      shape:  Shape::Star,
+      crowd:  34.0,
+      radius: [3.4, 6.2],
+      speed:  [26.0, 44.0],
+      alpha:  [0.85, 1.00],
+      blur:   0.0,
+      swing:  10.0,
    },
    // So close to the eye that they are out of focus.
    Kind {
-      crowd:  12.0,
-      radius: [7.0, 13.0],
-      speed:  [70.0, 104.0],
-      alpha:  [0.14, 0.28],
-      blur:   0.8,
-      swing:  20.0,
+      shape:  Shape::Star,
+      crowd:  4.5,
+      radius: [10.0, 15.0],
+      speed:  [60.0, 88.0],
+      alpha:  [0.50, 0.75],
+      blur:   0.36,
+      swing:  18.0,
    },
 ];
 
@@ -51,13 +71,35 @@ const MOST_OF_A_KIND: f32 = 400.0;
 /// How far the wind carries a flake to the side for every point it falls.
 pub(crate) const WIND: f32 = 0.10;
 /// Snow at night is a little blue. Red, green, blue.
-pub(crate) const COLOR: [u8; 3] = [236, 243, 255];
+pub(crate) const COLOR: [u8; 3] = [240, 246, 255];
 
 impl Kind {
-   /// How much of a flake is there at this part of its radius.
-   pub(crate) fn cover(&self, from_middle: f32) -> f32 {
-      let inside = ((1.0 - from_middle) / self.blur).clamp(0.0, 1.0);
+   /// How much of a flake is there at a place around its middle. Its radius is
+   /// 1, and a pixel has the size `pixel`.
+   pub(crate) fn cover(&self, x: f32, y: f32, pixel: f32) -> f32 {
+      /// Half of the width of a bar.
+      const BAR: f32 = 0.17;
+      let soft = self.blur.max(pixel);
+      let inside = match self.shape {
+         Shape::Dot => (1.0 - x.hypot(y)) / soft,
+         Shape::Star => {
+            let end = 1.0 - BAR - soft / 2.0;
+            let away = [(1.0, 0.0), (0.5, 0.866_025_4), (-0.5, 0.866_025_4)]
+               .map(|(dx, dy)| {
+                  let along = (x * dx + y * dy).clamp(-end, end);
+                  (x - along * dx).hypot(y - along * dy)
+               })
+               .into_iter()
+               .fold(f32::MAX, f32::min);
+            (BAR - away) / soft + 0.5
+         },
+      }
+      .clamp(0.0, 1.0);
       inside * inside * (3.0 - 2.0 * inside)
+   }
+
+   fn turns(&self) -> bool {
+      self.shape == Shape::Star
    }
 }
 
@@ -82,6 +124,9 @@ pub(crate) struct Fall {
    pub(crate) turn_time: f32,
    /// The part of the turn that is behind it in the beginning.
    pub(crate) turn:      f32,
+   /// How often it turns around its middle in a second, less than 0 is the
+   /// other way.
+   pub(crate) spin:      f32,
    /// All places it can start from, some are left of the window.
    from:                 [f32; 2],
 }
@@ -109,6 +154,11 @@ pub(crate) fn snowfall(width: f32, height: f32) -> impl Iterator<Item = Fall> {
             swing: kind.swing,
             turn_time: between([8.0, 18.0], dice(name, 3)),
             turn: dice(name, 4),
+            spin: if kind.turns() {
+               between([0.07, 0.025], near) * if number % 2 == 0 { 1.0 } else { -1.0 }
+            } else {
+               0.0
+            },
             from: [-lean - beside, width + beside],
          }
       })
@@ -157,6 +207,8 @@ mod painted {
       pub(crate) y:      f32,
       pub(crate) radius: f32,
       alpha:             f32,
+      /// Sine and cosine of how far it has turned.
+      turned:            (f32, f32),
    }
 
    impl Fall {
@@ -164,6 +216,7 @@ mod painted {
          let ways = f64::from(self.start) + time / f64::from(self.time);
          let part = ways.fract() as f32;
          let turn = (f64::from(self.turn) + time / f64::from(self.turn_time)).fract() as f32;
+         let spin = (time * f64::from(self.spin)).fract() as f32;
          Flake {
             kind:   self.kind,
             x:      self.from(ways as u32)
@@ -172,6 +225,7 @@ mod painted {
             y:      part * self.way - self.radius,
             radius: self.radius,
             alpha:  self.alpha,
+            turned: (spin * std::f32::consts::TAU).sin_cos(),
          }
       }
    }
@@ -314,12 +368,22 @@ mod painted {
 
    fn paint(picture: &mut [u8], width: usize, flake: &Flake, area: Area) {
       let kind = &KINDS[flake.kind];
+      let one = 1.0 / flake.radius;
+      let (sin, cos) = flake.turned;
       for y in area.top..area.bottom {
          let row = &mut picture[(y * width + area.left) * 4..(y * width + area.right) * 4];
          let dy = y as f32 + 0.5 - flake.y;
          for (pixel, x) in row.as_chunks_mut::<4>().0.iter_mut().zip(area.left..) {
             let dx = x as f32 + 0.5 - flake.x;
-            let there = kind.cover(dx.hypot(dy) / flake.radius) * flake.alpha;
+            let there = flake.alpha
+               * kind.cover(
+                  (dx * cos + dy * sin) * one,
+                  (dy * cos - dx * sin) * one,
+                  one,
+               );
+            if there == 0.0 {
+               continue;
+            }
             for (value, color) in pixel.iter_mut().zip(COLOR.into_iter().rev()) {
                let old = f32::from(*value);
                *value = (old + (f32::from(color) - old) * there + 0.5) as u8;

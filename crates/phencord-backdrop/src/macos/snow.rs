@@ -238,7 +238,18 @@ unsafe fn new_flake(fall: &Fall, picture: *mut c_void, height: f32) -> Id {
             behind: fall.turn,
             swings: true,
          }),
+         (c"spin", Move {
+            path:   c"transform.rotation.z",
+            from:   0.0,
+            to:     std::f32::consts::TAU * fall.spin.signum(),
+            time:   1.0 / fall.spin.abs(),
+            behind: fall.turn,
+            swings: false,
+         }),
       ];
+      let moves = moves
+         .into_iter()
+         .filter(|(_, motion)| motion.time.is_finite());
       for (name, motion) in moves {
          let animation = motion.animation();
          msg_send!(
@@ -311,8 +322,8 @@ fn picture_of(kind: &Kind) -> *mut c_void {
    let mut pixels = Vec::with_capacity(side * side * 4);
    for y in 0..side {
       for x in 0..side {
-         let from_middle = (x as f32 + 0.5 - middle).hypot(y as f32 + 0.5 - middle);
-         let there = kind.cover(from_middle / middle);
+         let from_middle = |at: usize| (at as f32 + 0.5 - middle) / middle;
+         let there = kind.cover(from_middle(x), from_middle(y), 1.0 / middle);
          pixels.extend(COLOR.map(|part| (f32::from(part) * there).round() as u8));
          pixels.push((there * 255.0).round() as u8);
       }

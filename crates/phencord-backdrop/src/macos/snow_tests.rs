@@ -43,12 +43,14 @@ fn the_snow_follows_the_window_and_the_switch() {
       }
       let flakes = snowfall(700.0, 900.0).count();
       assert_eq!(number_of_layers(find(wallpaper)), flakes);
-      // They fall although this wallpaper is in no window yet.
+      // They fall although this wallpaper is in no window yet, and the stars
+      // turn as well.
       let flakes: Id = msg_send!(find(wallpaper), sel(c"sublayers") => Id);
-      let flake: Id = msg_send!(flakes, sel(c"firstObject") => Id);
-      let moves: Id = msg_send!(flake, sel(c"animationKeys") => Id);
-      let moves: usize = msg_send!(moves, sel(c"count") => usize);
-      assert_eq!(moves, 3);
+      for (place, moves) in [(c"firstObject", 3), (c"lastObject", 4)] {
+         let flake: Id = msg_send!(flakes, sel(place) => Id);
+         let names: Id = msg_send!(flake, sel(c"animationKeys") => Id);
+         assert_eq!(msg_send!(names, sel(c"count") => usize), moves);
+      }
 
       sync(wallpaper, size(700.0, 900.0), false);
       assert_eq!(number_of_layers(wallpaper), 0);
@@ -89,8 +91,8 @@ fn flakes_stand_still_and_go_on_from_there() {
 #[test]
 #[ignore = "writes pictures to look at"]
 fn draw_layers() {
-   const WIDTH: usize = 2400;
-   const HEIGHT: usize = 1500;
+   const WIDTH: usize = 2560;
+   const HEIGHT: usize = 1600;
    #[repr(C)]
    #[derive(Clone, Copy)]
    struct Transform([f64; 16]);
@@ -153,8 +155,12 @@ fn draw_layers() {
       msg_send!(cls(c"CATransaction"), sel(c"flush") => ());
 
       let start = CACurrentMediaTime();
-      for frame in 0..4 {
-         let time = start + f64::from(frame) * 0.5;
+      let number = |name: &str, usual: f64| {
+         std::env::var(name).map_or(usual, |value| value.parse().expect("a number"))
+      };
+      let (frames, step) = (number("SNOW_FRAMES", 4.0) as u32, number("SNOW_STEP", 0.5));
+      for frame in 0..frames {
+         let time = start + f64::from(frame) * step;
          msg_send!(
             renderer,
             sel(c"beginFrameAtTime:timeStamp:");
@@ -165,7 +171,11 @@ fn draw_layers() {
          msg_send!(renderer, sel(c"addUpdateRect:"); (all, CGRect) => ());
          msg_send!(renderer, sel(c"render") => ());
          msg_send!(renderer, sel(c"endFrame") => ());
-         std::thread::sleep(std::time::Duration::from_millis(400));
+         std::thread::sleep(std::time::Duration::from_millis(if frame == 0 {
+            500
+         } else {
+            60
+         }));
          let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];
          let region = MTLRegion {
             origin: MTLOrigin { x: 0, y: 0, z: 0 },
@@ -190,7 +200,7 @@ fn draw_layers() {
          }
          let picture = image::RgbaImage::from_raw(WIDTH as u32, HEIGHT as u32, pixels);
          image::imageops::flip_vertical(&picture.expect("size"))
-            .save(std::path::Path::new(&folder).join(format!("snow-{frame}.png")))
+            .save(std::path::Path::new(&folder).join(format!("snow-{frame:03}.png")))
             .expect("saved");
       }
       CGImageRelease(image);

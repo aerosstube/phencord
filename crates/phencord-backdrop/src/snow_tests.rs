@@ -138,15 +138,25 @@ fn every_change_is_told() {
 #[test]
 fn a_flake_is_soft_and_its_middle_is_where_it_should_be() {
    for kind in &KINDS {
-      assert_eq!(kind.cover(0.0), 1.0);
-      assert_eq!(kind.cover(1.0), 0.0);
-      assert!((0.4..0.6).contains(&kind.cover(1.0 - kind.blur / 2.0)));
+      let pixel = 1.0 / kind.radius[1] / 2.0;
+      let at = |x: f32, y: f32| kind.cover(x, y, pixel);
+      assert!(at(0.0, 0.0) > 0.8);
+      for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.8, -0.8)] {
+         assert!(at(x, y) < 0.02, "{x}, {y}: {}", at(x, y));
+      }
+   }
+   // The three bars of a star, and nothing between them.
+   let star = &KINDS[2];
+   for part in 0..12 {
+      let (y, x) = (part as f32 * std::f32::consts::FRAC_PI_6).sin_cos();
+      let there = star.cover(x * 0.65, y * 0.65, 0.08);
+      assert_eq!(there, if part % 2 == 0 { 1.0 } else { 0.0 }, "{part}");
    }
 
    let mut black = vec![0u8; WIDTH * HEIGHT * 4];
    Painted::default().fall(&mut black, WIDTH, 12.0, 2.0);
    let brightest = black.chunks(4).map(|pixel| pixel[2]).max().unwrap();
-   assert!(brightest > 150, "nobody would see it: {brightest}");
+   assert!(brightest > 200, "nobody would see it: {brightest}");
    // Blue comes first in the picture, and snow at night has more of it.
    assert!(black.chunks(4).all(|pixel| pixel[0] >= pixel[2]));
 }

@@ -6,9 +6,9 @@ use std::ffi::{
    c_void,
 };
 
-pub(super) use super::win32_helpers::set_window_transparent;
 #[cfg(test)]
 pub(crate) use super::win32_helpers::read_dib_bgra;
+pub(super) use super::win32_helpers::set_window_transparent;
 pub(crate) use super::win32_helpers::{
    apply_rounded_corners,
    create_dib_from_bgra,

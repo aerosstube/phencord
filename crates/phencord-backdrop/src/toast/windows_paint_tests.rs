@@ -132,8 +132,8 @@ fn update_prompt() -> WinRenderMode {
          current: "v0.3.8".to_owned(),
          target:  "v0.3.9 · Beta".to_owned(),
       },
-      body:               "Download the verified update in place and restart Discord automatically."
-         .to_owned(),
+      body:
+         "Download the verified update in place and restart Discord automatically.".to_owned(),
       primary_label:      "Update & Restart".to_owned(),
       secondary_label:    Some("Later".to_owned()),
       single_button:      false,
@@ -364,8 +364,14 @@ fn draw_win_cards() {
 
    for case in &cases {
       for (tag, scale) in [("1x", 1.0), ("1.5x", 1.5)] {
-         let (w, h, rgba) =
-            render_offscreen_rgba(case.look, case.wallpaper, &case.mode, case.size, scale, false);
+         let (w, h, rgba) = render_offscreen_rgba(
+            case.look,
+            case.wallpaper,
+            &case.mode,
+            case.size,
+            scale,
+            false,
+         );
          save(&format!("{}-{tag}.png", case.stem), w, h, rgba);
       }
    }

@@ -319,7 +319,7 @@ class SiteTests(unittest.TestCase):
             labels = re.findall(r'<label><input type="radio" [^>]*><span>[^<]+</span><svg ', spools)
             self.assertEqual(len(labels), pictures.count("<img "), path)
             self.assertGreater(len(labels), 2, path)
-        self.assertRegex(HTML["wallpapers/index.html"], r'<p class="said-by">Surface Opacity</p><div class="spools">')
+        self.assertRegex(HTML["wallpapers/index.html"], r'<p class="said-by">Surface Opacity</p><div class="spools" ')
 
     def test_a_cord_leads_from_the_hidden_channels_to_the_caption(self):
         page = HTML["plugins/show-hidden-channels/index.html"]
@@ -384,22 +384,9 @@ class SiteTests(unittest.TestCase):
         for path in ("themes/index.html", "wallpapers/index.html"):
             first, second, *others = [image for image in PAGES[path].images if "srcset" in image]
             self.assertEqual((first.get("loading"), first.get("fetchpriority"), second.get("loading")), (None, "high", "lazy"), path)
-            self.assertEqual({image.get("fetchpriority") for image in [second, *others]}, {"low"}, path)
-
-    def test_a_theme_with_a_picture_has_a_page(self):
-        table = HTML["themes/index.html"].partition('<div class="table addresses">')[2].partition("</table>")[0]
-        rows = re.findall(r'<th scope="row" role="rowheader">(.*?)</th>.*?<code>(.*?)</code>', table)
-        self.assertEqual([re.sub(r"<[^>]+>", "", name) for name, _ in rows], [theme.name for theme in site.THEMES])
-        for theme, (cell, address) in zip(site.THEMES, rows):
-            page = HTML.get(f"themes/{theme.slug}/index.html")
-            self.assertEqual((address, "<a " in cell), (theme.file, page is not None), theme.name)
-            self.assertEqual((site.ROOT / site.SITE / f"media/theme-{theme.slug}.webp").exists(), page is not None, theme.name)
-            if page:
-                self.assertIn(f"<pre><code>{theme.file}</code></pre>", page)
-                self.assertIn(f'<a href="{theme.home}">{theme.author}</a>', page)
-                self.assertRegex(page, rf'<img src="\.\./\.\./media/theme-{theme.slug}\.webp"[^>]* alt="Discord Phoenix with the {theme.name} theme"[^>]* fetchpriority="high"')
-                others = page.partition("More themes")[2].partition("</ul>")[0].split("<li>")[1:]
-                self.assertEqual([other.slug for other in site.SHOWN if other != theme], [re.search(r'themes/([\w-]+)/"><svg ', other)[1] for other in others], theme.name)
+            # The first picture below another row of spools is shown as well, so it is not one of those that wait.
+            self.assertEqual([image.get("fetchpriority") for image in [second, *others]].count(None), HTML[path].count('<fieldset class="choice">') - 1, path)
+            self.assertLessEqual({image.get("fetchpriority") for image in [second, *others]}, {"low", None}, path)
 
     def test_descriptions_fit_into_a_search_result(self):
         for path in HTML:

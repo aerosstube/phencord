@@ -1,7 +1,7 @@
 /**
  * @name New Year
  * @author aerosstube
- * @description A knitted sweater with firs, deer and the Phencord bird, and falling snow
+ * @description A knitted sweater, a garland of pompoms, and snow you can sweep away
  * @version 1.0.0
  */
 :root {
@@ -36,25 +36,26 @@
 }
 
 .theme-light {
-  --background-tertiary: #d8e1ed;
-  --background-secondary: #ecf1f7;
-  --background-primary: #f9fbfd;
+  --background-tertiary: #cddfe7;
+  --background-secondary: #e6f0f4;
+  --background-primary: #f7fafb;
   --background-floating: #ffffff;
-  --background-modifier-hover: rgba(20, 44, 88, 0.1);
-  --background-modifier-selected: rgba(20, 44, 88, 0.16);
-  --ui-border-color: rgba(20, 44, 88, 0.14);
+  --background-modifier-hover: rgba(18, 58, 74, 0.09);
+  --background-modifier-selected: rgba(18, 58, 74, 0.16);
+  --ui-border-color: rgba(18, 58, 74, 0.15);
 
-  --text-1: #0d1a2e;
-  --text-2: #283a54;
-  --text-3: #4f6079;
-  --text-4: #98a6ba;
-  --interactive-normal: #43546d;
-  --interactive-hover: #0d1a2e;
+  --text-1: #0c232b;
+  --text-2: #243f48;
+  --text-3: #465e67;
+  --text-4: #8fa4ab;
+  --interactive-normal: #3b545d;
+  --interactive-hover: #0c232b;
 
-  --accent: #c23a2e;
-  --text-link: #1b5fa3;
-  --text-brand: #c23a2e;
+  --accent: #bd352a;
+  --text-link: #1a6551;
+  --text-brand: #bd352a;
 
-  --phencord-bg-opacity: 0.80;
+  --phencord-bg-image: "backgrounds/new-year/light.webp";
+  --phencord-bg-opacity: 0.72;
   --phencord-bg-dim: 0;
 }

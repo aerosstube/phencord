@@ -427,5 +427,54 @@ fn a_card_says_nothing_from_before_the_plugin_was_switched_off() {
       let (_, body) = harness.host().toasts.last().expect("a card");
       assert_eq!(body, &format!("{name} removed you as a friend."));
       harness.disable();
+      assert!(harness.plugin().told.is_empty());
    }
+}
+
+#[test]
+fn large_removal_burst_and_tight_last_name_build_a_card_promptly() {
+   let mk = |name: &str| {
+      RelationshipRemovalEvent {
+         kind:    RelationshipRemovalKind::FriendRemoved,
+         id:      name.to_owned(),
+         name:    name.to_owned(),
+         offline: true,
+         title:   "Friend Removed".to_owned(),
+         body:    format!("{name} removed you as a friend."),
+      }
+   };
+
+   // Showing all four names (61 chars) fits in the 64-char room even though
+   // showing three plus " and 1 more" (66 chars) does not.
+   let tight = [
+      mk("AAAAAAAAAAAAAAAAA"),
+      mk("BBBBBBBBBBBBBBBBB"),
+      mk("CCCCCCCCCCCCCCCCC"),
+      mk("D"),
+   ];
+   let tight_refs: Vec<_> = tight.iter().collect();
+   assert_eq!(
+      removal_card(&tight_refs),
+      (
+         "4 Friends Removed".to_owned(),
+         "AAAAAAAAAAAAAAAAA, BBBBBBBBBBBBBBBBB, CCCCCCCCCCCCCCCCC and D removed you as a friend."
+            .to_owned(),
+      )
+   );
+
+   // A large removal burst (3,000 events) builds in O(room), not O(N^2).
+   let burst: Vec<_> = (1..=3_000).map(|i| mk(&format!("friend{i}"))).collect();
+   let refs: Vec<_> = burst.iter().collect();
+   let start = std::time::Instant::now();
+   let (title, body) = removal_card(&refs);
+   let elapsed = start.elapsed();
+   assert_eq!(title, "3000 Friends Removed");
+   assert_eq!(
+      body,
+      "friend1, friend2, friend3, friend4, friend5 and 2995 more removed you as a friend."
+   );
+   assert!(
+      elapsed < std::time::Duration::from_millis(100),
+      "removal_card took {elapsed:?} for 3000 removals"
+   );
 }

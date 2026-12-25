@@ -287,6 +287,7 @@ impl Plugin for RelationshipNotifier {
       self.snapshots.clear();
       self.store_book.clear();
       self.manually_removed.clear();
+      self.told.clear();
    }
 
    fn on_gateway_event(&mut self, cx: &mut Cx<'_, Self::Settings>, event: &GatewayEvent) {

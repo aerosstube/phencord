@@ -82,9 +82,24 @@ fn listed(names: &[&str], room: usize) -> String {
          _ => words.concat(),
       }
    };
-   let fitting = (1..=names.len()).rev().map(some);
-   let mut fitting = fitting.filter(|text| text.chars().count() <= room);
-   fitting.next().unwrap_or_else(|| {
+   // Dropping " and N more" can make showing every name shorter than showing
+   // all but one, so check the full list once when it could possibly fit.
+   if names.len() <= room {
+      let all = some(names.len());
+      if all.chars().count() <= room {
+         return all;
+      }
+   }
+   let mut best = None;
+   for shown in 1..names.len() {
+      let text = some(shown);
+      if text.chars().count() <= room {
+         best = Some(text);
+      } else {
+         break;
+      }
+   }
+   best.unwrap_or_else(|| {
       let first: String = names[0].chars().take(room.saturating_sub(1)).collect();
       first + "…"
    })

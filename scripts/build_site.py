@@ -212,9 +212,9 @@ def wallpapers():
     options = []
     for solid in WALLPAPERS:
         colors = [cord.dye(0.3 + 0.06 * i) if i * 10 >= solid else "#4a5056" for i in range(10)]
-        alt = f"A chat in Discord Phoenix with a mountain sunset behind it, at a Surface Opacity of {solid}%"
+        alt = f"A chat in Discord Phoenix with a mountain sunset behind it, with How much the window hides at {solid}%"
         options.append((f"wallpaper-{solid}", f"{solid}%", cord.spool(colors), alt))
-    return choice("wallpaper", options, "Surface Opacity shown in the picture", "lilac", "Surface Opacity")
+    return choice("wallpaper", options, "How much the window hides shown in the picture", "lilac", "How much the window hides")
 
 
 # The hole is for the loop of the tag, style.css shows it where there is one.

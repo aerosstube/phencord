@@ -42,12 +42,49 @@ class SiteDocsTests(unittest.TestCase):
             "--phencord-bg-fit",
             "--phencord-bg-snow",
             "-phencord-effect: snow",
+            "-phencord-pick",
+            "Lying snow",
+            "lying_snow",
+            "Theme files",
             "December 15 and January 14",
+            "hangs first",
             "Take It Off",
             "check_every_hours",
             "1 to 168",
         ):
             self.assertIn(phrase, text, phrase)
+
+    def test_wallpaper_docs_use_new_settings_labels(self):
+        stale = (
+            "Background Wallpaper",
+            "Choose Image...",
+            "Surface Opacity",
+            "Fit Mode",
+            "Enable Background Wallpaper",
+            "Enable Wallpaper Backdrop",
+        )
+        for path, html in HTML.items():
+            for old in stale:
+                self.assertNotIn(old, html, f"{old} in {path}")
+        for rel in ("README.md", "docs/ADVANCED.md"):
+            body = (site.ROOT / rel).read_text(encoding="utf-8")
+            for old in stale:
+                self.assertNotIn(old, body, f"{old} in {rel}")
+        wallpapers_text = " ".join("".join(PAGES["wallpapers/index.html"].text).split())
+        for label in (
+            "With a wallpaper",
+            "Add a picture",
+            "Use another picture...",
+            "Show the wallpaper",
+            "How much the window hides",
+            "Shade on the picture",
+            "Blur",
+            "Size",
+            "Fill the window",
+            "Show all of it",
+            "Stretch",
+        ):
+            self.assertIn(label, wallpapers_text, label)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ class ThemePagesTests(unittest.TestCase):
             labels = re.findall(r'<label><input type="radio" [^>]*><span>[^<]+</span><svg ', spools)
             self.assertEqual(len(labels), pictures.count("<img "), path)
             self.assertGreater(len(labels), 2, path)
-        self.assertRegex(HTML["wallpapers/index.html"], r'<p class="said-by">Surface Opacity</p><div class="spools" ')
+        self.assertRegex(HTML["wallpapers/index.html"], r'<p class="said-by">How much the window hides</p><div class="spools" ')
 
     def test_a_theme_with_a_picture_has_a_page(self):
         table = HTML["themes/index.html"].partition('<div class="table addresses">')[2].partition("</table>")[0]

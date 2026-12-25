@@ -76,7 +76,7 @@ The `.theme.css` files made for Vencord and BetterDiscord work too. Put one into
 
 ### Custom wallpapers
 
-Set a picture as the background of the whole window and choose how much of it shows through, and how blurred and dark it is. Settings and menus stay solid and easy to read. This needs Windows or a Mac with Apple Silicon. While windows of several accounts are open, the picture is hidden.
+Pick one of the seven built-in wallpaper themes on **User Settings > Phencord Settings > Themes**, or click **Add a picture** under **Yours** to turn your own image into a theme. Below the cards, **Wallpaper** lets you toggle **Show the wallpaper** and adjust **How much the window hides**, **Shade on the picture**, **Blur** and **Size** for each theme separately. Settings and menus stay solid and easy to read. This needs Windows or a Mac with Apple Silicon. While windows of several accounts are open, the picture is hidden.
 
 ### All of it without a restart
 
@@ -145,7 +145,7 @@ Do not turn off your antivirus for Phencord. If it complains, please [tell us](h
 - **What the installer changes.** The separate copy of Discord Phoenix, and nothing in your regular Discord. On Windows it adds `phencord.dll`, makes Discord load it, and puts Discord Development into the Start menu and the list of installed apps. On macOS it adds a library to the app and signs it again. On both it also changes one media library so that noise suppression keeps working. On Linux it adds a library and puts a small startup script in place of Discord's program.
 - **How to remove it.** In the installer, choose **More**, then **Uninstall**. On Windows and Linux, this restores Discord's original files. On macOS, Discord's own signature is gone, so [get a fresh copy](docs/ADVANCED.md#remove-everything) if you want to keep Phoenix. Your settings and themes stay until you delete their folder.
 - **What plugins are allowed to do.** All plugins except FakeNitro run in a WebAssembly sandbox. They cannot read your files or log your keystrokes. A plugin needs a permission to see the text in Discord's message box or the messages you send. In Discord, the details of each plugin list its permissions. FakeNitro is native code inside Discord, like Phencord itself, and it is on from the start.
-- **What it sends.** Phencord itself sends nothing about you. When Discord starts, Phencord checks GitHub and Discord for new versions, which you can turn off on the **Updater** page. The installer checks GitHub each time you open it. Plugins go online only while they are on. Seven of them, such as ReviewDB, can reach servers outside Discord, but only 16 fixed ones. In addition, MusicRichPresence contacts Last.fm or the ListenBrainz server you choose. Some plugins load files from Discord or send requests to it in your name.
+- **What it sends.** Phencord itself sends nothing about you. When Discord starts and every hour while it stays open, Phencord checks GitHub and Discord for new versions, which you can change or turn off on the **Updater** page. The installer checks GitHub each time you open it. Plugins go online only while they are on. Seven of them, such as ReviewDB, can reach servers outside Discord, but only 16 fixed ones. In addition, MusicRichPresence contacts Last.fm or the ListenBrainz server you choose. Some plugins load files from Discord or send requests to it in your name.
 
 ## Questions
 

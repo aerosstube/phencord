@@ -30,23 +30,25 @@ use crate::{
 
 static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
-static HAS_ACTIVE_THEME: AtomicBool = AtomicBool::new(false);
 static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
-/// The user's changes to the wallpaper of the theme that is on.
-static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
-   shown:           None,
-   dim:             None,
-   surface_opacity: None,
-   blur:            None,
-   fit:             None,
-   snow:            None,
-   lying_snow:      None,
-});
-static LAST_BACKDROP_STATE: Mutex<Option<(PhencordPaths, BackdropConfig, Option<BackdropConfig>)>> =
-   Mutex::new(None);
+/// Changed only by whoever holds `APPLY_LOCK`.
+static WISH: Mutex<Option<Wish>> = Mutex::new(None);
 /// One wallpaper goes up after the other, so that a picture that took long to
 /// read never covers a newer one.
 static APPLY_LOCK: Mutex<()> = Mutex::new(());
+
+/// What the user wants to see behind Discord. The theme adds a wallpaper of its
+/// own, which depends on the mode.
+#[derive(Clone)]
+struct Wish {
+   paths:     PhencordPaths,
+   backdrop:  BackdropConfig,
+   has_theme: bool,
+   /// The user's changes to the wallpaper of the theme that is on.
+   tweak:     BackdropTweak,
+   /// What went up for it last, `None` before the first time.
+   last:      Option<BackdropConfig>,
+}
 
 /// Serializes backdrop drawn/config state into `ThemeEngine`, `theme_hook`, and
 /// health status so concurrent config reloads and async backdrop callbacks
@@ -119,23 +121,27 @@ fn apply_config_with_motion(
    apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
 ) {
    let _one = APPLY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-   HAS_ACTIVE_THEME.store(config.active_theme.is_some(), Ordering::Release);
-   *BACKDROP_TWEAK
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner) = config
-      .active_theme
-      .as_ref()
+   remember(paths, config);
+   apply_for_active_mode_with(false, true, less_motion, apply_backend);
+}
+
+/// All of it at once, and before anybody looks at the mode. Whoever changes the
+/// mode meanwhile finds the new wish and comes next.
+fn remember(paths: &PhencordPaths, config: &PhencordConfig) {
+   let theme = config.active_theme.as_ref();
+   let tweak = theme
       .and_then(|theme| config.theme_backdrops.get(theme))
       .copied()
       .unwrap_or_default();
-   apply_for_active_mode_with(
-      paths,
-      &config.backdrop,
-      false,
-      true,
-      less_motion,
-      apply_backend,
-   );
+   let mut wish = WISH.lock().unwrap_or_else(PoisonError::into_inner);
+   let last = wish.take().and_then(|before| before.last);
+   *wish = Some(Wish {
+      paths: paths.clone(),
+      backdrop: config.backdrop.clone(),
+      has_theme: theme.is_some(),
+      tweak,
+      last,
+   });
 }
 
 /// Effective `lying_snow` toggle for the active theme (defaults to `true`) or
@@ -174,11 +180,7 @@ pub(crate) fn card_look() -> phencord_backdrop::toast::Look {
 /// The wallpaper with its settings, also while it is hidden. `None` when there
 /// is no picture.
 pub(crate) fn shown() -> Option<BackdropConfig> {
-   let guard = LAST_BACKDROP_STATE
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner);
-   let (_, _, last) = guard.as_ref()?;
-   last.clone().filter(BackdropConfig::has_picture)
+   wish()?.last.filter(BackdropConfig::has_picture)
 }
 
 /// Re-evaluates `--phencord-bg-*` overrides for the active Dark/Light mode
@@ -186,19 +188,13 @@ pub(crate) fn shown() -> Option<BackdropConfig> {
 /// merged backdrop config differs from the last applied one. Runs on Discord's
 /// UI thread, which must not wait for another picture.
 pub(crate) fn reapply_for_active_mode() {
-   let Some((paths, base_bg, last)) = last_state() else {
+   let Some(wish) = wish() else {
       return;
    };
-   if crate::theme_fonts::sync(&paths) {
+   if crate::theme_fonts::sync(&wish.paths) {
       crate::ui_tap::request_theme_repaint();
    }
-   if last
-      == Some(merged(
-         &paths,
-         &base_bg,
-         phencord_backdrop::prefers_less_motion(),
-      ))
-   {
+   if !wish.is_open(phencord_backdrop::prefers_less_motion()) {
       return;
    }
    let reapply = || {
@@ -216,11 +212,8 @@ pub(crate) fn reapply_for_active_mode() {
    }
 }
 
-fn last_state() -> Option<(PhencordPaths, BackdropConfig, Option<BackdropConfig>)> {
-   LAST_BACKDROP_STATE
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .clone()
+fn wish() -> Option<Wish> {
+   WISH.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 fn reapply_with(
@@ -228,20 +221,19 @@ fn reapply_with(
    apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
 ) {
    let _one = APPLY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-   if let Some((paths, base_bg, _)) = last_state() {
-      apply_for_active_mode_with(&paths, &base_bg, true, false, less_motion, apply_backend);
-   }
+   apply_for_active_mode_with(true, false, less_motion, apply_backend);
 }
 
 fn apply_for_active_mode_with(
-   paths: &PhencordPaths,
-   base_bg: &BackdropConfig,
    refresh_ui: bool,
    force_apply: bool,
    less_motion: bool,
    apply_backend: impl FnOnce(&PhencordPaths, &BackdropConfig) -> anyhow::Result<()>,
 ) {
-   let effective_bg = merged(paths, base_bg, less_motion);
+   let Some(wish) = wish() else {
+      return;
+   };
+   let effective_bg = wish.merged(less_motion);
    // Without a wallpaper no snow falls, and what lies is there at once.
    let falling = effective_bg.snow
       && effective_bg.enabled
@@ -249,19 +241,11 @@ fn apply_for_active_mode_with(
       && phencord_backdrop::supports_wallpaper();
    crate::lying_snow::sync_settings(effective_bg.lying_snow, falling);
 
-   {
-      let mut state = LAST_BACKDROP_STATE
-         .lock()
-         .unwrap_or_else(PoisonError::into_inner);
-      let unchanged = !force_apply
-         && state
-            .as_ref()
-            .and_then(|(_, _, last)| last.as_ref())
-            .is_some_and(|last| last == &effective_bg);
-      *state = Some((paths.clone(), base_bg.clone(), Some(effective_bg.clone())));
-      if unchanged {
-         return;
-      }
+   if !force_apply && wish.last.as_ref() == Some(&effective_bg) {
+      return;
+   }
+   if let Some(wish) = &mut *WISH.lock().unwrap_or_else(PoisonError::into_inner) {
+      wish.last = Some(effective_bg.clone());
    }
 
    {
@@ -271,7 +255,7 @@ fn apply_for_active_mode_with(
       EFFECTIVE_BG_ENABLED.store(effective_bg.enabled, Ordering::Release);
       EFFECTIVE_BG_OPACITY_BITS.store(effective_bg.surface_opacity.to_bits(), Ordering::Release);
    }
-   match apply_backend(paths, &effective_bg) {
+   match apply_backend(&wish.paths, &effective_bg) {
       Ok(()) => sync_theme_state(refresh_ui),
       Err(e) => {
          log::warn!("backdrop: apply failed: {e}");
@@ -287,50 +271,54 @@ fn apply_for_active_mode_with(
    }
 }
 
-/// Merges active-mode `--phencord-bg-*` overrides with explicit `config.json`
-/// backdrop settings.
-fn merged(paths: &PhencordPaths, base_bg: &BackdropConfig, less_motion: bool) -> BackdropConfig {
-   let mut effective_bg = base_bg.clone();
-   if HAS_ACTIVE_THEME.load(Ordering::Acquire) {
-      effective_bg.lying_snow = true;
+impl Wish {
+   /// Whether something else has to go up in the mode that is on now.
+   fn is_open(&self, less_motion: bool) -> bool {
+      self.last.as_ref() != Some(&self.merged(less_motion))
    }
-   if let Some(bg) = ThemeEngine::global().active_backdrop() {
-      if effective_bg.image.is_none() {
-         if let Some(ref img) = bg.image {
-            let trimmed = img.trim();
-            if !trimmed.is_empty() && paths.resolve_contained(trimmed).is_some() {
-               effective_bg.image = Some(trimmed.to_owned());
-               effective_bg.enabled = true;
-            } else if !trimmed.is_empty() {
-               log::warn!(
-                  "backdrop: ignored theme --phencord-bg-image outside Phencord root: {trimmed}"
-               );
+
+   /// Merges active-mode `--phencord-bg-*` overrides with explicit
+   /// `config.json` backdrop settings.
+   fn merged(&self, less_motion: bool) -> BackdropConfig {
+      let mut effective_bg = self.backdrop.clone();
+      if self.has_theme {
+         effective_bg.lying_snow = true;
+      }
+      if let Some(bg) = ThemeEngine::global().active_backdrop() {
+         if effective_bg.image.is_none() {
+            if let Some(ref img) = bg.image {
+               let trimmed = img.trim();
+               if !trimmed.is_empty() && self.paths.resolve_contained(trimmed).is_some() {
+                  effective_bg.image = Some(trimmed.to_owned());
+                  effective_bg.enabled = true;
+               } else if !trimmed.is_empty() {
+                  log::warn!(
+                     "backdrop: ignored theme --phencord-bg-image outside Phencord root: {trimmed}"
+                  );
+               }
             }
          }
-      }
-      if let Some(blur) = bg.blur {
-         if effective_bg.blur == 0.0 {
-            effective_bg.blur = blur;
+         if let Some(blur) = bg.blur {
+            if effective_bg.blur == 0.0 {
+               effective_bg.blur = blur;
+            }
+         }
+         if let Some(dim) = bg.dim {
+            effective_bg.dim = dim;
+         }
+         if let Some(op) = bg.opacity {
+            effective_bg.surface_opacity = op;
+         }
+         if let Some(fit) = bg.fit {
+            effective_bg.fit = fit;
+         }
+         if let Some(snow) = bg.snow {
+            effective_bg.snow = snow && !less_motion;
          }
       }
-      if let Some(dim) = bg.dim {
-         effective_bg.dim = dim;
-      }
-      if let Some(op) = bg.opacity {
-         effective_bg.surface_opacity = op;
-      }
-      if let Some(fit) = bg.fit {
-         effective_bg.fit = fit;
-      }
-      if let Some(snow) = bg.snow {
-         effective_bg.snow = snow && !less_motion;
-      }
+      self.tweak.apply(&mut effective_bg);
+      effective_bg
    }
-   let tweak = *BACKDROP_TWEAK
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner);
-   tweak.apply(&mut effective_bg);
-   effective_bg
 }
 
 #[cfg(test)]
@@ -363,12 +351,7 @@ mod tests {
          let eng = ThemeEngine::global();
          eng.set_active_mode(ThemeMode::Dark);
          let _ = eng.reload_from_config(&paths, &PhencordConfig::default());
-         *LAST_BACKDROP_STATE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-         *BACKDROP_TWEAK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = BackdropTweak::default();
+         *WISH.lock().unwrap_or_else(PoisonError::into_inner) = None;
          EFFECTIVE_BG_ENABLED.store(false, Ordering::Release);
          Self {
             paths,
@@ -382,12 +365,7 @@ mod tests {
          let eng = ThemeEngine::global();
          eng.set_active_mode(ThemeMode::Dark);
          let _ = eng.reload_from_config(&self.paths, &PhencordConfig::default());
-         *LAST_BACKDROP_STATE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-         *BACKDROP_TWEAK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = BackdropTweak::default();
+         *WISH.lock().unwrap_or_else(PoisonError::into_inner) = None;
          EFFECTIVE_BG_ENABLED.store(false, Ordering::Release);
          let _ = fs::remove_dir_all(&self.paths.root);
       }
@@ -597,9 +575,8 @@ mod tests {
       assert!(!crate::lying_snow::is_falling());
    }
 
-   #[test]
-   fn a_picture_that_takes_long_does_not_cover_the_one_for_the_new_mode() {
-      let env = WallpaperTestGuard::acquire("order");
+   /// Puts a theme on that has one picture for each mode.
+   fn wear_two_pictures(env: &WallpaperTestGuard) -> PhencordConfig {
       fs::write(
          env.paths.themes_dir.join("two.theme.css"),
          ".theme-dark { --phencord-bg-image: \"backgrounds/dark.png\"; }\n.theme-light { \
@@ -613,6 +590,43 @@ mod tests {
       ThemeEngine::global()
          .reload_from_config(&env.paths, &cfg)
          .unwrap();
+      cfg
+   }
+
+   #[test]
+   fn a_change_of_the_mode_before_the_first_wallpaper_is_up_is_not_lost() {
+      let env = WallpaperTestGuard::acquire("first");
+      let cfg = wear_two_pictures(&env);
+      let is_open = || wish().is_some_and(|wish| wish.is_open(false));
+      assert!(!is_open(), "nobody has asked for anything yet");
+      // The wish is known from the first moment on, whatever the mode is then.
+      remember(&env.paths, &cfg);
+      assert!(is_open());
+      ThemeEngine::global().set_active_mode(ThemeMode::Light);
+      assert!(is_open());
+      let mut up = None;
+      reapply_with(false, |_, bg| {
+         up.clone_from(&bg.image);
+         Ok(())
+      });
+      assert_eq!(up.as_deref(), Some("backgrounds/light.png"));
+      assert!(!is_open());
+
+      // New settings do not forget what is up, and are open until they are.
+      let mut other = cfg.clone();
+      other.change_backdrop(BackdropChange::Dim(0.1));
+      remember(&env.paths, &other);
+      assert_eq!(
+         shown().and_then(|bg| bg.image).as_deref(),
+         Some("backgrounds/light.png")
+      );
+      assert!(is_open());
+   }
+
+   #[test]
+   fn a_picture_that_takes_long_does_not_cover_the_one_for_the_new_mode() {
+      let env = WallpaperTestGuard::acquire("order");
+      let cfg = wear_two_pictures(&env);
       let hung = Mutex::new(Vec::new());
       let hang = |bg: &BackdropConfig| hung.lock().unwrap().push(bg.image.clone().unwrap());
       std::thread::scope(|threads| {

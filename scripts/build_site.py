@@ -34,6 +34,7 @@ DOWNLOAD = f"{GITHUB}/releases/latest/download/"
 FILES = {
     f"{SITE}/style.css": "style.css",
     f"{SITE}/site.js": "site.js",
+    f"{SITE}/snow.js": "snow.js",
     f"{SITE}/indexnow.txt": "indexnow.txt",
     "assets/phencord.svg": "media/phencord.svg",
     "assets/phencord-128.png": "media/phencord-128.png",

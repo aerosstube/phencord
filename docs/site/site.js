@@ -187,3 +187,19 @@ if (filter) {
   filter.addEventListener('submit', (event) => event.preventDefault());
   show();
 }
+
+// Load the holiday snow only from December 15 through January 14, or when ?newyear=1 asks for it.
+if (typeof location !== 'undefined' && document.head) {
+  const flag = new URLSearchParams(location.search).get('newyear');
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const day = now.getDate();
+  const active = flag === '1' || (flag !== '0' && ((month === 12 && day >= 15) || (month === 1 && day <= 14)));
+  if (active && !document.querySelector('script[src*="snow.js"]')) {
+    const own = document.currentScript?.getAttribute('src') || document.querySelector('script[src*="site.js"]')?.getAttribute('src') || 'site.js';
+    const snow = document.createElement('script');
+    snow.src = own.replace(/site\.js(?=[?#]|$)/, 'snow.js');
+    snow.async = true;
+    document.head.appendChild(snow);
+  }
+}

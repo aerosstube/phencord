@@ -91,9 +91,10 @@ stop { transition: stop-color 0.6s; }
 .hero .touch { fill: none; }
 .hero.dyes .touch { pointer-events: all; cursor: pointer; }
 /* The stage of the living bird: 860 by 620 units, it begins at 500 of the 1360 and lies exactly on the drawing. Its canvas goes on
-   for --fall above and below, down to the edge of the window that follows, pins that spring out come to lie there. */
-.bird { --fall: calc(2.25rem + var(--wide) * 6 / 1360); position: absolute; left: 36.765%; top: 0; width: 63.235%; aspect-ratio: 860 / 620; pointer-events: none; }
-.bird [data-bird] { position: absolute; inset: calc(-1 * var(--fall)) 0; }
+   to the left as far as a wing reaches, to the top and the right side of the window, where the bird flies away, and down to the edge of the picture that follows,
+   where pins that spring out come to lie. */
+.bird { --rise: 6.25rem; --aside: calc(50vw - var(--wide) / 2); --fall: calc(2.25rem + var(--wide) * 6 / 1360); position: absolute; left: 36.765%; top: 0; width: 63.235%; aspect-ratio: 860 / 620; pointer-events: none; }
+.bird [data-bird] { position: absolute; inset: calc(-1 * var(--rise)) calc(-1 * var(--aside)) calc(-1 * var(--fall)) -14%; }
 /* Once the bird lives, the drawing below it goes away. The pin that holds the cord of the card stays. */
 .hero:not(.alive) .bird canvas { visibility: hidden; }
 .alive .bird { pointer-events: auto; }
@@ -434,7 +435,7 @@ p + .folds, .folds + p { margin-top: 1.5rem; }
   /* The bird begins at 500 of the 1360 units, so this puts its left end to the edge. */
   .hero .phoenix { position: relative; width: calc(158.14% * var(--bird)); height: auto; margin-left: calc(-58.14% * var(--bird)); }
   .hero .over { display: none; }
-  .bird { --fall: 0px; left: 0; width: calc(100% * var(--bird)); }
+  .bird { --aside: calc(50vw - var(--wide) * (var(--bird) - 0.5)); --fall: 0px; left: 0; width: calc(100% * var(--bird)); }
   .hero .words { position: relative; bottom: 0; width: auto; padding: 1.25rem 0 1.9rem 2.2rem; }
   /* The pin is at a known share of the bird, and the cord ends as the first turn on the card. */
   .hero .down { --turn: calc(15.5 / 336 * var(--button)); --drop: calc(var(--wide) * 0.2095 * var(--bird)); display: block; position: absolute; z-index: -1; left: var(--turn); top: calc(-1 * var(--drop)); width: calc(var(--wide) * 0.3182 * var(--bird) - var(--turn)); height: var(--drop); overflow: visible; max-width: none; }

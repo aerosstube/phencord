@@ -37,8 +37,9 @@
 [data-new-year] .window > p { height: 3.1em; padding-top: 0.6em; border-radius: 0.65rem 0.65rem 0 0; }
 [data-new-year] .window > img { border-radius: 0 0 0.65rem 0.65rem; }
 
-/* ---- The bird gets its hat and its scarf after the last cord has been laid ---- */
-[data-new-year] .bird::after { content: ""; position: absolute; left: 47.791%; top: 10.645%; width: 7.326%; aspect-ratio: 63 / 183; background: url(media/new-year/outfit.webp) 0 0 / 100% 100%; }
+/* ---- The bird gets its hat and its scarf after the last cord has been laid. They are held by its eye, --head is its way ---- */
+[data-new-year] .bird::after { content: ""; position: absolute; left: 47.791%; top: 10.645%; width: 7.326%; aspect-ratio: 63 / 183; background: url(media/new-year/outfit.webp) 0 0 / 100% 100%; transform-origin: 66.8% 38.6%; transform: var(--head, none); }
+[data-new-year] .bird.gone::after { display: none; }
 
 /* ---- The foot is the hem of the sweater, sewn on where the line has always been ----
    Below the words the light is soft, on the figures it is hard, and in between one becomes the other. */
@@ -56,7 +57,8 @@
   [data-new-year] .top { height: 8rem; padding-bottom: 0.75rem; }
   [data-new-year] body:has(.hero) { --lower: 0rem; --floor: calc(8rem + var(--wide) * 626 / 1360 + 44px + var(--lower)); background: var(--calm), var(--wool) calc(50% + 240px) var(--floor) / var(--stitches), url(media/new-year/yard.webp) 50% calc(var(--floor) - 308px) / 1920px 308px repeat-x, url(media/new-year/lice.webp) calc(50% + 240px) var(--floor) / var(--stitches), #12505c; background-blend-mode: normal, soft-light, normal, normal; }
   [data-new-year] .hint { bottom: calc(-4.4rem - var(--lower)); }
-  [data-new-year] .bird { --fall: calc(5.5rem + var(--lower) + var(--wide) * 6 / 1360); }
+  /* Pins that spring out lie on the snow, not in it. */
+  [data-new-year] .bird { --rise: 8rem; --fall: calc(5.5rem - 6px + var(--lower) + var(--wide) * 6 / 1360); }
   [data-new-year] .hero + .compare { margin-top: calc(5.5rem + var(--lower)); }
 }
 @media (min-width: 75.51rem) and (max-width: 84rem) { [data-new-year] body:has(.hero) { --lower: 1.4rem; } }
@@ -79,5 +81,6 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-new-year] .bird::after { animation: dress 0.5s 2.9s cubic-bezier(0.3, 1.5, 0.6, 1) backwards; }
+  [data-new-year] .alive .bird::after { animation-delay: 0s; }
   @keyframes dress { from { opacity: 0; translate: 0 -22%; } }
 }

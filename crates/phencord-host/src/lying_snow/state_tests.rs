@@ -351,12 +351,60 @@ fn caps_at_128_piles_and_evicts_piles_unseen_for_two_minutes() {
    assert!(!store.contains_pile(0), "oldest LRU pile must be evicted");
    assert!(store.contains_pile((MAX_PILES + 24) as u64));
 
-   // Touch one key at t0 + 90s; all others go stale at t0 + 120s.
+   // One key is still drawn after two minutes, all others are gone.
    let keep_key = (MAX_PILES + 10) as u64;
-   let _ = store.prepare_frame(keep_key, Some(46.0), 10.0, t0 + sec(90), BOTH_ON, true);
+   let _ = store.prepare_frame(keep_key, Some(46.0), 10.0, t0 + sec(119), BOTH_ON, true);
+   let _ = store.on_timer(t0 + EVICT_AFTER, BOTH_ON, true);
+   assert_eq!(store.pile_count(), MAX_PILES);
+   let _ = store.prepare_frame(keep_key, Some(46.0), 10.0, t0 + EVICT_AFTER, BOTH_ON, true);
    let _ = store.on_timer(t0 + EVICT_AFTER, BOTH_ON, true);
    assert_eq!(store.pile_count(), 1);
    assert!(store.contains_pile(keep_key));
+}
+
+#[test]
+fn snow_that_is_still_on_the_screen_outlives_every_pause() {
+   let depth = |store: &mut SnowStore, key: u64, now: Instant| {
+      let (plan, _) = store.prepare_frame(key, None, 16.0, now, BOTH_ON, true);
+      match plan.unwrap().stretches {
+         SnowStretches::FullWidth { depth } => depth,
+         other => panic!("expected full width, got {other:?}"),
+      }
+   };
+   let grown = |t0: Instant, seconds: u64| {
+      let mut store = SnowStore::new();
+      for at in (0..=seconds).step_by(100) {
+         depth(&mut store, 1, t0 + sec(at));
+         depth(&mut store, 2, t0 + sec(at));
+      }
+      store
+   };
+   let t0 = Instant::now();
+
+   // Discord waits in the background. Only one element is drawn there, for a
+   // new message.
+   let mut store = grown(t0, 300);
+   store.on_foreground_changed(t0 + sec(301), BOTH_ON, false);
+   store.prepare_frame(3, None, 16.0, t0 + sec(800), BOTH_ON, false);
+   store.on_timer(t0 + sec(801), BOTH_ON, false);
+   store.on_foreground_changed(t0 + sec(900), BOTH_ON, true);
+   store.on_timer(t0 + sec(904), BOTH_ON, true);
+   assert!(depth(&mut store, 1, t0 + sec(905)) > 0.7);
+
+   // The computer slept with Discord in front.
+   let mut store = grown(t0, 300);
+   store.on_timer(t0 + sec(30_000), BOTH_ON, true);
+   assert!(store.contains_pile(1) && store.contains_pile(2));
+
+   // Full snow wakes nobody. Then something new comes up, and Discord keeps the
+   // picture of the panel that it has.
+   let mut store = grown(t0, 700);
+   depth(&mut store, 3, t0 + sec(1000));
+   for at in (1004..1300).step_by(4) {
+      store.on_timer(t0 + sec(at), BOTH_ON, true);
+      depth(&mut store, 3, t0 + sec(at));
+   }
+   assert_eq!(depth(&mut store, 1, t0 + sec(1300)), 1.0);
 }
 
 #[test]

@@ -32,7 +32,7 @@ use super::{
 
 /// Maximum number of active `Pile` instances tracked at once.
 pub(crate) const MAX_PILES: usize = 128;
-/// Piles not drawn for this long are evicted.
+/// Growing piles that others were drawn without for this long are evicted.
 pub(crate) const EVICT_AFTER: Duration = Duration::from_secs(120);
 /// Minimum interval between self-scheduled growth wakeups.
 pub(crate) const GROW_WAKEUP_INTERVAL: Duration = Duration::from_secs(4);
@@ -199,6 +199,10 @@ impl SnowStore {
             return TimerAction::Cancel;
          }
          return TimerAction::Keep;
+      }
+      // Discord draws little in the background, nobody has left meanwhile.
+      for entry in self.piles.values_mut() {
+         entry.last_seen = now;
       }
       self.last_grow = Some(now);
       self.plan_timer(now, true)
@@ -408,7 +412,9 @@ impl SnowStore {
          self.scheduled_wake = None;
          self.scheduled_for_grains = false;
       }
-      self.evict_stale(now);
+      if in_front {
+         self.evict_stale();
+      }
 
       let had_grains = self.has_any_grains();
       self.advance_fall(now);
@@ -526,10 +532,19 @@ impl SnowStore {
       self.piles.values().any(|e| !is_pile_full(&e.pile, e.width))
    }
 
-   fn evict_stale(&mut self, now: Instant) {
-      self
-         .piles
-         .retain(|_, e| now.saturating_duration_since(e.last_seen) < EVICT_AFTER);
+   /// Forgets snow whose element is gone. While snow grows, the whole window is
+   /// laid out again every few seconds, so whoever is still there was seen
+   /// lately. Full snow stays: it wakes nobody, and an element that Discord has
+   /// not laid out for long can be on the screen all the same. The clock is the
+   /// newest drawing, a computer that slept has not drawn anything.
+   fn evict_stale(&mut self) {
+      let Some(newest) = self.piles.values().map(|e| e.last_seen).max() else {
+         return;
+      };
+      self.piles.retain(|_, e| {
+         newest.saturating_duration_since(e.last_seen) < EVICT_AFTER
+            || is_pile_full(&e.pile, e.width)
+      });
    }
 
    fn get_or_insert(
@@ -543,7 +558,6 @@ impl SnowStore {
       self.access_seq = self.access_seq.wrapping_add(1);
       let seq = self.access_seq;
       if !self.piles.contains_key(&key) {
-         self.evict_stale(now);
          while self.piles.len() >= MAX_PILES {
             let Some((&oldest_key, _)) = self
                .piles

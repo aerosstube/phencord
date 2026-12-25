@@ -183,14 +183,11 @@ pub(crate) fn list_for(paths: &PhencordPaths, supports_wallpaper: bool) -> Vec<E
       let sheet = parse_theme_sheet(&css, &file, None, &Default::default());
       for mode in [ThemeMode::Dark, ThemeMode::Light] {
          used.extend(sheet.backdrop_for(mode).image.clone());
-         used.extend(
-            sheet
-               .for_mode(mode)
-               .elements
-               .rules
-               .iter()
-               .filter_map(|r| r.style.content_image.clone()),
-         );
+         let rules = &sheet.for_mode(mode).elements.rules;
+         used.extend(rules.iter().flat_map(|r| {
+            let picks = r.style.content_picks.iter();
+            r.style.content_image.iter().chain(picks).cloned()
+         }));
       }
       if built_in(&file).is_none() {
          list.push(Entry {
@@ -205,7 +202,10 @@ pub(crate) fn list_for(paths: &PhencordPaths, supports_wallpaper: bool) -> Vec<E
       list.extend(
          files_in(&paths.backgrounds_dir, from_picture::is_picture)
             .into_iter()
-            .filter(|file| !used.contains(&format!("backgrounds/{file}")))
+            .filter(|file| {
+               !used.contains(&format!("backgrounds/{file}"))
+                  && !has_copy(&paths.backgrounds_dir, &used, file)
+            })
             .map(|file| {
                Entry {
                   name: from_picture::name_of(&file),
@@ -217,6 +217,27 @@ pub(crate) fn list_for(paths: &PhencordPaths, supports_wallpaper: bool) -> Vec<E
       );
    }
    list
+}
+
+/// Whether a picture lies there a second time under the name that
+/// [`add_picture`] gave its copy. The user's own file stays as it is, but one
+/// card for both is enough.
+fn has_copy(folder: &Path, used: &HashSet<String>, file: &str) -> bool {
+   let clean = from_picture::clean_file_name(file);
+   if clean == file {
+      return false;
+   }
+   let own = folder.join(file);
+   let real = fs::canonicalize(&own).ok();
+   (1..)
+      .map(|n| numbered(&clean, n))
+      .map(|name| (folder.join(&name), name))
+      .take_while(|(copy, _)| copy.exists())
+      .any(|(copy, name)| {
+         // `a.JPG` and `a.jpg` are one file on most systems.
+         let is_other_file = fs::canonicalize(&copy).ok() != real;
+         (is_other_file || used.contains(&format!("backgrounds/{name}"))) && same_bytes(&own, &copy)
+      })
 }
 
 fn title(file: &str, meta: &ThemeMeta) -> String {
@@ -465,7 +486,13 @@ fn wallpaper(
    if path.is_file() {
       return Some(Wallpaper::File(path));
    }
-   let own = theme?.wallpaper.filter(|own| own.path == image)?;
+   // The one for the light mode lies among the decorations.
+   let theme = theme?;
+   let own = theme
+      .wallpaper
+      .iter()
+      .chain(theme.decorations)
+      .find(|own| own.path == image)?;
    Some(Wallpaper::BuiltIn(own.bytes))
 }
 
@@ -571,20 +598,19 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
          .is_some_and(|bytes| fs::read(b).is_ok_and(|other| other == bytes))
 }
 
-/// `name`, or `name-2`, `name-3` and so on while there is such a file.
+/// `name`, then `name-2`, `name-3` and so on.
+fn numbered(name: &str, n: u32) -> String {
+   match name.split_once('.') {
+      _ if n == 1 => name.to_owned(),
+      Some((stem, ending)) => format!("{stem}-{n}.{ending}"),
+      None => format!("{name}-{n}"),
+   }
+}
+
+/// The first [`numbered`] name that no file has.
 fn free_name(folder: &Path, name: &str) -> String {
-   let (stem, ending) = name.split_once('.').unwrap_or((name, ""));
-   let numbered = |n: u32| {
-      if n == 1 {
-         name.to_owned()
-      } else if ending.is_empty() {
-         format!("{stem}-{n}")
-      } else {
-         format!("{stem}-{n}.{ending}")
-      }
-   };
    (1..u32::MAX)
-      .map(numbered)
+      .map(|n| numbered(name, n))
       .find(|name| {
          !folder.join(name).exists()
             && (folder.ends_with("backgrounds") || built_in(name).is_none())

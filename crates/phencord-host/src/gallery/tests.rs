@@ -409,6 +409,88 @@ fn add_picture_and_wear_picture_deduplicate_rename_clean_and_reject_bad_inputs()
 }
 
 #[test]
+fn a_picture_with_an_unusual_name_hangs_once_after_it_was_chosen() {
+   let folder = Folder::new("gallery-copies");
+   let paths = folder.paths();
+   let photo = png_bytes(16, 16, [20, 90, 210]);
+   let other = png_bytes(16, 16, [220, 60, 40]);
+   fs::write(paths.backgrounds_dir.join("My Photo.png"), &photo).unwrap();
+   fs::write(paths.backgrounds_dir.join("Sunset.PNG"), &other).unwrap();
+   let yours = || -> Vec<(String, Kind)> {
+      list_for(&paths, true)
+         .into_iter()
+         .filter(|entry| entry.group == Group::Yours)
+         .map(|entry| (entry.file, entry.kind))
+         .collect()
+   };
+   let theme = |file: &str| (file.to_owned(), Kind::Theme);
+   let picture = |file: &str| (file.to_owned(), Kind::Picture);
+   assert_eq!(yours(), [picture("My Photo.png"), picture("Sunset.PNG")]);
+
+   // The theme takes the place of its picture, also when both names are one
+   // file for the system.
+   assert_eq!(
+      wear_picture(&paths, "My Photo.png").unwrap(),
+      "My-Photo.theme.css"
+   );
+   assert_eq!(
+      wear_picture(&paths, "Sunset.PNG").unwrap(),
+      "Sunset.theme.css"
+   );
+   assert_eq!(yours(), [
+      theme("My-Photo.theme.css"),
+      theme("Sunset.theme.css")
+   ]);
+   assert_eq!(
+      fs::read(paths.backgrounds_dir.join("My Photo.png")).unwrap(),
+      photo,
+      "the user's own file stays"
+   );
+
+   // Without the theme one of the two pictures is enough.
+   fs::remove_file(paths.themes_dir.join("My-Photo.theme.css")).unwrap();
+   assert_eq!(yours(), [
+      theme("Sunset.theme.css"),
+      picture("My-Photo.png")
+   ]);
+
+   // Another picture under the clean name is not a copy, the one after it is.
+   fs::write(paths.backgrounds_dir.join("My-Photo.png"), &other).unwrap();
+   assert_eq!(yours(), [
+      theme("Sunset.theme.css"),
+      picture("My Photo.png"),
+      picture("My-Photo.png")
+   ]);
+   wear_picture(&paths, "My Photo.png").unwrap();
+   assert!(paths.backgrounds_dir.join("My-Photo-2.png").is_file());
+   assert_eq!(yours(), [
+      theme("My-Photo-2.theme.css"),
+      theme("Sunset.theme.css"),
+      picture("My-Photo.png")
+   ]);
+}
+
+#[test]
+fn pictures_that_a_theme_picks_from_are_no_wallpapers() {
+   let folder = Folder::new("gallery-picks");
+   let paths = folder.paths();
+   for name in ["one.png", "two.png", "three.png", "free.png"] {
+      fs::write(paths.backgrounds_dir.join(name), png_bytes(8, 8, [9, 9, 9])).unwrap();
+   }
+   fs::write(
+      paths.themes_dir.join("caps.theme.css"),
+      "#a::after { content: url(\"backgrounds/one.png\"); -phencord-pick: url(\"backgrounds/two.png\"), url(\"backgrounds/three.png\"); }\n",
+   )
+   .unwrap();
+   let pictures: Vec<String> = list_for(&paths, true)
+      .into_iter()
+      .filter(|entry| entry.kind == Kind::Picture)
+      .map(|entry| entry.file)
+      .collect();
+   assert_eq!(pictures, ["free.png"]);
+}
+
+#[test]
 fn card_key_changes_with_theme_picture_and_mode_and_draw_all_cleans_and_stops_on_interrupt() {
    let _guard = GALLERY_TEST_LOCK
       .lock()
@@ -790,6 +872,20 @@ fn without_wallpaper_support_gallery_hides_pictures_and_draws_colors_only_cards(
    assert!(with_wp.wallpaper.is_some());
    assert_ne!(no_wp.key, with_wp.key);
    assert_ne!(no_wp.draw().unwrap(), with_wp.draw().unwrap());
+
+   // Every theme with a wallpaper shows it in both modes, also before its
+   // files are in the user's folder.
+   for theme in BUILT_IN.iter().filter(|theme| theme.wallpaper.is_some()) {
+      let entry = entries.iter().find(|e| e.file == theme.file).unwrap();
+      for mode in [ThemeMode::Dark, ThemeMode::Light] {
+         let plan = plan_for(&paths, entry, mode, true).unwrap();
+         assert!(
+            matches!(plan.wallpaper, Some(Wallpaper::BuiltIn(_))),
+            "{} {mode:?}",
+            theme.file
+         );
+      }
+   }
 
    // Picture entries return None from `plan_for(..., false)`.
    let pic_entry = Entry {

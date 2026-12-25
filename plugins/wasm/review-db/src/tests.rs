@@ -394,7 +394,7 @@ fn reviews_parser_stays_aligned_on_wrong_types() {
        ]
    });
    let parsed = parse_reviews_response(weird.to_string().as_bytes()).unwrap();
-   assert_eq!(parsed.review_count, 2);
+   assert_eq!(parsed.review_count, 1);
    assert_eq!(parsed.reviews.len(), 2);
    assert_eq!(parsed.reviews[0].sender_id, None);
    assert_eq!(parsed.reviews[0].comment, "");
@@ -576,4 +576,97 @@ fn many_authors_are_asked_about_in_questions_the_host_takes() {
       .map(|(_, about)| about.len())
       .collect();
    assert_eq!(asked, [16, 4]);
+}
+
+#[test]
+fn system_warning_without_review_count_is_not_counted_as_a_review() {
+   let owner = "110000000000000004";
+   let mut h = TestHarnessV2::<ReviewDb>::new();
+   h.host_mut().v1.current_user_id = Some(owner.to_owned());
+   h.enable().unwrap();
+   h.set_setting("showWarning", SettingValue::Bool(false));
+
+   // Standard ReviewDB v1 response without reviewCount, containing only the
+   // type=3 system warning: no self-notify toast, 0 reviews on profile, and
+   // View Reviews says "no reviews yet".
+   h.dispatch_gateway(&GatewayEvent {
+      name:            "READY".to_owned(),
+      payload_json:    "{}".to_owned(),
+      current_user_id: Some(owner.to_owned()),
+   });
+   let (req_id, _) = h.host().http_requests[0].clone();
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id,
+      status: 200,
+      headers: Vec::new(),
+      body: json!({
+         "reviews": [
+            { "sender": { "username": "ReviewDB" }, "type": 3, "comment": "Be nice", "timestamp": 0 }
+         ]
+      })
+      .to_string()
+      .into_bytes(),
+      error: None,
+   });
+   assert!(h.host().typed_toasts.is_empty());
+
+   let ops = h.dispatch_ui(&profile_node(owner));
+   let UiOp::PushElement(UiElement::Column(column)) = &ops[0] else {
+      panic!("{ops:?}");
+   };
+   let texts: Vec<&str> = column
+      .children
+      .iter()
+      .filter_map(|c| {
+         match c {
+            UiLeafElement::Text(t) => Some(t.text.as_str()),
+            _ => None,
+         }
+      })
+      .collect();
+   assert_eq!(texts, ["ReviewDB • 0 reviews"]);
+
+   h.dispatch_ui_action(&UiActionEvent {
+      action_id:    "reviewdb.view".to_owned(),
+      target_id:    Some(owner.to_owned()),
+      payload_json: None,
+   });
+   assert_eq!(
+      h.host().typed_toasts.last().map(|(m, _)| m.as_str()),
+      Some("ReviewDB: no reviews yet")
+   );
+
+   // With a type=3 warning plus one real review and no reviewCount, count is 1.
+   let friend = "110000000000000005";
+   h.dispatch_ui(&profile_node(friend));
+   let (req2, _) = h.host().http_requests[1].clone();
+   h.dispatch_http_response(&HttpResponseEvent {
+      req_id:  req2,
+      status:  200,
+      headers: Vec::new(),
+      body:    json!({
+         "reviews": [
+            { "sender": { "username": "ReviewDB" }, "type": 3, "comment": "Be nice", "timestamp": 0 },
+            { "sender": { "username": "Mia" }, "type": 0, "comment": "Kind", "timestamp": 951_782_400 }
+         ]
+      })
+      .to_string()
+      .into_bytes(),
+      error:   None,
+   });
+   let ops2 = h.dispatch_ui(&profile_node(friend));
+   let UiOp::PushElement(UiElement::Column(column2)) = &ops2[0] else {
+      panic!("{ops2:?}");
+   };
+   let texts2: Vec<&str> = column2
+      .children
+      .iter()
+      .filter_map(|c| {
+         match c {
+            UiLeafElement::Text(t) => Some(t.text.as_str()),
+            _ => None,
+         }
+      })
+      .collect();
+   assert_eq!(texts2, ["ReviewDB • 1 review", "Mia, Feb 29, 2000: Kind"]);
 }

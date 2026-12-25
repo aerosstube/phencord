@@ -6,9 +6,12 @@
 mod cache;
 mod format;
 
-use std::collections::{
-   HashMap,
-   VecDeque,
+use std::{
+   borrow::Cow,
+   collections::{
+      HashMap,
+      VecDeque,
+   },
 };
 
 #[cfg(test)]
@@ -61,6 +64,7 @@ use phencord_sdk::{
    UiOp,
    Verdict,
    deserialize_opt_id,
+   helpers::READ_BEFORE,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -291,16 +295,23 @@ impl Plugin for ViewRaw {
       cx: &mut Cx<'_, Self::Settings>,
       payload_json: &str,
    ) -> Verdict {
-      if !cx.settings().show_raw_message || payload_json.len() > MAX_RAW_MESSAGE_COMPACT_BYTES {
+      if !cx.settings().show_raw_message {
          return Verdict::Pass;
       }
-      let Ok(msg) = serde_json::from_str::<MsgIdOnly>(payload_json) else {
+      let compact = match payload_json.strip_prefix(READ_BEFORE) {
+         Some(rest) => Cow::Owned(format!("{{{rest}")),
+         None => Cow::Borrowed(payload_json),
+      };
+      if compact.len() > MAX_RAW_MESSAGE_COMPACT_BYTES {
+         return Verdict::Pass;
+      }
+      let Ok(msg) = serde_json::from_str::<MsgIdOnly>(&compact) else {
          return Verdict::Pass;
       };
       let Some(id) = msg.id.as_deref().and_then(validate_snowflake) else {
          return Verdict::Pass;
       };
-      self.cache.insert(id, payload_json.to_owned());
+      self.cache.insert(id, compact.into_owned());
       Verdict::Pass
    }
 }

@@ -13,6 +13,7 @@ use phencord_sdk::{
    ToastKind,
    UiAncestorInfo,
    UiNodeSnapshot,
+   helpers::READ_BEFORE,
 };
 use serde_json::json;
 
@@ -180,4 +181,32 @@ fn partial_message_update_keeps_original_content_and_attachments() {
       serde_json::from_str(host.clipboard.last().expect("kept json")).expect("valid json");
    assert_eq!(kept["content"].as_str().unwrap().len(), 10 * 1024);
    assert!(kept.get("embeds").is_none());
+}
+
+#[test]
+fn replayed_message_leaves_out_phencord_read_before_mark() {
+   let mut host = MockRawHost::default();
+   let mut p = ViewRaw::default();
+   p.apply_enable(&mut CxV2::new(&mut host)).unwrap();
+
+   let mid = "140000000000000088";
+   let original = json!({
+      "id": mid,
+      "channel_id": "130000000000000088",
+      "author": { "id": "110000000000000088", "username": "mia" },
+      "content": "read before enable"
+   })
+   .to_string();
+   let replayed = format!("{READ_BEFORE}{}", &original[1..]);
+
+   let _ = p.on_incoming_message(&mut Cx::new(&mut host), &replayed);
+   p.copy_message(&mut CxV2::new(&mut host), None, mid);
+
+   let copied_text = host.clipboard.last().expect("copied json");
+   assert!(!copied_text.contains("phencord_read_before"));
+   let copied: serde_json::Value = serde_json::from_str(copied_text).expect("valid json");
+   assert_eq!(copied["id"], mid);
+   assert_eq!(copied["channel_id"], "130000000000000088");
+   assert_eq!(copied["author"]["username"], "mia");
+   assert_eq!(copied["content"], "read before enable");
 }

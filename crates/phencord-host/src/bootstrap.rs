@@ -22,6 +22,7 @@ use phencord_common::{
    BackdropConfig,
    PhencordConfig,
    PhencordPaths,
+   config::BackdropTweak,
    health::{
       self,
       HookState,
@@ -59,6 +60,14 @@ static BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_ENABLED: AtomicBool = AtomicBool::new(false);
 static EFFECTIVE_BG_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
 static BACKDROP_SYNC_LOCK: Mutex<()> = Mutex::new(());
+/// The user's changes to the wallpaper of the theme that is on.
+static BACKDROP_TWEAK: Mutex<BackdropTweak> = Mutex::new(BackdropTweak {
+   hidden:          false,
+   dim:             None,
+   surface_opacity: None,
+   blur:            None,
+   fit:             None,
+});
 static LAST_BACKDROP_STATE: Mutex<Option<(PhencordPaths, BackdropConfig, Option<BackdropConfig>)>> =
    Mutex::new(None);
 static APPLY_USER_CONFIG_LOCK: Mutex<()> = Mutex::new(());
@@ -277,9 +286,33 @@ pub(crate) fn apply_all_user_config_scoped(paths: &PhencordPaths, scope: watcher
       }
       crate::ui_tap::sync_theme();
       let _fonts_changed = crate::theme_fonts::sync(paths);
+      let tweak = cfg_arc
+         .active_theme
+         .as_ref()
+         .and_then(|theme| cfg_arc.theme_backdrops.get(theme))
+         .copied()
+         .unwrap_or_default();
+      *BACKDROP_TWEAK
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner) = tweak;
       apply_backdrop_for_active_mode(paths, &cfg_arc.backdrop, false, true);
       crate::ui_tap::request_theme_repaint();
    }
+}
+
+/// The wallpaper with its settings, also while it is hidden. `None` when there
+/// is no picture.
+pub(crate) fn shown_backdrop() -> Option<BackdropConfig> {
+   let guard = LAST_BACKDROP_STATE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+   let (_, _, last) = guard.as_ref()?;
+   last.clone().filter(|backdrop| {
+      backdrop
+         .image
+         .as_deref()
+         .is_some_and(|image| !image.is_empty())
+   })
 }
 
 /// Re-evaluates `--phencord-bg-*` overrides for the active Dark/Light mode
@@ -338,6 +371,10 @@ fn apply_backdrop_for_active_mode(
          effective_bg.fit = fit;
       }
    }
+   BACKDROP_TWEAK
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .apply(&mut effective_bg);
 
    {
       let mut state = LAST_BACKDROP_STATE

@@ -118,6 +118,9 @@ pub struct GpuiSigs {
    pub img_into_element_rva:      Option<u64>,
    #[serde(default)]
    pub div_child_img_rva:         Option<u64>,
+   /// What `ImageSource` calls a picture from a file on this computer.
+   #[serde(default)]
+   pub img_file_kind:             Option<u64>,
    pub div_into_any_rva:          u64,
    pub stateful_into_any_rva:     Option<u64>,
    pub div_push_any_rva:          Option<u64>,
@@ -448,6 +451,7 @@ pub fn locate_gpui_from_refs(
       img_from_url_rva,
       img_into_element_rva,
       div_child_img_rva,
+      img_file_kind: None,
       div_into_any_rva: img.va_to_rva(ar.div_into_any_va),
       stateful_into_any_rva: stateful_into_any_va.map(|v| img.va_to_rva(v)),
       div_push_any_rva: ar.div_push_any_va.map(|v| img.va_to_rva(v)),

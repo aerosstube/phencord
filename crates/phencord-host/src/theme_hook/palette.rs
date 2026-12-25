@@ -43,6 +43,9 @@ pub struct LivePalette {
    pub divider:         Hsla,
    pub warn_bg:         Hsla,
    pub warn_border:     Hsla,
+   pub accent:          Hsla,
+   /// Text and icons on `accent`.
+   pub on_accent:       Hsla,
 }
 
 impl Default for LivePalette {
@@ -66,11 +69,13 @@ impl Default for LivePalette {
          divider:         [0.0, 0.0, 1.0, 0.09],
          warn_bg:         [0.105, 0.85, 0.50, 0.08],
          warn_border:     [0.105, 0.82, 0.48, 0.52],
+         accent:          [0.653, 0.86, 0.65, 1.0],
+         on_accent:       [0.0, 0.0, 1.0, 1.0],
       }
    }
 }
 
-const PAL_SLOTS: usize = 16;
+const PAL_SLOTS: usize = 18;
 const PAL_TEXT_PRIMARY: usize = 0;
 const PAL_TEXT_STRONG: usize = 1;
 const PAL_TEXT_MUTED: usize = 2;
@@ -87,6 +92,8 @@ const PAL_MODAL_BORDER: usize = 12;
 const PAL_DIVIDER: usize = 13;
 const PAL_WARN_BG: usize = 14;
 const PAL_WARN_BORDER: usize = 15;
+const PAL_ACCENT: usize = 16;
+const PAL_ON_ACCENT: usize = 17;
 
 const PAL_CANDIDATES: [&[&str]; PAL_SLOTS] = [
    &["text-default", "text-strong"],
@@ -132,6 +139,12 @@ const PAL_CANDIDATES: [&[&str]; PAL_SLOTS] = [
       "background-feedback-warning",
    ],
    &["inlinenotice-border-warning", "border-feedback-warning"],
+   &[
+      "control-primary-background-default",
+      "background-brand",
+      "brand-500",
+   ],
+   &["control-primary-text-default"],
 ];
 
 static PALETTE_OFFSETS: OnceLock<[Option<usize>; PAL_SLOTS]> = OnceLock::new();
@@ -429,6 +442,8 @@ pub fn live_palette() -> LivePalette {
       divider: slot_hsla(PAL_DIVIDER, def.divider),
       warn_bg,
       warn_border,
+      accent: slot_hsla(PAL_ACCENT, def.accent),
+      on_accent: slot_hsla(PAL_ON_ACCENT, def.on_accent),
    }
 }
 

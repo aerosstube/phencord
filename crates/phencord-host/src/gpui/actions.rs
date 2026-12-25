@@ -40,6 +40,12 @@ pub(super) enum Action {
    TogglePlugin(String),
    TogglePluginSettingBool(String, String),
    ToggleTheme(String),
+   /// Puts a theme on, or takes it off when it is the one that is on.
+   WearTheme(String),
+   /// Makes a theme of a picture in the backgrounds folder and puts it on.
+   WearPicture(String),
+   /// The same with a picture from anywhere.
+   AddPicture,
    ToggleThemeParamBool(String, String),
    // Navigation / filters / selects / native inputs / plugin modal
    SetThemesSubTab(u8),

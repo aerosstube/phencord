@@ -262,6 +262,39 @@ impl Builder {
       Some(out)
    }
 
+   /// A picture from a file on this computer, `None` when this build of Discord
+   /// has no way to show one.
+   pub(super) fn file_img(&self, id: &'static str, path: &str, size: [f32; 2]) -> Option<RawDiv> {
+      let (Some(from_url), Some(into_elem), Some(child_img), Some(st), Some(kind)) = (
+         self.sym.img_from_url,
+         self.sym.img_into_element,
+         self.sym.div_child_img,
+         self.sym.style,
+         self.sym.img_file_kind,
+      ) else {
+         return None;
+      };
+      // Discord's constructor copies the text into a counted string and says it
+      // is an address.
+      // SAFETY: `path` is alive for the call, the constructor copies it.
+      let handle = unsafe { from_url(path.as_ptr(), path.len()) };
+      // SAFETY: `handle` is new, nobody else has seen it.
+      if handle.is_null() || !unsafe { super::file_img::address_to_file(handle, path, kind) } {
+         return None;
+      }
+      let mut raw_img = RawImg::zeroed();
+      let mut parent = self.raw_div();
+      let mut out = RawDiv::zeroed();
+      // SAFETY: the same calls as in `prepare_img`, with sizes in points.
+      unsafe {
+         into_elem(&raw mut raw_img, handle, id.as_ptr(), id.len());
+         let mut style = StyleMut::new(raw_img.as_mut_ptr(), st);
+         style.size(gpui_px(size[0]), gpui_px(size[1]));
+         child_img(&raw mut out, &raw mut parent, &raw mut raw_img);
+      }
+      Some(out)
+   }
+
    pub(super) fn push_stateful_div(&self, parent: RawDiv, mut child: RawDiv) -> RawDiv {
       if let (Some(st_any), Some(_)) = (self.sym.stateful_into_any, self.sym.div_push_any) {
          let mut any = std::mem::MaybeUninit::<RawAnyElement>::zeroed();

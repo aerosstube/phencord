@@ -78,6 +78,7 @@ pub fn invalidate_ui_caches() {
    *CACHED_LOCAL_THEMES
       .write()
       .unwrap_or_else(PoisonError::into_inner) = None;
+   crate::gallery::forget();
 }
 
 pub(super) fn update_cached_config(cfg: &PhencordConfig) {

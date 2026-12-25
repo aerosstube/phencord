@@ -11,6 +11,7 @@ mod callbacks;
 #[forbid(unsafe_code)] mod card_server_info;
 #[forbid(unsafe_code)] mod dispatch;
 #[forbid(unsafe_code)] mod dispatch_async;
+mod file_img;
 #[forbid(unsafe_code)] mod modal;
 #[forbid(unsafe_code)] mod modal_fakenitro;
 #[forbid(unsafe_code)] mod modal_plugin;
@@ -21,6 +22,7 @@ mod callbacks;
 #[cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 mod os_dialogs;
 #[forbid(unsafe_code)] mod page_backup;
+#[forbid(unsafe_code)] mod page_gallery;
 #[forbid(unsafe_code)] mod page_general;
 #[forbid(unsafe_code)] mod page_plugins;
 #[forbid(unsafe_code)] mod page_themes;

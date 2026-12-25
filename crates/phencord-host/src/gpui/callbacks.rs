@@ -8,7 +8,10 @@ use std::{
 
 use phencord_common::{
    PhencordPaths,
-   config::BackdropFit,
+   config::{
+      BackdropChange,
+      BackdropFit,
+   },
 };
 use phencord_updater::UpdateChannel;
 
@@ -77,7 +80,7 @@ unsafe extern "C" fn switch_callback(
             mutate_config_and_reload(|cfg| cfg.custom_css_enabled = on);
          },
          Action::ToggleBackdrop => {
-            mutate_config_and_reload(|cfg| cfg.backdrop.enabled = on);
+            mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::Shown(on)));
          },
          Action::ToggleStartupTimings => {
             mutate_config_and_reload(|cfg| cfg.show_startup_timings = on);
@@ -314,19 +317,20 @@ unsafe extern "C" fn select_callback(
          },
          Action::SelectWallpaperBlur => {
             if let Ok(px) = val.parse::<u16>() {
-               mutate_config_and_reload(|cfg| cfg.backdrop.blur = f32::from(px));
+               let blur = BackdropChange::Blur(f32::from(px));
+               mutate_config_and_reload(|cfg| cfg.change_backdrop(blur));
             }
          },
          Action::SelectWallpaperDim => {
             if let Ok(pct) = val.parse::<u16>() {
-               mutate_config_and_reload(|cfg| cfg.backdrop.dim = f32::from(pct) / 100.0);
+               let dim = BackdropChange::Dim(f32::from(pct) / 100.0);
+               mutate_config_and_reload(|cfg| cfg.change_backdrop(dim));
             }
          },
          Action::SelectWallpaperOpacity => {
             if let Ok(pct) = val.parse::<u16>() {
-               mutate_config_and_reload(|cfg| {
-                  cfg.backdrop.surface_opacity = f32::from(pct) / 100.0
-               });
+               let opacity = BackdropChange::SurfaceOpacity(f32::from(pct) / 100.0);
+               mutate_config_and_reload(|cfg| cfg.change_backdrop(opacity));
             }
          },
          Action::SelectWallpaperFit => {
@@ -335,7 +339,7 @@ unsafe extern "C" fn select_callback(
                "stretch" => BackdropFit::Stretch,
                _ => BackdropFit::Cover,
             };
-            mutate_config_and_reload(|cfg| cfg.backdrop.fit = fit);
+            mutate_config_and_reload(|cfg| cfg.change_backdrop(BackdropChange::Fit(fit)));
          },
          Action::SelectUpdateChannel => {
             let ch = UpdateChannel::parse(val);

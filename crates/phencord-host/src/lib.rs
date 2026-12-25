@@ -9,6 +9,7 @@ pub(crate) mod actions;
 #[forbid(unsafe_code)] mod boot_gate;
 mod bootstrap;
 #[forbid(unsafe_code)] pub(crate) mod diagnostics;
+#[forbid(unsafe_code)] mod gallery;
 mod gpui;
 pub(crate) mod menus;
 pub(crate) mod narrator;

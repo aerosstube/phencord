@@ -64,8 +64,7 @@ use super::{
    },
 };
 
-const THICK: f64 = 1.3;
-const OUTLINE: f64 = THICK + 0.95;
+pub(super) const THICK: f64 = 1.3;
 const OUTLINE_INK: Dye = Dye::Plain([5, 24, 30]);
 /// The shadows of the bird are one layer, seen that much.
 const SHADE: u32 = 102;
@@ -145,24 +144,24 @@ impl Scene {
       let dyed = self.dyed_share(i);
       let ink = self.ink_of(i, if dyed >= 1.0 { self.dye } else { self.below });
       // The dark outline lets it lie on the stretches below.
-      let outline = coat(OUTLINE, 0.42, OUTLINE_INK);
+      let outline = coat(self.thick + 0.95, 0.42, OUTLINE_INK);
       let swing = self.swing[i];
       if swing > 0.5 {
          // A string that moves is a blur between its two ends.
          line(still, vec![outline]);
          for aside in [swing, -swing] {
             line(self.way_of(i, aside, [0.0, 0.0]), vec![coat(
-               THICK, 0.3, ink,
+               self.thick, 0.3, ink,
             )]);
          }
-         line(still, vec![coat(THICK, 1.0, ink)]);
+         line(still, vec![coat(self.thick, 1.0, ink)]);
       } else {
-         line(still, vec![outline, coat(THICK, 1.0, ink)]);
+         line(still, vec![outline, coat(self.thick, 1.0, ink)]);
       }
       if dyed > 0.0 && dyed < 1.0 {
          // The color is just running through this one.
          let end = between(b, a, dyed);
-         let new = coat(THICK, 1.0, self.ink_of(i, self.dye));
+         let new = coat(self.thick, 1.0, self.ink_of(i, self.dye));
          lines.push(Line::new(place, (b, None, end), [b[1], end[1]], vec![new]));
       }
    }
@@ -195,8 +194,8 @@ impl Scene {
                trace.through(&strand[from..=to]);
             };
             let dark = wash(0x05_181E, 0.5);
-            canvas.stroke_with(THICK + 1.1, dark, LineCap::Butt, None, way);
-            canvas.stroke(THICK, ink(color), way);
+            canvas.stroke_with(self.thick + 1.1, dark, LineCap::Butt, None, way);
+            canvas.stroke(self.thick, ink(color), way);
          }
          from = to;
          turn += 1;
@@ -251,8 +250,8 @@ impl Scene {
    fn fallen(&self, loose: &LoosePin, index: usize) -> Fallen {
       let [x0, y0] = self.bird.pins[loose.pin];
       let [x1, above, lies] = FLOOR[index];
-      let [_, top] = self.view.corner();
-      let ground = (self.view.height - top) / self.view.scale() - above;
+      let [_, top] = self.corner();
+      let ground = (self.view.height - top) / self.scale() - above;
       let [jump, gravity] = [300.0f64, 1500.0];
       let deep = 2.0 * gravity * (ground - y0).max(0.0);
       let landing = (jump + (jump * jump + deep).sqrt()) / gravity;
@@ -311,7 +310,7 @@ impl Scene {
    fn paint_shades(&mut self) {
       let mut shades = std::mem::take(&mut self.painted.shades);
       shades.fill(0);
-      let place = self.view.place();
+      let place = self.place();
       let offset = self.shadow_offset();
       let line = |a, b| Line::plain(place, (a, None, b));
       let mut lines = Vec::with_capacity(self.resting);
@@ -333,7 +332,7 @@ impl Scene {
          }
       }
       let columns = self.painted.cords.width();
-      lines::cover_with(&mut shades, columns, place, THICK + 0.25, &lines);
+      lines::cover_with(&mut shades, columns, place, self.thick + 0.25, &lines);
 
       // Every pin is a small post.
       let mut posts = Vec::new();
@@ -375,7 +374,7 @@ impl Scene {
 
    fn paint_cords(&mut self) {
       let mut canvas = std::mem::replace(&mut self.painted.cords, Canvas::new(1.0, 1.0));
-      let place = self.view.place();
+      let place = self.place();
       canvas.clear();
       if !self.all_laid() && self.chalk > 0.0 {
          self.paint_plan(&mut canvas);
@@ -412,7 +411,7 @@ impl Scene {
    /// strung.
    fn paint_live(&mut self) {
       let mut canvas = std::mem::replace(&mut self.painted.live, Canvas::new(1.0, 1.0));
-      let place = self.view.place();
+      let place = self.place();
       canvas.clear();
       let mut lines = Vec::new();
       for i in self.resting..self.laid as usize {
@@ -426,12 +425,12 @@ impl Scene {
          let start = self.bird.ends(i)[0];
          let coats = vec![
             Coat {
-               width: OUTLINE,
+               width: self.thick + 0.95,
                alpha: 0.42,
                dye:   OUTLINE_INK,
             },
             Coat {
-               width: THICK,
+               width: self.thick,
                alpha: 1.0,
                dye:   self.ink_of(i, if is_dyed { self.dye } else { self.below }),
             },
@@ -455,12 +454,14 @@ impl Scene {
    fn paint_cord(&self, canvas: &mut Canvas, cord: &FreeCord, hand: Point, stringing: bool) {
       let points = cord.points();
       let color = self.dye.of_cord();
-      paint_free_cord(canvas, &points, &Climb {
-         color,
-         below: self.below.of_cord(),
-         climbed: self.climbed,
-         frayed: !cord.hooked,
-      });
+      if self.has_card || self.lift > 0.0 {
+         paint_free_cord(canvas, &points, &Climb {
+            color,
+            below: self.below.of_cord(),
+            climbed: self.climbed,
+            frayed: !cord.hooked,
+         });
+      }
       if self.knot > 0.0 {
          // Beside the words where the cord hangs plumb, else in its middle.
          let away = |point: &&Point| ((point[1] - 424.0).abs() * 1000.0) as i64;
@@ -490,23 +491,35 @@ impl Scene {
    // ---- All layers ----
 
    pub fn resize(&mut self, view: View) {
-      let sharpness = view.scale() * view.dpr;
-      if sharpness != self.view.scale() * self.view.dpr || self.painted.board.is_empty() {
+      self.resize_aside(view, None);
+   }
+
+   /// `aside` is where the stage begins in the view and its scale.
+   pub fn resize_aside(&mut self, view: View, aside: Option<(Point, f64)>) {
+      let before = self.scale() * self.view.dpr;
+      let is_new = self.painted.shades.is_empty();
+      (self.view, self.aside) = (view, aside);
+      let sharpness = self.scale() * view.dpr;
+      if sharpness != before || is_new {
          self.painted.desk.pins = Pins::new(sharpness);
       }
-      self.view = view;
       self.dirty = EVERYTHING;
    }
 
    /// Paints the layers that are dirty and puts them on the board.
    pub fn paint_board(&mut self) -> Image {
+      self.paint_layers(true);
+      self.stack()
+   }
+
+   fn paint_layers(&mut self, has_board: bool) {
       self.mix_dyes();
       let [width, height] = [self.view.width, self.view.height].map(|side| side * self.view.dpr);
       if self.dirty & BOARD != 0 {
          for layer in [&mut self.painted.cords, &mut self.painted.live] {
             *layer = Canvas::new(width, height);
          }
-         let place = self.view.place();
+         let place = self.place();
          let at = Transform::from_row(
             place.scale as f32,
             0.0,
@@ -518,8 +531,10 @@ impl Scene {
          [self.painted.cords.at, self.painted.live.at] = [at, at];
          self.painted.shades = vec![0; self.painted.cords.width() * self.painted.cords.height()];
          let columns = self.painted.cords.width();
-         self.painted.board = board::paint(columns, self.painted.cords.height());
-         logo::paint(&mut self.painted.board, columns, place);
+         if has_board {
+            self.painted.board = board::paint(columns, self.painted.cords.height());
+            logo::paint(&mut self.painted.board, columns, place);
+         }
       }
       if self.dirty & SHADES != 0 {
          self.paint_shades();
@@ -531,7 +546,53 @@ impl Scene {
          self.paint_live();
       }
       self.dirty &= !(BOARD | SHADES | CORDS | LIVE);
-      self.stack()
+   }
+
+   /// The bird without the board, for a page that has a ground of its own:
+   /// blue, green, red and opacity, not multiplied by it.
+   pub fn paint_bird(&mut self) -> Image {
+      self.paint_layers(false);
+      let columns = self.painted.cords.width();
+      let mut pixels = vec![0; columns * self.painted.cords.height() * 4];
+      let seen = (self.seen * 255.0) as u32;
+      let layers = [&self.painted.cords, &self.painted.live].map(|layer| layer.pixels.data());
+      let lift_rows = |first: usize, pixels: &mut [u8]| {
+         let shades = &self.painted.shades[first * columns..];
+         let layers = layers.map(|layer| &layer[first * columns * 4..]);
+         let part_of = |whole: u32, part: u32| (whole * part * 257 + 32_768) >> 16;
+         for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let at = i * 4;
+            let [cords, live] = layers.map(|layer| &layer[at..at + 4]);
+            let shade = part_of(u32::from(shades[i]), SHADE);
+            let [covered, moving] = [cords[3], live[3]].map(u32::from);
+            if covered == 0 && moving == 0 {
+               if shade > 0 {
+                  *pixel = [0x1C, 0x16, 0x03, part_of(shade, seen) as u8];
+               }
+               continue;
+            }
+            let all = covered + part_of(shade, 255 - covered);
+            let all = moving + part_of(all, 255 - moving);
+            for (k, shadow) in [0x1C, 0x16, 0x03].into_iter().enumerate() {
+               let under = part_of(shadow, shade);
+               let under = u32::from(cords[2 - k]) + part_of(under, 255 - covered);
+               let sum = u32::from(live[2 - k]) + part_of(under, 255 - moving);
+               let plain = if all >= 255 {
+                  sum
+               } else {
+                  sum * 255 / all.max(1)
+               };
+               pixel[k] = plain.min(255) as u8;
+            }
+            pixel[3] = part_of(all, seen) as u8;
+         }
+      };
+      lines::in_bands(&mut pixels, columns * 4, lift_rows);
+      Image {
+         width: columns as u32,
+         height: self.painted.cords.height() as u32,
+         pixels,
+      }
    }
 
    /// All layers on each other.

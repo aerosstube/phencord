@@ -10,6 +10,7 @@ use std::{
       Hash,
       Hasher,
    },
+   panic::catch_unwind,
    path::{
       Path,
       PathBuf,
@@ -25,6 +26,8 @@ use std::{
 use anyhow::{
    Context,
    Result,
+   anyhow,
+   ensure,
 };
 use phencord_backdrop::{
    picture,
@@ -111,6 +114,15 @@ struct Desk {
    is_drawing: bool,
 }
 
+/// What the thread does next.
+#[derive(Debug, PartialEq)]
+enum Job {
+   WriteParts,
+   Draw(String, Size),
+   /// These files stay, old ones that are not here go.
+   TidyUp(Vec<PathBuf>),
+}
+
 static DESK: Mutex<Desk> = Mutex::new(Desk {
    known:      Vec::new(),
    parts:      None,
@@ -138,6 +150,13 @@ pub(crate) fn stages(picture: &str, size: Size) -> Stages {
    Stages::Soon
 }
 
+/// Theme files have changed, so a picture may be another one now. The files of
+/// the others are still there.
+pub(crate) fn look_again() {
+   let mut desk = DESK.lock().unwrap_or_else(PoisonError::into_inner);
+   desk.known.clear();
+}
+
 /// The parts of the snowman. Never waits for the disk.
 pub(crate) fn snowman() -> Parts {
    let mut desk = DESK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -160,6 +179,42 @@ impl Desk {
          .find(|known| known.size == size && known.picture == picture)
    }
 
+   /// The files that are shown.
+   fn used(&self) -> Vec<PathBuf> {
+      let sheets = self.known.iter().filter_map(|known| {
+         match &known.stages {
+            Stages::Here(sheet) => Some(PathBuf::from(&sheet.path)),
+            _ => None,
+         }
+      });
+      let parts = match &self.parts {
+         Some(Parts::Here(path)) => Some(PathBuf::from(&**path)),
+         _ => None,
+      };
+      sheets.chain(parts).collect()
+   }
+
+   /// `None` when nothing is left to do, then nobody draws any more.
+   fn next_job(&mut self, is_tidy: bool) -> Option<Job> {
+      if self.parts == Some(Parts::Soon) {
+         return Some(Job::WriteParts);
+      }
+      let mut waiting = self
+         .known
+         .iter()
+         .filter(|known| known.stages == Stages::Soon);
+      if let Some(known) = waiting.next() {
+         return Some(Job::Draw(known.picture.clone(), known.size));
+      }
+      // Whoever asks meanwhile waits, or he might get a file that is about to
+      // go.
+      if !is_tidy {
+         return Some(Job::TidyUp(self.used()));
+      }
+      self.is_drawing = false;
+      None
+   }
+
    /// Whether somebody draws now.
    fn start(&mut self) -> bool {
       if !self.is_drawing {
@@ -176,61 +231,50 @@ impl Desk {
 /// Draws until nobody waits any more.
 fn draw_all() {
    let paths = PhencordPaths::resolve();
+   let desk = || DESK.lock().unwrap_or_else(PoisonError::into_inner);
+   let mut is_tidy = false;
    loop {
-      let mut desk = DESK.lock().unwrap_or_else(PoisonError::into_inner);
-      if desk.parts == Some(Parts::Soon) {
-         drop(desk);
-         let parts = match paths
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e:#}"))
-            .and_then(parts_of)
-         {
-            Ok(path) => Parts::Here(path),
-            Err(e) => {
-               log::warn!("snow: the snowman does not move: {e:#}");
-               Parts::Never
-            },
-         };
-         DESK.lock().unwrap_or_else(PoisonError::into_inner).parts = Some(parts);
-         crate::ui_tap::request_theme_repaint();
-         continue;
-      }
-      let waiting = desk.known.iter().find(|known| known.stages == Stages::Soon);
-      let Some((picture, size)) = waiting.map(|known| (known.picture.clone(), known.size)) else {
-         desk.is_drawing = false;
-         let used = desk.known.iter().filter_map(|known| {
-            match &known.stages {
-               Stages::Here(sheet) => Some(PathBuf::from(&sheet.path)),
-               _ => None,
-            }
-         });
-         let mut used: Vec<PathBuf> = used.collect();
-         if let Some(Parts::Here(path)) = &desk.parts {
-            used.push(PathBuf::from(&**path));
-         }
-         drop(desk);
-         if let Ok(paths) = &paths {
-            tidy_up(paths, &used);
-         }
+      let Some(job) = desk().next_job(is_tidy) else {
          return;
       };
-      drop(desk);
-      let sheet = match &paths {
-         Ok(paths) => sheet_of(paths, Path::new(&picture), size),
-         Err(e) => Err(anyhow::anyhow!("no folder: {e:#}")),
-      };
-      let stages = match sheet {
-         Ok(sheet) => Stages::Here(Arc::new(sheet)),
-         Err(e) => {
-            log::warn!("snow: {picture} does not grow smoothly: {e:#}");
-            Stages::Never
+      let paths = paths.as_ref().map_err(|e| anyhow!("no folder: {e:#}"));
+      match job {
+         Job::WriteParts => {
+            let parts = match paths.and_then(parts_of) {
+               Ok(path) => Parts::Here(path),
+               Err(e) => {
+                  log::warn!("snow: the snowman does not move: {e:#}");
+                  Parts::Never
+               },
+            };
+            desk().parts = Some(parts);
          },
-      };
-      let mut desk = DESK.lock().unwrap_or_else(PoisonError::into_inner);
-      if let Some(known) = desk.find(&picture, size) {
-         known.stages = stages;
+         Job::Draw(picture, size) => {
+            // Without a sheet the snow is still there, without a thread it
+            // would wait for good.
+            let draw = |paths| {
+               catch_unwind(|| sheet_of(paths, Path::new(&picture), size))
+                  .unwrap_or_else(|_| Err(anyhow!("it cannot be drawn")))
+            };
+            let stages = match paths.and_then(draw) {
+               Ok(sheet) => Stages::Here(Arc::new(sheet)),
+               Err(e) => {
+                  log::warn!("snow: {picture} does not grow smoothly: {e:#}");
+                  Stages::Never
+               },
+            };
+            if let Some(known) = desk().find(&picture, size) {
+               known.stages = stages;
+            }
+         },
+         Job::TidyUp(used) => {
+            if let Ok(paths) = paths {
+               tidy_up(paths, &used);
+            }
+            is_tidy = true;
+            continue;
+         },
       }
-      drop(desk);
       crate::ui_tap::request_theme_repaint();
    }
 }
@@ -287,14 +331,14 @@ fn sheet_of(paths: &PhencordPaths, picture: &Path, size: Size) -> Result<Sheet> 
    };
    let line = snow.width() * 4;
    let texels = |points: f32| (points * TEXELS) as usize;
-   let whole = [
-      snow.width() as u32,
-      snow.series.count() * texels(pitch) as u32,
-   ];
    let limits = (
       picture::MAX_DECORATION_FILE_BYTES,
       picture::MAX_DECORATION_DIMENSION,
    );
+   // Larger ones do not fit into the memory of every graphics card.
+   let rows = snow.series.count() as usize * texels(pitch);
+   ensure!(rows <= limits.1 as usize, "it is too high");
+   let whole = [snow.width() as u32, rows as u32];
    let is_there = picture::check_picture_header(&path, limits.0, limits.1)
       .is_ok_and(|(width, height)| [width, height] == whole);
    if !is_there {
@@ -305,7 +349,9 @@ fn sheet_of(paths: &PhencordPaths, picture: &Path, size: Size) -> Result<Sheet> 
             place[line * texels(start)..][..part.len()].copy_from_slice(&part);
          }
       }
-      write_private_atomic(&path, &picture::png_of(&rgba, whole)?)?;
+      let png = picture::png_of(&rgba, whole)?;
+      ensure!(png.len() as u64 <= limits.0, "it is too large");
+      write_private_atomic(&path, &png)?;
    }
    Ok(sheet)
 }

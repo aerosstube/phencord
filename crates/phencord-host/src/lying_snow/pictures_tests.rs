@@ -148,6 +148,54 @@ fn what_is_no_snow_has_no_stages() {
 }
 
 #[test]
+fn snow_that_no_graphics_card_can_hold_has_no_stages() {
+   let home = Home::new("high");
+   let picture = home.root.join("white.png");
+   fs::write(
+      &picture,
+      picture::png_of(&[255; 40 * 20 * 4], [40, 20]).unwrap(),
+   )
+   .unwrap();
+   assert!(sheet_of(&home.paths, &picture, [40.0, 20.0]).is_ok());
+   for high in [80.0, 5000.0, 1.0e9, f32::MAX, f32::INFINITY] {
+      let sheet = sheet_of(&home.paths, &picture, [high, high / 2.0]);
+      assert!(sheet.is_err(), "{high}: {sheet:?}");
+   }
+   let files = fs::read_dir(home.paths.cache_dir.join(FOLDER)).unwrap();
+   assert_eq!(files.count(), 1);
+}
+
+#[test]
+fn the_thread_ends_only_when_nobody_waits() {
+   let mut desk = Desk {
+      known:      Vec::new(),
+      parts:      Some(Parts::Here("parts.webp".into())),
+      is_drawing: true,
+   };
+   let wait_for = |desk: &mut Desk, picture: &str| {
+      desk.known.push(Known {
+         picture: picture.to_owned(),
+         size:    ICON_SIZE,
+         stages:  Stages::Soon,
+      });
+   };
+   let shown = vec![PathBuf::from("parts.webp")];
+   assert_eq!(desk.next_job(false), Some(Job::TidyUp(shown)));
+   // While it is tidying up it is still at work, so nobody starts another one,
+   // and who comes in that moment is not forgotten.
+   assert!(desk.is_drawing);
+   wait_for(&mut desk, "late.webp");
+   let late = Job::Draw("late.webp".to_owned(), ICON_SIZE);
+   assert_eq!(desk.next_job(true), Some(late));
+   desk.known[0].stages = Stages::Never;
+   desk.parts = Some(Parts::Soon);
+   assert_eq!(desk.next_job(true), Some(Job::WriteParts));
+   desk.parts = Some(Parts::Never);
+   assert_eq!(desk.next_job(true), None);
+   assert!(!desk.is_drawing);
+}
+
+#[test]
 fn the_parts_of_the_snowman_are_written_once_and_repaired() {
    let home = Home::new("man");
    let path = parts_of(&home.paths).unwrap();

@@ -47,6 +47,10 @@ const OVERLAP: f32 = 0.4;
 const ROUND: f32 = 2.1;
 /// Every texel is looked at in so many places, one under the other.
 const LOOKS: usize = 4;
+/// A picture that is less opaque than this can be left out of a narrow piece of
+/// snow, and when it is so nearly opaque nobody sees the one below it. An edge
+/// is a tenth of a pixel away from its place then.
+const HARDLY: f32 = 0.1;
 /// Larger pictures are not worth the memory.
 const LARGEST_SIDE: u32 = 8192;
 const MOST_TEXELS: usize = 6 * 1024 * 1024;
@@ -117,18 +121,24 @@ impl Series {
    }
 
    /// What has to be shown for snow of this `depth`, one over the other. Only
-   /// where it `hangs` below a straight edge, it throws a shadow.
-   pub fn shown(self, depth: f32, hangs: bool) -> impl Iterator<Item = Shown> {
+   /// where it `hangs` below a straight edge, it throws a shadow. Swept snow is
+   /// in many `narrow` pieces, they do without what is hardly there.
+   pub fn shown(self, depth: f32, hangs: bool, is_narrow: bool) -> impl Iterator<Item = Shown> {
       let depth = depth.clamp(0.0, 1.0);
+      let hardly = if is_narrow { HARDLY } else { 0.0 };
       // How many pictures of that kind are behind, and how far the next one is.
       let reached = |pictures: u32| {
          let at = depth * pictures as f32;
-         (at as u32, at.fract())
+         let behind = (at + hardly).floor();
+         let next = at - behind;
+         (behind as u32, if next <= hardly { 0.0 } else { next })
       };
       let shown = |number: u32, opacity: f32| Shown { number, opacity };
       let (stage, next) = reached(self.stages);
       let (dark, darker) = reached(if hangs { self.shadows } else { 0 });
       let first_shadow = self.stages;
+      // In the first stages only the shadow is below the edge.
+      let is_there = |stage: u32| !hangs || drips(stage as f32 / self.stages as f32) > 0.0;
       let after = if stage == 0 || self.is_straight() {
          stage
       } else {
@@ -137,8 +147,8 @@ impl Series {
       let all = [
          (dark > 0).then(|| shown(first_shadow + dark - 1, 1.0 - darker)),
          Some(shown(first_shadow + dark, darker)),
-         (stage > 0).then(|| shown(stage - 1, 1.0)),
-         Some(shown(after, next)),
+         (stage > 0 && is_there(stage)).then(|| shown(stage - 1, 1.0)),
+         is_there(stage + 1).then(|| shown(after, next)),
       ];
       let is_seen = |shown: &Shown| shown.opacity > 0.0;
       all.into_iter().flatten().filter(is_seen)

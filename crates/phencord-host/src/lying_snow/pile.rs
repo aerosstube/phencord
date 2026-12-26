@@ -13,10 +13,13 @@ const TIME_TO_GROW: f32 = 14.0;
 const PLACES: f32 = 2.0;
 /// Steep snow slides down to both sides, so many square points in a second.
 const SLIDE: f32 = 3.0;
-/// Neighbors are drawn as one piece while they differ by no more than this. A
-/// pile in more pieces than that is drawn more roughly.
-const ALIKE: f32 = 1.0 / 112.0;
+/// Neighbors are drawn as one piece while they differ by no more than this,
+/// that is a third of a pixel. A pile in more pieces than that is drawn more
+/// roughly.
+const ONE_PIECE: f32 = 1.0 / 64.0;
 const MOST_PIECES: usize = 220;
+/// Nobody sees that so little is gone.
+const ALIKE: f32 = 1.0 / 112.0;
 /// Less snow than this is none.
 const LEAST_DEPTH: f32 = 1.0 / 448.0;
 /// The mouse sweeps that far to both sides, and leaves a slope at the ends.
@@ -241,7 +244,7 @@ impl Pile {
             depth: self.depth,
          });
       }
-      let mut alike = ALIKE;
+      let mut alike = ONE_PIECE;
       while !self.places.is_empty() {
          self.pieces(width, alike, &mut found);
          if found.len() <= MOST_PIECES {
@@ -253,7 +256,8 @@ impl Pile {
       found
    }
 
-   /// Neighbors that differ by no more than `alike` become one piece.
+   /// Neighbors that differ by no more than `alike` become one piece. Where
+   /// nobody swept there are pieces of their own, those are just right.
    fn pieces(&self, width: f32, alike: f32, found: &mut Vec<Stretch>) {
       found.clear();
       // The panel may be wider or narrower than it was when somebody swept.
@@ -261,8 +265,11 @@ impl Pile {
       let (mut from, mut sum, mut low, mut high) = (0, 0.0, f32::MAX, f32::MIN);
       for (place, &depth) in self.places.iter().enumerate() {
          (sum, low, high) = (sum + depth, low.min(depth), high.max(depth));
-         let next = self.places.get(place + 1);
-         if next.is_some_and(|&next| high.max(next) - low.min(next) <= alike) {
+         let is_one_piece = self.places.get(place + 1).is_some_and(|&next| {
+            let are_both = (next == self.depth) == (depth == self.depth);
+            are_both && high.max(next) - low.min(next) <= alike
+         });
+         if is_one_piece {
             continue;
          }
          found.push(Stretch {

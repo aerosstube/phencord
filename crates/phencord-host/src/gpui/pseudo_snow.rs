@@ -65,6 +65,9 @@ const OVERLAP: f32 = 1.0 / 32.0;
 /// The radius for the corners of a dot, in points. Discord makes a corner no
 /// rounder than half of the side, so that is a circle of any size.
 pub(super) const ROUND: f32 = 1000.0;
+/// Pieces of snow that are narrower than this many points lie on the slope of a
+/// hole. There are many of them, so each has as few pictures as it can.
+const NARROW: f32 = 4.0;
 
 /// Snow of one depth.
 struct Piece {
@@ -141,6 +144,7 @@ impl Builder {
       let left = LengthVal::DevicePx(at.map_or(0.0, |[from, ..]| -from));
       let wide = at.map_or(gpui_frac(1.0), |[_, _, width]| gpui_px(width));
       let part = at.map(|[from, to, _]| [from, to - from]);
+      let is_narrow = part.is_some_and(|[_, width]| width < NARROW);
       let sheet = match stages {
          Stages::Here(sheet) if depth < 1.0 => sheet,
          Stages::Soon if depth < 1.0 => {
@@ -196,7 +200,7 @@ impl Builder {
          // Of two parts the second one hangs below the edge.
          let images = sheet
             .series
-            .shown(depth, number > 0)
+            .shown(depth, number > 0, is_narrow)
             .map(|picture| {
                let from = picture.number as f32 * sheet.pitch + snow.from;
                self.prepare_pseudo_file_img_with(&sheet.path, &stretched, |s| {

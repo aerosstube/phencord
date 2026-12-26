@@ -54,7 +54,7 @@ fn over(below: [f32; 4], above: &[u8], opacity: f32) -> [f32; 4] {
 /// How one part looks at a depth, multiplied by alpha.
 fn look(pictures: &[Vec<Vec<u8>>], series: Series, part: usize, depth: f32) -> Vec<[f32; 4]> {
    let mut all = vec![[0.0; 4]; pictures[0][part].len() / 4];
-   for shown in series.shown(depth, part > 0) {
+   for shown in series.shown(depth, part > 0, false) {
       let picture = &pictures[shown.number as usize][part];
       for (texel, above) in all.iter_mut().zip(picture.as_chunks::<4>().0) {
          *texel = over(*texel, above, shown.opacity);
@@ -69,10 +69,12 @@ fn it_says_which_pictures_lie_over_each_other() {
       stages:  10,
       shadows: 4,
    };
-   let numbers = |series: Series, depth: f32, hangs: bool| {
+   let of_a_piece = |series: Series, depth: f32, hangs: bool, is_narrow: bool| {
       let percent = |shown: Shown| (shown.number, (shown.opacity * 100.0).round() as u32);
-      series.shown(depth, hangs).map(percent).collect::<Vec<_>>()
+      let shown = series.shown(depth, hangs, is_narrow);
+      shown.map(percent).collect::<Vec<_>>()
    };
+   let numbers = |series: Series, depth: f32, hangs: bool| of_a_piece(series, depth, hangs, false);
    assert_eq!(straight.count(), 14);
    assert_eq!(numbers(straight, 0.0, false), []);
    assert_eq!(numbers(straight, 0.05, false), [(0, 50)]);
@@ -83,7 +85,8 @@ fn it_says_which_pictures_lie_over_each_other() {
    // Below the edge the pictures of the shadow come first, one of them fades
    // away while the next one comes.
    assert_eq!(numbers(straight, 0.0, true), []);
-   assert_eq!(numbers(straight, 0.05, true), [(10, 20), (0, 50)]);
+   assert_eq!(numbers(straight, 0.05, true), [(10, 20)], "no drips yet");
+   assert_eq!(numbers(straight, 0.25, true), [(10, 100), (2, 50)]);
    assert_eq!(numbers(straight, 0.65, true), [
       (11, 40),
       (12, 60),
@@ -91,6 +94,18 @@ fn it_says_which_pictures_lie_over_each_other() {
       (6, 50)
    ]);
    assert_eq!(numbers(straight, 1.0, true), [(13, 100), (9, 100)]);
+   // A narrow piece does without a picture that is hardly there, and without
+   // the one below it when it is nearly there.
+   assert_eq!(of_a_piece(straight, 0.65, false, true), [(5, 100), (6, 50)]);
+   assert_eq!(of_a_piece(straight, 0.608, false, true), [(5, 100)]);
+   assert_eq!(of_a_piece(straight, 0.695, false, true), [(6, 100)]);
+   assert_eq!(of_a_piece(straight, 0.735, true, true), [
+      (12, 100),
+      (6, 100),
+      (7, 35)
+   ]);
+   assert_eq!(of_a_piece(straight, 0.005, true, true), []);
+   assert_eq!(of_a_piece(straight, 1.0, true, true), [(13, 100), (9, 100)]);
    // On a round corner the picture after the stages is what the first one lacks
    // to be the second one.
    let round = Series {

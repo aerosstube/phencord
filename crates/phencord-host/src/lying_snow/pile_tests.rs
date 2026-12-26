@@ -104,7 +104,7 @@ fn it_never_jumps() {
       let change = std::iter::zip(&before, &now).map(|(before, now)| (now - before).abs());
       // Its own way in that time, and what the pieces are rounded by.
       let most = change.fold(0.0, f32::max);
-      assert!(most < 1.0 / 160.0 + ALIKE + 0.012, "{most}");
+      assert!(most < 1.0 / 160.0 + ONE_PIECE + 0.012, "{most}");
       before = now;
       if pile.is_full() {
          return;
@@ -228,7 +228,7 @@ fn nobody_has_to_draw_a_thousand_pieces() {
       pile.grow(TIME_TO_GROW / 24.0);
    }
    let pieces = pile.stretches(SIZE[0]).len();
-   assert!((60..=MOST_PIECES).contains(&pieces), "{pieces}");
+   assert!((40..=MOST_PIECES).contains(&pieces), "{pieces}");
    // They still cover all of the snow, one after the other.
    for two in pile.stretches(SIZE[0]).windows(2) {
       assert_eq!(two[0].to, two[1].from);

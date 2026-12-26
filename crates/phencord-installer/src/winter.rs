@@ -4,8 +4,10 @@
 //! pile while it grows.
 
 use std::{
-   f32::consts::TAU,
-   sync::Arc,
+   sync::{
+      Arc,
+      LazyLock,
+   },
    time::Instant,
 };
 
@@ -15,6 +17,7 @@ use gpui::{
    Corners,
    Pixels,
    RenderImage,
+   SharedString,
    TransformationMatrix,
    Window,
    fill,
@@ -175,23 +178,18 @@ impl Look {
 
 /// Opacity of a falling flake after fading out in front of the `words` boxes
 /// (left, top, right, bottom in pixels of the window).
-pub(crate) fn flake_alpha(
-   [x, y]: [f32; 2],
-   radius: f32,
-   base_alpha: f32,
-   words: &[[f64; 4]],
-) -> f32 {
+pub(crate) fn flake_alpha([x, y]: [f32; 2], half: f32, words: &[[f64; 4]]) -> f32 {
    let near = words
       .iter()
       .map(|&[left, top, right, bottom]| {
          let [x, y] = [f64::from(x), f64::from(y)];
          let dx = (left - x).max(x - right).max(0.0);
          let dy = (top - y).max(y - bottom).max(0.0);
-         dx.hypot(dy) as f32 - radius
+         dx.hypot(dy) as f32 - half
       })
       .fold(f32::MAX, f32::min);
    let clear = (near / 30.0).clamp(0.0, 1.0);
-   base_alpha * clear * clear * (3.0 - 2.0 * clear)
+   clear * clear * (3.0 - 2.0 * clear)
 }
 
 impl Winter {
@@ -338,37 +336,33 @@ impl Winter {
       let [width, height] = [view.width as f32, view.height as f32];
       let dpr = view.dpr as f32;
       for fall in snow::snowfall(width, height) {
-         let ways = f64::from(fall.start) + self.time / f64::from(fall.time);
-         let part = ways.fract() as f32;
-         let turned = (f64::from(fall.turn) + self.time / f64::from(fall.turn_time)).fract() as f32;
-         let spin = (self.time * f64::from(fall.spin)).fract() as f32 * TAU;
-         let x = fall.from(ways as u32) + fall.lean * part + fall.swing * (turned * TAU).sin();
-         let y = part * fall.way - fall.radius;
-         let alpha = flake_alpha([x, y], fall.radius, fall.alpha, words);
-         if alpha < 0.02 || !(-fall.radius..width + fall.radius).contains(&x) {
+         let flake = fall.after(self.time);
+         let half = snow::KINDS[flake.kind].half;
+         let alpha = flake_alpha([flake.x, flake.y], half, words);
+         if alpha < 0.02 || !(-half..width + half).contains(&flake.x) {
             continue;
          }
-         // In whole pixels, so that all flakes of about one size share one
-         // picture. The rest of the place is in the matrix.
-         let side = (fall.radius * 2.6 * dpr).ceil().max(3.0);
-         let middle = [x * dpr, y * dpr];
+         // In whole pixels, so that all flakes of one size share one picture.
+         // The rest of the place is in the matrix.
+         let side = (half * 2.6 * dpr).ceil();
+         let middle = [flake.x * dpr, flake.y * dpr];
          let origin = middle.map(|at| (at - side / 2.0).round());
          let real = origin.map(|at| at + side / 2.0);
          let place =
             |[x, y]: [f32; 2]| point(gpui::ScaledPixels::from(x), gpui::ScaledPixels::from(y));
          let turn = TransformationMatrix::unit()
             .translate(place(middle))
-            .rotate(radians(spin))
+            .rotate(radians(flake.turned.0.atan2(flake.turned.1)))
             .translate(place(real.map(|at| -at)));
          let bounds = Bounds {
             origin: point(px(origin[0] / dpr), px(origin[1] / dpr)),
             size:   size(px(side / dpr), px(side / dpr)),
          };
-         let (name, drawing) = FLAKES[fall.kind];
+         let (name, drawing) = &FLAKES[flake.kind];
          let color = gpui::Hsla::from(rgb(0xF0F6FF)).opacity(alpha);
          let _ = window.paint_svg(
             bounds,
-            name.into(),
+            name.clone(),
             Some(drawing.as_bytes()),
             turn,
             color,
@@ -378,17 +372,22 @@ impl Winter {
    }
 }
 
-/// A flake has the radius 1, its picture reaches to 1.3.
-const FLAKES: [(&str, &str); 4] = [
-   ("flake-far", FAR),
-   ("flake-near", NEAR),
-   ("flake-star", STAR),
-   ("flake-close", CLOSE),
-];
-const FAR: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.3 -1.3 2.6 2.6"><defs><radialGradient id="a" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"><stop offset=".5"/><stop offset=".62" stop-opacity=".84"/><stop offset=".75" stop-opacity=".5"/><stop offset=".88" stop-opacity=".16"/><stop offset="1" stop-opacity="0"/></radialGradient></defs><circle r="1" fill="url(#a)"/></svg>"##;
-const NEAR: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.3 -1.3 2.6 2.6"><defs><radialGradient id="a" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"><stop offset=".65"/><stop offset=".74" stop-opacity=".84"/><stop offset=".825" stop-opacity=".5"/><stop offset=".91" stop-opacity=".16"/><stop offset="1" stop-opacity="0"/></radialGradient></defs><circle r="1" fill="url(#a)"/></svg>"##;
-const STAR: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.3 -1.3 2.6 2.6"><path d="M-.83 0H.83M-.415 -.719L.415 .719M.415 -.719L-.415 .719" stroke="#000" stroke-width=".34" stroke-linecap="round"/></svg>"##;
-const CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.3 -1.3 2.6 2.6"><defs><filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation=".09"/></filter></defs><path filter="url(#b)" d="M-.65 0H.65M-.325 -.563L.325 .563M.325 -.563L-.325 .563" stroke="#000" stroke-width=".34" stroke-linecap="round"/></svg>"##;
+/// A name and a drawing for every kind. No corner of a flake is farther than 1
+/// from its middle, and the picture reaches to 1.3.
+static FLAKES: LazyLock<Vec<(SharedString, String)>> = LazyLock::new(|| {
+   let draw = |(place, kind): (usize, &snow::Kind)| {
+      let corners: Vec<_> = kind
+         .outline()
+         .map(|[x, y]| format!("{x:.3} {y:.3}"))
+         .collect();
+      let drawing = format!(
+         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.3 -1.3 2.6 2.6"><path d="M{}Z"/></svg>"#,
+         corners.join("L")
+      );
+      (format!("flake-{place}").into(), drawing)
+   };
+   snow::KINDS.iter().enumerate().map(draw).collect()
+});
 
 /// The papers that can carry snow now, as they lie on the stage.
 pub fn papers(has_card: bool, has_tag: bool, sheet: Option<Spot>) -> [Option<Spot>; 3] {

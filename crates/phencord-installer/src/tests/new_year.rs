@@ -468,13 +468,11 @@ fn falling_snow_is_invisible_over_words() {
                let x = (left + (right - left) * f64::from(gx) / 8.0) as f32;
                let y = (top + (bottom - top) * f64::from(gy) / 8.0) as f32;
                for kind in &snow::KINDS {
-                  for radius in kind.radius {
-                     let alpha = flake_alpha([x, y], radius, 1.0, &boxes);
-                     assert_eq!(
-                        alpha, 0.0,
-                        "{view:?} pt=({x},{y}) r={radius} must be invisible over words"
-                     );
-                  }
+                  assert_eq!(
+                     flake_alpha([x, y], kind.half, &boxes),
+                     0.0,
+                     "{view:?} pt=({x},{y}) must be invisible over words"
+                  );
                }
             }
          }
@@ -485,7 +483,7 @@ fn falling_snow_is_invisible_over_words() {
          (100.0 * view.scale() + corner_x) as f32,
          (100.0 * view.scale() + corner_y) as f32,
       ];
-      assert!(flake_alpha(outside, 2.0, 1.0, &boxes) > 0.99);
+      assert!(flake_alpha(outside, 2.0, &boxes) > 0.99);
    }
 }
 

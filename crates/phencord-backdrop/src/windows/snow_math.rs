@@ -9,7 +9,13 @@ use crate::snow::{
    Fall,
    Field,
    Kind,
+   WIND,
 };
+
+/// What the wind changes in the matrix that all flakes are shown with, as its
+/// row, its column and its value. DWM multiplies places as rows with the
+/// matrix, so this adds a part of y to x.
+pub(super) const LEAN: (i32, i32, f32) = (1, 0, WIND);
 
 /// Pixel size and monitor DPI that define the built DirectComposition scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

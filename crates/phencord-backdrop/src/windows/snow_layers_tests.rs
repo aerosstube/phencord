@@ -39,7 +39,10 @@ fn shown_middle(spec: &FlakeSpec, side: u32, offset_y: f32, angle_deg: f32) -> [
    let (dx, dy) = (half - cx, half - cy);
    let x = spec.offset_x + cx + dx * cos - dy * sin;
    let y = offset_y + cy + dx * sin + dy * cos;
-   [x + WIND * y, y]
+   let (row, column, part) = LEAN;
+   let mut matrix = [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]];
+   matrix[row as usize][column as usize] = part;
+   [0, 1].map(|column| x * matrix[0][column] + y * matrix[1][column] + matrix[2][column])
 }
 
 fn assert_valid_repeat(anim: RepeatLinear) {

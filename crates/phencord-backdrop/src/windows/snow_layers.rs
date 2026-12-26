@@ -67,6 +67,7 @@ use windows::{
 pub(super) use super::snow_math::SceneKey;
 use super::snow_math::{
    FlakeSpec,
+   LEAN,
    RepeatLinear,
    SnowClock,
    kind_bitmap,
@@ -74,7 +75,6 @@ use super::snow_math::{
 use crate::snow::{
    Field,
    KINDS,
-   WIND,
 };
 
 fn build_repeat_anim(
@@ -171,8 +171,8 @@ impl SnowLayers {
          root.SetClip(&edge)?;
          let wind = dcomp.CreateVisual()?;
          let lean = dcomp.CreateMatrixTransform()?;
-         // The part of y that is added to x.
-         lean.SetMatrixElement2(1, 0, WIND)?;
+         let (row, column, part) = LEAN;
+         lean.SetMatrixElement2(row, column, part)?;
          wind.SetTransform(&lean)?;
          root.AddVisual(&wind, false, None::<&IDCompositionVisual>)?;
          target.SetRoot(&root)?;

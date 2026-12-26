@@ -369,8 +369,13 @@ fn pseudo_keys(
       .as_ref()
       .is_some_and(|style| !style.content_pick_paths.is_empty());
    let needs_key = effect(own).is_some() || has_picks;
-   let is_on_snow =
-      effect(own) == Some(PseudoEffect::Snowman) && effect(other) == Some(PseudoEffect::Snow);
+   let has_picture = |style: &ElementStyle| {
+      style.content_image_path.is_some() || !style.content_pick_paths.is_empty()
+   };
+   let has_snow = other.as_ref().is_some_and(|style| {
+      style.effect == Some(PseudoEffect::Snow) && !style.display_none && has_picture(style)
+   });
+   let is_on_snow = effect(own) == Some(PseudoEffect::Snowman) && has_snow;
    [
       needs_key.then(|| instance_key(is_before)).flatten(),
       is_on_snow.then(|| instance_key(!is_before)).flatten(),
@@ -1182,6 +1187,7 @@ mod tests {
       let with = |effect: Option<PseudoEffect>, picks: usize| {
          Some(ElementStyle {
             effect,
+            content_image_path: Some("/b.png".to_owned()),
             content_pick_paths: vec!["/a.png".to_owned(); picks],
             ..ElementStyle::default()
          })
@@ -1217,6 +1223,22 @@ mod tests {
          None
       ]]);
       assert_eq!(keys(None, with(man, 0)), [[None, None], [Some(2), None]]);
+      // It cannot be seen, or its picture is missing.
+      let hidden = with(snow, 0).map(|style| {
+         ElementStyle {
+            display_none: true,
+            ..style
+         }
+      });
+      let missing = with(snow, 0).map(|style| {
+         ElementStyle {
+            content_image_path: None,
+            ..style
+         }
+      });
+      for snow in [hidden, missing] {
+         assert_eq!(keys(snow, with(man, 0))[1], [Some(2), None]);
+      }
    }
 
    #[test]

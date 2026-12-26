@@ -43,7 +43,10 @@ pub(crate) use settings_click::{
    ask as ask_for_settings,
 };
 pub(crate) use snow::attach_snow_listeners;
-pub(crate) use snowman::attach_snowman_listeners;
+pub(crate) use snowman::{
+   attach_snowman_listeners,
+   can_see_the_mouse,
+};
 pub(super) use vec::strip_icon_interactivity;
 #[cfg(test)]
 use vec::{

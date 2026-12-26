@@ -137,8 +137,16 @@ unsafe extern "C" fn man_down_trampoline(
    }
 }
 
-/// Lets the snowman with this key see the mouse and feel clicks. Without the
-/// offsets of the listeners he only stands there.
+/// Whether a snowman would notice anything. Not on Linux, there nobody can ask
+/// Discord to draw him again either.
+pub(crate) fn can_see_the_mouse() -> bool {
+   SYMS
+      .get()
+      .is_some_and(|syms| syms.hitbox_is_hovered.is_some())
+      && crate::ui_tap::mouse_move_vec_off().is_some()
+}
+
+/// Lets the snowman with this key see the mouse and feel clicks.
 ///
 /// # Safety
 /// `inter` must be a live, exclusively owned `Interactivity` of a newly built

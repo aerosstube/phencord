@@ -25,6 +25,7 @@ pub(crate) use listen::{
    ask_for_settings,
    attach_snow_listeners,
    attach_snowman_listeners,
+   can_see_the_mouse,
 };
 #[cfg(target_os = "macos")] mod mac_window;
 mod node;

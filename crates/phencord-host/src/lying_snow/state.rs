@@ -70,7 +70,7 @@ impl SnowSettings {
       less_motion: false,
    };
 
-   fn is_live(self) -> bool {
+   pub(super) fn is_live(self) -> bool {
       self.lying && !self.less_motion
    }
 }

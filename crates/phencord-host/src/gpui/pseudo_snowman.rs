@@ -132,11 +132,16 @@ impl Builder {
       key: Option<u64>,
       snow: Option<u64>,
    ) -> Snowman {
-      let can_draw = self.sym.img_object_fit.is_some();
-      let (Some(key), Some(_), Some((size, unit)), true) = (key, snow, size_of(style), can_draw)
+      let can_move = self.sym.img_object_fit.is_some() && crate::ui_tap::can_see_the_mouse();
+      let (Some(key), Some(_), Some((size, unit)), true) = (key, snow, size_of(style), can_move)
       else {
          return Snowman::IsAPicture;
       };
+      match lying_snow::men_move() {
+         Some(true) => {},
+         Some(false) => return Snowman::IsAPicture,
+         None => return Snowman::IsNotThereYet,
+      }
       let sheet = match pictures::snowman() {
          Parts::Here(sheet) => sheet,
          Parts::Soon => return Snowman::IsNotThereYet,

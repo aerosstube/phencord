@@ -221,6 +221,12 @@ pub(crate) fn on_mouse_exit(window: usize) {
    follow(STORE.with_borrow_mut(|store| store.on_mouse_exit(window, Instant::now())));
 }
 
+/// Whether snowmen move, `None` while nobody knows the settings yet.
+pub(crate) fn men_move() -> Option<bool> {
+   let is_known = !SETTINGS_AWAITED.load(Ordering::Acquire);
+   is_known.then(|| current_settings().is_live())
+}
+
 /// Called on Discord's UI thread when building a `-phencord-effect: snowman`
 /// pseudo-element. `pile` is the snow on the same panel. `None` when he does
 /// not move, then he is the picture of the theme.
@@ -351,5 +357,20 @@ mod tests {
       if !phencord_backdrop::prefers_less_motion() {
          assert!(depth_with(true) < 0.1, "it begins with nothing");
       }
+   }
+
+   #[test]
+   fn nobody_moves_before_the_settings_are_known_or_without_snow() {
+      let _lock = crate::plugins::api::THEME_TEST_LOCK
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      on_theme_rules_changed(false);
+      on_theme_rules_changed(true);
+      assert_eq!(men_move(), None);
+      sync_settings(false, true);
+      assert_eq!(men_move(), Some(false));
+      sync_settings(true, true);
+      assert_eq!(men_move(), Some(!phencord_backdrop::prefers_less_motion()));
+      on_theme_rules_changed(false);
    }
 }

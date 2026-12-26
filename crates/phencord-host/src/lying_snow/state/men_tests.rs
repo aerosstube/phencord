@@ -174,7 +174,7 @@ fn he_turns_his_head_thirty_times_a_second_at_most() {
    assert_eq!(room.run(Duration::from_secs(600)), 0, "he is done");
    // The mouse leaves the window, and he looks ahead again.
    let now = room.now;
-   room.store.on_mouse_exit(WINDOW, now);
+   room.store.on_mouse_exit(WINDOW, now, ON, true);
    assert!(room.run(Duration::from_secs(1)) > 2);
    assert_eq!(room.shapes(), Snowman::new().shapes());
 }
@@ -209,6 +209,123 @@ fn a_click_on_him_is_his_and_no_other_one() {
    assert_eq!(room.shapes(), Snowman::new().shapes());
 }
 
+/// How high the middle of a body is, less than 0 is up.
+fn body(shapes: &[Shape]) -> Option<f32> {
+   shapes.iter().find_map(|shape| {
+      match shape {
+         Shape::Picture {
+            part: Part::Body,
+            at,
+            ..
+         } => Some(at[1]),
+         _ => None,
+      }
+   })
+}
+
+#[test]
+fn time_before_he_is_touched_does_not_count() {
+   // Somebody works in another program, comes back and swings through him. Only
+   // on a Mac the snow hears of that at once. Or he reads for a while, and
+   // nothing is drawn as long as nothing moves.
+   for (in_front, on_a_mac) in [(false, true), (false, false), (true, false)] {
+      let mut room = Room::new(ON);
+      room.mouse(point(-90.0, -20.0));
+      room.run(Duration::from_secs(1));
+      if on_a_mac {
+         room.store.on_foreground_changed(room.now, ON, false);
+      }
+      for _ in 0..3 {
+         room.now += Duration::from_secs(5);
+         if !in_front {
+            room.store.on_timer(room.now, ON, false);
+         }
+      }
+      if on_a_mac {
+         room.store.on_foreground_changed(room.now, ON, true);
+      }
+      room.mouse(point(-90.0, -20.0));
+      room.mouse(point(30.0, -20.0));
+      assert_eq!(body(&room.shapes()), None);
+      room.run(Duration::from_millis(2900));
+      assert_eq!(body(&room.shapes()), None, "he lies there");
+      room.run(Duration::from_secs(3));
+      assert!(body(&room.shapes()).is_some());
+   }
+
+   // While he lies there, somebody clicks on the one in another message box.
+   let mut room = Room::new(ON);
+   let other = |room: &mut Room| {
+      let (plan, _) = room.store.prepare_man(4, Some(3), room.now, ON, true);
+      body(&plan.unwrap().shapes).unwrap()
+   };
+   let stands = other(&mut room);
+   room.mouse(point(-90.0, -20.0));
+   room.mouse(point(30.0, -20.0));
+   room.run(Duration::from_secs(2));
+   room.now += Duration::from_secs(1);
+   let input = ManInput {
+      key: 4,
+      ..room.input(point(0.0, -10.0), 1)
+   };
+   assert!(room.store.on_man_clicked(input, room.now, ON, true).0);
+   room.now += FRAME;
+   let up = stands - other(&mut room);
+   assert!((1.0..4.0).contains(&up), "his first step is {up}");
+}
+
+#[test]
+fn only_a_mouse_at_the_snow_costs_time() {
+   let mut room = Room::new(ON);
+   let before = room.store.clock;
+   let far = MouseMoveInput {
+      key:           PILE,
+      window:        WINDOW,
+      phase:         1,
+      pos:           [500.0, 200.0],
+      bounds:        BAR,
+      content_mask:  [0.0, 0.0, 2000.0, 2000.0],
+      edge_pts:      18.0,
+      edge_ratio:    18.0 / 33.0,
+      is_hovered:    false,
+      settings_open: false,
+   };
+   for i in 0..20 {
+      room.now += FRAME;
+      for phase in [0, 1] {
+         let pos = [500.0 + i as f32, 200.0];
+         let input = MouseMoveInput { phase, pos, ..far };
+         room.store.on_mouse_move(input, room.now, ON, true);
+      }
+   }
+   assert_eq!(room.store.clock, before);
+}
+
+#[test]
+fn a_mouse_that_leaves_wakes_nobody_in_the_background() {
+   let mut room = Room::new(ON);
+   room.mouse(point(-140.0, -100.0));
+   room.run(Duration::from_secs(1));
+   assert_ne!(room.shapes(), Snowman::new().shapes(), "he looks at it");
+   let out = room.store.on_mouse_exit(WINDOW, room.now, ON, false);
+   assert_eq!(out, NOTHING);
+}
+
+#[test]
+fn a_change_that_comes_too_early_is_drawn_with_the_next_frame() {
+   let mut room = Room::new(ON);
+   let start = room.now;
+   assert!(room.store.on_visual_change(start, true).repaint);
+   let early = start + Duration::from_millis(5);
+   let out = room.store.on_visual_change(early, true);
+   let TimerAction::Schedule(pause) = out.timer else {
+      panic!("{out:?}");
+   };
+   assert!(!out.repaint && early + pause <= start + FRAME);
+   let next = room.store.on_timer(early + pause, ON, true);
+   assert!(next.repaint && next.timer == TimerAction::Keep, "{next:?}");
+}
+
 #[test]
 fn the_mouse_shows_that_he_can_be_clicked() {
    let mut room = Room::new(ON);
@@ -217,7 +334,7 @@ fn the_mouse_shows_that_he_can_be_clicked() {
    assert!(room.draw(ON).unwrap().is_under_mouse);
    let mut input = room.input(point(1.0, -10.0), 1);
    input.is_hovered = false;
-   let now = room.now;
+   let now = room.now + FRAME;
    assert!(room.store.on_mouse_near_man(input, now, ON, true).repaint);
    assert!(
       !room.draw(ON).unwrap().is_under_mouse,
@@ -235,7 +352,7 @@ fn a_swing_knocks_him_over_and_he_comes_back() {
    assert!(!has(&plan.shapes, Part::Body) && has(&plan.shapes, Part::Hat));
    assert!(plan.grains.len() > 40);
    let now = room.now;
-   room.store.on_mouse_exit(WINDOW, now);
+   room.store.on_mouse_exit(WINDOW, now, ON, true);
    // Everything falls, then nothing happens for a while, and then he comes.
    assert!(room.run(Duration::from_millis(1600)) > 30);
    let quiet = room.run(Duration::from_secs(1));
@@ -275,6 +392,50 @@ fn he_stands_on_firm_snow() {
    );
    assert!(depth_at(&stretches, man - 60.0) < 0.2);
    assert!(room.store.men[&MAN].man.stands());
+}
+
+#[test]
+fn where_he_fell_the_snow_is_loose() {
+   let mut room = Room::new(ON);
+   let edge = BAR[1] + 18.0;
+   let man = BOX[0] + BOX[2] / 2.0 - BAR[0];
+   let depth = |room: &Room| room.store.piles[&PILE].pile.depth_at(man, BAR[2]);
+   let swing = |room: &mut Room| {
+      room.mouse(point(-90.0, -20.0));
+      room.mouse(point(30.0, -20.0));
+   };
+   swing(&mut room);
+   room.mouse([700.0, edge - 4.0]);
+   room.mouse([890.0, edge - 4.0]);
+   assert!(depth(&room) < 0.05, "{}", depth(&room));
+   room.run(Duration::from_millis(5300));
+   assert!(room.store.men[&MAN].man.stands());
+   let young = depth(&room);
+   assert!((0.3..0.75).contains(&young), "{young}");
+   // What he was made of falls on it.
+   swing(&mut room);
+   assert!(depth(&room) > 0.8, "{}", depth(&room));
+}
+
+#[test]
+fn the_snow_under_him_is_firm_as_soon_as_he_stands() {
+   let mut room = Room::new(ON);
+   room.mouse(point(-90.0, -20.0));
+   room.mouse(point(30.0, -20.0));
+   // The mouse rests while he gets up and the snow comes back.
+   let end = room.now + Duration::from_secs(40);
+   while room.now < end {
+      room.now += Duration::from_millis(100);
+      room.store.on_timer(room.now, ON, true);
+   }
+   assert!(room.store.men[&MAN].man.stands());
+   let edge = BAR[1] + 18.0;
+   room.mouse([700.0, edge - 4.0]);
+   room.mouse([880.0, edge - 4.0]);
+   let man = BOX[0] + BOX[2] / 2.0 - BAR[0];
+   let pile = &room.store.piles[&PILE].pile;
+   let depths = [man, man - 60.0].map(|x| pile.depth_at(x, BAR[2]));
+   assert!(depths[0] > 0.7 && depths[1] < 0.2, "{depths:?}");
 }
 
 #[test]

@@ -22,12 +22,18 @@ pub(super) struct PileEntry {
    pub(super) pile:       Pile,
    pub(super) last_seen:  Instant,
    pub(super) access_seq: u64,
-   /// Where the edge begins in the window.
-   pub(super) left:       f32,
+   /// Where the edge begins in the window, once the mouse has moved.
+   pub(super) left:       Option<f32>,
    pub(super) width:      f32,
    pub(super) edge:       f32,
-   /// Where a snowman stands on it.
-   pub(super) man:        Option<f32>,
+}
+
+impl PileEntry {
+   /// The pile and where it begins in the window, when both is known.
+   pub(super) fn placed(&mut self) -> Option<(&mut Self, f32)> {
+      let left = self.left.filter(|_| self.width > 0.0)?;
+      Some((self, left))
+   }
 }
 
 impl SnowStore {
@@ -68,10 +74,9 @@ impl SnowStore {
             pile,
             last_seen: now,
             access_seq: seq,
-            left: 0.0,
+            left: None,
             width,
             edge: edge_default,
-            man: None,
          });
       }
       let entry = self.piles.get_mut(&key).expect("just inserted");

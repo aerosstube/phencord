@@ -218,7 +218,11 @@ pub(crate) fn on_mouse_move(input: MouseMoveInput) {
 
 /// Called on Discord's UI thread from the `mouse_exit_listeners` trampoline.
 pub(crate) fn on_mouse_exit(window: usize) {
-   follow(STORE.with_borrow_mut(|store| store.on_mouse_exit(window, Instant::now())));
+   let settings = current_settings();
+   follow(STORE.with_borrow_mut(|store| {
+      flush_pending_clear(store);
+      store.on_mouse_exit(window, Instant::now(), settings, is_in_front(settings))
+   }));
 }
 
 /// Whether snowmen move, `None` while nobody knows the settings yet.

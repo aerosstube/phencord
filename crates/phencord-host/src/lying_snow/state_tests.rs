@@ -395,6 +395,86 @@ fn snow_that_is_still_on_the_screen_outlives_every_pause() {
 }
 
 #[test]
+fn what_comes_up_after_a_pause_is_as_deep_as_the_rest() {
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   let mut depth = |key: u64, at: Duration, in_front: bool| {
+      let (plan, _) = store.prepare_frame(key, None, 16.0, t0 + at, BOTH_ON, in_front);
+      depth_of(plan)
+   };
+   for at in 0..=30 {
+      depth(1, ms(100 * at), true);
+   }
+   // Snow waits in the background, also what is new there.
+   let before = depth(1, sec(4), false);
+   assert!((0.3..0.45).contains(&before), "{before}");
+   for (key, at, in_front) in [(2, 400, false), (3, 800, true)] {
+      let new = depth(key, sec(at), in_front);
+      assert!((new - before).abs() < 0.01, "{key}: {new} next to {before}");
+   }
+}
+
+#[test]
+fn in_the_background_snow_only_comes_down() {
+   let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)];
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   let _ = store.prepare_frame(1, None, 16.0, t0, BOTH_ON, true);
+   for (at, y) in [(0, 460.0), (16, 580.0)] {
+      let now = t0 + sec(5) + ms(at);
+      dispatch_move_all(&mut store, &panel, 0x1, [250.0, y], now);
+   }
+   // How deep it is where nobody was, and what flies.
+   let look = |store: &mut SnowStore, now: Instant| {
+      let (plan, _) = store.prepare_frame(1, None, 16.0, now, BOTH_ON, false);
+      let plan = plan.unwrap();
+      let SnowStretches::Clipped { stretches, .. } = plan.stretches else {
+         panic!("the mouse went through it");
+      };
+      (stretches[0].depth, plan.grains.len())
+   };
+   let mut now = t0 + sec(5) + ms(16);
+   let (depth, grains) = look(&mut store, now);
+   assert!((0.4..0.7).contains(&depth) && grains > 10);
+   let mut pictures = 0;
+   for _ in 0..200 {
+      now += GRAIN_FRAME_INTERVAL;
+      pictures += usize::from(store.on_timer(now, BOTH_ON, false).repaint);
+   }
+   assert!((20..150).contains(&pictures), "{pictures}");
+   assert_eq!(look(&mut store, now), (depth, 0));
+}
+
+#[test]
+fn the_last_picture_comes_although_the_mouse_was_faster() {
+   let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)]; // edge at y = 516
+   for leaves in [false, true] {
+      let mut store = SnowStore::new();
+      let t0 = Instant::now();
+      let _ = store.prepare_frame(1, None, 16.0, t0, BOTH_ON, true);
+      dispatch_move_all(&mut store, &panel, 0x1, [200.0, 400.0], t0);
+      let almost = t0 + FULL_AFTER - ms(50);
+      assert!(store.on_timer(almost, BOTH_ON, true).repaint);
+      let (plan, _) = store.prepare_frame(1, None, 16.0, almost, BOTH_ON, true);
+      assert!(depth_of(plan) < 1.0);
+      // It leaves the window, or it is just above the snow and takes nothing.
+      // By now the pile is full.
+      let now = t0 + FULL_AFTER + ms(50);
+      if leaves {
+         let out = store.on_mouse_exit(0x1, now, BOTH_ON, true);
+         assert!(!out.repaint && out.timer != TimerAction::Cancel, "{out:?}");
+      } else {
+         let above = [210.0, 516.0 - 19.9];
+         assert!(!dispatch_move_all(&mut store, &panel, 0x1, above, now));
+      }
+      assert!(store.on_timer(now + ms(20), BOTH_ON, true).repaint);
+      let (plan, _) = store.prepare_frame(1, None, 16.0, now + ms(20), BOTH_ON, true);
+      assert_eq!(depth_of(plan), 1.0);
+      assert!(!store.on_timer(now + ms(60), BOTH_ON, true).repaint);
+   }
+}
+
+#[test]
 fn snow_that_hears_the_mouse_is_not_forgotten() {
    let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)]; // edge at y = 516
    let mut store = SnowStore::new();
@@ -456,7 +536,7 @@ fn multi_pile_segment_sweeps_fast_mouse_and_exit_clears_segment() {
 
    // Exit and re-enter above panel B, then fast vertical jump from y=460 to
    // y=580 across panel B.
-   store.on_mouse_exit(0x1, t0 + sec(600));
+   store.on_mouse_exit(0x1, t0 + sec(600), BOTH_ON, true);
    let _ = dispatch_move_all(
       &mut store,
       &keys,
@@ -500,7 +580,7 @@ fn multi_pile_segment_sweeps_fast_mouse_and_exit_clears_segment() {
 
    // Mouse exit clears window cursor: re-entering on the far side of panel A
    // must NOT draw a phantom segment across panel A.
-   store.on_mouse_exit(0x1, t0 + sec(600));
+   store.on_mouse_exit(0x1, t0 + sec(600), BOTH_ON, true);
    let after_exit = dispatch_move_all(&mut store, &keys, 0x1, [200.0, 514.0], t0 + sec(601));
    assert!(!after_exit, "re-entry after MouseExit must not sweep");
    let (plan_a2, _) = store.prepare_frame(1, None, 16.0, t0 + sec(601), BOTH_ON, true);

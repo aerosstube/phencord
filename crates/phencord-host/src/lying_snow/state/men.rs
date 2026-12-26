@@ -27,6 +27,7 @@ use super::{
    SnowStore,
    TickOutcome,
    TimerAction,
+   memory::PileEntry,
 };
 
 /// There is one for every message box on the screen.
@@ -45,7 +46,8 @@ pub(super) struct ManEntry {
    /// The snow that flies off him.
    loose:     Loose,
    last_seen: Instant,
-   /// The pile he stands on, and where.
+   /// The pile he stands on, and the place in the window, once the mouse has
+   /// moved.
    pile:      Option<u64>,
    place:     Option<f32>,
    is_under:  bool,
@@ -109,7 +111,7 @@ impl SnowStore {
       if !settings.is_live() {
          return (None, mode_timer);
       }
-      self.advance_fall(now);
+      self.advance(now, in_front);
       if !self.men.contains_key(&key) {
          while self.men.len() >= MOST_MEN {
             let oldest = self.men.iter().min_by_key(|(_, entry)| entry.last_seen);
@@ -117,7 +119,7 @@ impl SnowStore {
             self.men.remove(&oldest);
          }
          let snowed_for = self
-            .snowed_for(now)
+            .snowed_for()
             .map_or(f32::MAX, |time| time.as_secs_f32());
          let man = if snowed_for < COMES_AFTER {
             Snowman::coming(COMES_AFTER - snowed_for)
@@ -132,7 +134,6 @@ impl SnowStore {
             place: None,
             is_under: false,
          });
-         self.last_fall.get_or_insert(now);
       }
       let entry = self.men.get_mut(&key).expect("just inserted");
       entry.last_seen = now;
@@ -167,12 +168,13 @@ impl SnowStore {
          return NOTHING;
       }
       let (from, time) = self.mouse.read_bubble(input.window, input.pos, now);
+      self.advance(now, in_front);
       let Some(entry) = self.men.get_mut(&input.key) else {
          return NOTHING;
       };
       entry.last_seen = now;
       let is_covered = point_in_rect(input.pos, input.bounds) && !input.is_hovered;
-      let was_under = entry.is_under;
+      let (was_under, stood) = (entry.is_under, entry.man.stands());
       let is_new = if input.settings_open || is_covered {
          entry.man.mouse_left();
          entry.is_under = false;
@@ -184,27 +186,24 @@ impl SnowStore {
          entry.is_under = entry.man.is_at(to);
          is_new
       };
-      let is_new = is_new || was_under != entry.is_under;
-      let stands = entry.man.stands();
-      let pile = entry.pile.and_then(|key| self.piles.get_mut(&key));
-      if let Some(pile) = pile.filter(|pile| pile.width > 0.0) {
-         let man = input.bounds[0] + input.bounds[2] / 2.0 - pile.left;
-         if pile.man.is_some() && !stands {
-            pile.pile.catch(man, pile.width);
+      let place = input.bounds[0] + input.bounds[2] / 2.0;
+      entry.place = Some(place);
+      let has_fallen = stood && !entry.man.stands();
+      let is_other_cursor = was_under != entry.is_under;
+      if let Some(pile) = entry.pile.filter(|_| has_fallen) {
+         if let Some((pile, left)) = self.piles.get_mut(&pile).and_then(PileEntry::placed) {
+            pile.pile.catch(place - left, pile.width);
          }
-         pile.man = stands.then_some(man);
-         entry.place = Some(man);
+      }
+      if is_other_cursor || is_new && self.is_lively() {
+         return self.on_visual_change(now, in_front);
       }
       if !is_new {
          return NOTHING;
       }
-      self.last_fall.get_or_insert(now);
-      if self.is_lively() {
-         return self.on_visual_change(now, in_front);
-      }
       // Turning the head can wait a moment.
       TickOutcome {
-         repaint: was_under != self.men[&input.key].is_under,
+         repaint: false,
          timer:   self.plan_timer(now, in_front),
       }
    }
@@ -225,6 +224,7 @@ impl SnowStore {
       if !settings.is_live() || !input.is_usable() || !input.is_hovered || input.settings_open {
          return (false, nothing);
       }
+      self.advance(now, in_front);
       let at = input.local(input.pos);
       let Some(entry) = self.men.get_mut(&input.key) else {
          return (false, nothing);
@@ -232,30 +232,34 @@ impl SnowStore {
       if !entry.man.click(at, &mut entry.loose) {
          return (false, nothing);
       }
-      self.last_fall.get_or_insert(now);
       (true, self.on_visual_change(now, in_front))
    }
 
-   /// Whether one of them turns his head back.
+   /// Whether it was over one of them.
    pub(super) fn men_lose_the_mouse(&mut self) -> bool {
-      let mut is_new = false;
+      let mut was_under = false;
       for entry in self.men.values_mut() {
          entry.man.mouse_left();
-         is_new |= entry.is_under || entry.man.is_looking_around();
-         entry.is_under = false;
+         was_under |= std::mem::take(&mut entry.is_under);
       }
-      is_new
+      was_under
+   }
+
+   /// Where in the window somebody stands on this pile.
+   pub(super) fn man_on(&self, pile: u64) -> Option<f32> {
+      let mut men = self.men.values();
+      let man = men.find(|entry| entry.pile == Some(pile) && entry.man.stands())?;
+      man.place
    }
 
    pub(super) fn men_pass(&mut self, time: f32) {
       for entry in self.men.values_mut() {
-         let pile = entry.pile.and_then(|key| self.piles.get(&key));
-         let place = entry.place;
+         let pile = entry.pile.and_then(|key| self.piles.get_mut(&key));
+         let pile = pile.and_then(PileEntry::placed).zip(entry.place);
          let top = |x: f32| {
-            let depth = match (pile, place) {
-               (Some(pile), Some(man)) => pile.pile.depth_at(man + x, pile.width),
-               _ => 1.0,
-            };
+            let depth = pile.as_ref().map_or(1.0, |((pile, left), man)| {
+               pile.pile.depth_at(man - left + x, pile.width)
+            });
             EDGE - SNOW * depth
          };
          entry.loose.fall(time);
@@ -274,18 +278,9 @@ impl SnowStore {
       self.men.values().any(|entry| entry.man.is_looking_around())
    }
 
-   /// Whether time has to be counted for one of them.
-   pub(super) fn any_man_is_busy(&self) -> bool {
-      self.any_man_looks_around() || self.men.values().any(|e| e.man.wakes_in().is_some())
-   }
-
-   pub(super) fn next_man_wakes_in(&self, now: Instant) -> Option<Duration> {
-      let counted = self
-         .last_fall
-         .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+   pub(super) fn next_man_wakes_in(&self) -> Option<Duration> {
       let wakes = self.men.values().filter_map(|entry| entry.man.wakes_in());
-      let next = wakes.min_by(f32::total_cmp)?;
-      Some(Duration::from_secs_f32(next).saturating_sub(counted))
+      wakes.min_by(f32::total_cmp).map(Duration::from_secs_f32)
    }
 }
 

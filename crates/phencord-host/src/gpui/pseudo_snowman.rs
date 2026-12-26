@@ -10,7 +10,7 @@ use phencord_themes::{
 use super::{
    builder::Builder,
    pseudo_snow::{
-      ROUNDER,
+      ROUND,
       set_top_left,
    },
    raw_div::RawDiv,
@@ -252,8 +252,7 @@ impl Builder {
                   set_top_left(s, top, left);
                   s.width(encode_length(long(radius[0] * 2.0)));
                   s.height(encode_length(long(radius[1] * 2.0)));
-                  let round = radius[0].min(radius[1]) * scale * ROUNDER;
-                  s.corner_radii(round, round, round, round);
+                  s.corner_radii(ROUND, ROUND, ROUND, ROUND);
                   s.bg([hue, saturation, light, alpha * opacity]);
                })
             },

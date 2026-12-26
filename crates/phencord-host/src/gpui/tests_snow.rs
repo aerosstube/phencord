@@ -28,6 +28,7 @@ use super::{
       FILE_IMG_TEST_LOCK,
       reset_unknown_shape_for_tests,
    },
+   pseudo_snow::ROUND,
    pseudo_snowman::size_of,
    raw_div::{
       RawAnyElement,
@@ -465,7 +466,7 @@ fn snow_clipped_stretches_and_grains_place_frames_shifted_images_and_white_dots(
       assert_eq!(read_u64(dot, STYLE.inset), gpui_px(16.0 + g0.y - r));
       assert_eq!(read_u64(dot, STYLE.size), gpui_px(r * 2.0));
       assert_eq!(read_u64(dot, STYLE.size + 8), gpui_px(r * 2.0));
-      assert_eq!(read_u64(dot, STYLE.corner_radii), gpui_px(r * 4.0));
+      assert_eq!(read_u64(dot, STYLE.corner_radii), gpui_px(ROUND));
       let hsla = unsafe {
          dot.as_ptr()
             .add(STYLE.background + 8)
@@ -655,17 +656,21 @@ fn a_snowman_is_drawn_in_the_place_of_his_picture() {
    assert_eq!(read_u64(&c.div_styles[1], STYLE.size), rem(73.0));
    assert_eq!(read_u64(&c.img_styles[0], STYLE.size), rem(200.0));
 
-   // So is the snow that flies off him.
+   // So is the snow that flies off him, and it is round however large he is.
    let grain = crate::lying_snow::test_helpers::sample_grains()[0];
    let r = grain.radius;
    plan.grains = vec![grain];
-   let c = draw(&plan, 126.0);
-   let dot = c.div_styles.last().unwrap();
-   let left = 23.0 + (grain.x - r) * 2.0;
-   assert_eq!(read_u64(dot, STYLE.inset + 24), rem(left));
-   assert_eq!(read_u64(dot, STYLE.size), rem(r * 4.0));
-   assert_eq!(read_u64(dot, STYLE.size + 8), rem(r * 4.0));
-   assert!(read_u64(dot, STYLE.corner_radii) >= gpui_px(r * 2.0));
+   for scale in [2.0, 12.0] {
+      let c = draw(&plan, 63.0 * scale);
+      let dot = c.div_styles.last().unwrap();
+      let left = 23.0 + (grain.x - r) * scale;
+      assert_eq!(read_u64(dot, STYLE.inset + 24), rem(left));
+      assert_eq!(read_u64(dot, STYLE.size), rem(r * 2.0 * scale));
+      assert_eq!(read_u64(dot, STYLE.size + 8), rem(r * 2.0 * scale));
+      let corner = f32::from_bits((read_u64(dot, STYLE.corner_radii) >> 32) as u32);
+      // Discord may show it three times as large.
+      assert!(corner >= r * scale * 3.0, "{corner} at {scale}");
+   }
 
    // Without a size there is no place for him.
    assert!(size_of(&ElementStyle::default()).is_none());

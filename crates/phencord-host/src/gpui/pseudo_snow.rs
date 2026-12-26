@@ -57,9 +57,9 @@ pub(super) fn set_top_left(s: &mut StyleMut<'_>, top: LengthVal, left: LengthVal
 /// goes on a bit into the next one.
 const OVERLAP: f32 = 1.0 / 32.0;
 
-/// Discord makes a corner no rounder than half of the side, so a dot stays
-/// round with every zoom.
-pub(super) const ROUNDER: f32 = 4.0;
+/// The radius for the corners of a dot, in points. Discord makes a corner no
+/// rounder than half of the side, so that is a circle of any size.
+pub(super) const ROUND: f32 = 1000.0;
 
 /// Snow of one depth.
 struct Piece {
@@ -334,8 +334,7 @@ impl Builder {
             s.position(POSITION_ABSOLUTE);
             set_top_left(s, top, left);
             s.size(side, side);
-            let round = r * ROUNDER;
-            s.corner_radii(round, round, round, round);
+            s.corner_radii(ROUND, ROUND, ROUND, ROUND);
             s.bg([0.0, 0.0, 1.0, grain.alpha.min(1.0)]);
          });
          div = self.push_div(div, dot);

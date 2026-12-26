@@ -481,7 +481,12 @@ fn what_flies_is_gone_from_the_last_picture_and_then_time_stands_still() {
    let last = last.expect("they fall down");
    assert!(last > 20);
 
-   for how in ["a frame", "the mouse leaves", "Discord goes away"] {
+   for how in [
+      "a frame",
+      "a frame, and nobody asks again",
+      "the mouse leaves",
+      "Discord goes away",
+   ] {
       let in_front = how == "Discord goes away";
       let mut store = swept();
       for frame in 1..last {
@@ -497,15 +502,17 @@ fn what_flies_is_gone_from_the_last_picture_and_then_time_stands_still() {
             out.timer
          },
       };
-      if how != "a frame" {
+      if !how.starts_with("a frame") {
          assert_ne!(timer, TimerAction::Cancel, "the last grain stays: {how}");
          assert!(
             store.on_timer(at(last + 1), BOTH_ON, false).repaint,
             "{how}"
          );
       }
-      let rest = store.on_timer(at(last + 9), BOTH_ON, false);
-      assert_eq!((rest.repaint, rest.timer), (false, TimerAction::Keep));
+      if !how.ends_with("nobody asks again") {
+         let rest = store.on_timer(at(last + 9), BOTH_ON, false);
+         assert_eq!((rest.repaint, rest.timer), (false, TimerAction::Keep));
+      }
 
       // Not every system tells when Discord is in front again, and until then
       // no snow falls.
@@ -856,6 +863,48 @@ fn only_a_view_with_snow_that_changed_is_drawn_again() {
    assert_eq!(last, [10]);
    let (plan, _) = store.prepare_frame(1, None, 16.0, now, LYING_ONLY, true);
    assert_eq!(depth_of(plan), 1.0);
+}
+
+#[test]
+fn what_flies_is_drawn_in_every_frame_behind_other_windows_too() {
+   let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)];
+   let mut store = SnowStore::new();
+   let mut now = Instant::now();
+   draw_views(&mut store, &[1], now, LYING_ONLY);
+   for y in [460.0, 580.0] {
+      now += ms(20);
+      dispatch_move_all_with(&mut store, &panel, 0x1, [250.0, y], now, LYING_ONLY);
+   }
+   // Nothing grows there, so it is only for the grains.
+   let mut frames = 0;
+   loop {
+      let _ = store.prepare_frame(1, None, 16.0, now, LYING_ONLY, false);
+      assert_eq!(store.stale_views(), Some(vec![]));
+      now += GRAIN_FRAME_INTERVAL;
+      if !store.on_timer(now, LYING_ONLY, false).repaint {
+         break;
+      }
+      assert_eq!(store.stale_views(), Some(vec![10]), "frame {frames}");
+      frames += 1;
+   }
+   assert!(frames > 20, "{frames}");
+}
+
+#[test]
+fn a_pile_is_drawn_once_more_when_it_is_full() {
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   draw_views(&mut store, &[1], t0, BOTH_ON);
+   // Discord draws it for a reason of its own, so little is missing then that
+   // nobody would see it.
+   let almost = t0 + FULL_AFTER - ms(500);
+   let _ = store.on_timer(almost, BOTH_ON, true);
+   draw_views(&mut store, &[1], almost, BOTH_ON);
+   assert!(store.on_timer(almost + ms(100), BOTH_ON, true).repaint);
+   assert_eq!(store.stale_views(), Some(vec![]));
+   let full = t0 + FULL_AFTER + ms(10);
+   assert!(store.on_timer(full, BOTH_ON, true).repaint);
+   assert_eq!(store.stale_views(), Some(vec![10]));
 }
 
 #[test]

@@ -367,6 +367,24 @@ fn the_mouse_shows_that_he_can_be_clicked() {
 }
 
 #[test]
+fn the_mouse_is_not_on_him_any_more_when_his_panel_has_moved_away() {
+   let mut room = Room::new(ON);
+   for x in [-60.0, 0.0] {
+      room.now += Duration::from_secs(1);
+      room.mouse(point(x, -20.0));
+   }
+   assert!(room.draw(ON).expect("he moves").is_under_mouse);
+   let pos = point(1.0, -20.0);
+   for phase in [0, 1] {
+      let mut input = room.input(pos, phase);
+      input.bounds[0] += 500.0;
+      input.is_hovered = false;
+      room.store.on_mouse_near_man(input, room.now, ON, true);
+   }
+   assert!(!room.draw(ON).expect("he moves").is_under_mouse);
+}
+
+#[test]
 fn a_swing_knocks_him_over_and_he_comes_back() {
    let mut room = Room::new(ON);
    room.mouse(point(-90.0, -20.0));
@@ -517,8 +535,18 @@ fn only_his_view_is_drawn_again_while_he_moves() {
    let input = room.input(point(0.0, -20.0), 1);
    assert!(room.store.on_man_clicked(input, room.now, ON, true).0);
    assert_eq!(views(&room), [20]);
-   room.run(Duration::from_secs(3));
-   draw_him(&mut room);
+   // Then he hops, and every frame shows him somewhere else.
+   let mut frames = 0;
+   loop {
+      draw_him(&mut room);
+      room.now += FRAME;
+      if !room.store.on_timer(room.now, ON, true).repaint {
+         break;
+      }
+      assert_eq!(views(&room), [20], "frame {frames}");
+      frames += 1;
+   }
+   assert!(frames > 20, "{frames}");
    room.store.on_mouse_exit(WINDOW, room.now, ON, true);
    assert_eq!(views(&room), [20], "the mouse is a usual one again");
    assert!(room.store.piles[&PILE].drawn.stale_view().is_none());

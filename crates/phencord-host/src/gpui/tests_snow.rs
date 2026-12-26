@@ -625,6 +625,26 @@ fn pieces_of_snow_leave_no_line_wherever_the_edge_begins() {
 }
 
 #[test]
+fn only_narrow_pieces_do_without_pictures_that_are_hardly_there() {
+   use crate::lying_snow::test_helpers::make_stretch;
+
+   let _lock = FILE_IMG_TEST_LOCK
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+   reset_unknown_shape_for_tests();
+   let pictures = |width: f32| {
+      let swept = SnowStretches::Clipped {
+         total_width: 90.0,
+         stretches:   vec![make_stretch(0.0, width, 0.608)],
+      };
+      drawn(swept, &a_sheet(true)).img_styles.len()
+   };
+   // The next stage has only begun, above the edge and below it.
+   assert_eq!([1.0, 3.0, 4.0, 60.0].map(pictures), [3, 3, 6, 6]);
+   reset_unknown_shape_for_tests();
+}
+
+#[test]
 fn growing_snow_is_shown_in_frames_for_what_lies_above_and_what_hangs_below() {
    let _lock = FILE_IMG_TEST_LOCK
       .lock()

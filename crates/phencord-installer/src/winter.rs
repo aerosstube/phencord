@@ -1,6 +1,7 @@
-//! The snow in the window. It falls between the board and the paper, and lies
-//! on the upper edges of the paper until the mouse sweeps it away. The graphics
-//! card draws all of it, nothing here is painted by the processor.
+//! The snow in the window. It falls between the board and the paper, and piles
+//! up on the upper edges of the paper until the mouse sweeps it away. The
+//! graphics card draws all of it, the processor only paints a new picture of a
+//! pile while it grows.
 
 use std::{
    f32::consts::TAU,
@@ -40,13 +41,15 @@ pub mod pile;
 #[allow(dead_code, unused_imports)]
 #[path = "../../phencord-backdrop/src/snow.rs"]
 pub mod snow;
+#[allow(dead_code)]
+#[path = "../../phencord-backdrop/src/snow_stages.rs"]
+pub mod snow_stages;
 
 use pile::Pile;
-
-/// The window is open for a minute, not for an evening: snow that takes ten
-/// minutes in Discord takes three here, and more of it lies there at first.
-const FASTER: f32 = 3.3;
-const LIES_AT_FIRST: f32 = 0.65;
+use snow_stages::{
+   Snow,
+   TEXELS,
+};
 
 pub const CARD_SNOW: usize = 0;
 pub const TAG_SNOW: usize = 1;
@@ -65,21 +68,109 @@ const HIGH: [f64; 3] = [9.6, 7.4, 10.2];
 /// picture reaches beyond both ends.
 const ABOVE: f64 = 14.0;
 const BESIDE: f64 = 3.0;
+/// So many texels of a picture are a unit of the stage.
+const SHARP: f64 = 4.0;
 
-pub struct Winter {
-   pub piles:    [Pile; 3],
-   pub pictures: [Arc<RenderImage>; 3],
-   pub time:     f64,
-   mouse:        Option<([f64; 2], Instant)>,
-   pub calm:     bool,
+/// How the snow on one paper looks.
+pub struct Look {
+   pub full: Arc<RenderImage>,
+   /// Paints it while there is less.
+   snow:     Option<Snow>,
+   /// The last picture it has painted.
+   pub now:  Option<Now>,
 }
 
-fn picture(png: &[u8]) -> Arc<RenderImage> {
-   let mut image = image::load_from_memory(png).expect("ours").to_rgba8();
-   for pixel in image.pixels_mut() {
-      pixel.0.swap(0, 2);
+pub struct Now {
+   pub picture: Arc<RenderImage>,
+   paper_width: f64,
+   /// The pile has grown since then, or somebody swept it.
+   is_old:      bool,
+}
+
+pub struct Winter {
+   pub piles: [Pile; 3],
+   pub looks: [Look; 3],
+   pub time:  f64,
+   mouse:     Option<([f64; 2], Instant)>,
+   pub calm:  bool,
+}
+
+/// The graphics card keeps small pictures side by side, and a larger one shows
+/// the first pixels of its neighbor at its ends. So an empty border comes along
+/// that is not shown.
+const BORDER: u32 = 1;
+
+fn picture(image: &image::RgbaImage) -> Arc<RenderImage> {
+   let (width, height) = image.dimensions();
+   let empty = image::Rgba([255, 255, 255, 0]);
+   let sides = [width, height].map(|side| side + 2 * BORDER);
+   let mut framed = image::RgbaImage::from_pixel(sides[0], sides[1], empty);
+   for (x, y, pixel) in image.enumerate_pixels() {
+      let [red, green, blue, alpha] = pixel.0;
+      framed.put_pixel(
+         x + BORDER,
+         y + BORDER,
+         image::Rgba([blue, green, red, alpha]),
+      );
    }
-   Arc::new(RenderImage::new([image::Frame::new(image)]))
+   Arc::new(RenderImage::new([image::Frame::new(framed)]))
+}
+
+impl Look {
+   fn new(png: &[u8]) -> Self {
+      let full = image::load_from_memory(png).expect("ours").to_rgba8();
+      let tall = f64::from(full.height()) / SHARP;
+      let lies = [tall as f32, ABOVE as f32];
+      Self {
+         snow: Snow::in_one_piece(&full, full.dimensions().into(), lies),
+         full: picture(&full),
+         now:  None,
+      }
+   }
+
+   /// The picture of a pile on an `edge`. Where it begins below the upper side
+   /// of the full one, and how high it is.
+   fn of(&mut self, pile: &Pile, edge: &Edge, window: &mut Window) -> (Arc<RenderImage>, [f64; 2]) {
+      let Some(snow) = self.snow.as_ref().filter(|_| !pile.is_full()) else {
+         self.forget(window);
+         let rows = self.full.size(0).height.0 - 2 * BORDER as i32;
+         return (self.full.clone(), [0.0, f64::from(rows) / SHARP]);
+      };
+      let part = snow.parts[0];
+      let place = [f64::from(part.top), part.rows as f64 / f64::from(TEXELS)];
+      let is_right = |now: &&Now| !now.is_old && now.paper_width == edge.width;
+      if let Some(now) = self.now.as_ref().filter(is_right) {
+         return (now.picture.clone(), place);
+      }
+      // The ends of the picture reach beyond the edge.
+      let wide = (edge.width + 2.0 * BESIDE) / snow.width() as f64;
+      let rgba = snow.look(|column| {
+         let x = (column as f64 + 0.5) * wide - BESIDE;
+         pile.depth_at(x.clamp(0.0, edge.width - 0.1) as f32, edge.width as f32)
+      });
+      let [columns, rows] = [snow.width() as u32, part.rows as u32];
+      let image = image::RgbaImage::from_raw(columns, rows, rgba);
+      let picture = picture(&image.expect("four bytes for a texel"));
+      self.forget(window);
+      self.now = Some(Now {
+         picture:     picture.clone(),
+         paper_width: edge.width,
+         is_old:      false,
+      });
+      (picture, place)
+   }
+
+   fn change(&mut self) {
+      if let Some(now) = &mut self.now {
+         now.is_old = true;
+      }
+   }
+
+   fn forget(&mut self, window: &mut Window) {
+      if let Some(old) = self.now.take() {
+         let _ = window.drop_image(old.picture);
+      }
+   }
 }
 
 /// Opacity of a falling flake after fading out in front of the `words` boxes
@@ -105,21 +196,13 @@ pub(crate) fn flake_alpha(
 
 impl Winter {
    pub fn new(calm: bool) -> Self {
-      let pile = |seed| {
-         let mut pile = if calm {
-            Pile::full(seed)
-         } else {
-            Pile::new(seed)
-         };
-         pile.grow((LIES_AT_FIRST - 0.25) * 600.0);
-         pile
-      };
+      let pile = if calm { Pile::full } else { Pile::new };
       Self {
-         piles: [pile(3), pile(11), pile(29)],
-         pictures: [
-            picture(include_bytes!("../assets/new-year/snow-card.png")),
-            picture(include_bytes!("../assets/new-year/snow-tag.png")),
-            picture(include_bytes!("../assets/new-year/snow-sheet.png")),
+         piles: [3, 11, 29].map(pile),
+         looks: [
+            Look::new(include_bytes!("../assets/new-year/snow-card.png")),
+            Look::new(include_bytes!("../assets/new-year/snow-tag.png")),
+            Look::new(include_bytes!("../assets/new-year/snow-sheet.png")),
          ],
          time: 40.0,
          mouse: None,
@@ -140,9 +223,10 @@ impl Winter {
       if is_snowing {
          self.time += dt;
       }
-      for pile in &mut self.piles {
-         if is_snowing {
-            pile.grow(dt as f32 * FASTER);
+      for (pile, look) in std::iter::zip(&mut self.piles, &mut self.looks) {
+         if is_snowing && !pile.is_full() {
+            pile.grow(dt as f32);
+            look.change();
          }
          pile.fall(dt as f32);
       }
@@ -191,17 +275,18 @@ impl Winter {
          };
          let edge = Self::edge(which, paper.width);
          let on_edge = |[x, y]: Point| [(x - paper.x - edge.from) as f32, (y - paper.y) as f32];
-         is_swept |= self.piles[which].sweep([on_edge(from), on_edge(at)], time, [
-            edge.width as f32,
-            HIGH[which] as f32,
-         ]);
+         let size = [edge.width as f32, HIGH[which] as f32];
+         if self.piles[which].sweep([on_edge(from), on_edge(at)], time, size, None) {
+            self.looks[which].change();
+            is_swept = true;
+         }
       }
       is_swept
    }
 
    /// `corner` is the upper left end of the paper in pixels of the window.
    pub fn paint_lying(
-      &self,
+      &mut self,
       which: usize,
       corner: gpui::Point<Pixels>,
       paper_width: f64,
@@ -212,33 +297,23 @@ impl Winter {
       let units = |length: f64| px((length * scale) as f32);
       let pile = &self.piles[which];
       let left = corner.x + units(edge.from);
-      let picture = &self.pictures[which];
-      let tall = f64::from(picture.size(0).height.0) / 4.0;
-      let stretches = pile.stretches(edge.width as f32);
-      let last = stretches.len();
-      for (i, stretch) in stretches.into_iter().enumerate() {
-         let depth = f64::from(stretch.depth);
-         let whole = Bounds {
-            origin: point(left - units(BESIDE), corner.y - units(ABOVE * depth)),
-            size:   size(units(edge.width + 2.0 * BESIDE), units(tall * depth)),
-         };
-         // The ends of the picture reach beyond the edge.
-         let from = if stretch.from <= 0.0 {
-            -BESIDE
-         } else {
-            f64::from(stretch.from)
-         };
-         let to = if i + 1 == last && f64::from(stretch.to) >= edge.width - 0.01 {
-            edge.width + BESIDE
-         } else {
-            f64::from(stretch.to)
-         };
-         let seen = Bounds {
-            origin: point(left + units(from), whole.origin.y),
-            size:   size(units(to - from), whole.size.height),
-         };
-         let _ = window.paint_image(seen, whole, Corners::default(), picture.clone(), 0, false);
-      }
+      let (picture, [from, tall]) = self.looks[which].of(pile, &edge, window);
+      let seen = Bounds {
+         origin: point(left - units(BESIDE), corner.y - units(ABOVE - from)),
+         size:   size(units(edge.width + 2.0 * BESIDE), units(tall)),
+      };
+      let texels = picture
+         .size(0)
+         .map(|side| (side.0 - 2 * BORDER as i32) as f32);
+      let border = size(
+         seen.size.width / texels.width * BORDER as f32,
+         seen.size.height / texels.height * BORDER as f32,
+      );
+      let whole = Bounds {
+         origin: seen.origin - point(border.width, border.height),
+         size:   seen.size + size(border.width * 2.0, border.height * 2.0),
+      };
+      let _ = window.paint_image(seen, whole, Corners::default(), picture, 0, false);
       for grain in pile.grains() {
          let radius = units(f64::from(grain.radius));
          let middle = point(

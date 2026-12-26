@@ -166,6 +166,19 @@ fn snow_that_no_graphics_card_can_hold_has_no_stages() {
 }
 
 #[test]
+fn a_picture_that_was_broken_gets_another_chance() {
+   let broken = "backgrounds/broken-snow.webp";
+   DESK.lock().unwrap().known.push(Known {
+      picture: broken.to_owned(),
+      size:    ICON_SIZE,
+      stages:  Stages::Never,
+   });
+   assert_eq!(stages(broken, ICON_SIZE), Stages::Never);
+   look_again();
+   assert!(DESK.lock().unwrap().find(broken, ICON_SIZE).is_none());
+}
+
+#[test]
 fn the_thread_ends_only_when_nobody_waits() {
    let mut desk = Desk {
       known:      Vec::new(),

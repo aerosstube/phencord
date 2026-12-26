@@ -56,6 +56,12 @@ fn the_snow_follows_the_window_and_the_switch() {
          let flake: Id = msg_send!(flakes, sel(place) => Id);
          let names: Id = msg_send!(flake, sel(c"animationKeys") => Id);
          assert_eq!(msg_send!(names, sel(c"count") => usize), 2);
+         for name in [c"fall", c"turn"] {
+            let animation: Id =
+               msg_send!(flake, sel(c"animationForKey:"); (string(name), Id) => Id);
+            let frames = msg_send!(animation, sel(c"preferredFrameRateRange") => CAFrameRateRange);
+            assert_eq!((frames.maximum, frames.preferred), (60.0, 60.0));
+         }
       }
 
       sync(wallpaper, size(700.0, 900.0), false);
@@ -131,12 +137,13 @@ fn resize_and_disable_release_old_layers_and_images_and_handle_bad_sizes() {
          assert!(!snow.is_null());
          let subs: Id = msg_send!(snow, sel(c"sublayers") => Id);
          first_before = msg_send!(subs, sel(c"firstObject") => Id);
-         sync(wallpaper, size(1010.0, 690.0), true);
-         let subs_after: Id = msg_send!(find(wallpaper), sel(c"sublayers") => Id);
-         first_after = msg_send!(subs_after, sel(c"firstObject") => Id);
+         // Before the resize, a flake that is made anew would be gone after it.
          img1 = msg_send!(first_before, sel(c"contents") => *mut c_void);
          assert!(!img1.is_null());
          CFRetain(img1);
+         sync(wallpaper, size(1010.0, 690.0), true);
+         let subs_after: Id = msg_send!(find(wallpaper), sel(c"sublayers") => Id);
+         first_after = msg_send!(subs_after, sel(c"firstObject") => Id);
       }
       assert_eq!(
          first_before, first_after,

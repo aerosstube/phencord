@@ -109,6 +109,8 @@ pub(crate) enum Parts {
 
 struct Desk {
    known:      Vec<Known>,
+   /// How often theme files have changed.
+   changes:    u64,
    /// `None` until somebody asks for them.
    parts:      Option<Parts>,
    is_drawing: bool,
@@ -118,13 +120,19 @@ struct Desk {
 #[derive(Debug, PartialEq)]
 enum Job {
    WriteParts,
-   Draw(String, Size),
+   Draw {
+      picture: String,
+      size:    Size,
+      /// [`Desk::changes`] when somebody asked for it.
+      changes: u64,
+   },
    /// These files stay, old ones that are not here go.
    TidyUp(Vec<PathBuf>),
 }
 
 static DESK: Mutex<Desk> = Mutex::new(Desk {
    known:      Vec::new(),
+   changes:    0,
    parts:      None,
    is_drawing: false,
 });
@@ -155,6 +163,7 @@ pub(crate) fn stages(picture: &str, size: Size) -> Stages {
 pub(crate) fn look_again() {
    let mut desk = DESK.lock().unwrap_or_else(PoisonError::into_inner);
    desk.known.clear();
+   desk.changes += 1;
 }
 
 /// The parts of the snowman. Never waits for the disk.
@@ -204,7 +213,11 @@ impl Desk {
          .iter()
          .filter(|known| known.stages == Stages::Soon);
       if let Some(known) = waiting.next() {
-         return Some(Job::Draw(known.picture.clone(), known.size));
+         return Some(Job::Draw {
+            picture: known.picture.clone(),
+            size:    known.size,
+            changes: self.changes,
+         });
       }
       // Whoever asks meanwhile waits, or he might get a file that is about to
       // go.
@@ -213,6 +226,17 @@ impl Desk {
       }
       self.is_drawing = false;
       None
+   }
+
+   /// Puts away what was drawn. When theme files have changed meanwhile it may
+   /// show the old picture, and whoever asks for the new one still waits.
+   fn done(&mut self, picture: &str, size: Size, changes: u64, stages: Stages) {
+      if self.changes != changes {
+         return;
+      }
+      if let Some(known) = self.find(picture, size) {
+         known.stages = stages;
+      }
    }
 
    /// Whether somebody draws now.
@@ -249,7 +273,11 @@ fn draw_all() {
             };
             desk().parts = Some(parts);
          },
-         Job::Draw(picture, size) => {
+         Job::Draw {
+            picture,
+            size,
+            changes,
+         } => {
             // Without a sheet the snow is still there, without a thread it
             // would wait for good.
             let draw = |paths| {
@@ -263,9 +291,7 @@ fn draw_all() {
                   Stages::Never
                },
             };
-            if let Some(known) = desk().find(&picture, size) {
-               known.stages = stages;
-            }
+            desk().done(&picture, size, changes, stages);
          },
          Job::TidyUp(used) => {
             if let Ok(paths) = paths {

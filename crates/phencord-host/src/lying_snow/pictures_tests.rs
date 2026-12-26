@@ -182,6 +182,7 @@ fn a_picture_that_was_broken_gets_another_chance() {
 fn the_thread_ends_only_when_nobody_waits() {
    let mut desk = Desk {
       known:      Vec::new(),
+      changes:    0,
       parts:      Some(Parts::Here("parts.webp".into())),
       is_drawing: true,
    };
@@ -198,9 +199,22 @@ fn the_thread_ends_only_when_nobody_waits() {
    // and who comes in that moment is not forgotten.
    assert!(desk.is_drawing);
    wait_for(&mut desk, "late.webp");
-   let late = Job::Draw("late.webp".to_owned(), ICON_SIZE);
-   assert_eq!(desk.next_job(true), Some(late));
-   desk.known[0].stages = Stages::Never;
+   let late = |changes| {
+      Some(Job::Draw {
+         picture: "late.webp".to_owned(),
+         size: ICON_SIZE,
+         changes,
+      })
+   };
+   assert_eq!(desk.next_job(true), late(0));
+   // While it is drawn the file changes, and somebody asks for it again.
+   desk.known.clear();
+   desk.changes += 1;
+   wait_for(&mut desk, "late.webp");
+   desk.done("late.webp", ICON_SIZE, 0, Stages::Never);
+   assert_eq!(desk.next_job(true), late(1), "it shows the old picture");
+   desk.done("late.webp", ICON_SIZE, 1, Stages::Never);
+   assert_eq!(desk.known[0].stages, Stages::Never);
    desk.parts = Some(Parts::Soon);
    assert_eq!(desk.next_job(true), Some(Job::WriteParts));
    desk.parts = Some(Parts::Never);

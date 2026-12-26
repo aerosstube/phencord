@@ -338,8 +338,13 @@ impl Winter {
       for fall in snow::snowfall(width, height) {
          let flake = fall.after(self.time);
          let half = snow::KINDS[flake.kind].half;
+         // It snows over a little more than the window.
+         let is_seen = |at: f32, side: f32| (-half..side + half).contains(&at);
+         if !is_seen(flake.x, width) || !is_seen(flake.y, height) {
+            continue;
+         }
          let alpha = flake_alpha([flake.x, flake.y], half, words);
-         if alpha < 0.02 || !(-half..width + half).contains(&flake.x) {
+         if alpha < 0.02 {
             continue;
          }
          // In whole pixels, so that all flakes of one size share one picture.

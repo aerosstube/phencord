@@ -154,8 +154,8 @@ console.log(JSON.stringify({ out, nothing }));
 """
 
 
-def painted_snow(width, height, scale):
-    """White snow with hills and drips and a dark soft shadow, `scale` pixels for a point, as RGBA."""
+def painted_snow(width, height, scale, has_gap):
+    """White snow with hills and drips and a dark soft shadow, `scale` pixels for a point, as RGBA. In a gap there is hardly any."""
     rgba = bytearray(width * height * 4)
     for x in range(width):
         p = x / scale
@@ -167,6 +167,8 @@ def painted_snow(width, height, scale):
             at = (y + 0.5) / scale
             snow = min(max((at - crest) * scale + 0.5, 0.0), 1.0) * min(max((foot - at) * scale + 0.5, 0.0), 1.0)
             shadow = 0.45 * min(max(1.0 - (at - foot) / 4.0, 0.0), 1.0) if at > crest and crest < foot else 0.0
+            if has_gap and 0.4 < x / width < 0.6:
+                snow, shadow = 0.4 if crest + 4.0 < at < foot - 5.0 else 0.0, 0.0
             alpha = snow + shadow * (1.0 - snow)
             if alpha <= 0.0:
                 continue
@@ -524,6 +526,24 @@ if (mode === 'core') {
     return { young, old: shows(item), isFull: item.pile.isFull(), grains: item.pile.grains.length };
   });
   console.log(JSON.stringify({ waits, reads, begins, hidden }));
+} else if (mode === 'back_in_view') {
+  // For how long somebody saw it, and for how long nobody did. Then the mouse goes through it, or passes next to it, before the next frame.
+  const looks = [[2, 5], [2, 20], [20, 20]].map(([seen, away]) => [100, 83].map((from) => {
+    const env = makeDom();
+    const el = env.addSnowEl({ 'data-snow': 'card.webp', 'data-snow-height': '30', 'data-snow-edge': '16' }, { left: 100, top: 100, width: 300, height: 80, right: 400, bottom: 180 });
+    const ctrl = snow.createSnow({ window: env.win, document: env.doc, navigator: env.nav, performance: env.perf, storage: env.storage });
+    const [item] = ctrl.getPiles();
+    pass(ctrl, seen);
+    env.triggerIO([{ target: el, isIntersecting: false }]);
+    pass(ctrl, away);
+    env.triggerIO([{ target: el, isIntersecting: true }]);
+    env.emitWin('pointermove', { clientX: from, clientY: 96, timeStamp: 1000, pointerType: 'mouse' });
+    env.emitWin('pointermove', { clientX: from === 83 ? 85 : 200, clientY: 96, timeStamp: 1016, pointerType: 'mouse' });
+    const grains = item.pile.grains.length;
+    ctrl.step(0.05);
+    return { hole: item.pile.depthAt(60, 300), rest: item.pile.depthAt(250, 300), grains, look: shows(item), kept: [item.canvas, item.pen, item.pixels].filter(Boolean).length };
+  }));
+  console.log(JSON.stringify(looks));
 } else if (mode === 'reduced') {
   const env = makeDom({ reducedMotion: true });
   env.addSnowEl({ 'data-snow': 'card.webp', 'data-snow-height': '30', 'data-snow-edge': '16' }, { left: 0, top: 100, width: 300, height: 80, right: 300, bottom: 180 });
@@ -605,9 +625,9 @@ def canonical_pile_digest(rows):
     return hashlib.sha256(json.dumps(norm, separators=(",", ":")).encode()).hexdigest()
 
 
-# Pixels, and how many points high the picture is shown and where the edge is on it. The first one is wide, the last one has
-# four pixels for a point.
-LOOK_SIZES = [[812, 62, 31.0, 17.0], [212, 62, 31.0, 17.0], [184, 124, 31.0, 17.0]]
+# Pixels, and how many points high the picture is shown and where the edge is on it. The first one is wide, the third one has
+# four pixels for a point, the last one has a gap.
+LOOK_SIZES = [[812, 62, 31.0, 17.0], [212, 62, 31.0, 17.0], [184, 124, 31.0, 17.0], [200, 62, 31.0, 17.0]]
 
 
 @unittest.skipUnless(shutil.which("node"), "snow.js tests require Node.js")
@@ -625,7 +645,7 @@ class SnowParityTests(unittest.TestCase):
     def test_growing_snow_looks_as_in_discord(self):
         with tempfile.TemporaryDirectory() as folder:
             for width, height, tall, _ in LOOK_SIZES:
-                (Path(folder) / f"{width}.rgba").write_bytes(painted_snow(width, height, round(height / tall)))
+                (Path(folder) / f"{width}.rgba").write_bytes(painted_snow(width, height, round(height / tall), width == 200))
             sizes = ", ".join(f"({w}, {h}, {tall}, {edge})" for w, h, tall, edge in LOOK_SIZES)
             source = RUST_LOOK_TEST.replace("__STAGES__", str(STAGES_RS)).replace("__SIZES__", sizes).replace("__FOLDER__", folder)
             rust = [row.split() for row in rows_of("LOOK:", compile_and_run_rust(source))]
@@ -742,6 +762,18 @@ class SnowBehaviorTests(unittest.TestCase):
             self.assertEqual((young["picture"], old), ("block", {"picture": "block", "top": "0px", "height": "30px"}))
             self.assertTrue(5 < float(young["height"][:-2]) < 12 and 8 < float(young["top"][:-2]) < 14, young)
             self.assertTrue(hidden["isFull"] and hidden["grains"] == 0)
+
+    def test_the_mouse_is_faster_than_the_first_frame(self):
+        picture = {"picture": "block", "top": "0px", "height": "30px"}
+        young, now_full, was_full = run_node(JS_DOM_CONTROLLER, "back_in_view")
+        for swept, passed in (young, now_full, was_full):
+            self.assertTrue(swept["hole"] < 0.01 and swept["grains"] > 10, swept)
+            self.assertEqual((swept["look"]["picture"], swept["kept"]), ("none", 3))
+            self.assertTrue(40 < swept["look"]["snowy"] < 85, swept)
+            self.assertEqual((swept["rest"], passed["grains"]), (passed["rest"], 0))
+        self.assertTrue(0.7 < young[1]["rest"] < 0.8, young)
+        for _, passed in (now_full, was_full):
+            self.assertEqual((passed["rest"], passed["look"], passed["kept"]), (1, picture, 0))
 
     def test_hidden_tab_offscreen_elements_and_storage_fallback(self):
         got = run_node(JS_DOM_CONTROLLER, "visibility_and_storage")

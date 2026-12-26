@@ -415,8 +415,9 @@
           if (colors[at + 3] > 0) { above = Math.min(above, y); below = y + 1; }
           if (colors[at + 3] <= 0.02) darkest[x] = Math.max(darkest[x], shades[x * height + y]);
         }
-        // How far its soft borders reach.
-        lines.set([lines[x * 6] - above / ofAPoint, below / ofAPoint - lines[x * 6 + 1]], x * 6 + 4);
+        // How far its soft borders reach. A column with hardly any snow has the ends of another one, only without any it is left out.
+        const soft = [lines[x * 6] - above / ofAPoint, below / ofAPoint - lines[x * 6 + 1]];
+        lines.set(below > 0 ? soft.map((way) => Math.max(way, 0)) : soft, x * 6 + 4);
       }
       const mean = (values, near) => values.map((_, x) => {
         const from = Math.max(x - near, 0), to = Math.min(x + near + 1, columns);
@@ -737,7 +738,7 @@
       item.isStale = false;
       item.wait = GROWN_UNSEEN / pile.pace();
       if (!look) {
-        item.canvas?.remove(); item.canvas = null;
+        item.canvas?.remove(); item.canvas = item.pen = item.pixels = null;
         const depth = isFull ? 1 : pile.depth;
         Object.assign(img.style, { display: isSeen ? 'block' : 'none', top: `${item.edge * (1 - depth)}px`, height: `${item.height * depth}px` });
         return;
@@ -842,6 +843,13 @@
         if (item.look === undefined) item.look = lookOf(item);
         // Holes cannot be shown, so nobody makes any.
         if (!item.look) continue;
+        // What fell while nobody saw it lies there before the mouse comes.
+        const missed = snowClock - item.grownAt;
+        if (missed > 0) {
+          item.isStale ||= !item.pile.isFull();
+          item.pile.grow(missed);
+          item.grownAt = snowClock;
+        }
         const swept = isSmall
           ? item.pile.dropAll(((tx - fx) / Math.max(dt, 1 / 240)) * PUSH, [w, h])
           : item.pile.sweep([[lfx, lfy], [ltx, lty]], dt, [w, h]);

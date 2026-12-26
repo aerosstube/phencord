@@ -20,9 +20,8 @@ use super::{
    TimerAction,
    scale_vertical,
    state::{
-      EVICT_AFTER,
       GRAIN_FRAME_INTERVAL,
-      GROW_WAKEUP_INTERVAL,
+      GROW_PAUSE,
       MAX_PILES,
    },
    style_geometry,
@@ -61,6 +60,23 @@ fn sec(s: u64) -> Duration {
 
 fn ms(m: u64) -> Duration {
    Duration::from_millis(m)
+}
+
+/// Until snow is full again, as in `pile.rs`.
+const FULL_AFTER: Duration = Duration::from_secs(14);
+
+/// Growing snow is drawn again after some hundredths of a second, seldom enough
+/// for nobody to notice, often enough to look smooth.
+fn is_growing(timer: TimerAction) -> bool {
+   matches!(timer, TimerAction::Schedule(pause) if (ms(20)..ms(200)).contains(&pause))
+}
+
+fn depth_of(plan: Option<super::SnowRenderPlan>) -> f32 {
+   match plan.expect("there is snow").stretches {
+      SnowStretches::FullWidth { depth } => depth,
+      SnowStretches::Empty => 0.0,
+      other => panic!("nobody has swept it: {other:?}"),
+   }
 }
 
 fn move_ev(
@@ -133,13 +149,11 @@ fn all_five_falling_lying_and_reduced_motion_modes_behave_as_specified() {
    let t0 = Instant::now();
    let bounds = [100.0, 200.0, 300.0, 30.0];
 
-   // Case 1: Falling ON + Lying ON -> starts at 25% and schedules 4s growth.
+   // Case 1: Falling ON + Lying ON -> begins with nothing and grows.
    let mut s1 = SnowStore::new();
    let (p1, t1) = s1.prepare_frame(1, Some(300.0), 16.0, t0, BOTH_ON, true);
-   assert_eq!(p1.unwrap().stretches, SnowStretches::FullWidth {
-      depth: 0.25,
-   });
-   assert_eq!(t1, TimerAction::Schedule(GROW_WAKEUP_INTERVAL));
+   assert_eq!(p1.unwrap().stretches, SnowStretches::Empty);
+   assert!(is_growing(t1), "{t1:?}");
 
    // Case 2: Falling ON + Lying OFF -> renders nothing, clears piles, no timer.
    let (p2, t2) = s1.prepare_frame(1, Some(300.0), 16.0, t0 + sec(1), FALLING_ONLY, true);
@@ -168,26 +182,24 @@ fn all_five_falling_lying_and_reduced_motion_modes_behave_as_specified() {
       SnowStretches::Clipped { .. }
    ));
 
-   // Keep pile visible while foreground time advances (still with
-   // falling=false): after 60s it is still recovering, and by 660s the swept
-   // hole regrows to full!
-   for step in 1..=10 {
-      let now = t0 + sec(step * 60);
-      let (mid, _) = s3.prepare_frame(1, Some(300.0), 16.0, now, LYING_ONLY, true);
-      if step == 1 {
+   // While foreground time advances (still with falling=false) the hole grows
+   // until there is nothing left of it.
+   for step in 1..=20 {
+      let now = t0 + FULL_AFTER * step / 10;
+      let _ = s3.on_timer(now, LYING_ONLY, true);
+      let (mid, timer) = s3.prepare_frame(1, Some(300.0), 16.0, now, LYING_ONLY, true);
+      let mid = mid.unwrap().stretches;
+      if step <= 5 {
          assert!(
-            matches!(mid.unwrap().stretches, SnowStretches::Clipped { .. }),
-            "swept hole must still be regrowing after 60s, not reset to full"
+            matches!(mid, SnowStretches::Clipped { .. }),
+            "{step}: {mid:?}"
          );
       }
+      if step == 20 {
+         assert_eq!(mid, SnowStretches::FullWidth { depth: 1.0 });
+         assert_eq!(timer, TimerAction::Keep);
+      }
    }
-   let _ = s3.on_timer(t0 + sec(660), LYING_ONLY, true);
-   let (regrown, t_regrown) =
-      s3.prepare_frame(1, Some(300.0), 16.0, t0 + sec(660), LYING_ONLY, true);
-   assert_eq!(regrown.unwrap().stretches, SnowStretches::FullWidth {
-      depth: 1.0,
-   });
-   assert_eq!(t_regrown, TimerAction::Keep);
 
    // Case 4: Both OFF -> renders nothing.
    let mut s4 = SnowStore::new();
@@ -225,155 +237,131 @@ fn all_five_falling_lying_and_reduced_motion_modes_behave_as_specified() {
 }
 
 #[test]
-fn toggling_falling_snow_keeps_existing_piles_without_jumping_while_new_piles_follow_setting() {
+fn toggling_falling_snow_keeps_existing_piles_without_jumping() {
    let mut store = SnowStore::new();
    let t0 = Instant::now();
-
-   // Start with both ON: pile 1 starts at 0.25 and grows to ~0.45 over 120s.
-   let _ = store.prepare_frame(1, Some(300.0), 16.0, t0, BOTH_ON, true);
-   let (before, _) = store.prepare_frame(1, Some(300.0), 16.0, t0 + sec(120), BOTH_ON, true);
-   let d_before = match before.unwrap().stretches {
-      SnowStretches::FullWidth { depth } => depth,
-      other => panic!("expected full width, got {other:?}"),
+   let mut depth = |key: u64, at: Duration, settings: SnowSettings| {
+      let (plan, _) = store.prepare_frame(key, Some(300.0), 16.0, t0 + at, settings, true);
+      depth_of(plan)
    };
-   assert!(d_before > 0.40 && d_before < 0.50, "got {d_before}");
 
-   // Turn Falling snow OFF: pile 1 MUST stay at d_before (no jump to 1.0!),
-   // while brand-new pile 2 starts FULL (1.0).
-   let (after_1, _) = store.prepare_frame(1, Some(300.0), 16.0, t0 + sec(120), LYING_ONLY, true);
-   let d_after_1 = match after_1.unwrap().stretches {
-      SnowStretches::FullWidth { depth } => depth,
-      other => panic!("expected full width, got {other:?}"),
-   };
-   assert!(
-      (d_after_1 - d_before).abs() < 1.0e-4,
-      "existing pile jumped from {d_before} to {d_after_1}"
-   );
-   let (new_2, _) = store.prepare_frame(2, Some(300.0), 16.0, t0 + sec(120), LYING_ONLY, true);
-   assert_eq!(
-      new_2.unwrap().stretches,
-      SnowStretches::FullWidth { depth: 1.0 },
-      "new pile while falling=false must start full"
-   );
+   // Start with both ON: pile 1 begins with nothing and grows for a while.
+   assert_eq!(depth(1, Duration::ZERO, BOTH_ON), 0.0);
+   let before = depth(1, sec(4), BOTH_ON);
+   assert!(before > 0.45 && before < 0.55, "got {before}");
 
-   // Turn Falling snow back ON: pile 2 stays at 1.0 without jumping down,
-   // while brand-new pile 3 starts at 0.25.
-   let (still_2, _) = store.prepare_frame(2, Some(300.0), 16.0, t0 + sec(120), BOTH_ON, true);
-   assert_eq!(still_2.unwrap().stretches, SnowStretches::FullWidth {
-      depth: 1.0,
-   });
-   let (new_3, _) = store.prepare_frame(3, Some(300.0), 16.0, t0 + sec(120), BOTH_ON, true);
-   assert_eq!(new_3.unwrap().stretches, SnowStretches::FullWidth {
-      depth: 0.25,
-   });
+   // Turn Falling snow OFF: pile 1 MUST stay as it is, while brand-new pile 2
+   // starts FULL (1.0).
+   assert_eq!(depth(1, sec(4), LYING_ONLY), before);
+   assert_eq!(depth(2, sec(4), LYING_ONLY), 1.0);
+
+   // Turn Falling snow back ON: pile 2 stays full, and brand-new pile 3 is as
+   // deep as the one that has been there all the time.
+   assert_eq!(depth(2, sec(4), BOTH_ON), 1.0);
+   assert!((depth(3, sec(4), BOTH_ON) - before).abs() < 1.0e-4);
 }
 
 #[test]
-fn growth_tracks_only_foreground_time_wakes_at_most_every_4s_and_stops_when_full() {
+fn what_comes_up_later_has_all_the_snow_that_fell_so_far() {
    let mut store = SnowStore::new();
    let t0 = Instant::now();
+   let (first, _) = store.prepare_frame(1, None, 16.0, t0, BOTH_ON, true);
+   assert_eq!(depth_of(first), 0.0);
+   for at in [2, 5, 9] {
+      let now = t0 + sec(at);
+      let (old, _) = store.prepare_frame(1, None, 16.0, now, BOTH_ON, true);
+      let (new, _) = store.prepare_frame(at, None, 16.0, now, BOTH_ON, true);
+      let (old, new) = (depth_of(old), depth_of(new));
+      assert!((old - new).abs() < 1.0e-4, "{at}: {old} {new}");
+   }
+   // Whoever scrolls through many servers sees them with their snow on.
+   let now = t0 + sec(60);
+   let (late, _) = store.prepare_frame(100, None, 16.0, now, BOTH_ON, true);
+   assert_eq!(depth_of(late), 1.0);
+   // It begins to snow again when the theme is put on again.
+   store.clear();
+   let (again, _) = store.prepare_frame(1, None, 16.0, now, BOTH_ON, true);
+   assert_eq!(depth_of(again), 0.0);
+}
 
-   let (p0, timer0) = store.prepare_frame(42, None, 16.0, t0, BOTH_ON, true);
-   let d0 = match p0.unwrap().stretches {
-      SnowStretches::FullWidth { depth } => depth,
-      other => panic!("expected full width at start, got {other:?}"),
-   };
-   assert!((d0 - 0.25).abs() < 1.0e-3);
-   assert_eq!(timer0, TimerAction::Schedule(GROW_WAKEUP_INTERVAL));
+#[test]
+fn growth_tracks_only_foreground_time_and_stops_when_full() {
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   let (_, timer0) = store.prepare_frame(42, None, 16.0, t0, BOTH_ON, true);
+   assert!(is_growing(timer0), "{timer0:?}");
 
-   // Another frame drawn 1s later advances by wall clock without shortening the
-   // 4s wakeup.
-   let (_, timer1) = store.prepare_frame(42, None, 16.0, t0 + sec(1), BOTH_ON, true);
+   // Another frame drawn in between advances by wall clock without putting off
+   // the wakeup.
+   let (_, timer1) = store.prepare_frame(42, None, 16.0, t0 + ms(20), BOTH_ON, true);
    assert_eq!(timer1, TimerAction::Keep);
 
    // Background time must NOT accrue toward grow, including across repeated
    // frames rendered while Discord stays in the background without another
    // foreground notification in between.
+   let (at_2, _) = store.prepare_frame(42, None, 16.0, t0 + sec(2), BOTH_ON, true);
+   let before = depth_of(at_2);
    let cancel = store.on_foreground_changed(t0 + sec(2), BOTH_ON, false);
    assert_eq!(cancel, TimerAction::Cancel);
    let _ = store.prepare_frame(42, None, 16.0, t0 + sec(400), BOTH_ON, false);
-   let (p_bg, t_bg) = store.prepare_frame(42, None, 16.0, t0 + sec(500), BOTH_ON, false);
-   let d_bg = match p_bg.unwrap().stretches {
-      SnowStretches::FullWidth { depth } => depth,
-      other => panic!("expected full width, got {other:?}"),
-   };
-   assert!(
-      (d_bg - 0.25).abs() < 1.0e-3,
-      "background time grew snow: {d_bg}"
-   );
-   assert_eq!(t_bg, TimerAction::Keep);
+   let (behind, timer) = store.prepare_frame(42, None, 16.0, t0 + sec(500), BOTH_ON, false);
+   assert!((depth_of(behind) - before).abs() < 3.0e-3);
+   assert_eq!(timer, TimerAction::Keep);
 
-   // Coming back to front starts the growth clock from now (ignoring the 498s
+   // Coming back to front starts the growth clock from now (ignoring the time
    // spent in background).
-   let resume_timer = store.on_foreground_changed(t0 + sec(500), BOTH_ON, true);
-   assert_eq!(resume_timer, TimerAction::Schedule(GROW_WAKEUP_INTERVAL));
-
-   // 60 real foreground seconds later, snow visibly grew (`60/600 = +0.10`).
-   let (p_min, _) = store.prepare_frame(42, None, 16.0, t0 + sec(560), BOTH_ON, true);
-   let d_min = match p_min.unwrap().stretches {
-      SnowStretches::FullWidth { depth } => depth,
-      other => panic!("expected full width, got {other:?}"),
+   let resumed = store.on_foreground_changed(t0 + sec(500), BOTH_ON, true);
+   assert!(is_growing(resumed), "{resumed:?}");
+   let (later, timer) = store.prepare_frame(42, None, 16.0, t0 + sec(503), BOTH_ON, true);
+   let TimerAction::Schedule(first) = timer else {
+      panic!("{timer:?}");
    };
-   assert!(
-      d_min > d0 + 0.08 && d_min < d0 + 0.13,
-      "expected ~0.35 after 60s foreground, got {d_min}"
-   );
+   let later = depth_of(later);
+   assert!(later > before + 0.25 && later < before + 0.35, "{later}");
 
-   // Keep pile visible every 100s up to 440s foreground (depth ~0.983), then
-   // let `on_timer` cross the full 450s remaining growth (to depth 1.0) and
-   // verify it requests one repaint and stops scheduling timers!
-   for t in [660, 760, 860, 940] {
-      let _ = store.prepare_frame(42, None, 16.0, t0 + sec(t), BOTH_ON, true);
+   // It is drawn less often the slower it grows, and the last picture is that
+   // of the full pile.
+   let mut now = t0 + sec(503) + first;
+   let mut pauses = Vec::new();
+   loop {
+      let out = store.on_timer(now, BOTH_ON, true);
+      assert!(out.repaint);
+      let (plan, _) = store.prepare_frame(42, None, 16.0, now, BOTH_ON, true);
+      let TimerAction::Schedule(pause) = out.timer else {
+         assert_eq!(out.timer, TimerAction::Keep, "full snow schedules nothing");
+         assert_eq!(depth_of(plan), 1.0);
+         break;
+      };
+      pauses.push(pause);
+      now += pause;
+      assert!(pauses.len() < 400, "it never gets full");
    }
-   let out = store.on_timer(t0 + sec(960), BOTH_ON, true);
-   assert!(out.repaint, "reaching full depth must trigger one repaint");
-   assert_eq!(
-      out.timer,
-      TimerAction::Keep,
-      "full snow schedules zero timers"
-   );
-   let (p_full, t_full) = store.prepare_frame(42, None, 16.0, t0 + sec(964), BOTH_ON, true);
-   assert_eq!(p_full.unwrap().stretches, SnowStretches::FullWidth {
-      depth: 1.0,
-   });
-   assert_eq!(t_full, TimerAction::Keep, "no timer once full");
+   assert!(pauses.is_sorted() && pauses.len() > 40, "{pauses:?}");
+   assert!(now < t0 + sec(500) + FULL_AFTER + sec(1));
+   assert!(!store.on_timer(now + sec(1), BOTH_ON, true).repaint);
 }
 
 #[test]
-fn caps_at_128_piles_and_evicts_piles_unseen_for_two_minutes() {
+fn caps_at_128_piles_and_forgets_the_oldest_one() {
    let mut store = SnowStore::new();
    let t0 = Instant::now();
-
    for i in 0..(MAX_PILES + 25) as u64 {
       let _ = store.prepare_frame(i, Some(46.0), 10.0, t0, BOTH_ON, true);
    }
    assert_eq!(store.pile_count(), MAX_PILES);
    assert!(!store.contains_pile(0), "oldest LRU pile must be evicted");
    assert!(store.contains_pile((MAX_PILES + 24) as u64));
-
-   // One key is still drawn after two minutes, all others are gone.
-   let keep_key = (MAX_PILES + 10) as u64;
-   let _ = store.prepare_frame(keep_key, Some(46.0), 10.0, t0 + sec(119), BOTH_ON, true);
-   let _ = store.on_timer(t0 + EVICT_AFTER, BOTH_ON, true);
-   assert_eq!(store.pile_count(), MAX_PILES);
-   let _ = store.prepare_frame(keep_key, Some(46.0), 10.0, t0 + EVICT_AFTER, BOTH_ON, true);
-   let _ = store.on_timer(t0 + EVICT_AFTER, BOTH_ON, true);
-   assert_eq!(store.pile_count(), 1);
-   assert!(store.contains_pile(keep_key));
 }
 
 #[test]
 fn snow_that_is_still_on_the_screen_outlives_every_pause() {
    let depth = |store: &mut SnowStore, key: u64, now: Instant| {
       let (plan, _) = store.prepare_frame(key, None, 16.0, now, BOTH_ON, true);
-      match plan.unwrap().stretches {
-         SnowStretches::FullWidth { depth } => depth,
-         other => panic!("expected full width, got {other:?}"),
-      }
+      depth_of(plan)
    };
    let grown = |t0: Instant, seconds: u64| {
       let mut store = SnowStore::new();
-      for at in (0..=seconds).step_by(100) {
+      for at in 0..=seconds {
          depth(&mut store, 1, t0 + sec(at));
          depth(&mut store, 2, t0 + sec(at));
       }
@@ -383,31 +371,23 @@ fn snow_that_is_still_on_the_screen_outlives_every_pause() {
 
    // Discord waits in the background. Only one element is drawn there, for a
    // new message.
-   let mut store = grown(t0, 300);
-   store.on_foreground_changed(t0 + sec(301), BOTH_ON, false);
+   let mut store = grown(t0, 6);
+   store.on_foreground_changed(t0 + sec(6), BOTH_ON, false);
    store.prepare_frame(3, None, 16.0, t0 + sec(800), BOTH_ON, false);
    store.on_timer(t0 + sec(801), BOTH_ON, false);
    store.on_foreground_changed(t0 + sec(900), BOTH_ON, true);
-   store.on_timer(t0 + sec(904), BOTH_ON, true);
-   assert!(depth(&mut store, 1, t0 + sec(905)) > 0.7);
-
-   // The same where nobody tells about the change, like on Windows.
-   let mut store = grown(t0, 300);
-   store.on_timer(t0 + sec(302), BOTH_ON, false);
-   depth(&mut store, 3, t0 + sec(900));
-   store.on_timer(t0 + sec(904), BOTH_ON, true);
-   assert!(depth(&mut store, 1, t0 + sec(905)) > 0.7);
+   let after = depth(&mut store, 1, t0 + sec(900));
+   assert!((0.6..0.8).contains(&after), "{after}");
 
    // The computer slept with Discord in front.
-   let mut store = grown(t0, 300);
+   let mut store = grown(t0, 6);
    store.on_timer(t0 + sec(30_000), BOTH_ON, true);
    assert!(store.contains_pile(1) && store.contains_pile(2));
 
    // Full snow wakes nobody. Then something new comes up, and Discord keeps the
    // picture of the panel that it has.
-   let mut store = grown(t0, 700);
-   depth(&mut store, 3, t0 + sec(1000));
-   for at in (1004..1300).step_by(4) {
+   let mut store = grown(t0, 20);
+   for at in (1000..1300).step_by(4) {
       store.on_timer(t0 + sec(at), BOTH_ON, true);
       depth(&mut store, 3, t0 + sec(at));
    }
@@ -476,7 +456,7 @@ fn multi_pile_segment_sweeps_fast_mouse_and_exit_clears_segment() {
 
    // Exit and re-enter above panel B, then fast vertical jump from y=460 to
    // y=580 across panel B.
-   store.on_mouse_exit(0x1);
+   store.on_mouse_exit(0x1, t0 + sec(600));
    let _ = dispatch_move_all(
       &mut store,
       &keys,
@@ -520,7 +500,7 @@ fn multi_pile_segment_sweeps_fast_mouse_and_exit_clears_segment() {
 
    // Mouse exit clears window cursor: re-entering on the far side of panel A
    // must NOT draw a phantom segment across panel A.
-   store.on_mouse_exit(0x1);
+   store.on_mouse_exit(0x1, t0 + sec(600));
    let after_exit = dispatch_move_all(&mut store, &keys, 0x1, [200.0, 514.0], t0 + sec(601));
    assert!(!after_exit, "re-entry after MouseExit must not sweep");
    let (plan_a2, _) = store.prepare_frame(1, None, 16.0, t0 + sec(601), BOTH_ON, true);
@@ -534,29 +514,43 @@ fn small_icon_drops_all_when_mouse_enters_host_square_and_occluded_does_not() {
    let mut store = SnowStore::new();
    let t0 = Instant::now();
    let icon_bounds = [13.0, 100.0, 46.0, 22.0]; // edge at y = 110, host square y in 110..156
-   let _ = store.prepare_frame(7, Some(46.0), 10.0, t0, BOTH_ON, true);
+   let _ = store.prepare_frame(7, Some(46.0), 10.0, t0, LYING_ONLY, true);
 
    let mut ev_start = move_ev(7, 0x2, 0, [5.0, 115.0], icon_bounds, 10.0);
-   store.on_mouse_move(ev_start, t0 + ms(10), BOTH_ON, true);
+   store.on_mouse_move(ev_start, t0 + ms(10), LYING_ONLY, true);
    ev_start.phase = 1;
-   store.on_mouse_move(ev_start, t0 + ms(10), BOTH_ON, true);
+   store.on_mouse_move(ev_start, t0 + ms(10), LYING_ONLY, true);
 
    let mut occluded = move_ev(7, 0x2, 0, [30.0, 115.0], icon_bounds, 10.0);
    occluded.is_hovered = false;
-   store.on_mouse_move(occluded, t0 + ms(30), BOTH_ON, true);
+   store.on_mouse_move(occluded, t0 + ms(30), LYING_ONLY, true);
    occluded.phase = 1;
-   let out_occ = store.on_mouse_move(occluded, t0 + ms(30), BOTH_ON, true);
+   let out_occ = store.on_mouse_move(occluded, t0 + ms(30), LYING_ONLY, true);
    assert!(!out_occ.repaint, "occluded icon must not drop");
 
    let keys = [(7u64, icon_bounds, 10.0)];
-   let _ = dispatch_move_all(&mut store, &keys, 0x2, [5.0, 140.0], t0 + ms(50));
-   let dropped = dispatch_move_all(&mut store, &keys, 0x2, [35.0, 140.0], t0 + ms(70));
+   let _ = dispatch_move_all_with(
+      &mut store,
+      &keys,
+      0x2,
+      [5.0, 140.0],
+      t0 + ms(50),
+      LYING_ONLY,
+   );
+   let dropped = dispatch_move_all_with(
+      &mut store,
+      &keys,
+      0x2,
+      [35.0, 140.0],
+      t0 + ms(70),
+      LYING_ONLY,
+   );
    assert!(
       dropped,
       "entering small icon host square must call drop_all"
    );
 
-   let (plan, _) = store.prepare_frame(7, Some(46.0), 10.0, t0 + ms(75), BOTH_ON, true);
+   let (plan, _) = store.prepare_frame(7, Some(46.0), 10.0, t0 + ms(75), LYING_ONLY, true);
    let plan = plan.unwrap();
    assert_eq!(plan.stretches, SnowStretches::Empty);
    assert!(!plan.grains.is_empty(), "drop_all must emit falling grains");
@@ -568,21 +562,35 @@ fn grain_animation_caps_at_60hz_and_stops_when_grains_finish() {
    let t0 = Instant::now();
    let icon_bounds = [13.0, 100.0, 46.0, 22.0];
    let keys = [(9u64, icon_bounds, 10.0)];
-   let _ = store.prepare_frame(9, Some(46.0), 10.0, t0, BOTH_ON, true);
-   let _ = dispatch_move_all(&mut store, &keys, 0x3, [5.0, 130.0], t0 + ms(10));
-   let _ = dispatch_move_all(&mut store, &keys, 0x3, [30.0, 130.0], t0 + ms(30));
+   let _ = store.prepare_frame(9, Some(46.0), 10.0, t0, LYING_ONLY, true);
+   let _ = dispatch_move_all_with(
+      &mut store,
+      &keys,
+      0x3,
+      [5.0, 130.0],
+      t0 + ms(10),
+      LYING_ONLY,
+   );
+   let _ = dispatch_move_all_with(
+      &mut store,
+      &keys,
+      0x3,
+      [30.0, 130.0],
+      t0 + ms(30),
+      LYING_ONLY,
+   );
 
    let mut now = t0 + ms(30);
    let mut frames = 0u32;
    let mut stopped_at = None;
    for _ in 0..200 {
       now += GRAIN_FRAME_INTERVAL;
-      let out = store.on_timer(now, BOTH_ON, true);
+      let out = store.on_timer(now, LYING_ONLY, true);
       if out.repaint {
          frames += 1;
       }
       if let TimerAction::Schedule(delay) = out.timer {
-         if delay >= GROW_WAKEUP_INTERVAL {
+         if is_growing(out.timer) {
             stopped_at = Some(frames);
             break;
          }
@@ -596,6 +604,56 @@ fn grain_animation_caps_at_60hz_and_stops_when_grains_finish() {
       stopped_at.is_some() && frames > 10 && frames < 150,
       "grains should animate at <=60Hz then stop; frames={frames}, stopped={stopped_at:?}"
    );
+}
+
+#[test]
+fn a_fresh_hole_is_drawn_more_often_until_its_sides_have_slid_down() {
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)];
+   let _ = store.prepare_frame(1, Some(300.0), 16.0, t0, LYING_ONLY, true);
+   for (at, y) in [(0, 460.0), (20, 580.0)] {
+      let now = t0 + ms(at);
+      dispatch_move_all_with(&mut store, &panel, 0x1, [250.0, y], now, LYING_ONLY);
+   }
+   let (mut pauses, mut had_grains) = (Vec::new(), true);
+   let mut now = t0 + ms(20) + GRAIN_FRAME_INTERVAL;
+   while pauses.len() < 120 {
+      let out = store.on_timer(now, LYING_ONLY, true);
+      let TimerAction::Schedule(pause) = out.timer else {
+         panic!("it still grows: {:?}", out.timer);
+      };
+      assert!(out.repaint);
+      let (plan, _) = store.prepare_frame(1, None, 16.0, now, LYING_ONLY, true);
+      let has_grains = !plan.unwrap().grains.is_empty();
+      if !had_grains && !has_grains {
+         pauses.push(pause);
+      }
+      had_grains = has_grains;
+      now += pause;
+   }
+   assert!(pauses[0] >= Duration::from_secs_f32(GROW_PAUSE[0]) && pauses[0] < ms(60));
+   assert!(pauses[119] > pauses[0] * 2, "{:?}", pauses[119]);
+}
+
+#[test]
+fn a_hole_stays_a_hole_when_nothing_was_drawn_for_minutes() {
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)];
+   let _ = store.prepare_frame(1, Some(300.0), 16.0, t0, LYING_ONLY, true);
+   for (at, y) in [(0, 460.0), (20, 580.0)] {
+      let now = t0 + sec(600) + ms(at);
+      dispatch_move_all_with(&mut store, &panel, 0x1, [250.0, y], now, LYING_ONLY);
+   }
+   let now = t0 + sec(600) + ms(40);
+   let (plan, _) = store.prepare_frame(1, None, 16.0, now, LYING_ONLY, true);
+   let SnowStretches::Clipped { stretches, .. } = plan.unwrap().stretches else {
+      panic!("the mouse went through it");
+   };
+   let middle = stretches.iter().find(|s| (s.from..s.to).contains(&150.0));
+   let middle = middle.map_or(0.0, |stretch| stretch.depth);
+   assert!(middle < 0.02, "{middle}");
 }
 
 #[test]

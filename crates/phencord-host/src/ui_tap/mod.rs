@@ -24,6 +24,7 @@ pub(crate) use listen::{
    after_plugin_click,
    ask_for_settings,
    attach_snow_listeners,
+   attach_snowman_listeners,
 };
 #[cfg(target_os = "macos")] mod mac_window;
 mod node;

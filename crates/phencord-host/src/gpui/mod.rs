@@ -31,6 +31,7 @@ mod os_dialogs;
 #[forbid(unsafe_code)] mod page_themes;
 #[forbid(unsafe_code)] mod page_updater;
 mod pseudo_snow;
+mod pseudo_snowman;
 mod raw_div;
 #[forbid(unsafe_code)] mod state;
 mod style;

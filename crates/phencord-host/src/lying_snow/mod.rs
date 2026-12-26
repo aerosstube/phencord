@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod geom;
+pub(crate) mod pictures;
 mod pile;
+pub(crate) mod snowman;
 mod state;
 #[cfg(test)] mod state_tests;
 
@@ -23,19 +25,25 @@ use phencord_themes::{
    ElementStyle,
    LengthVal,
 };
+pub(crate) use pile::Grain;
 pub(crate) use state::{
+   FOOT,
+   ManInput,
+   ManPlan,
    MouseMoveInput,
+   PAINTED,
    SnowRenderPlan,
    SnowSettings,
    SnowStore,
    SnowStretches,
+   TickOutcome,
    TimerAction,
 };
 
 /// Whether lying snow is enabled for the active theme / config (default true).
 static LYING_ENABLED: AtomicBool = AtomicBool::new(true);
-/// Whether falling snow is currently enabled (determines whether brand-new
-/// piles start at 25% height or full height).
+/// Whether falling snow is currently enabled (brand-new piles grow with it, or
+/// start full without it).
 static FALLING_ENABLED: AtomicBool = AtomicBool::new(false);
 /// Whether the active theme's element rules currently contain any
 /// `-phencord-effect: snow` rule.
@@ -183,8 +191,7 @@ pub(crate) fn prepare_frame(
    css_edge_px: f32,
 ) -> Option<SnowRenderPlan> {
    let settings = current_settings();
-   let in_front =
-      settings.lying && !settings.less_motion && phencord_backdrop::is_discord_in_front();
+   let in_front = is_in_front(settings);
    let (plan, timer) = STORE.with_borrow_mut(|store| {
       flush_pending_clear(store);
       store.prepare_frame(
@@ -203,21 +210,59 @@ pub(crate) fn prepare_frame(
 /// Called on Discord's UI thread from the `mouse_move_listeners` trampoline.
 pub(crate) fn on_mouse_move(input: MouseMoveInput) {
    let settings = current_settings();
-   let in_front =
-      settings.lying && !settings.less_motion && phencord_backdrop::is_discord_in_front();
-   let outcome = STORE.with_borrow_mut(|store| {
+   follow(STORE.with_borrow_mut(|store| {
       flush_pending_clear(store);
-      store.on_mouse_move(input, Instant::now(), settings, in_front)
-   });
-   apply_timer(outcome.timer);
-   if outcome.repaint {
-      crate::ui_tap::request_refresh();
-   }
+      store.on_mouse_move(input, Instant::now(), settings, is_in_front(settings))
+   }));
 }
 
 /// Called on Discord's UI thread from the `mouse_exit_listeners` trampoline.
 pub(crate) fn on_mouse_exit(window: usize) {
-   STORE.with_borrow_mut(|store| store.on_mouse_exit(window));
+   follow(STORE.with_borrow_mut(|store| store.on_mouse_exit(window, Instant::now())));
+}
+
+/// Called on Discord's UI thread when building a `-phencord-effect: snowman`
+/// pseudo-element. `pile` is the snow on the same panel. `None` when he does
+/// not move, then he is the picture of the theme.
+pub(crate) fn prepare_man(key: u64, pile: Option<u64>) -> Option<ManPlan> {
+   let settings = current_settings();
+   let (plan, timer) = STORE.with_borrow_mut(|store| {
+      flush_pending_clear(store);
+      store.prepare_man(key, pile, Instant::now(), settings, is_in_front(settings))
+   });
+   apply_timer(timer);
+   plan
+}
+
+/// The mouse moved in the window of a snowman.
+pub(crate) fn on_mouse_near_man(input: ManInput) {
+   let settings = current_settings();
+   follow(STORE.with_borrow_mut(|store| {
+      flush_pending_clear(store);
+      store.on_mouse_near_man(input, Instant::now(), settings, is_in_front(settings))
+   }));
+}
+
+/// Somebody clicked on the picture of a snowman. Whether it was on him.
+pub(crate) fn on_man_clicked(input: ManInput) -> bool {
+   let settings = current_settings();
+   let (is_his, outcome) = STORE.with_borrow_mut(|store| {
+      flush_pending_clear(store);
+      store.on_man_clicked(input, Instant::now(), settings, is_in_front(settings))
+   });
+   follow(outcome);
+   is_his
+}
+
+fn is_in_front(settings: SnowSettings) -> bool {
+   settings.lying && !settings.less_motion && phencord_backdrop::is_discord_in_front()
+}
+
+fn follow(outcome: TickOutcome) {
+   apply_timer(outcome.timer);
+   if outcome.repaint {
+      crate::ui_tap::request_refresh();
+   }
 }
 
 /// Called on Discord's UI thread when the unified `ui_tap::refresh` snow timer
@@ -228,16 +273,10 @@ pub(crate) fn on_timer(now: Instant) {
    } else {
       SnowSettings::OFF
    };
-   let in_front =
-      settings.lying && !settings.less_motion && phencord_backdrop::is_discord_in_front();
-   let outcome = STORE.with_borrow_mut(|store| {
+   follow(STORE.with_borrow_mut(|store| {
       flush_pending_clear(store);
-      store.on_timer(now, settings, in_front)
-   });
-   apply_timer(outcome.timer);
-   if outcome.repaint {
-      crate::ui_tap::request_refresh();
-   }
+      store.on_timer(now, settings, is_in_front(settings))
+   }));
 }
 
 /// Called on Discord's UI thread when macOS reports app activation changes so
@@ -304,12 +343,13 @@ mod tests {
          on_theme_rules_changed(false);
          match plan.stretches {
             SnowStretches::FullWidth { depth } => depth,
+            SnowStretches::Empty => 0.0,
             other => panic!("nobody has swept it: {other:?}"),
          }
       };
       assert_eq!(depth_with(false), 1.0);
       if !phencord_backdrop::prefers_less_motion() {
-         assert!(depth_with(true) < 0.5, "it piles up slowly");
+         assert!(depth_with(true) < 0.1, "it begins with nothing");
       }
    }
 }

@@ -558,6 +558,16 @@ if (mode === 'core') {
   env.emitWin('pointermove', { clientX: 180, clientY: 96, timeStamp: 1016, pointerType: 'mouse' });
   const after = shows(item);
   console.log(JSON.stringify({ canvases: env.canvases().length, rafs: env.rafs.size, before, holeIsSeen: after.snowy > 20 && after.snowy < after.wide - 20, grains: item.pile.grains.length }));
+} else if (mode === 'screens') {
+  // In how many frames of a second something is drawn on a screen that shows so many.
+  const pictures = (rate) => {
+    const env = makeDom();
+    snow.createSnow({ window: env.win, document: env.doc, navigator: env.nav, performance: env.perf, storage: env.storage });
+    const isDrawn = (at) => { const before = env.getDraws(), [[id, frame]] = env.rafs; env.rafs.delete(id); frame(at); return env.getDraws() !== before; };
+    isDrawn(1000);
+    return Array.from({ length: rate }, (_, i) => isDrawn(1000 + (i + 1) * 1000 / rate)).filter(Boolean).length;
+  };
+  console.log(JSON.stringify([60, 75, 120, 144, 240].map(pictures)));
 } else if (mode === 'visibility_and_storage') {
   const env = makeDom({ storageMode: 'throw' });
   const off = env.addSnowEl({ 'data-snow': 'card.webp', 'data-snow-height': '30', 'data-snow-edge': '16' }, { left: 0, top: 2000, width: 300, height: 80, right: 300, bottom: 2080 });
@@ -746,6 +756,9 @@ class SnowBehaviorTests(unittest.TestCase):
         self.assertEqual(got["labelBefore"], "Stop the snow")
         self.assertEqual(got["stoppedState"], {"running": False, "canvases": 0, "label": "Start the snow", "stored": "0", "restoredPos": ""})
         self.assertEqual(got["resumedState"], {"running": True, "canvases": 1, "label": "Stop the snow", "stored": None})
+
+    def test_a_fast_screen_gets_every_second_or_third_picture(self):
+        self.assertEqual(run_node(JS_DOM_CONTROLLER, "screens"), [60, 75, 60, 72, 80])
 
     def test_reduced_motion_shows_full_lying_snow_without_falling(self):
         got = run_node(JS_DOM_CONTROLLER, "reduced")

@@ -41,11 +41,11 @@ use super::{
    pile::Grain,
 };
 
-/// Growing snow is drawn again after its fastest place won or lost this much
-/// depth, that is about a fifth of a pixel.
-pub(crate) const GROWN_UNSEEN: f32 = 1.0 / 160.0;
+/// Growing snow is drawn again when it has won or lost so many pixels
+/// somewhere. Nobody sees less.
+const UNSEEN: f32 = 0.225;
 /// It waits no shorter and no longer than this for it, in seconds.
-pub(crate) const GROW_PAUSE: [f32; 2] = [1.0 / 30.0, 4.0];
+pub(crate) const GROW_PAUSE: [f32; 2] = [1.0 / 20.0, 4.0];
 /// A snowman who only turns his head is drawn so often.
 pub(crate) const LOOK_PAUSE: Duration = Duration::from_millis(33);
 /// Minimum interval between grain-animation frames (60 Hz cap).
@@ -542,7 +542,8 @@ impl SnowStore {
          self.is_stale |= self.any_can_grow();
          self.snowed += time;
          for entry in self.piles.values_mut().filter(|e| !e.pile.is_full()) {
-            entry.drawn.has_grown(entry.pile.pace() * seconds);
+            let pixels = entry.pace() * seconds;
+            entry.drawn.has_grown(pixels);
             entry.pile.grow(seconds);
             entry.drawn.has_changed(entry.pile.is_full());
          }
@@ -561,10 +562,12 @@ impl SnowStore {
       }
    }
 
-   /// Discord draws this pile now, as a part of that view.
-   pub(crate) fn pile_is_in(&mut self, key: u64, view: Option<u64>) {
+   /// Discord draws this pile now, as a part of that view. Full snow is so many
+   /// `pixels` high there.
+   pub(crate) fn pile_is_in(&mut self, key: u64, view: Option<u64>, pixels: f32) {
       if let Some(entry) = self.piles.get_mut(&key) {
          entry.drawn.is_in(view);
+         entry.pixels = pixels;
       }
    }
 
@@ -590,8 +593,8 @@ impl SnowStore {
 
    /// Until the growing snow looks different.
    fn grow_pause(&self) -> Duration {
-      let paces = self.piles.values().map(|e| e.pile.pace());
-      let pause = GROWN_UNSEEN / paces.fold(0.0, f32::max);
+      let paces = self.piles.values().map(PileEntry::pace);
+      let pause = UNSEEN / paces.fold(0.0, f32::max);
       Duration::from_secs_f32(pause.clamp(GROW_PAUSE[0], GROW_PAUSE[1]))
    }
 }

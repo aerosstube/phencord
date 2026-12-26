@@ -494,6 +494,11 @@ fn a_window_says_how_large_its_pixels_are() {
       let _window = crate::theme_node::enter_window(window.as_mut_ptr().cast());
       let screen = Screen::now().expect("a window");
       assert_eq!((screen.scale, screen.rem), (1.5, 17.6));
+      assert!(
+         (screen.pixels() - 1.65).abs() < 1.0e-6,
+         "{}",
+         screen.pixels()
+      );
       assert_eq!(screen.between_pixels(18.0), 18.0);
       assert!((screen.between_pixels(18.5) * 1.5 - 28.0).abs() < 1.0e-4);
    }

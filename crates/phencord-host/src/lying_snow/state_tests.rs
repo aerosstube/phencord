@@ -817,11 +817,39 @@ fn a_hole_stays_a_hole_when_nothing_was_drawn_for_minutes() {
    assert!(middle < 0.02, "{middle}");
 }
 
+#[test]
+fn snow_is_drawn_as_often_as_somebody_sees_it_grow() {
+   // How often until it is full, when full snow is so many pixels high.
+   let drawn = |pixels: f32| {
+      let mut store = SnowStore::new();
+      let begin = Instant::now();
+      let mut now = begin;
+      let (_, mut timer) = store.prepare_frame(1, Some(300.0), 18.0, now, BOTH_ON, true);
+      let mut times = Vec::new();
+      while let TimerAction::Schedule(pause) = timer {
+         store.pile_is_in(1, Some(10), pixels);
+         now += pause;
+         let out = store.on_timer(now, BOTH_ON, true);
+         timer = out.timer;
+         if out.repaint && store.stale_views() != Some(vec![]) {
+            let _ = store.prepare_frame(1, None, 18.0, now, BOTH_ON, true);
+            times.push(now - begin);
+         }
+      }
+      assert!(times.windows(2).all(|two| two[1] - two[0] >= ms(49)));
+      times.len()
+   };
+   let (sharp, usual, icon) = (drawn(36.0), drawn(18.0), drawn(10.0));
+   assert!((150..=170).contains(&sharp), "a fifth of a pixel: {sharp}");
+   assert!((75..=90).contains(&usual), "{usual}");
+   assert!((40..=55).contains(&icon), "{icon}");
+}
+
 /// Discord draws these piles, each in a view of its own.
 fn draw_views(store: &mut SnowStore, keys: &[u64], now: Instant, settings: SnowSettings) {
    for &key in keys {
       let _ = store.prepare_frame(key, Some(300.0), 16.0, now, settings, true);
-      store.pile_is_in(key, Some(key * 10));
+      store.pile_is_in(key, Some(key * 10), 32.0);
    }
 }
 
@@ -943,7 +971,7 @@ fn the_window_is_drawn_when_nobody_knows_the_view() {
    let mut store = SnowStore::new();
    let t0 = Instant::now();
    draw_views(&mut store, &[1, 2], t0, BOTH_ON);
-   store.pile_is_in(2, None);
+   store.pile_is_in(2, None, 32.0);
    let _ = store.on_timer(t0 + ms(50), BOTH_ON, true);
    assert_eq!(store.stale_views(), None);
    draw_views(&mut store, &[2], t0 + ms(50), BOTH_ON);

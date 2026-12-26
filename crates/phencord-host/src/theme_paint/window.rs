@@ -127,6 +127,12 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
+   /// Pixels of a length of one point in Discord's own unit, which grows with
+   /// the zoom.
+   pub(crate) fn pixels(self) -> f32 {
+      self.scale * self.rem / 16.0
+   }
+
    /// The nearest place between two pixels, in points like `at`.
    pub(crate) fn between_pixels(self, at: f32) -> f32 {
       (at * self.scale).round() / self.scale

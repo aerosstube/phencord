@@ -40,6 +40,8 @@ pub(crate) use state::{
    TimerAction,
 };
 
+use crate::theme_paint::Screen;
+
 /// Whether lying snow is enabled for the active theme / config (default true).
 static LYING_ENABLED: AtomicBool = AtomicBool::new(true);
 /// Whether falling snow is currently enabled (brand-new piles grow with it, or
@@ -202,7 +204,8 @@ pub(crate) fn prepare_frame(
          settings,
          in_front,
       );
-      store.pile_is_in(key, crate::ui_tap::current_view());
+      let pixels = css_edge_px * Screen::now().map_or(2.0, Screen::pixels);
+      store.pile_is_in(key, crate::ui_tap::current_view(), pixels);
       prepared
    });
    apply_timer(timer);

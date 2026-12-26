@@ -12,8 +12,8 @@ use super::{
       geom::seed_from_key,
       pile::Pile,
    },
-   GROWN_UNSEEN,
    SnowStore,
+   UNSEEN,
 };
 
 /// Maximum number of active `Pile` instances tracked at once.
@@ -27,6 +27,8 @@ pub(super) struct PileEntry {
    pub(super) left:       Option<f32>,
    pub(super) width:      f32,
    pub(super) edge:       f32,
+   /// The same in pixels of the screen it was drawn on last.
+   pub(super) pixels:     f32,
    pub(super) drawn:      Drawn,
 }
 
@@ -37,7 +39,7 @@ pub(super) struct Drawn {
    view:     Option<u64>,
    /// It looks different now.
    is_stale: bool,
-   /// So much depth it has won or lost since then, where it changes most.
+   /// So many pixels it has won or lost since then, where it changes most.
    grown:    f32,
 }
 
@@ -56,10 +58,10 @@ impl Drawn {
       self.is_stale |= is_changed;
    }
 
-   pub(super) fn has_grown(&mut self, depth: f32) {
-      self.grown += depth;
+   pub(super) fn has_grown(&mut self, pixels: f32) {
+      self.grown += pixels;
       // What is nearly due is drawn along with the others.
-      self.is_stale |= self.grown >= GROWN_UNSEEN / 2.0;
+      self.is_stale |= self.grown >= UNSEEN / 2.0;
    }
 
    /// The view that has to be drawn again, if any.
@@ -69,6 +71,11 @@ impl Drawn {
 }
 
 impl PileEntry {
+   /// How many pixels it wins or loses in a second, where that is seen best.
+   pub(super) fn pace(&self) -> f32 {
+      self.pile.pace() * self.pixels
+   }
+
    /// The pile and where it begins in the window, when both is known.
    pub(super) fn placed(&mut self) -> Option<(&mut Self, f32)> {
       let left = self.left.filter(|_| self.width > 0.0)?;
@@ -117,6 +124,7 @@ impl SnowStore {
             left: None,
             width,
             edge: edge_default,
+            pixels: edge_default * 2.0,
             drawn: Drawn::default(),
          });
       }

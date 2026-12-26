@@ -512,7 +512,7 @@ fn he_comes_with_the_snow() {
 #[test]
 fn only_his_view_is_drawn_again_while_he_moves() {
    let mut room = Room::new(ON);
-   room.store.pile_is_in(PILE, Some(10));
+   room.store.pile_is_in(PILE, Some(10), 32.0);
    room.store.man_is_in(MAN, Some(20));
    let views = |room: &Room| room.store.stale_views().expect("both are known");
    let draw_him = |room: &mut Room| {

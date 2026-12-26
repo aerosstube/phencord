@@ -203,10 +203,8 @@ impl SnowStore {
          self.men_lose_the_mouse();
          if !self.is_lively() {
             self.clock = None;
-            self.scheduled_wake = None;
-            return TimerAction::Cancel;
          }
-         return TimerAction::Keep;
+         return self.plan_timer(now, false);
       }
       self.clock = Some(now);
       self.plan_timer(now, true)
@@ -485,14 +483,18 @@ impl SnowStore {
       if self.is_lively() {
          return self.schedule_by(now, now + GRAIN_FRAME_INTERVAL);
       }
-      let growth = self.any_can_grow().then(|| self.grow_pause());
-      let looks = self.any_man_looks_around().then_some(LOOK_PAUSE);
-      let changes = growth.into_iter().chain(looks).min();
-      // What has just come to an end is drawn once more.
+      // What has just come to an end is drawn once more, in the background too.
       let last = self.is_stale.then_some(GRAIN_FRAME_INTERVAL);
-      let pauses = [changes.or(last), self.next_man_wakes_in()];
-      let next = pauses.into_iter().flatten().min();
-      if let Some(pause) = next.filter(|_| in_front) {
+      let next = if in_front {
+         let growth = self.any_can_grow().then(|| self.grow_pause());
+         let looks = self.any_man_looks_around().then_some(LOOK_PAUSE);
+         let changes = growth.into_iter().chain(looks).min();
+         let pauses = [changes.or(last), self.next_man_wakes_in()];
+         pauses.into_iter().flatten().min()
+      } else {
+         last
+      };
+      if let Some(pause) = next {
          return self.schedule_by(now, now + pause);
       }
       if self.scheduled_wake.take().is_some() {
@@ -542,7 +544,13 @@ impl SnowStore {
          entry.pile.fall(seconds);
       }
       self.men_pass(seconds);
-      self.is_stale |= self.is_lively();
+      let is_lively = self.is_lively();
+      self.is_stale |= is_lively;
+      if !in_front && !is_lively {
+         // Nobody may ask again until Discord is in front, and nothing grows
+         // until then.
+         self.clock = None;
+      }
    }
 
    /// Whether every frame is another picture.

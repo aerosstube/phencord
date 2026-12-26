@@ -301,8 +301,10 @@ fn growth_tracks_only_foreground_time_and_stops_when_full() {
    // foreground notification in between.
    let (at_2, _) = store.prepare_frame(42, None, 16.0, t0 + sec(2), BOTH_ON, true);
    let before = depth_of(at_2);
-   let cancel = store.on_foreground_changed(t0 + sec(2), BOTH_ON, false);
-   assert_eq!(cancel, TimerAction::Cancel);
+   store.on_foreground_changed(t0 + sec(2), BOTH_ON, false);
+   // The picture of that moment, and then nothing more.
+   let last = store.on_timer(t0 + sec(3), BOTH_ON, false);
+   assert_eq!((last.repaint, last.timer), (true, TimerAction::Keep));
    let _ = store.prepare_frame(42, None, 16.0, t0 + sec(400), BOTH_ON, false);
    let (behind, timer) = store.prepare_frame(42, None, 16.0, t0 + sec(500), BOTH_ON, false);
    assert!((depth_of(behind) - before).abs() < 3.0e-3);
@@ -443,6 +445,78 @@ fn in_the_background_snow_only_comes_down() {
    }
    assert!((20..150).contains(&pictures), "{pictures}");
    assert_eq!(look(&mut store, now), (depth, 0));
+}
+
+#[test]
+fn what_flies_is_gone_from_the_last_picture_and_then_time_stands_still() {
+   let panel = [(1u64, [100.0, 500.0, 300.0, 30.0], 16.0)];
+   let t0 = Instant::now();
+   let begins = t0 + sec(5) + ms(16);
+   let swept = || {
+      let mut store = SnowStore::new();
+      let _ = store.prepare_frame(1, None, 16.0, t0, BOTH_ON, true);
+      for (at, y) in [(0, 460.0), (16, 580.0)] {
+         let now = t0 + sec(5) + ms(at);
+         dispatch_move_all(&mut store, &panel, 0x1, [250.0, y], now);
+      }
+      store
+   };
+   // How deep it is where nobody was, and what flies, when Discord is in front.
+   let look = |store: &mut SnowStore, now: Instant| {
+      let (plan, _) = store.prepare_frame(1, None, 16.0, now, BOTH_ON, true);
+      let plan = plan.expect("snow");
+      let SnowStretches::Clipped { stretches, .. } = plan.stretches else {
+         panic!("the mouse went through it");
+      };
+      (stretches[0].depth, plan.grains.len())
+   };
+   let at = |frame: u32| begins + GRAIN_FRAME_INTERVAL * frame;
+   let is_planned = |timer| matches!(timer, TimerAction::Schedule(_));
+   // The frame in which the last grain has gone.
+   let mut store = swept();
+   let last = (1..500).find(|&frame| {
+      store.on_timer(at(frame), BOTH_ON, true);
+      look(&mut store, at(frame)).1 == 0
+   });
+   let last = last.expect("they fall down");
+   assert!(last > 20);
+
+   for how in ["a frame", "the mouse leaves", "Discord goes away"] {
+      let in_front = how == "Discord goes away";
+      let mut store = swept();
+      for frame in 1..last {
+         let out = store.on_timer(at(frame), BOTH_ON, in_front);
+         assert!(out.repaint && is_planned(out.timer));
+      }
+      let timer = match how {
+         "the mouse leaves" => store.on_mouse_exit(0x1, at(last), BOTH_ON, false).timer,
+         "Discord goes away" => store.on_foreground_changed(at(last), BOTH_ON, false),
+         _ => {
+            let out = store.on_timer(at(last), BOTH_ON, false);
+            assert!(out.repaint);
+            out.timer
+         },
+      };
+      if how != "a frame" {
+         assert_ne!(timer, TimerAction::Cancel, "the last grain stays: {how}");
+         assert!(
+            store.on_timer(at(last + 1), BOTH_ON, false).repaint,
+            "{how}"
+         );
+      }
+      let rest = store.on_timer(at(last + 9), BOTH_ON, false);
+      assert_eq!((rest.repaint, rest.timer), (false, TimerAction::Keep));
+
+      // Not every system tells when Discord is in front again, and until then
+      // no snow falls.
+      let (after, _) = look(&mut store, at(last) + sec(700));
+      let until = if in_front { at(last) } else { begins };
+      let (before, _) = look(&mut swept(), until);
+      assert!(
+         (after - before).abs() < 1.0e-3,
+         "{before} -> {after}, {how}"
+      );
+   }
 }
 
 #[test]

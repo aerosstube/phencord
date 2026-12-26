@@ -8,10 +8,8 @@ use super::{
    },
    *,
 };
-use crate::snow::{
-   Painted,
-   snowfall,
-};
+#[cfg(target_arch = "aarch64")] use crate::snow::Painted;
+use crate::snow::snowfall;
 
 fn size(width: f64, height: f64) -> CGSize {
    CGSize { width, height }

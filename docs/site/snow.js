@@ -459,7 +459,8 @@
       const box = doc.createElement('div');
       box.setAttribute('aria-hidden', 'true');
       box.className = 'phencord-snow-cap';
-      box.style.cssText = `position:absolute;pointer-events:none;z-index:${cfg.z || '5'};`;
+      // Paper keeps its children apart and its text narrow, the snow lies on all of its edge.
+      box.style.cssText = `position:absolute;margin:0;max-width:none;pointer-events:none;z-index:${cfg.z || '5'};`;
       item.box = box; item.external = clipped;
       if (!clipped) {
         if (cs && cs.position === 'static') { item.prevPosition = el.style.position ?? ''; el.style.position = 'relative'; }

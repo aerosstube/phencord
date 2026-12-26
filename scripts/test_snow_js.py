@@ -351,6 +351,8 @@ if (mode === 'core') {
   ctrl.setLayer('over');
   const overZ = env.canvases()[0].style.zIndex === '20';
   const staticPromoted = wide.style.position === 'relative';
+  const css = ctrl.getPiles()[0].box.style.cssText;
+  const ownPlace = css.includes('margin:0') && css.includes('max-width:none');
   const clippedExternal = clipped.children.length === 0 && ctrl.getPiles()[2].external === true;
 
   // Initial single stretch uses width: 100% and depth=0.25 -> height = 30*0.25 = 7.5, top = 16*0.75 = 12.
@@ -391,7 +393,7 @@ if (mode === 'core') {
   btn.emit('click');
   const resumedState = { running: ctrl.isRunning(), canvases: env.canvases().length, label: btn.textContent, stored: env.storeData.get(snow.STORAGE_KEY) ?? null };
 
-  console.log(JSON.stringify({ oneCanvas, underZ, pointerNone, overZ, staticPromoted, clippedExternal, clippedShiftedTop, initSliceStyle, stretchesAfterEnter, stretchesAfterSweep, grainsAfterSweep, smallStillFull, smallDropped, clippedSweptByTouch, labelBefore, stoppedState, resumedState }));
+  console.log(JSON.stringify({ oneCanvas, underZ, pointerNone, overZ, staticPromoted, clippedExternal, ownPlace, clippedShiftedTop, initSliceStyle, stretchesAfterEnter, stretchesAfterSweep, grainsAfterSweep, smallStillFull, smallDropped, clippedSweptByTouch, labelBefore, stoppedState, resumedState }));
 } else if (mode === 'reduced') {
   const env = makeDom({ reducedMotion: true });
   env.addSnowEl({ 'data-snow': 'card.webp', 'data-snow-height': '30', 'data-snow-edge': '16' }, { left: 0, top: 100, width: 300, height: 80, right: 300, bottom: 180 });
@@ -540,6 +542,7 @@ class SnowBehaviorTests(unittest.TestCase):
     def test_dom_layering_sweeping_touch_and_stop_button(self):
         got = run_node(JS_DOM_CONTROLLER, "core")
         self.assertTrue(got["oneCanvas"] and got["underZ"] and got["pointerNone"] and got["overZ"])
+        self.assertTrue(got["ownPlace"], "the page must not move or cut the snow")
         self.assertTrue(got["staticPromoted"] and got["clippedExternal"])
         self.assertEqual(got["clippedShiftedTop"], "430px")
         self.assertEqual(got["initSliceStyle"], {"frameW": "100%", "imgH": "7.5px", "imgTop": "12px"})

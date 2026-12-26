@@ -27,7 +27,10 @@ use super::{
    SnowStore,
    TickOutcome,
    TimerAction,
-   memory::PileEntry,
+   memory::{
+      Drawn,
+      PileEntry,
+   },
 };
 
 /// There is one for every message box on the screen.
@@ -51,6 +54,14 @@ pub(super) struct ManEntry {
    pile:      Option<u64>,
    place:     Option<f32>,
    is_under:  bool,
+   drawn:     Drawn,
+}
+
+impl ManEntry {
+   /// Whether he looks different a moment later.
+   fn is_changing(&self) -> bool {
+      self.man.is_moving() || self.man.is_looking_around() || !self.loose.grains().is_empty()
+   }
 }
 
 /// How a snowman looks right now.
@@ -133,11 +144,13 @@ impl SnowStore {
             pile,
             place: None,
             is_under: false,
+            drawn: Drawn::default(),
          });
       }
       let entry = self.men.get_mut(&key).expect("just inserted");
       entry.last_seen = now;
       entry.pile = pile;
+      entry.drawn.now();
       let plan = ManPlan {
          shapes:         entry.man.shapes(),
          grains:         entry.loose.grains().to_vec(),
@@ -198,9 +211,11 @@ impl SnowStore {
       };
       let has_fallen = stood && !entry.man.stands();
       let is_other_cursor = was_under != entry.is_under;
+      entry.drawn.has_changed(is_new || is_other_cursor);
       if let Some(pile) = entry.pile.filter(|_| has_fallen) {
          if let Some((pile, left)) = self.piles.get_mut(&pile).and_then(PileEntry::placed) {
             pile.pile.catch(place - left, pile.width);
+            pile.drawn.has_changed(true);
          }
       }
       if is_other_cursor || is_new && self.is_lively() {
@@ -240,6 +255,7 @@ impl SnowStore {
       if !entry.man.click(at, &mut entry.loose) {
          return (false, nothing);
       }
+      entry.drawn.has_changed(true);
       (true, self.on_visual_change(now, in_front))
    }
 
@@ -248,7 +264,9 @@ impl SnowStore {
       let mut was_under = false;
       for entry in self.men.values_mut() {
          entry.man.mouse_left();
-         was_under |= std::mem::take(&mut entry.is_under);
+         let is_left = std::mem::take(&mut entry.is_under);
+         entry.drawn.has_changed(is_left);
+         was_under |= is_left;
       }
       was_under
    }
@@ -270,9 +288,22 @@ impl SnowStore {
             });
             EDGE - SNOW * depth
          };
+         entry.drawn.has_changed(entry.is_changing());
          entry.loose.fall(time);
          entry.man.pass(time, &mut entry.loose, top);
+         entry.drawn.has_changed(entry.is_changing());
       }
+   }
+
+   /// Discord draws him now, as a part of that view.
+   pub(crate) fn man_is_in(&mut self, key: u64, view: Option<u64>) {
+      if let Some(entry) = self.men.get_mut(&key) {
+         entry.drawn.is_in(view);
+      }
+   }
+
+   pub(super) fn drawn_men(&self) -> impl Iterator<Item = &Drawn> {
+      self.men.values().map(|entry| &entry.drawn)
    }
 
    pub(super) fn any_man_moves(&self) -> bool {

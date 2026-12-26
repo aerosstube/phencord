@@ -194,14 +194,16 @@ pub(crate) fn prepare_frame(
    let in_front = is_in_front(settings);
    let (plan, timer) = STORE.with_borrow_mut(|store| {
       flush_pending_clear(store);
-      store.prepare_frame(
+      let prepared = store.prepare_frame(
          key,
          css_width_hint,
          css_edge_px,
          Instant::now(),
          settings,
          in_front,
-      )
+      );
+      store.pile_is_in(key, crate::ui_tap::current_view());
+      prepared
    });
    apply_timer(timer);
    plan
@@ -238,7 +240,9 @@ pub(crate) fn prepare_man(key: u64, pile: Option<u64>) -> Option<ManPlan> {
    let settings = current_settings();
    let (plan, timer) = STORE.with_borrow_mut(|store| {
       flush_pending_clear(store);
-      store.prepare_man(key, pile, Instant::now(), settings, is_in_front(settings))
+      let prepared = store.prepare_man(key, pile, Instant::now(), settings, is_in_front(settings));
+      store.man_is_in(key, crate::ui_tap::current_view());
+      prepared
    });
    apply_timer(timer);
    plan
@@ -270,7 +274,14 @@ fn is_in_front(settings: SnowSettings) -> bool {
 
 fn follow(outcome: TickOutcome) {
    apply_timer(outcome.timer);
-   if outcome.repaint {
+   if !outcome.repaint {
+      return;
+   }
+   // The whole window costs Discord several times as much as the one view that
+   // somebody sweeps snow in.
+   let views = STORE.with_borrow(SnowStore::stale_views);
+   let are_told = views.is_some_and(|views| views.into_iter().all(crate::actions::notify_view));
+   if !are_told {
       crate::ui_tap::request_refresh();
    }
 }

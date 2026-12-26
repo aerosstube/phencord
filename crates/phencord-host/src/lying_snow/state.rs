@@ -15,7 +15,10 @@ use std::{
 };
 
 #[cfg(test)] pub(crate) use memory::MAX_PILES;
-use memory::PileEntry;
+use memory::{
+   Drawn,
+   PileEntry,
+};
 use men::ManEntry;
 pub(crate) use men::{
    FOOT,
@@ -246,6 +249,7 @@ impl SnowStore {
       // falls it is full. Existing piles keep their depth and their holes.
       let snowed_for = self.snowed_for();
       let entry = self.get_or_insert(key, css_width_hint, edge_default, now, snowed_for);
+      entry.drawn.now();
       let query_w = if entry.width > 0.0 { entry.width } else { 1.0 };
       let raw = entry.pile.stretches(query_w);
       let stretches = classify_stretches(raw, entry.width, query_w);
@@ -399,6 +403,7 @@ impl SnowStore {
          if let Some((from, to)) = way {
             changed |= entry.pile.sweep([from, to], dt, size, man);
          }
+         entry.drawn.has_changed(changed);
       }
       if !changed {
          return TickOutcome {
@@ -536,11 +541,14 @@ impl SnowStore {
       if in_front {
          self.is_stale |= self.any_can_grow();
          self.snowed += time;
-         for entry in self.piles.values_mut() {
+         for entry in self.piles.values_mut().filter(|e| !e.pile.is_full()) {
+            entry.drawn.has_grown(entry.pile.pace() * seconds);
             entry.pile.grow(seconds);
+            entry.drawn.has_changed(entry.pile.is_full());
          }
       }
       for entry in self.piles.values_mut() {
+         entry.drawn.has_changed(!entry.pile.grains().is_empty());
          entry.pile.fall(seconds);
       }
       self.men_pass(seconds);
@@ -551,6 +559,24 @@ impl SnowStore {
          // until then.
          self.clock = None;
       }
+   }
+
+   /// Discord draws this pile now, as a part of that view.
+   pub(crate) fn pile_is_in(&mut self, key: u64, view: Option<u64>) {
+      if let Some(entry) = self.piles.get_mut(&key) {
+         entry.drawn.is_in(view);
+      }
+   }
+
+   /// The views in which something looks different from what Discord has drawn.
+   /// `None` when it is not known of one of them.
+   pub(crate) fn stale_views(&self) -> Option<Vec<u64>> {
+      let piles = self.piles.values().map(|entry| &entry.drawn);
+      let stale = piles.chain(self.drawn_men()).filter_map(Drawn::stale_view);
+      let mut views = stale.collect::<Option<Vec<_>>>()?;
+      views.sort_unstable();
+      views.dedup();
+      Some(views)
    }
 
    /// Whether every frame is another picture.

@@ -810,6 +810,97 @@ fn a_hole_stays_a_hole_when_nothing_was_drawn_for_minutes() {
    assert!(middle < 0.02, "{middle}");
 }
 
+/// Discord draws these piles, each in a view of its own.
+fn draw_views(store: &mut SnowStore, keys: &[u64], now: Instant, settings: SnowSettings) {
+   for &key in keys {
+      let _ = store.prepare_frame(key, Some(300.0), 16.0, now, settings, true);
+      store.pile_is_in(key, Some(key * 10));
+   }
+}
+
+#[test]
+fn only_a_view_with_snow_that_changed_is_drawn_again() {
+   let panels = [
+      (1u64, [100.0, 500.0, 300.0, 30.0], 16.0),
+      (2u64, [600.0, 500.0, 300.0, 30.0], 16.0),
+   ];
+   let mut store = SnowStore::new();
+   let mut now = Instant::now();
+   draw_views(&mut store, &[1, 2], now, LYING_ONLY);
+   assert_eq!(store.stale_views(), Some(vec![]));
+   for y in [460.0, 580.0] {
+      now += ms(20);
+      dispatch_move_all_with(&mut store, &panels, 0x1, [250.0, y], now, LYING_ONLY);
+   }
+   assert_eq!(store.stale_views(), Some(vec![10]));
+   draw_views(&mut store, &[1], now, LYING_ONLY);
+   assert_eq!(store.stale_views(), Some(vec![]));
+
+   // Until it is full again, and one last time then.
+   let mut last = Vec::new();
+   now += ms(20);
+   let mut out = store.on_timer(now, LYING_ONLY, true);
+   while let TimerAction::Schedule(pause) = out.timer {
+      now += pause;
+      out = store.on_timer(now, LYING_ONLY, true);
+      assert!(out.repaint);
+      last = store.stale_views().expect("all of them are known");
+      assert!(last.is_empty() || last == [10], "{last:?}");
+      draw_views(
+         &mut store,
+         &last.iter().map(|view| view / 10).collect::<Vec<_>>(),
+         now,
+         LYING_ONLY,
+      );
+   }
+   assert_eq!(last, [10]);
+   let (plan, _) = store.prepare_frame(1, None, 16.0, now, LYING_ONLY, true);
+   assert_eq!(depth_of(plan), 1.0);
+}
+
+#[test]
+fn snow_that_grows_does_not_wait_for_snow_that_flies_nor_hurry_with_it() {
+   let panels = [
+      (1u64, [100.0, 500.0, 300.0, 30.0], 16.0),
+      (2u64, [600.0, 500.0, 300.0, 30.0], 16.0),
+   ];
+   let mut store = SnowStore::new();
+   let mut now = Instant::now();
+   draw_views(&mut store, &[1, 2], now, BOTH_ON);
+   now += sec(4);
+   let _ = store.on_timer(now, BOTH_ON, true);
+   assert_eq!(store.stale_views(), Some(vec![10, 20]));
+   draw_views(&mut store, &[1, 2], now, BOTH_ON);
+   for y in [460.0, 580.0] {
+      now += ms(20);
+      dispatch_move_all(&mut store, &panels, 0x1, [250.0, y], now);
+   }
+   draw_views(&mut store, &[1, 2], now, BOTH_ON);
+   let mut drawn = [0, 0];
+   for _ in 0..30 {
+      now += GRAIN_FRAME_INTERVAL;
+      assert!(store.on_timer(now, BOTH_ON, true).repaint);
+      for view in store.stale_views().unwrap() {
+         drawn[view as usize / 10 - 1] += 1;
+         draw_views(&mut store, &[view / 10], now, BOTH_ON);
+      }
+   }
+   assert_eq!(drawn[0], 30, "its grains fly");
+   assert!((5..=15).contains(&drawn[1]), "it only grows: {drawn:?}");
+}
+
+#[test]
+fn the_window_is_drawn_when_nobody_knows_the_view() {
+   let mut store = SnowStore::new();
+   let t0 = Instant::now();
+   draw_views(&mut store, &[1, 2], t0, BOTH_ON);
+   store.pile_is_in(2, None);
+   let _ = store.on_timer(t0 + ms(50), BOTH_ON, true);
+   assert_eq!(store.stale_views(), None);
+   draw_views(&mut store, &[2], t0 + ms(50), BOTH_ON);
+   assert_eq!(store.stale_views(), Some(vec![10]));
+}
+
 #[test]
 fn style_geometry_and_vertical_scaling_preserve_edge_alignment() {
    let mut style = ElementStyle::default();

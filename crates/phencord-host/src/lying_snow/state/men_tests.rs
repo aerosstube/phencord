@@ -492,6 +492,39 @@ fn he_comes_with_the_snow() {
 }
 
 #[test]
+fn only_his_view_is_drawn_again_while_he_moves() {
+   let mut room = Room::new(ON);
+   room.store.pile_is_in(PILE, Some(10));
+   room.store.man_is_in(MAN, Some(20));
+   let views = |room: &Room| room.store.stale_views().expect("both are known");
+   let draw_him = |room: &mut Room| {
+      room.store.prepare_man(MAN, Some(PILE), room.now, ON, true);
+   };
+   assert!(views(&room).is_empty());
+   // He looks at the mouse, and the mouse shows that it is on him.
+   room.mouse(point(-120.0, -20.0));
+   room.run(Duration::from_secs(1));
+   assert_eq!(views(&room), [20]);
+   draw_him(&mut room);
+   assert!(views(&room).is_empty());
+   for x in [-60.0, 0.0] {
+      room.now += Duration::from_secs(1);
+      room.mouse(point(x, -20.0));
+   }
+   assert_eq!(views(&room), [20]);
+   room.run(Duration::from_secs(3));
+   draw_him(&mut room);
+   let input = room.input(point(0.0, -20.0), 1);
+   assert!(room.store.on_man_clicked(input, room.now, ON, true).0);
+   assert_eq!(views(&room), [20]);
+   room.run(Duration::from_secs(3));
+   draw_him(&mut room);
+   room.store.on_mouse_exit(WINDOW, room.now, ON, true);
+   assert_eq!(views(&room), [20], "the mouse is a usual one again");
+   assert!(room.store.piles[&PILE].drawn.stale_view().is_none());
+}
+
+#[test]
 fn there_are_not_more_of_them_than_message_boxes() {
    let mut store = SnowStore::new();
    let t0 = Instant::now();

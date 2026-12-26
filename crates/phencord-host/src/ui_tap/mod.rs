@@ -84,6 +84,7 @@ use phencord_themes::ThemeEngine;
 pub(crate) use raw::{
    ElementId,
    IdPath,
+   current_view,
 };
 #[cfg(test)]
 #[allow(unused_imports)]

@@ -12,6 +12,7 @@ use super::{
       geom::seed_from_key,
       pile::Pile,
    },
+   GROWN_UNSEEN,
    SnowStore,
 };
 
@@ -26,6 +27,45 @@ pub(super) struct PileEntry {
    pub(super) left:       Option<f32>,
    pub(super) width:      f32,
    pub(super) edge:       f32,
+   pub(super) drawn:      Drawn,
+}
+
+/// What Discord has drawn of something that changes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Drawn {
+   /// The view it is a part of, `None` when nobody knows it.
+   view:     Option<u64>,
+   /// It looks different now.
+   is_stale: bool,
+   /// So much depth it has won or lost since then, where it changes most.
+   grown:    f32,
+}
+
+impl Drawn {
+   /// Discord draws it as it is now, or for the first time.
+   pub(super) fn now(&mut self) {
+      self.is_stale = false;
+      self.grown = 0.0;
+   }
+
+   pub(super) fn is_in(&mut self, view: Option<u64>) {
+      self.view = view;
+   }
+
+   pub(super) fn has_changed(&mut self, is_changed: bool) {
+      self.is_stale |= is_changed;
+   }
+
+   pub(super) fn has_grown(&mut self, depth: f32) {
+      self.grown += depth;
+      // What is nearly due is drawn along with the others.
+      self.is_stale |= self.grown >= GROWN_UNSEEN / 2.0;
+   }
+
+   /// The view that has to be drawn again, if any.
+   pub(super) fn stale_view(&self) -> Option<Option<u64>> {
+      self.is_stale.then_some(self.view)
+   }
 }
 
 impl PileEntry {
@@ -77,6 +117,7 @@ impl SnowStore {
             left: None,
             width,
             edge: edge_default,
+            drawn: Drawn::default(),
          });
       }
       let entry = self.piles.get_mut(&key).expect("just inserted");

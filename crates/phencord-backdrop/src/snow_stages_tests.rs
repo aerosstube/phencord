@@ -229,6 +229,34 @@ fn a_straight_edge_ends_behind_the_cut() {
 }
 
 #[test]
+fn the_cut_is_on_the_picture() {
+   let (name, _) = SHOWN[0];
+   // Nothing hangs below the edge, nothing lies above it, or only drips are on
+   // the picture, far below the edge.
+   let drips = [vec![0; 400 * 24 * 4], vec![255; 400 * 38 * 4]].concat();
+   let drips = Painted {
+      rgba: drips,
+      size: [400, 62],
+      lies: [31.0, 2.0],
+   };
+   let bars = [[20.32, 20.32], [33.0, 0.0], [33.0, 1.2]].map(|lies| painted(name, lies));
+   for painted in bars.iter().chain([&drips]) {
+      let (snow, lies) = (snow_of(painted), painted.lies);
+      let [above, below] = snow.parts[..] else {
+         panic!("{:?}", snow.parts);
+      };
+      assert!(above.height >= 0.0 && below.height >= 0.0, "{lies:?}");
+      assert_eq!(above.top + above.height, below.top, "{lies:?}");
+      assert_eq!(below.top + below.height, lies[0], "{lies:?}");
+      let pictures = snow.draw();
+      for (part, place) in snow.parts.iter().enumerate() {
+         let all = place.rows * snow.width() * 4;
+         assert!(pictures.iter().all(|picture| picture[part].len() == all));
+      }
+   }
+}
+
+#[test]
 fn the_shadow_goes_down_with_the_drips() {
    for (name, lies) in [SHOWN[0], SHOWN[1], SHOWN[2]] {
       let snow = snow_of(&painted(name, lies));
@@ -389,8 +417,12 @@ fn what_is_no_snow_is_refused() {
       [10.0, f32::NAN],
       [10.0, -1.0],
       [10.0, 11.0],
+      [1.0e10, 5.0e9],
+      [2.0_f32.powi(61), 2.0_f32.powi(60)],
+      [f32::MAX, 0.0],
    ] {
       assert!(Snow::of(&white, size, lies).is_none(), "{lies:?}");
+      assert!(Snow::in_one_piece(&white, size, lies).is_none(), "{lies:?}");
    }
    assert!(Snow::of(&[], [0, 0], [10.0, 5.0]).is_none());
    assert!(Snow::of(&[], [u32::MAX, u32::MAX], [10.0, 5.0]).is_none());

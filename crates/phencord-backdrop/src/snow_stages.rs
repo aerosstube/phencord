@@ -215,8 +215,7 @@ impl Snow {
       [tall, edge]: [f32; 2],
       may_cut: bool,
    ) -> Option<Self> {
-      let is_usable = tall.is_finite()
-         && tall >= 1.0
+      let is_usable = (1.0..=LARGEST_SIDE as f32 / TEXELS).contains(&tall)
          && (0.0..=tall).contains(&edge)
          && (1..=LARGEST_SIDE).contains(&width)
          && (1..=LARGEST_SIDE).contains(&height)
@@ -228,7 +227,8 @@ impl Snow {
       let is_straight = may_cut && columns.across <= 1.5;
       // A straight edge is one between two texels, nothing of it is soft.
       let edge = if is_straight {
-         (edge * TEXELS).round() / TEXELS
+         let last = (tall * TEXELS).floor();
+         (edge * TEXELS).round().min(last) / TEXELS
       } else {
          edge
       };

@@ -299,6 +299,30 @@ fn only_a_mouse_at_the_snow_costs_time() {
       }
    }
    assert_eq!(room.store.clock, before);
+
+   // The snowman hears them all as well.
+   for i in 0..20 {
+      let out = room.mouse([500.0 + i as f32, 200.0]);
+      assert_eq!(out, NOTHING);
+   }
+   assert_eq!(room.store.clock, before);
+   assert!(
+      room.store.men[&MAN].place.is_some(),
+      "where he stands is known"
+   );
+   // One that comes near does count, and so does its way back.
+   for x in [-160.0, -400.0] {
+      let clock = room.store.clock;
+      room.mouse(point(x, -20.0));
+      assert_ne!(room.store.clock, clock, "{x}");
+      room.run(Duration::from_secs(1));
+   }
+   let clock = room.store.clock;
+   room.mouse(point(-420.0, -20.0));
+   assert_eq!(room.store.clock, clock);
+   // So does one that is far away already, but went past him on its way.
+   room.mouse(point(400.0, -20.0));
+   assert_ne!(room.store.clock, clock);
 }
 
 #[test]

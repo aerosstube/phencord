@@ -168,11 +168,23 @@ impl SnowStore {
          return NOTHING;
       }
       let (from, time) = self.mouse.read_bubble(input.window, input.pos, now);
-      self.advance(now, in_front);
+      let to = input.local(input.pos);
+      let way = [from.map_or(to, |from| input.local(from)), to];
+      let place = input.bounds[0] + input.bounds[2] / 2.0;
       let Some(entry) = self.men.get_mut(&input.key) else {
          return NOTHING;
       };
       entry.last_seen = now;
+      entry.place = Some(place);
+      // He hears every move of the mouse in the window, and nearly all of them
+      // are somewhere else.
+      if !entry.is_under && !entry.man.minds(way) {
+         return NOTHING;
+      }
+      self.advance(now, in_front);
+      let Some(entry) = self.men.get_mut(&input.key) else {
+         return NOTHING;
+      };
       let is_covered = point_in_rect(input.pos, input.bounds) && !input.is_hovered;
       let (was_under, stood) = (entry.is_under, entry.man.stands());
       let is_new = if input.settings_open || is_covered {
@@ -180,14 +192,10 @@ impl SnowStore {
          entry.is_under = false;
          entry.man.is_looking_around()
       } else {
-         let to = input.local(input.pos);
-         let way = [from.map_or(to, |from| input.local(from)), to];
          let is_new = entry.man.mouse_went(way, time, &mut entry.loose);
          entry.is_under = entry.man.is_at(to);
          is_new
       };
-      let place = input.bounds[0] + input.bounds[2] / 2.0;
-      entry.place = Some(place);
       let has_fallen = stood && !entry.man.stands();
       let is_other_cursor = was_under != entry.is_under;
       if let Some(pile) = entry.pile.filter(|_| has_fallen) {

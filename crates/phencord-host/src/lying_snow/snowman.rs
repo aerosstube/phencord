@@ -7,7 +7,10 @@
 //! from the snow under him.
 #![forbid(unsafe_code)]
 
-use super::pile::Loose;
+use super::{
+   geom::segment_overlaps_rect,
+   pile::Loose,
+};
 
 /// His body and his head, half as wide and half as high as they are.
 const BODY: [f32; 2] = [14.5, 11.25];
@@ -279,6 +282,19 @@ impl Snowman {
          }
       }
       self.is_moving() || self.is_looking_around()
+   }
+
+   /// Whether he minds a mouse that goes this `way`. Far away from him he does
+   /// not, unless he has just looked at it.
+   pub(crate) fn minds(&self, [from, to]: [[f32; 2]; 2]) -> bool {
+      const AROUND: [f32; 4] = [
+         -SEES - 20.0,
+         -SEES - 60.0,
+         2.0 * SEES + 40.0,
+         2.0 * SEES + 80.0,
+      ];
+      let is_awake = self.looks != AHEAD || self.sees() != AHEAD;
+      is_awake || segment_overlaps_rect(from, to, AROUND)
    }
 
    pub(crate) fn mouse_left(&mut self) {

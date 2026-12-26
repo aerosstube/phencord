@@ -191,7 +191,7 @@ impl SnowStore {
       entry.place = Some(place);
       // He hears every move of the mouse in the window, and nearly all of them
       // are somewhere else.
-      if !entry.is_under && !entry.man.minds(way) {
+      if !entry.man.minds(way) {
          return NOTHING;
       }
       self.advance(now, in_front);

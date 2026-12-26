@@ -9,7 +9,10 @@ use phencord_themes::{
 
 use super::{
    builder::Builder,
-   pseudo_snow::set_top_left,
+   pseudo_snow::{
+      ROUNDER,
+      set_top_left,
+   },
    raw_div::RawDiv,
    style::{
       CURSOR_POINTER,
@@ -69,10 +72,6 @@ const NOSE: [Cell; NOSES as usize] = [
    cell([79.0, 95.0], [25.0, 17.0], [7.5, 7.0]),
    cell([106.0, 95.0], [27.0, 17.0], [7.5, 7.0]),
 ];
-
-/// Discord makes a corner no rounder than half of the side, so a dot stays
-/// round with every zoom.
-const ROUNDER: f32 = 4.0;
 
 /// Hue, saturation, lightness and alpha of coal, and of the light in his eyes.
 const COAL: [f32; 4] = [0.625, 0.16, 0.14, 1.0];
@@ -261,7 +260,7 @@ impl Builder {
          };
          div = self.push_div(div, child);
       }
-      Some(self.push_grains(div, &plan.grains, at))
+      Some(self.push_grains(div, &plan.grains, at, long))
    }
 }
 

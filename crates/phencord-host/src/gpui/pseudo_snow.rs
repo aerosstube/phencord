@@ -57,6 +57,10 @@ pub(super) fn set_top_left(s: &mut StyleMut<'_>, top: LengthVal, left: LengthVal
 /// goes on a bit into the next one.
 const OVERLAP: f32 = 1.0 / 32.0;
 
+/// Discord makes a corner no rounder than half of the side, so a dot stays
+/// round with every zoom.
+pub(super) const ROUNDER: f32 = 4.0;
+
 /// Snow of one depth.
 struct Piece {
    /// Only this part of the edge is seen, from its start and as long as this.
@@ -283,9 +287,8 @@ impl Builder {
          };
       }
 
-      div = self.push_grains(div, &plan.grains, |[x, y]| {
-         [x, plan.edge_px + y].map(LengthVal::DevicePx)
-      });
+      let at = |[x, y]: [f32; 2]| [x, plan.edge_px + y].map(LengthVal::DevicePx);
+      div = self.push_grains(div, &plan.grains, at, LengthVal::DevicePx);
 
       if attach_mouse {
          if let Some(inter_fn) = self.sym.div_interactivity {
@@ -309,12 +312,14 @@ impl Builder {
       Some(div)
    }
 
-   /// Grains of snow that fall. `at` says where a point lies in `div`.
+   /// Grains of snow that fall. `at` says where a point lies in `div`, and
+   /// `long` how a length is shown there.
    pub(super) fn push_grains(
       &self,
       mut div: RawDiv,
       grains: &[Grain],
       at: impl Fn([f32; 2]) -> [LengthVal; 2],
+      long: impl Fn(f32) -> LengthVal,
    ) -> RawDiv {
       for grain in grains {
          let numbers = [grain.x, grain.y, grain.radius, grain.alpha];
@@ -324,11 +329,13 @@ impl Builder {
          }
          let r = grain.radius.clamp(0.4, 8.0);
          let [left, top] = at([grain.x - r, grain.y - r]);
+         let side = encode_length(long(r * 2.0));
          let dot = self.style_div(self.raw_div(), |s| {
             s.position(POSITION_ABSOLUTE);
             set_top_left(s, top, left);
-            s.size(gpui_px(r * 2.0), gpui_px(r * 2.0));
-            s.corner_radii(r, r, r, r);
+            s.size(side, side);
+            let round = r * ROUNDER;
+            s.corner_radii(round, round, round, round);
             s.bg([0.0, 0.0, 1.0, grain.alpha.min(1.0)]);
          });
          div = self.push_div(div, dot);

@@ -1,5 +1,5 @@
 // Falling and lying holiday snow for phencord.com.
-// Falling flakes match crates/phencord-backdrop/src/snow.rs and macos/snow.rs.
+// Falling flakes match crates/phencord-backdrop/src/snow.rs.
 // Lying snow growth, sweeping, slopes and grains match crates/phencord-host/src/lying_snow/pile.rs.
 // What growing snow looks like matches Snow::look in crates/phencord-backdrop/src/snow_stages.rs.
 (function (root) {
@@ -9,20 +9,26 @@
   const TAU = Math.PI * 2;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-  // Falling snow constants (crates/phencord-backdrop/src/snow.rs & macos/snow.rs).
+  // Falling snow constants (crates/phencord-backdrop/src/snow.rs), what a pair in an outline means is written there.
+  const SHARD = [[0.074, 2.122], [-1.062, 0], [-0.817, -1.046], [0.443, -1.654], [1.145, -0.462], [1.018, 0.371]];
+  const CHIP = [[0.567, 1.559], [-0.708, 1.331], [-1.034, 0.072], [-0.266, -1.895], [0.98, -0.766], [0.985, 0.138]];
+  const CRUMB = [[-0.149, 1.414], [-0.967, 0.559], [-0.952, -0.424], [-0.056, -1.617], [0.67, -1.161], [0.957, 0.033], [0.836, 0.865]];
   const KINDS = Object.freeze([
-    Object.freeze({ shape: 'dot', crowd: 110.0, radius: [f32(0.8), f32(1.7)], speed: [15.0, 26.0], alpha: [f32(0.60), f32(0.95)], blur: f32(0.5), swing: 4.0 }),
-    Object.freeze({ shape: 'dot', crowd: 52.0, radius: [f32(1.8), f32(3.1)], speed: [28.0, 46.0], alpha: [f32(0.80), f32(1.00)], blur: f32(0.35), swing: 9.0 }),
-    Object.freeze({ shape: 'star', crowd: 34.0, radius: [f32(3.4), f32(6.2)], speed: [26.0, 44.0], alpha: [f32(0.85), f32(1.00)], blur: 0.0, swing: 10.0 }),
-    Object.freeze({ shape: 'star', crowd: 4.5, radius: [10.0, 15.0], speed: [60.0, 88.0], alpha: [f32(0.50), f32(0.75)], blur: f32(0.36), swing: 18.0 }),
+    { half: 1.7, speed: 17, sides: SHARD }, { half: 2.0, speed: 22, sides: CHIP }, { half: 2.3, speed: 26, sides: CRUMB },
+    { half: 2.6, speed: 31, sides: SHARD }, { half: 2.9, speed: 35, sides: CHIP }, { half: 3.2, speed: 40, sides: CRUMB },
   ]);
-  const MOST_OF_A_KIND = 400.0;
-  const WIND = f32(0.10);
+  const CROWD = 20;
+  const MOST_OF_A_KIND = 130;
+  const STEP = 64;
+  const WIND = 0.12;
+  const ARM = [0.2, 0.34];
+  const TURN = [8, 14];
+  const GOLDEN = 0.618033988749895;
   const COLOR = Object.freeze([240, 246, 255]);
-  const PICTURE_SCALE = 2.0;
-  const BAR = f32(0.17);
-  const STAR_AXES = [[1, 0], [0.5, f32(0.8660254)], [-0.5, f32(0.8660254)]];
+  const PICTURE_SCALE = 2;
   const MOBILE_DENSITY = 0.55;
+  // A faster screen gets every second or third picture, the snow looks the same.
+  const SHORTEST_FRAME = 9.5;
 
   // Lying snow constants (crates/phencord-host/src/lying_snow/pile.rs).
   const TIME_TO_GROW = f32(14.0);
@@ -73,62 +79,35 @@
   }
 
   function cover(kind, x, y, pixel) {
-    const fx = f32(x), fy = f32(y), soft = Math.max(kind.blur, f32(pixel));
-    let inside;
-    if (kind.shape === 'dot') {
-      inside = f32(f32(1 - f32(Math.hypot(fx, fy))) / soft);
-    } else {
-      const end = f32(f32(1 - BAR) - f32(soft / 2));
-      let away = Infinity;
-      for (const [dx, dy] of STAR_AXES) {
-        const along = clamp(f32(f32(fx * dx) + f32(fy * dy)), -end, end);
-        const d = f32(Math.hypot(f32(fx - f32(along * dx)), f32(fy - f32(along * dy))));
-        if (d < away) away = d;
-      }
-      inside = f32(f32(f32(BAR - away) / soft) + 0.5);
-    }
-    inside = clamp(inside, 0, 1);
-    return f32(f32(inside * inside) * f32(3 - f32(2 * inside)));
+    let there = 0;
+    for (const [right, down] of kind.sides) there += Math.max(x * right + y * down, 0) ** 7;
+    there **= 1 / 7;
+    return there < 1e-3 ? 1 : clamp(Math.hypot(x, y) * (1 / there - 1) / pixel + 0.5, 0, 1);
   }
 
-  const fallFrom = (fall, round) => between(fall.from, dice(fall.name, 5n + BigInt(round >>> 0)));
-
   function snowfall(width, height, density = 1) {
-    const w = f32(width), h = f32(height), d = f32(density), list = [];
-    if (!(w > 0 && h > 0 && d > 0)) return list;
-    for (let place = 0; place < KINDS.length; place++) {
-      const kind = KINDS[place];
-      const count = Math.min(Math.round(f32(f32(f32(f32(kind.crowd * d) * w) * h) / 1e6)), MOST_OF_A_KIND);
-      for (let num = 0; num < count; num++) {
-        const name = (BigInt(place) << 32n) | BigInt(num);
-        const near = dice(name, 1n);
-        const radius = between(kind.radius, near);
-        const way = f32(h + f32(2 * radius));
-        const lean = f32(WIND * way);
-        const beside = f32(radius + kind.swing);
+    const list = [];
+    if (!(width > 0 && height > 0 && density > 0)) return list;
+    const wide = Math.ceil(width / STEP) * STEP, high = Math.ceil(height / STEP) * STEP;
+    KINDS.forEach(({ half, speed }, kind) => {
+      const out = speed * ARM[1] + half, way = high + 2 * out, left = -out - WIND * (high + out), span = wide + out + WIND * out - left;
+      const part = Math.max(1e6 / (CROWD * density * way), span / MOST_OF_A_KIND), ofKind = BigInt(kind) << 32n;
+      for (let number = 0; number < Math.ceil(span / part); number++) {
+        const name = ofKind | BigInt(number), arm = speed * between(ARM, dice(name, 2n)), angle = TAU * dice(name, 3n);
         list.push({
-          name, kind: place, radius, diam: radius * 2, alpha: between(kind.alpha, dice(name, 0n)),
-          way, time: f32(way / between(kind.speed, near)), start: dice(name, 2n), lean, swing: kind.swing,
-          turnTime: between([8.0, 18.0], dice(name, 3n)), turn: dice(name, 4n),
-          spin: kind.shape === 'star' ? f32(between([f32(0.07), f32(0.025)], near) * (num % 2 === 0 ? 1 : -1)) : 0,
-          from: [f32(f32(-lean) - beside), f32(w + beside)], round: -1, fromX: 0,
+          kind, x: left + (number + dice(name, 4n)) * part, arm: [arm * Math.cos(angle), arm * Math.sin(angle)], out, way, time: way / speed,
+          start: (dice(ofKind, 0n) + 0.03 * dice(name, 1n) + number * GOLDEN) % 1,
+          turnTime: between(TURN, dice(name, 5n)), turn: dice(name, 6n), side: number % 2 === 0 ? 1 : -1,
         });
       }
-    }
+    });
     return list;
   }
 
   function flakeAt(fall, time) {
-    const ways = fall.start + time / fall.time, round = Math.trunc(ways), part = f32(ways - round);
-    const turnW = fall.turn + time / fall.turnTime, turn = f32(turnW - Math.trunc(turnW));
-    const spinW = time * fall.spin, spin = f32(spinW - Math.trunc(spinW));
-    const x0 = fallFrom(fall, round), ang = f32(spin * f32(TAU));
-    return {
-      kind: fall.kind,
-      x: f32(f32(x0 + f32(fall.lean * part)) + f32(fall.swing * f32(Math.sin(f32(turn * f32(TAU)))))),
-      y: f32(f32(part * fall.way) - fall.radius),
-      radius: fall.radius, alpha: fall.alpha, turned: [f32(Math.sin(ang)), f32(Math.cos(ang))],
-    };
+    const angle = fall.side * TAU * ((fall.turn + time / fall.turnTime) % 1), sin = Math.sin(angle), cos = Math.cos(angle), [right, down] = fall.arm;
+    const y = ((fall.start + time / fall.time) % 1) * fall.way - fall.out - (right * sin + down * cos);
+    return { kind: fall.kind, x: fall.x - (right * cos - down * sin) + WIND * y, y, turned: [sin, cos] };
   }
 
   const smooth = (way) => f32(f32(way * way) * f32(3 - f32(2 * way)));
@@ -530,20 +509,19 @@
 
   function makeSprites(doc) {
     return KINDS.map((kind) => {
-      const side = Math.ceil(kind.radius[1] * PICTURE_SCALE * 2), middle = side / 2;
-      const canvas = doc.createElement('canvas');
+      // One clear pixel is around a flake, so that it stays soft however it is turned.
+      const half = kind.half * PICTURE_SCALE, side = Math.ceil(half * 2) + 2, canvas = doc.createElement('canvas');
       canvas.width = canvas.height = side;
       const ctx = canvas.getContext('2d');
       if (!ctx) return canvas;
-      const img = ctx.createImageData(side, side), data = img.data;
-      let o = 0;
-      for (let y = 0; y < side; y++) {
-        for (let x = 0; x < side; x++) {
-          const there = cover(kind, (x + 0.5 - middle) / middle, (y + 0.5 - middle) / middle, 1 / middle);
-          data[o++] = COLOR[0]; data[o++] = COLOR[1]; data[o++] = COLOR[2]; data[o++] = Math.round(there * 255);
+      const image = ctx.createImageData(side, side);
+      for (let y = 0, at = 0; y < side; y++) {
+        for (let x = 0; x < side; x++, at += 4) {
+          image.data.set(COLOR, at);
+          image.data[at + 3] = Math.round(cover(kind, (x + 0.5 - side / 2) / half, (y + 0.5 - side / 2) / half, 1 / half) * 255);
         }
       }
-      ctx.putImageData(img, 0, 0);
+      ctx.putImageData(image, 0, 0);
       return canvas;
     });
   }
@@ -894,28 +872,13 @@
       if (!fallCtx || !sprites || reducedMotion) return;
       fallCtx.setTransform(1, 0, 0, 1, 0, 0);
       fallCtx.clearRect(0, 0, fallCanvas.width, fallCanvas.height);
-      fallCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      let inDots = true;
-      for (let i = 0; i < flakes.length; i++) {
-        const f = flakes[i], ways = f.start + snowTime / f.time, round = Math.trunc(ways);
-        if (round !== f.round) { f.round = round; f.fromX = fallFrom(f, round); }
-        const part = ways - round, y = part * f.way - f.radius;
-        if (y + f.radius < 0 || y - f.radius > viewH) continue;
-        const x = f.fromX + f.lean * part + f.swing * Math.sin(((f.turn + snowTime / f.turnTime) % 1) * TAU);
-        if (x + f.radius < 0 || x - f.radius > viewW) continue;
-        fallCtx.globalAlpha = f.alpha;
-        const sprite = sprites[f.kind];
-        if (f.spin === 0) {
-          if (!inDots) { fallCtx.setTransform(dpr, 0, 0, dpr, 0, 0); inDots = true; }
-          fallCtx.drawImage(sprite, x - f.radius, y - f.radius, f.diam, f.diam);
-        } else {
-          inDots = false;
-          const ang = ((snowTime * f.spin) % 1) * TAU, c = Math.cos(ang) * dpr, s = Math.sin(ang) * dpr;
-          fallCtx.setTransform(c, s, -s, c, x * dpr, y * dpr);
-          fallCtx.drawImage(sprite, -f.radius, -f.radius, f.diam, f.diam);
-        }
+      const scale = dpr / PICTURE_SCALE;
+      for (const fall of flakes) {
+        const { x, y, turned: [sin, cos] } = flakeAt(fall, snowTime), sprite = sprites[fall.kind], half = sprite.width / 2;
+        if (x < -half || y < -half || x > viewW + half || y > viewH + half) continue;
+        fallCtx.setTransform(cos * scale, sin * scale, -sin * scale, cos * scale, x * dpr, y * dpr);
+        fallCtx.drawImage(sprite, -half, -half);
       }
-      fallCtx.globalAlpha = 1;
     }
 
     function step(rawDt) {
@@ -958,6 +921,7 @@
     function tick(nowMs) {
       rafId = 0;
       if (!running || doc.hidden) return;
+      if (lastFrameMs && nowMs - lastFrameMs < SHORTEST_FRAME) { rafId = win.requestAnimationFrame(tick); return; }
       const dt = lastFrameMs ? (nowMs - lastFrameMs) / 1000 : 1 / 60;
       lastFrameMs = nowMs;
       step(dt);

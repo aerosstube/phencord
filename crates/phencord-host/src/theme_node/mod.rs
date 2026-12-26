@@ -152,6 +152,12 @@ pub(crate) fn enter_window(window: *mut c_void) -> WindowGuard {
    WindowGuard { prev }
 }
 
+/// The `gpui::Window` that is laid out on this thread now, or null. It lives at
+/// least as long as the layout.
+pub(crate) fn current_window() -> *const c_void {
+   CURRENT_WINDOW.with(Cell::get)
+}
+
 /// RAII guard preserving the enclosing `Div`'s `SKIP_DIV_TAFFY` state across
 /// nested layouts and unwinds.
 struct SkipGuard {

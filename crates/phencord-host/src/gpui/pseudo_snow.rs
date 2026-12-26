@@ -27,17 +27,20 @@ use super::{
    },
    symbols::DivChildImgFn,
 };
-use crate::lying_snow::{
-   Grain,
-   SnowRenderPlan,
-   SnowStretches,
-   SnowStyleGeometry,
-   pictures::{
-      self,
-      Stages,
+use crate::{
+   lying_snow::{
+      Grain,
+      SnowRenderPlan,
+      SnowStretches,
+      SnowStyleGeometry,
+      pictures::{
+         self,
+         Stages,
+      },
+      scale_vertical,
+      style_geometry,
    },
-   scale_vertical,
-   style_geometry,
+   theme_paint::Screen,
 };
 
 pub(super) fn set_top_left(s: &mut StyleMut<'_>, top: LengthVal, left: LengthVal) {
@@ -52,9 +55,11 @@ pub(super) fn set_top_left(s: &mut StyleMut<'_>, top: LengthVal, left: LengthVal
    });
 }
 
-/// Discord decides for the middle of every pixel whether a frame shows it. One
-/// between two frames would be in none of them when they only touch, so each
-/// goes on a bit into the next one.
+/// Discord puts both ends of a frame on whole pixels of the screen, and it
+/// rounds them in different ways. If two frames met inside of a pixel, that one
+/// could be in neither of them, or in both. So frames meet between two pixels,
+/// and each goes on a bit into the next one, in case a number is a bit too
+/// small.
 const OVERLAP: f32 = 1.0 / 32.0;
 
 /// The radius for the corners of a dot, in points. Discord makes a corner no
@@ -97,6 +102,7 @@ impl Builder {
          pictures::stages(image_path, [geom.height_pts, geom.edge_pts])
       };
       let attach_mouse = !phencord_backdrop::prefers_less_motion();
+      let screen = Screen::now();
       self.build_snow_pseudo_div_with_plan(
          style,
          tag,
@@ -105,6 +111,7 @@ impl Builder {
          geom,
          &plan,
          &stages,
+         screen,
          attach_mouse,
       )
    }
@@ -127,6 +134,7 @@ impl Builder {
       style: &ElementStyle,
       image_path: &str,
       stages: &Stages,
+      screen: Option<Screen>,
       depth: f32,
       at: Option<[f32; 3]>,
    ) -> Option<Piece> {
@@ -170,6 +178,17 @@ impl Builder {
             _ => LengthVal::DevicePx(length),
          }
       };
+      let between_pixels = |[top, height]: [f32; 2]| {
+         let Some(screen) = screen else {
+            return [top, height + OVERLAP].map(points);
+         };
+         let zoom = match style.height {
+            Some(LengthVal::Rem(_)) => screen.rem / 16.0,
+            _ => 1.0,
+         };
+         let [top, end] = [top, top + height].map(|at| screen.between_pixels(at * zoom));
+         [top, end - top + OVERLAP].map(LengthVal::DevicePx)
+      };
       let tall = points(sheet.series.count() as f32 * sheet.pitch);
       let stretched = ElementStyle::default();
       let mut frames = Vec::with_capacity(sheet.parts.len());
@@ -190,7 +209,7 @@ impl Builder {
             })
             .collect::<Option<Vec<_>>>()?;
          frames.push(Frame {
-            place: Some([snow.top, snow.height + OVERLAP].map(points)),
+            place: Some(between_pixels([snow.top, snow.height])),
             images,
          });
       }
@@ -207,6 +226,7 @@ impl Builder {
       geom: SnowStyleGeometry,
       plan: &SnowRenderPlan,
       stages: &Stages,
+      screen: Option<Screen>,
       attach_mouse: bool,
    ) -> Option<RawDiv> {
       // Prepare `RawImg`s before allocating any `RawDiv` so missing symbols or
@@ -214,21 +234,28 @@ impl Builder {
       let pieces = match plan.stretches {
          SnowStretches::Empty => Vec::new(),
          SnowStretches::FullWidth { depth } => {
-            vec![self.snow_piece(style, image_path, stages, depth, None)?]
+            vec![self.snow_piece(style, image_path, stages, screen, depth, None)?]
          },
          SnowStretches::Clipped {
             total_width,
             ref stretches,
          } => {
+            // Most screens have whole pixels in a point.
+            let usual = Screen {
+               scale: 1.0,
+               rem:   16.0,
+            };
+            let meet = screen.unwrap_or(usual);
             stretches
                .iter()
-               .filter(|piece| {
-                  let span = piece.to - piece.from;
-                  span.is_finite() && span > 0.0 && piece.depth.is_finite() && piece.depth > 0.0
+               .filter_map(|piece| {
+                  let [from, to] = [piece.from, piece.to].map(|at| meet.between_pixels(at));
+                  let is_seen = to > from && (to - from).is_finite() && piece.depth > 0.0;
+                  (is_seen && piece.depth.is_finite()).then_some((piece.depth, [from, to]))
                })
-               .map(|piece| {
-                  let at = [piece.from, piece.to, total_width];
-                  self.snow_piece(style, image_path, stages, piece.depth, Some(at))
+               .map(|(depth, [from, to])| {
+                  let at = [from, to, total_width];
+                  self.snow_piece(style, image_path, stages, screen, depth, Some(at))
                })
                .collect::<Option<_>>()?
          },

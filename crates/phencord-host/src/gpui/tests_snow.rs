@@ -48,17 +48,20 @@ use super::{
    },
    symbols::GpuiSymbols,
 };
-use crate::lying_snow::{
-   ManPlan,
-   SnowRenderPlan,
-   SnowStretches,
-   pictures::{
-      Sheet,
-      SheetPart,
-      Stages,
+use crate::{
+   lying_snow::{
+      ManPlan,
+      SnowRenderPlan,
+      SnowStretches,
+      pictures::{
+         Sheet,
+         SheetPart,
+         Stages,
+      },
+      snowman::Shape,
+      style_geometry,
    },
-   snowman::Shape,
-   style_geometry,
+   theme_paint::Screen,
 };
 
 /// Every frame goes on so far into the next one.
@@ -357,6 +360,7 @@ fn snow_full_width_renders_one_img_compressed_toward_edge_without_clip_wrapper()
       geom,
       &plan,
       &Stages::Never,
+      None,
       true,
    );
    assert!(out.is_some());
@@ -422,6 +426,7 @@ fn snow_clipped_stretches_and_grains_place_frames_shifted_images_and_white_dots(
       geom,
       &plan,
       &Stages::Never,
+      None,
       false,
    );
    assert!(out.is_some());
@@ -502,6 +507,10 @@ fn rem(points: f32) -> u64 {
 
 /// What Discord's builders were told for this snow, frames and pictures.
 fn drawn(stretches: SnowStretches, stages: &Stages) -> MockCapture {
+   drawn_on(None, stretches, stages)
+}
+
+fn drawn_on(screen: Option<Screen>, stretches: SnowStretches, stages: &Stages) -> MockCapture {
    CAP.with_borrow_mut(|c| *c = MockCapture::default());
    let st = snow_style();
    let plan = SnowRenderPlan {
@@ -517,10 +526,102 @@ fn drawn(stretches: SnowStretches, stages: &Stages) -> MockCapture {
       style_geometry(&st),
       &plan,
       stages,
+      screen,
       false,
    );
    assert!(out.is_some());
    CAP.with_borrow_mut(std::mem::take)
+}
+
+/// How often every pixel from the first to the last one is seen in one of the
+/// `frames`, that begin at a point and are so long. They lie in something that
+/// begins `inside` of a pixel. This is how Discord rounds: a place where it is
+/// in its parent, and a length by where both of its ends are in the window.
+fn seen(frames: &[[f32; 2]], scale: f32, inside: f32) -> Vec<usize> {
+   let covered: Vec<_> = frames
+      .iter()
+      .map(|[from, long]| {
+         let (from, long) = (from * scale, long * scale);
+         let there = 100.0 + inside + from;
+         let first = from.round() as i32;
+         first..first + ((there + long).round() - there.round()) as i32
+      })
+      .collect();
+   let first = covered.iter().map(|part| part.start).min().unwrap();
+   let last = covered.iter().map(|part| part.end).max().unwrap();
+   (first..last)
+      .map(|pixel| covered.iter().filter(|part| part.contains(&pixel)).count())
+      .collect()
+}
+
+#[test]
+fn pieces_of_snow_leave_no_line_wherever_the_edge_begins() {
+   use crate::lying_snow::test_helpers::make_stretch;
+
+   let _lock = FILE_IMG_TEST_LOCK
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+   reset_unknown_shape_for_tests();
+   // A slope: every half of a point has another depth, and then longer pieces.
+   let ends = (0..24)
+      .map(|i| i as f32 * 0.5)
+      .chain([13.5, 17.0, 17.5, 30.0]);
+   let ends: Vec<_> = ends.collect();
+   let slope = || {
+      SnowStretches::Clipped {
+         total_width: 30.0,
+         stretches:   ends
+            .windows(2)
+            .map(|at| make_stretch(at[0], at[1], 0.2 + at[0] / 50.0))
+            .collect(),
+      }
+   };
+   let points = |length: u64| {
+      assert_eq!(length as u32, 0, "not in points");
+      f32::from_bits((length >> 32) as u32)
+   };
+   for (scale, zoom) in [
+      (1.0, 1.0),
+      (1.0, 1.1),
+      (1.25, 1.0),
+      (1.5, 1.0),
+      (1.5, 0.9),
+      (1.75, 1.0),
+      (2.0, 1.0),
+      (2.0, 1.25),
+   ] {
+      let screen = Screen {
+         scale,
+         rem: 16.0 * zoom,
+      };
+      let c = drawn_on(Some(screen), slope(), &a_sheet(true));
+      let frames: Vec<_> = c.div_styles[1..]
+         .iter()
+         .map(|frame| {
+            let long = [STYLE.inset + 24, STYLE.size, STYLE.inset, STYLE.size + 8];
+            long.map(|at| points(read_u64(frame, at)))
+         })
+         .collect();
+      // For every piece there is a frame above the edge and one below it.
+      let across: Vec<_> = frames.iter().step_by(2).map(|f| [f[0], f[1]]).collect();
+      let down: Vec<_> = frames[..2].iter().map(|f| [f[2], f[3]]).collect();
+      for inside in [0.0, 0.25, 0.4, 0.5, 0.75] {
+         for (way, frames, long) in [("across", &across, 30.0), ("down", &down, 27.0 * zoom)] {
+            let seen = seen(frames, scale, inside);
+            assert!(
+               seen.iter().all(|&times| times == 1),
+               "{way} at {inside} with {scale} and {zoom}: {seen:?}"
+            );
+            assert!((seen.len() as f32 - long * scale).abs() <= 1.0);
+         }
+      }
+      // All of them show the same picture, moved by where they begin.
+      for img in &c.img_styles {
+         let left = points(read_u64(img, STYLE.inset + 24));
+         assert!(across.iter().any(|[from, _]| *from == -left), "{left}");
+      }
+   }
+   reset_unknown_shape_for_tests();
 }
 
 #[test]

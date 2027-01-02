@@ -299,7 +299,7 @@ fn attach_for_backdrop_with(
    };
    match attach(addr, detour, &ORIG_PAINT_QUAD) {
       Ok(()) => {
-         log::info!("theme_paint: attached paint_quad hook for the wallpaper");
+         log::info!("theme_paint: attached paint_quad hook");
          QuadHook::Attached
       },
       Err(HookError::Busy { .. }) => {
@@ -631,6 +631,13 @@ unsafe extern "C-unwind" fn paint_quad_detour(window: *mut c_void, quad_ptr: *co
       }
    }
    let out_ptr = quad_override.as_ref().map_or(quad_ptr, |q| q.0.as_ptr());
+   if !quad_ptr.is_null() && crate::panel_motion::wants_bounds() {
+      if let Some(s) = current_syms() {
+         // SAFETY: `out_ptr` is the caller's `PaintQuad` or our live copy and
+         // `window` stays live during this call.
+         unsafe { window::observe_quad_bounds(window, out_ptr, s.window_id_stack_off) };
+      }
+   }
    // SAFETY: forwards either caller pointer or 4-byte-aligned stack-local copy.
    unsafe { orig(window, out_ptr) };
 }

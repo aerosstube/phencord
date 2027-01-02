@@ -246,6 +246,22 @@ pub(crate) unsafe fn shared_string_to_str<'a>(ss: *const SharedString) -> Option
 #[repr(C, align(8))]
 pub struct RawAnyElement([u8; 0x20]);
 
+impl RawAnyElement {
+   /// The `data` word: the element inside the frame arena that lays out.
+   pub(crate) fn data_ptr(&self) -> usize {
+      usize::from_ne_bytes(self.0[8..16].try_into().unwrap())
+   }
+
+   /// The frame arena's `Rc<Cell<bool>>` validity flag of the handle.
+   pub(crate) fn validity_flag(&self) -> *mut usize {
+      usize::from_ne_bytes(self.0[0..8].try_into().unwrap()) as *mut usize
+   }
+
+   pub(crate) fn from_bytes(bytes: [u8; 0x20]) -> Self {
+      Self(bytes)
+   }
+}
+
 #[repr(C)]
 pub struct RcInner {
    pub(super) strong:    usize,

@@ -15,6 +15,7 @@ use crate::plugin_bus::retry::RETRY_DELAYS_MS;
 
 /// What the hook on `width` answers. Whoever saves the width hears the real
 /// one, or the list would stay narrow without the plugin.
+#[cfg(test)]
 pub(super) fn width_to_tell(
    is_hidden: bool,
    is_saving: bool,
@@ -32,6 +33,7 @@ pub(super) fn width_to_tell(
 pub(super) enum Target {
    EndDrag,
    Width,
+   Rail,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,8 +58,12 @@ pub(super) struct State {
    hooks:        Hooks,
    /// `end_drag` is hooked already, `width` is not.
    has_end_drag: bool,
+   has_width:    bool,
+   has_rail:     bool,
    /// The plugins that have asked, and whether they want the list hidden.
    plugins:      BTreeMap<String, bool>,
+   /// The plugins that want the server rail hidden.
+   rail_plugins: BTreeMap<String, bool>,
    /// The list came or went, or a plugin may ask for that from now on.
    needs_redraw: bool,
 }
@@ -74,7 +80,10 @@ impl State {
       Self {
          hooks:        Hooks::Nowhere,
          has_end_drag: false,
+         has_width:    false,
+         has_rail:     false,
          plugins:      BTreeMap::new(),
+         rail_plugins: BTreeMap::new(),
          needs_redraw: false,
       }
    }
@@ -88,6 +97,10 @@ impl State {
 
    pub(super) fn is_hidden(&self) -> bool {
       self.plugins.values().any(|hidden| *hidden)
+   }
+
+   pub(super) fn is_rail_hidden(&self) -> bool {
+      self.rail_plugins.values().any(|hidden| *hidden)
    }
 
    pub(super) fn has_work(&self) -> bool {
@@ -116,12 +129,39 @@ impl State {
       is_possible
    }
 
+   /// Hides the server rail for `plugin`, or shows it again. Returns `false`
+   /// when this Discord does not let it be hidden, or not before the hooks
+   /// are there.
+   pub(super) fn set_rail(&mut self, plugin: &str, hidden: bool) -> bool {
+      match self.hooks {
+         Hooks::Nowhere | Hooks::Failed => return !hidden,
+         Hooks::Unused => {
+            self.hooks = Hooks::Wanted {
+               tries:      0,
+               not_before: None,
+            };
+         },
+         Hooks::Wanted { .. } | Hooks::Attached => {},
+      }
+      let is_possible = !hidden || self.hooks == Hooks::Attached;
+      self.change_rail(|rail_plugins| {
+         rail_plugins.insert(plugin.to_owned(), hidden && is_possible);
+      });
+      is_possible
+   }
+
    /// The plugin is off now.
    pub(super) fn forget(&mut self, plugin: &str) {
       self.change(|plugins| {
          plugins.remove(plugin);
       });
-      if self.plugins.is_empty() && matches!(self.hooks, Hooks::Wanted { .. }) {
+      self.change_rail(|rail_plugins| {
+         rail_plugins.remove(plugin);
+      });
+      if self.plugins.is_empty()
+         && self.rail_plugins.is_empty()
+         && matches!(self.hooks, Hooks::Wanted { .. })
+      {
          self.hooks = Hooks::Unused;
       }
    }
@@ -130,6 +170,12 @@ impl State {
       let was_hidden = self.is_hidden();
       change(&mut self.plugins);
       self.needs_redraw |= self.is_hidden() != was_hidden;
+   }
+
+   fn change_rail(&mut self, change: impl FnOnce(&mut BTreeMap<String, bool>)) {
+      let was_hidden = self.is_rail_hidden();
+      change(&mut self.rail_plugins);
+      self.needs_redraw |= self.is_rail_hidden() != was_hidden;
    }
 
    /// Attaches the hooks when somebody waits for them. A function that is busy
@@ -159,10 +205,12 @@ impl State {
                return Flushed::default();
             },
             Err(e) => {
-               let what = if self.has_end_drag {
+               let what = if !self.has_end_drag {
+                  "end_drag"
+               } else if !self.has_width {
                   "width"
                } else {
-                  "end_drag"
+                  "rail"
                };
                self.hooks = Hooks::Failed;
                news = Some((HookState::Failed, format!("no hook on {what}: {e}")));
@@ -185,6 +233,14 @@ impl State {
          attach(Target::EndDrag)?;
          self.has_end_drag = true;
       }
-      attach(Target::Width)
+      if !self.has_width {
+         attach(Target::Width)?;
+         self.has_width = true;
+      }
+      if !self.has_rail {
+         attach(Target::Rail)?;
+         self.has_rail = true;
+      }
+      Ok(())
    }
 }

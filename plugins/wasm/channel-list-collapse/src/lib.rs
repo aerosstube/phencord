@@ -1,22 +1,23 @@
 //! `ChannelListCollapse` ABI v2 WASM Component plugin for Phencord.
 //!
-//! Collapses the channel list of a server with a button in the channel header
-//! or a key combination, and remembers for every server whether it was
-//! collapsed by hand. The state is kept in the plugin's own store.
+//! Collapses the channel list of a server, the server list, the message input
+//! and user profile popouts with buttons in the channel header or key
+//! combinations, and remembers the choices in the plugin's own store. The
+//! other CollapsibleUI panels are recorded as host needed in
+//! `docs/COLLAPSIBLE-UI-PLAN.md`.
 
 #![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]
 #![deny(unsafe_code)]
 
+mod registry;
+mod settings;
 #[cfg(test)] mod tests;
 
 use std::collections::BTreeSet;
 
 use phencord_sdk::{
-   ChordKey,
    Cx,
    CxV2,
-   KeyChord,
-   KeyModifiers,
    KeybindEvent,
    Plugin,
    PluginError,
@@ -24,193 +25,89 @@ use phencord_sdk::{
    PluginManifestV2,
    PluginV2,
    SettingValue,
-   Settings,
    UiActionEvent,
+   UiBoxSpec,
    UiElement,
    UiIconButtonSpec,
    UiLeafElement,
-   UiLeafTarget,
    UiNodeSnapshot,
    UiOp,
-   UiTarget,
 };
+pub use registry::*;
+pub use settings::ChannelListCollapseSettings;
 
-pub const ACTION_TOGGLE: &str = "toggle_channel_list";
-pub const STORE_KEY: &str = "collapsed_guilds";
-pub const MAX_COLLAPSED_GUILDS: usize = 512;
-
-/// Element ids Discord Phoenix gives the parts of the workspace: the chat
-/// header where the toggle button sits, the channel list of the active server
-/// (whose numeric id is the server id), the lists that take its place in direct
-/// messages, Favorites and Discover, the resize handle and the user panel.
-///
-/// `sidebar-nav` and `channels`, the parents of the channel list, are left out
-/// on purpose. Discord does not lay out what is inside a hidden element, so
-/// with a hidden parent the list could not tell which server was opened next.
-pub const CHANNEL_HEADER_ID: &str = "channel-header";
-pub const CHANNEL_LIST_BOX_ID: &str = "channel-list-box";
-pub const DM_LIST_BOX_ID: &str = "dm-list-box";
-pub const FAVORITES_LIST_BOX_ID: &str = "favorites-list-box";
-pub const DISCOVER_NAV_ID: &str = "discover-nav";
-pub const CHANNEL_SIDEBAR_ID: &str = "channel-sidebar-resize";
-pub const USER_PANELS_HOST_ID: &str = "user-panels-host";
-
-/// Index in [`collapse_targets`] of every kind of node the plugin watches.
-const TARGET_HEADER: u16 = 0;
-const TARGET_CHANNEL_LIST: u16 = 1;
-const TARGET_DM_LIST: u16 = 2;
-const TARGET_FAVORITES_LIST: u16 = 3;
-const TARGET_DISCOVER_NAV: u16 = 4;
-const TARGET_CHANNEL_SIDEBAR: u16 = 5;
-const TARGET_USER_PANELS_HOST: u16 = 6;
-
-#[derive(Clone, Debug, PartialEq, Eq, Settings)]
-pub struct ChannelListCollapseSettings {
-   #[setting(
-      key = "showButton",
-      label = "Toggle Button",
-      description = "Show a button in the channel header that collapses and opens the channel list",
-      default = true
-   )]
-   pub show_button:     bool,
-   #[setting(
-      key = "collapseTarget",
-      label = "What to Collapse",
-      description = "The whole channel list column, including the user panel, or the channel list itself",
-      default = "sidebar",
-      options = [
-            ("Whole channel list column", "sidebar"),
-            ("Channel list only", "channels"),
-        ]
-   )]
-   pub collapse_target: String,
-   #[setting(
-      key = "shortcut",
-      label = "Toggle Shortcut",
-      description = "Key combination that collapses and opens the channel list in the current server",
-      default = "ctrl-shift-backspace",
-      options = [
-            ("Ctrl+Shift+Backspace", "ctrl-shift-backspace"),
-            ("Ctrl+Alt+Backspace", "ctrl-alt-backspace"),
-            ("F8", "f8"),
-            ("Off", "off"),
-        ]
-   )]
-   pub shortcut:        String,
-}
-
-/// Every node the plugin taps, in the order of the `TARGET_*` indices.
-pub fn collapse_targets() -> Vec<UiTarget> {
-   vec![
-      UiTarget::Leaf(UiLeafTarget::IdOrAutomation(CHANNEL_HEADER_ID.to_owned())),
-      UiTarget::Leaf(UiLeafTarget::Id(CHANNEL_LIST_BOX_ID.to_owned())),
-      UiTarget::Leaf(UiLeafTarget::Id(DM_LIST_BOX_ID.to_owned())),
-      UiTarget::Leaf(UiLeafTarget::Id(FAVORITES_LIST_BOX_ID.to_owned())),
-      UiTarget::Leaf(UiLeafTarget::Id(DISCOVER_NAV_ID.to_owned())),
-      UiTarget::Leaf(UiLeafTarget::Id(CHANNEL_SIDEBAR_ID.to_owned())),
-      UiTarget::Leaf(UiLeafTarget::Id(USER_PANELS_HOST_ID.to_owned())),
-   ]
-}
-
-/// A server id as Discord sends it in a named id.
-pub fn is_snowflake_u64(value: u64) -> bool {
-   value >= 10_000_000_000_000_000
-}
-
-/// The key combination for a shortcut setting value, `None` when off.
-pub fn chord_for(shortcut: &str) -> Option<KeyChord> {
-   match shortcut {
-      "ctrl-shift-backspace" => {
-         Some(KeyChord {
-            key:       ChordKey::Backspace,
-            modifiers: KeyModifiers::CTRL | KeyModifiers::SHIFT,
-         })
-      },
-      "ctrl-alt-backspace" => {
-         Some(KeyChord {
-            key:       ChordKey::Backspace,
-            modifiers: KeyModifiers::CTRL | KeyModifiers::ALT,
-         })
-      },
-      "f8" => {
-         Some(KeyChord {
-            key:       ChordKey::F8,
-            modifiers: KeyModifiers::EMPTY,
-         })
-      },
-      _ => None,
-   }
-}
-
-/// The comma-separated list of server ids that were collapsed by hand.
-pub fn serialize_store(collapsed: &BTreeSet<String>) -> String {
-   collapsed
-      .iter()
-      .map(String::as_str)
-      .collect::<Vec<_>>()
-      .join(",")
-}
-
-/// Parses a stored list, keeping only server snowflakes and at most
-/// [`MAX_COLLAPSED_GUILDS`] entries.
-pub fn parse_store(raw: &str) -> BTreeSet<String> {
-   raw.split(',')
-      .map(str::trim)
-      .filter(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
-      .filter(|id| id.parse::<u64>().is_ok_and(is_snowflake_u64))
-      .take(MAX_COLLAPSED_GUILDS)
-      .map(str::to_owned)
-      .collect()
-}
-
-/// The header button that collapses or opens the channel list.
-pub fn toggle_button(collapsed: bool) -> UiElement {
-   UiElement::Leaf(UiLeafElement::IconButton(UiIconButtonSpec {
-      action_id:    ACTION_TOGGLE.to_owned(),
-      icon_name:    if collapsed {
-         "ChevronSmallRight"
-      } else {
-         "ChevronSmallDown"
-      }
-      .to_owned(),
-      tooltip:      Some(
-         if collapsed {
-            "Show channel list"
-         } else {
-            "Hide channel list"
-         }
-         .to_owned(),
-      ),
+fn icon_button(
+   action_id: &str,
+   icon: &str,
+   noun: &str,
+   collapsed: bool,
+   shortcut: Option<&str>,
+) -> UiLeafElement {
+   let action = if collapsed { "Show" } else { "Hide" };
+   let tooltip = match shortcut {
+      Some(keys) => format!("{action} {noun} ({keys})"),
+      None => format!("{action} {noun}"),
+   };
+   UiLeafElement::IconButton(UiIconButtonSpec {
+      action_id:    action_id.to_owned(),
+      icon_name:    icon.to_owned(),
+      tooltip:      Some(tooltip),
       target_id:    None,
       payload_json: None,
       color:        None,
       active:       collapsed,
-   }))
+   })
+}
+
+/// The header button that collapses or opens the channel list.
+pub fn toggle_button(collapsed: bool) -> UiElement {
+   UiElement::Leaf(icon_button(
+      ACTION_TOGGLE,
+      if collapsed {
+         "ChevronSmallRight"
+      } else {
+         "ChevronSmallDown"
+      },
+      "channel list",
+      collapsed,
+      None,
+   ))
 }
 
 #[phencord_sdk::plugin_v2(
     id = "channelListCollapse",
     name = "ChannelListCollapse",
-    description = "Collapses the channel list of a server with a button or a shortcut, and remembers it for each server",
+    description = "Collapses the channel list of a server, the server list, the message input and user profile popouts with buttons or shortcuts, and remembers the channel list choice for each server",
     authors = ["GekkeTovie"],
     tags = ["Appearance", "Servers", "Shortcuts"],
     default_enabled = false,
     requires_restart = false,
-    needs = [LocalStore, UiSurface],
+    needs = [LocalStore, UiSurface, DynamicTheme],
     needs_v2 = [UiTapLayout, Keybind],
     hooks = [UiLayout, UiAction, Keybind],
 )]
 #[derive(Debug, Default)]
 pub struct ChannelListCollapse {
-   enabled:        bool,
-   hydrated:       bool,
+   enabled:          bool,
+   hydrated:         bool,
    /// Servers whose channel list is collapsed by hand.
-   collapsed:      BTreeSet<String>,
+   collapsed:        BTreeSet<String>,
+   /// Global panels that are collapsed.
+   collapsed_panels: BTreeSet<&'static str>,
    /// The server whose channel list is on screen, `None` when another list is
    /// there or before any server is open.
-   active_guild:   Option<String>,
+   active_guild:     Option<String>,
    /// Last collapse state sent to the host layout library.
-   host_collapsed: bool,
+   host_collapsed:   bool,
+   /// Last server list collapse state sent to the host layout library.
+   host_server_list: bool,
+   /// Header row child index the native profile button was last moved to,
+   /// `None` while it stays in Discord's own toolbar.
+   host_profile_row: Option<u32>,
+   /// Panels whose target has been on screen in this session.
+   seen:             BTreeSet<&'static str>,
+   /// Only one log line when the host refuses the dynamic CSS.
+   css_logged:       bool,
 }
 
 impl ChannelListCollapse {
@@ -220,6 +117,10 @@ impl ChannelListCollapse {
 
    pub fn active_guild(&self) -> Option<&str> {
       self.active_guild.as_deref()
+   }
+
+   pub fn is_panel_collapsed(&self, panel_id: &str) -> bool {
+      self.collapsed_panels.contains(panel_id)
    }
 
    fn active_is_collapsed(&self) -> bool {
@@ -236,21 +137,21 @@ impl ChannelListCollapse {
       if let Ok(Some(raw)) = cx.store().get(STORE_KEY) {
          self.collapsed = parse_store(&raw);
       }
+      self.collapsed_panels = match cx.store().get(PANEL_STORE_KEY) {
+         Ok(Some(raw)) => parse_panels(&raw),
+         _ => default_collapsed_panels(),
+      };
       self.hydrated = true;
    }
 
    fn sync_keybinds(&self, cx: &mut CxV2<'_, ChannelListCollapseSettings>) {
-      let chords: Vec<KeyChord> = chord_for(&cx.settings().shortcut).into_iter().collect();
+      let chords = collect_keybinds(cx.settings());
       let _ = cx.keybinds().set_keybinds(&chords);
    }
 
    /// Tells the host layout library whether the outer sidebar column should
    /// collapse. Only the whole-sidebar target needs it; the channel-list-only
    /// target keeps the outer sidebar and hides just the list.
-   ///
-   /// The host says no where it cannot do that, and also until its hooks are
-   /// there. So a hidden list asks again in every frame and hides just itself
-   /// meanwhile.
    fn sync_host_collapse(&mut self, cx: &mut CxV2<'_, ChannelListCollapseSettings>) {
       let want =
          self.enabled && cx.settings().collapse_target == "sidebar" && self.active_is_collapsed();
@@ -260,6 +161,35 @@ impl ChannelListCollapse {
       let sent = cx.ui_tap().set_sidebar_collapsed(want).is_ok();
       if sent || !want {
          self.host_collapsed = want;
+      }
+   }
+
+   /// Sends the registry CSS to the host, or clears it when nothing is
+   /// collapsed. A refusal is logged at most once and never breaks a toggle.
+   fn sync_css(&mut self, cx: &mut CxV2<'_, ChannelListCollapseSettings>) {
+      let css = dynamic_css(&self.collapsed_panels, self.active_is_collapsed());
+      let result = if css.is_empty() {
+         cx.ui().clear_css()
+      } else {
+         cx.ui().set_css(&css)
+      };
+      if result.is_err() && !css.is_empty() && !self.css_logged {
+         self.css_logged = true;
+         cx.log()
+            .warn("channelListCollapse: dynamic CSS was refused by the host");
+      }
+   }
+
+   /// Tells the host layout library whether the server rail column should
+   /// collapse to zero width.
+   fn sync_host_server_list(&mut self, cx: &mut CxV2<'_, ChannelListCollapseSettings>) {
+      let want = self.enabled && self.collapsed_panels.contains("server-list");
+      if self.host_server_list == want {
+         return;
+      }
+      let sent = cx.ui_tap().set_server_list_collapsed(want).is_ok();
+      if sent || !want {
+         self.host_server_list = want;
       }
    }
 
@@ -276,35 +206,129 @@ impl ChannelListCollapse {
       }
       let _ = cx.store().set(STORE_KEY, &serialize_store(&self.collapsed));
       self.sync_host_collapse(cx);
+      self.sync_css(cx);
       let _ = cx.ui().request_refresh();
       true
    }
 
-   /// Whether the matched node must be hidden in the current state.
-   ///
-   /// While the host keeps the whole column at zero width, only the user panel
-   /// and the resize handle are left to hide. In the "Channel list only"
-   /// setting, or when the host cannot help, the list itself hides and
-   /// everything around it stays.
-   fn hides(&self, node: &UiNodeSnapshot, settings: &ChannelListCollapseSettings) -> bool {
+   /// Collapses or opens a global panel and stores the choice.
+   fn toggle_panel(
+      &mut self,
+      cx: &mut CxV2<'_, ChannelListCollapseSettings>,
+      panel_id: &'static str,
+   ) -> bool {
+      if panel_id == "channel-list" || global_panel_id(panel_id).is_none() {
+         return false;
+      }
+      if !self.collapsed_panels.remove(panel_id) {
+         if self.collapsed_panels.len() >= MAX_COLLAPSED_PANELS {
+            self.collapsed_panels.pop_first();
+         }
+         self.collapsed_panels.insert(panel_id);
+      }
+      let _ = cx
+         .store()
+         .set(PANEL_STORE_KEY, &serialize_panels(&self.collapsed_panels));
+      self.sync_host_server_list(cx);
+      self.sync_css(cx);
+      let _ = cx.ui().request_refresh();
+      true
+   }
+
+   /// Whether the channel list column node at `idx` must be hidden.
+   fn channel_hides(&self, idx: u16, settings: &ChannelListCollapseSettings) -> bool {
       if !self.active_is_collapsed() {
          return false;
       }
       if settings.collapse_target == "sidebar" && self.host_collapsed {
-         matches!(
-            node.matched_target_idx,
-            TARGET_CHANNEL_SIDEBAR | TARGET_USER_PANELS_HOST
-         )
+         matches!(idx, TARGET_CHANNEL_SIDEBAR | TARGET_USER_PANELS_HOST)
       } else {
-         node.matched_target_idx == TARGET_CHANNEL_LIST
+         idx == TARGET_CHANNEL_LIST
       }
    }
 
-   fn hide_ops(&self, node: &UiNodeSnapshot, settings: &ChannelListCollapseSettings) -> Vec<UiOp> {
-      if self.hides(node, settings) {
-         vec![UiOp::Hide]
-      } else {
-         Vec::new()
+   fn mark_seen(&mut self, panel_id: &'static str) {
+      self.seen.insert(panel_id);
+   }
+
+   /// A panel gets a header button once its target has been laid out.
+   fn panel_present(&self, panel_id: &str) -> bool {
+      self.seen.contains(panel_id)
+   }
+
+   /// Leaf buttons for every panel whose button is on. A global panel gets
+   /// its button once its target has been laid out. The profile panel has no
+   /// plugin button: its native Discord button is moved into this row instead
+   /// (see [`Self::profile_row_index`]).
+   fn header_buttons(&self, settings: &ChannelListCollapseSettings) -> Vec<UiLeafElement> {
+      let mut buttons = Vec::new();
+      if settings.show_button && self.active_guild.is_some() {
+         let collapsed = self.active_is_collapsed();
+         buttons.push(icon_button(
+            ACTION_TOGGLE,
+            if collapsed {
+               "ChevronSmallRight"
+            } else {
+               "ChevronSmallDown"
+            },
+            "channel list",
+            collapsed,
+            shortcut_label(&settings.shortcut),
+         ));
+      }
+      for panel in PANELS {
+         if !panel.supported || panel.scope != PanelScope::Global || panel.id == "profile" {
+            continue;
+         }
+         if !settings.show_button_for(panel.id) || !self.panel_present(panel.id) {
+            continue;
+         }
+         let collapsed = self.collapsed_panels.contains(panel.id);
+         buttons.push(icon_button(
+            panel.action_id,
+            panel.icon,
+            &panel.name.to_ascii_lowercase(),
+            collapsed,
+            settings.panel_shortcut(panel.id).and_then(shortcut_label),
+         ));
+      }
+      buttons
+   }
+
+   /// Where the native Discord profile button belongs in the header row: the
+   /// number of plugin buttons before the profile panel in registry order. The
+   /// native button is the only profile button; the plugin adds none.
+   fn profile_row_index(&self, settings: &ChannelListCollapseSettings) -> Option<u32> {
+      if !settings.show_button_for("profile") {
+         return None;
+      }
+      let mut before = 0u32;
+      if settings.show_button && self.active_guild.is_some() {
+         before += 1;
+      }
+      if settings.show_button_for("server-list") && self.panel_present("server-list") {
+         before += 1;
+      }
+      Some(before)
+   }
+
+   /// Tells the host where to move the native profile button, when that
+   /// changed. A host that refuses the move leaves the button in its toolbar.
+   fn sync_header_row_native(&mut self, cx: &mut CxV2<'_, ChannelListCollapseSettings>) {
+      let want = self.profile_row_index(cx.settings());
+      if self.host_profile_row == want {
+         return;
+      }
+      let sent = match want {
+         Some(index) => {
+            cx.ui_tap()
+               .set_header_row_native(Some(PROFILE_NATIVE_AUTOMATION), index)
+               .is_ok()
+         },
+         None => cx.ui_tap().set_header_row_native(None, 0).is_ok(),
+      };
+      if sent {
+         self.host_profile_row = want;
       }
    }
 
@@ -317,11 +341,17 @@ impl ChannelListCollapse {
       cx.ui_tap().set_ui_targets(&collapse_targets())?;
       self.sync_keybinds(cx);
       self.host_collapsed = false;
+      self.host_server_list = false;
       if cx.settings().collapse_target == "sidebar" {
          // Ask the host to attach its sidebar collapse hooks now so they are
          // there before anyone clicks.
          let _ = cx.ui_tap().set_sidebar_collapsed(false);
       }
+      let _ = cx.ui_tap().set_server_list_collapsed(false);
+      self.sync_host_server_list(cx);
+      self.host_profile_row = None;
+      self.sync_header_row_native(cx);
+      self.sync_css(cx);
       Ok(())
    }
 
@@ -329,11 +359,21 @@ impl ChannelListCollapse {
       self.enabled = false;
       self.hydrated = false;
       self.collapsed.clear();
+      self.collapsed_panels.clear();
       self.active_guild = None;
+      self.seen.clear();
+      self.css_logged = false;
+      let _ = cx.ui_tap().set_header_row_native(None, 0);
+      self.host_profile_row = None;
       if self.host_collapsed {
          let _ = cx.ui_tap().set_sidebar_collapsed(false);
          self.host_collapsed = false;
       }
+      if self.host_server_list {
+         let _ = cx.ui_tap().set_server_list_collapsed(false);
+         self.host_server_list = false;
+      }
+      let _ = cx.ui().clear_css();
       let _ = cx.ui_tap().set_ui_targets(&[]);
       let _ = cx.keybinds().set_keybinds(&[]);
    }
@@ -347,11 +387,24 @@ impl ChannelListCollapse {
       if !self.enabled {
          return;
       }
-      if key == "shortcut" {
+      if key.starts_with("shortcut") {
          self.sync_keybinds(cx);
       }
       self.sync_host_collapse(cx);
+      self.sync_host_server_list(cx);
+      self.sync_header_row_native(cx);
+      self.sync_css(cx);
       let _ = cx.ui().request_refresh();
+   }
+
+   fn action(&mut self, cx: &mut CxV2<'_, ChannelListCollapseSettings>, action_id: &str) {
+      if action_id == ACTION_TOGGLE {
+         let _ = self.toggle_active(cx);
+         return;
+      }
+      if let Some(panel) = panel_by_action(action_id) {
+         let _ = self.toggle_panel(cx, panel.id);
+      }
    }
 }
 
@@ -390,8 +443,8 @@ impl PluginV2 for ChannelListCollapse {
    }
 
    fn on_ui_action_v2(&mut self, cx: &mut CxV2<'_, Self::Settings>, action: &UiActionEvent) {
-      if self.enabled && action.action_id == ACTION_TOGGLE {
-         let _ = self.toggle_active(cx);
+      if self.enabled {
+         self.action(cx, &action.action_id);
       }
    }
 
@@ -399,8 +452,8 @@ impl PluginV2 for ChannelListCollapse {
       if !self.enabled {
          return;
       }
-      if chord_for(&cx.settings().shortcut) == Some(ev.chord) {
-         let _ = self.toggle_active(cx);
+      if let Some(action_id) = action_for_chord(cx.settings(), ev.chord) {
+         self.action(cx, action_id);
       }
    }
 
@@ -408,12 +461,21 @@ impl PluginV2 for ChannelListCollapse {
       if !self.enabled {
          return Vec::new();
       }
-      match node.matched_target_idx {
+      let idx = node.matched_target_idx;
+      match idx {
          TARGET_HEADER => {
-            if cx.settings().show_button && self.active_guild.is_some() {
-               vec![UiOp::PushElement(toggle_button(self.active_is_collapsed()))]
-            } else {
-               Vec::new()
+            self.sync_header_row_native(cx);
+            let mut buttons = self.header_buttons(cx.settings());
+            match buttons.len() {
+               0 => Vec::new(),
+               1 => vec![UiOp::PushElement(UiElement::Leaf(buttons.remove(0)))],
+               _ => {
+                  vec![UiOp::PushElement(UiElement::Row(UiBoxSpec {
+                     gap_px:     Some(2.0),
+                     padding_px: None,
+                     children:   buttons,
+                  }))]
+               },
             }
          },
          TARGET_CHANNEL_LIST => {
@@ -423,21 +485,54 @@ impl PluginV2 for ChannelListCollapse {
             let guild = guild.to_string();
             if self.active_guild.as_deref() != Some(guild.as_str()) {
                self.active_guild = Some(guild);
+               self.sync_header_row_native(cx);
                let _ = cx.ui().request_refresh();
             }
             self.sync_host_collapse(cx);
-            self.hide_ops(node, cx.settings())
+            if self.channel_hides(idx, cx.settings()) {
+               vec![UiOp::Hide]
+            } else {
+               Vec::new()
+            }
          },
          TARGET_DM_LIST | TARGET_FAVORITES_LIST | TARGET_DISCOVER_NAV => {
             if self.active_guild.is_some() {
                self.active_guild = None;
                self.sync_host_collapse(cx);
+               self.sync_header_row_native(cx);
+               self.sync_css(cx);
                let _ = cx.ui().request_refresh();
             }
             Vec::new()
          },
-         TARGET_CHANNEL_SIDEBAR | TARGET_USER_PANELS_HOST => self.hide_ops(node, cx.settings()),
-         _ => Vec::new(),
+         TARGET_SERVER_LIST => {
+            self.mark_seen("server-list");
+            self.sync_host_server_list(cx);
+            self.sync_header_row_native(cx);
+            if self.collapsed_panels.contains("server-list") && !self.host_server_list {
+               vec![UiOp::Hide]
+            } else {
+               Vec::new()
+            }
+         },
+         TARGET_CHANNEL_SIDEBAR | TARGET_USER_PANELS_HOST => {
+            if self.channel_hides(idx, cx.settings()) {
+               vec![UiOp::Hide]
+            } else {
+               Vec::new()
+            }
+         },
+         _ => {
+            let Some(panel_id) = panel_for_target_idx(idx) else {
+               return Vec::new();
+            };
+            self.mark_seen(panel_id);
+            if self.collapsed_panels.contains(panel_id) {
+               vec![UiOp::Hide]
+            } else {
+               Vec::new()
+            }
+         },
       }
    }
 }

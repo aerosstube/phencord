@@ -19,8 +19,11 @@ use std::{
 };
 
 mod frames;
+mod motion;
+mod pop;
 mod reply;
 mod slots;
+pub(super) use slots::DRAWABLE_DIV_OFF;
 mod text_detour;
 mod wasm_tap;
 mod wasm_tap_text;
@@ -86,6 +89,8 @@ const CLOSURE_GLOBAL_ID: usize = 2;
 /// A `Div` whose layout is in progress on this thread.
 struct Frame {
    inter:     *mut u8,
+   /// Whether this is the `channel-header` `Div`.
+   is_header: bool,
    /// The `Div`'s `GlobalElementId`, live while its layout runs; `None` without
    /// an element id.
    path:      Option<IdPath>,
@@ -166,16 +171,7 @@ fn theme_rules() -> Option<Arc<ElementRules>> {
    })
 }
 
-/// Pops the frame pushed for a `Div` once its layout returned (or unwound).
-struct PopGuard;
-
-impl Drop for PopGuard {
-   fn drop(&mut self) {
-      STACK.with_borrow_mut(|s| {
-         s.pop();
-      });
-   }
-}
+use pop::PopGuard;
 
 pub(super) unsafe extern "C-unwind" fn div_layout_detour(
    window: *mut c_void,
@@ -190,13 +186,22 @@ pub(super) unsafe extern "C-unwind" fn div_layout_detour(
       return unsafe { orig(window, image_cache, closure) };
    }
    let _win_guard = crate::theme_node::enter_window(window);
+   // SAFETY: the closure word at `CLOSURE_DIV` is the `Div` about to be laid
+   // out, as in `before_div_with`.
+   let div = unsafe { *closure.add(CLOSURE_DIV) } as *mut u8;
+   // SAFETY: `div` is live and laid out after this returns; the guard drops
+   // after the call below.
+   let raw_guard =
+      (!div.is_null()).then(|| unsafe { super::adopt::enter_layout(window as usize, div) });
    // SAFETY: Discord calls this on its UI thread with a live window and the
    // closure described at `CLOSURE_DIV`, before the `Div` is laid out.
    let pushed =
       catch_unwind(AssertUnwindSafe(|| unsafe { before_div(window, closure) })).unwrap_or(false);
    let _pop = pushed.then_some(PopGuard);
    // SAFETY: unchanged call of the original.
-   unsafe { orig(window, image_cache, closure) }
+   let out = unsafe { orig(window, image_cache, closure) };
+   drop(raw_guard);
+   out
 }
 
 /// Matches the `Div` against the plugins, calls them, and pushes its frame.
@@ -240,6 +245,7 @@ unsafe fn before_div_with(
       STACK.with_borrow_mut(|s| {
          s.push(Frame {
             inter,
+            is_header: false,
             path: None,
             stack_len: 0,
             key: 0,
@@ -254,6 +260,13 @@ unsafe fn before_div_with(
       // `Div` not yet laid out.
       unsafe { super::listen::strip_icon_interactivity(inter, syms) };
    }
+   if id.is_some_and(|i| i.name == "channel-header") {
+      super::adopt::begin_header();
+   }
+   // SAFETY: `div` is a live `Div` whose children are not borrowed yet;
+   // `fill_row` only hands a native element to a row this plugin registered
+   // for this header layout.
+   unsafe { super::adopt::fill_row(div) };
    // SAFETY: `closure` is the layout closure of `div`; its id path lives as
    // long as the layout.
    let path = unsafe { global_id(closure) };
@@ -276,6 +289,12 @@ unsafe fn before_div_with(
       .flatten();
    if table.is_none() && rules.is_none() && wasm_table.is_none() {
       return false;
+   }
+   if id.is_some_and(|i| i.name == "workspace") {
+      crate::panel_motion::begin_frame();
+   }
+   if let Some(panel) = id.and_then(|i| crate::panel_motion::from_element_id(i.name)) {
+      crate::panel_motion::note_present(panel);
    }
    let is_workspace_root = id.is_some_and(|i| i.name == "workspace");
    STACK.with_borrow(|s| wasm_tap::reset_frame_ops_if_root(s.len(), is_workspace_root));
@@ -390,6 +409,10 @@ unsafe fn before_div_with(
       id.map(|i| (i.name, i.number)),
       parent_key.map(|k| (k, meta.ordinal)),
    );
+   // SAFETY: `div` is a live `Div` that is not laid out yet and its children
+   // are not borrowed; only touches header elements for active adoption
+   // configs.
+   unsafe { super::adopt::observe_native(automation, label, div) };
    let need_live_stack = path.is_none() || (rules.is_some() && has_anon_frame);
    let live_stack = if need_live_stack {
       syms.window_id_stack_off.and_then(|off| {
@@ -578,9 +601,19 @@ unsafe fn before_div_with(
          }
       }
    }
+   if let Some(eid) = id {
+      if let Some(panel) = crate::panel_motion::from_element_id(eid.name) {
+         if !motion::has_ancestor_id(syms, eid.name) {
+            // SAFETY: `inter` is the live Interactivity of `div`, not yet laid
+            // out.
+            unsafe { motion::apply_panel_motion(panel, inter, syms) };
+         }
+      }
+   }
    STACK.with_borrow_mut(|s| {
       s.push(Frame {
          inter,
+         is_header: id.is_some_and(|i| i.name == "channel-header"),
          path,
          stack_len,
          key,

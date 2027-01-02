@@ -257,6 +257,15 @@ pub(super) fn size(quad: &[u8; PAINT_QUAD_SIZE]) -> [f32; 2] {
    ]
 }
 
+/// Bounds of a `PaintQuad` as `[x, y, x2, y2]` in points.
+pub(crate) fn bounds(quad: &[u8; PAINT_QUAD_SIZE]) -> [f32; 4] {
+   let x = read_f32(quad, BOUNDS_ORIGIN_OFF);
+   let y = read_f32(quad, BOUNDS_ORIGIN_OFF + 4);
+   let w = read_f32(quad, BOUNDS_SIZE_OFF);
+   let h = read_f32(quad, BOUNDS_SIZE_OFF + 4);
+   [x, y, x + w, y + h]
+}
+
 /// Whether this is only a border, with a line down its left side that starts
 /// `x` points from the left edge of the window.
 pub(super) fn is_line_at(quad: &[u8; PAINT_QUAD_SIZE], x: f32) -> bool {

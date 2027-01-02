@@ -5,7 +5,7 @@
 /// Offset of `Div` inside both `Drawable<Div>` and `Drawable<Stateful<Div>>`
 /// (`0x110` B each, verified on macOS arm64, Windows PE x64, and Linux ELF
 /// x64).
-pub(super) const DRAWABLE_DIV_OFF: usize = 0x88;
+pub(crate) const DRAWABLE_DIV_OFF: usize = 0x88;
 
 /// Hard cap on child slots snapshotted per parent `Div`; larger containers fall
 /// back gracefully to `FrameMeta::calls`.

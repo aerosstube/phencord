@@ -450,6 +450,8 @@ impl HostBackend for LoaderHostBackend {
       revoke_plugin_v2_resources(p: &str) -> () => v2_backend_policy::revoke_plugin_v2_resources;
       set_ui_targets(p: &str, t: &[UiTarget]) -> Result<(), HostError> => crate::wasm_v2_io::set_ui_targets;
       set_sidebar_collapsed(p: &str, c: bool) -> Result<(), HostError> => crate::wasm_v2_io::set_sidebar_collapsed;
+      set_server_list_collapsed(p: &str, c: bool) -> Result<(), HostError> => crate::wasm_v2_io::set_server_list_collapsed;
+      set_header_row_native(p: &str, a: Option<&str>, i: u32) -> Result<(), HostError> => crate::wasm_v2_io::set_header_row_native;
       set_ui_text_scopes(p: &str, s: &[UiTarget]) -> Result<(), HostError> => crate::wasm_v2_io::set_ui_text_scopes;
       register_menu_contributor(p: &str, k: &[MenuKind]) -> Result<(), HostError> => crate::wasm_v2_io::register_menu_contributor;
       unregister_menu_contributors(p: &str) -> Result<(), HostError> => crate::wasm_v2_io::unregister_menu_contributors;

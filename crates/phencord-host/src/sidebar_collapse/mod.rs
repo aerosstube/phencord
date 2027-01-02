@@ -26,6 +26,7 @@ pub(crate) use hooks::{
    clear_plugin,
    init,
    set_collapsed,
+   set_rail_collapsed,
 };
 
 /// Discord for Linux has no function for the width, it is a part of others.
@@ -39,6 +40,10 @@ mod nowhere {
       false
    }
 
+   pub(crate) fn set_rail_collapsed(_plugin: &str, _collapsed: bool) -> bool {
+      false
+   }
+
    pub(crate) fn clear_plugin(_plugin: &str) {}
 }
 
@@ -47,4 +52,5 @@ pub(crate) use nowhere::{
    clear_plugin,
    init,
    set_collapsed,
+   set_rail_collapsed,
 };

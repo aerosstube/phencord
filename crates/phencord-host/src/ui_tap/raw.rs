@@ -309,11 +309,16 @@ pub(super) unsafe fn children_len(div: *mut u8) -> usize {
 /// `div` must be a live `Div` that is about to be laid out (its children are
 /// not borrowed), and `elem` must come from `gpui::build_ui` in the same frame.
 pub(super) unsafe fn insert_child(div: *mut u8, index: usize, elem: RawAnyElement) -> bool {
+   let flag = elem.validity_flag();
    // SAFETY: forwarded contract; `push_child` lets Discord grow the vector, the
    // rotation then only moves whole initialised elements within its length.
    unsafe {
       let before = children(div).1;
       if !crate::gpui::push_child(div.add(CHILDREN_OFF).cast(), elem) {
+         // The handle was not taken; give up its arena reference.
+         if is_validity_flag(flag) {
+            super::alloc::rc_release_flag(flag);
+         }
          return false;
       }
       let (data, len) = children(div);
@@ -362,6 +367,80 @@ pub(super) unsafe fn remove_child(div: *mut u8, index: usize) -> bool {
       super::alloc::rc_release_flag(flag);
    }
    true
+}
+
+/// `(data, vtable)` words of the `AnyElement` child at `index` of `div`.
+///
+/// # Safety
+/// `div` must point at a live `Div`.
+pub(super) unsafe fn child_data_and_vtable(div: *mut u8, index: usize) -> Option<(usize, usize)> {
+   // SAFETY: forwarded contract; `index < len` keeps the access inside the
+   // children vector and `AnyElement` keeps `data` at `+8` and `vtable` at
+   // `+0x10`.
+   unsafe {
+      let (data, len) = children(div);
+      if index >= len {
+         return None;
+      }
+      let elem = data.add(index * ANY_ELEMENT_SIZE);
+      Some((
+         elem.add(8).cast::<usize>().read_unaligned(),
+         elem.add(0x10).cast::<usize>().read_unaligned(),
+      ))
+   }
+}
+
+/// Takes the child at `index` out of `div` and hands over its `AnyElement`
+/// handle, keeping the arena reference alive for the new owner. Refuses
+/// elements that do not look like a frame-arena handle.
+///
+/// # Safety
+/// `div` must be a live `Div` that is about to be laid out (its children are
+/// not borrowed).
+pub(super) unsafe fn take_child(div: *mut u8, index: usize) -> Option<RawAnyElement> {
+   // SAFETY: forwarded contract; `index < len` keeps every access inside the
+   // children.
+   unsafe {
+      let (data, len) = children(div);
+      if index >= len {
+         return None;
+      }
+      let elem = data.add(index * ANY_ELEMENT_SIZE);
+      let flag = elem.cast::<*mut usize>().read_unaligned();
+      if elem
+         .add(ANY_ELEMENT_EXTRA_OFF)
+         .cast::<usize>()
+         .read_unaligned()
+         != 0
+         || !is_validity_flag(flag)
+      {
+         return None;
+      }
+      let mut bytes = [0u8; ANY_ELEMENT_SIZE];
+      std::ptr::copy_nonoverlapping(elem, bytes.as_mut_ptr(), ANY_ELEMENT_SIZE);
+      std::ptr::copy(
+         elem.add(ANY_ELEMENT_SIZE),
+         elem,
+         (len - index - 1) * ANY_ELEMENT_SIZE,
+      );
+      set_children_len(div, len - 1);
+      Some(RawAnyElement::from_bytes(bytes))
+   }
+}
+
+/// Drops an `AnyElement` handle that was never laid out, giving up its arena
+/// reference.
+///
+/// # Safety
+/// `elem` must be a handle taken from a live `Div`'s children this frame.
+pub(super) unsafe fn release_any(elem: RawAnyElement) {
+   let flag = elem.validity_flag();
+   // SAFETY: per the contract the first word is the arena validity flag.
+   unsafe {
+      if is_validity_flag(flag) {
+         super::alloc::rc_release_flag(flag);
+      }
+   }
 }
 
 /// The arena shares one live flag between all its elements: `strong` counts

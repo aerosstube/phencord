@@ -118,6 +118,25 @@ pub(crate) fn set_sidebar_collapsed(plugin_id: &str, collapsed: bool) -> Result<
    }
 }
 
+/// Collapses or restores the server rail column for `plugin_id`.
+pub(crate) fn set_server_list_collapsed(plugin_id: &str, collapsed: bool) -> Result<(), HostError> {
+   if crate::sidebar_collapse::set_rail_collapsed(plugin_id, collapsed) {
+      Ok(())
+   } else {
+      Err(HostError::Unavailable)
+   }
+}
+
+/// Moves the native header element `automation` into the header row
+/// `plugin_id` injects, at child `index`; `None` leaves it in place.
+pub(crate) fn set_header_row_native(
+   plugin_id: &str,
+   automation: Option<&str>,
+   index: u32,
+) -> Result<(), HostError> {
+   crate::ui_tap::set_header_row_native(plugin_id, automation, index)
+}
+
 /// Replaces declarative UI text scopes owned by `plugin_id`.
 pub(crate) fn set_ui_text_scopes(plugin_id: &str, scopes: &[UiTarget]) -> Result<(), HostError> {
    if scopes.len() > MAX_UI_TEXT_SCOPES {

@@ -91,7 +91,7 @@ fn a_plugin_that_is_switched_on_gets_the_hooks_and_end_drag_comes_first() {
    assert!(state.set(PLUGIN, false));
    assert!(state.has_work() && !state.is_hidden());
    let (tried, flushed) = flush(&mut state, |_| Ok(()));
-   assert_eq!(tried, [Target::EndDrag, Target::Width]);
+   assert_eq!(tried, [Target::EndDrag, Target::Width, Target::Rail]);
    assert_eq!(
       flushed.news.map(|(hooks, _)| hooks),
       Some(HookState::Active)
@@ -129,7 +129,7 @@ fn a_busy_function_gets_its_hook_later_and_the_other_one_stays() {
    let second = start + Duration::from_millis(RETRY_DELAYS_MS[0]);
    let (tried, flushed) = flush_at(&mut state, second, |target| {
       match target {
-         Target::EndDrag => Ok(()),
+         Target::EndDrag | Target::Rail => Ok(()),
          Target::Width => busy(target),
       }
    });
@@ -142,7 +142,7 @@ fn a_busy_function_gets_its_hook_later_and_the_other_one_stays() {
    assert_eq!(flush_at(&mut state, second, |_| Ok(())), nothing());
    let third = second + Duration::from_millis(RETRY_DELAYS_MS[1]);
    let (tried, flushed) = flush_at(&mut state, third, |_| Ok(()));
-   assert_eq!(tried, [Target::Width]);
+   assert_eq!(tried, [Target::Width, Target::Rail]);
    assert_eq!(
       flushed.news.map(|(hooks, _)| hooks),
       Some(HookState::Active)
@@ -176,7 +176,7 @@ fn a_function_that_stays_busy_is_given_up() {
 
 #[test]
 fn a_hook_that_fails_for_good_is_not_tried_again_and_the_plugin_hears_no() {
-   for failing in [Target::EndDrag, Target::Width] {
+   for failing in [Target::EndDrag, Target::Width, Target::Rail] {
       let mut state = found();
       assert!(state.set(PLUGIN, false) && !state.set(PLUGIN, true));
       let (_, flushed) = flush(&mut state, |target| {
@@ -191,6 +191,7 @@ fn a_hook_that_fails_for_good_is_not_tried_again_and_the_plugin_hears_no() {
       let name = match failing {
          Target::EndDrag => "end_drag",
          Target::Width => "width",
+         Target::Rail => "rail",
       };
       assert!(detail.contains(name), "{detail}");
       assert!(!state.is_hidden() && !state.has_work());
@@ -232,6 +233,7 @@ fn a_plugin_that_is_off_again_before_the_hooks_came_gets_none() {
    assert!(state.set(PLUGIN, false));
    assert_eq!(flush_at(&mut state, now, |_| Ok(())).0, [
       Target::EndDrag,
-      Target::Width
+      Target::Width,
+      Target::Rail
    ]);
 }

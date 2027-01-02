@@ -180,6 +180,30 @@ pub(super) unsafe fn place(window: *const c_void, id_stack_off: usize) -> Place 
    }))
 }
 
+/// Reads a painted quad's bounds and hands them, with the live element-id path,
+/// to [`crate::panel_motion::observe_path`]. Panics are swallowed.
+///
+/// # Safety
+/// `window` must be a live `gpui::Window`, `quad` a live `PaintQuad`, and
+/// `id_stack_off` the verified `element_id_stack` offset.
+pub(super) unsafe fn observe_quad_bounds(
+   window: *const c_void,
+   quad: *const u8,
+   id_stack_off: usize,
+) {
+   let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      // SAFETY: `quad` is a live `PaintQuad` (`0x8c` B) during this paint call.
+      let raw = unsafe { quad.cast::<[u8; quad::PAINT_QUAD_SIZE]>().read_unaligned() };
+      let bounds = quad::bounds(&raw);
+      // SAFETY: as above and `window` stays live during the call.
+      unsafe {
+         with_paint_path(window, id_stack_off, false, |path| {
+            crate::panel_motion::observe_path(path, bounds);
+         });
+      }
+   }));
+}
+
 /// Reads `Window::element_id_stack` into a stack-local slice (heap fallback
 /// only past 64 entries), strips trailing pseudo entries (or returns `None`
 /// for colored pseudo tails when `skip_colored_pseudo` is set), and runs `f`.

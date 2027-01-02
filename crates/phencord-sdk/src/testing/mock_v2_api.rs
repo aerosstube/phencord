@@ -75,6 +75,27 @@ impl HostApiV2 for MockHostV2 {
       self.sidebar_collapsed = collapsed;
       Ok(())
    }
+   fn set_server_list_collapsed(&mut self, collapsed: bool) -> Result<(), HostError> {
+      self.require_v2(GrantV2::UiTapLayout, "set_server_list_collapsed")?;
+      self.server_list_collapse_calls.push(collapsed);
+      if self.server_list_collapse_unavailable {
+         return Err(HostError::Unavailable);
+      }
+      self.server_list_collapsed = collapsed;
+      Ok(())
+   }
+   fn set_header_row_native(
+      &mut self,
+      automation: Option<&str>,
+      index: u32,
+   ) -> Result<(), HostError> {
+      self.require_v2(GrantV2::UiTapLayout, "set_header_row_native")?;
+      self
+         .header_row_native_calls
+         .push((automation.map(str::to_owned), index));
+      self.header_row_native = automation.map(|id| (id.to_owned(), index));
+      Ok(())
+   }
    fn set_ui_text_scopes(&mut self, scopes: &[UiTarget]) -> Result<(), HostError> {
       self.require_v2(GrantV2::UiTapText, "set_ui_text_scopes")?;
       self.ui_text_scopes = scopes.to_vec();
@@ -147,21 +168,7 @@ impl HostApiV2 for MockHostV2 {
       Ok(())
    }
    fn rest_send(&mut self, route: &RestRoute) -> Result<u64, HostError> {
-      let need = match route {
-         RestRoute::GetReactions(_)
-         | RestRoute::GetAuthSessions
-         | RestRoute::GetMessage(_)
-         | RestRoute::GetUser(_)
-         | RestRoute::GetUserProfile(..)
-         | RestRoute::ListFriendInvites => GrantV2::DiscordRestRead,
-         RestRoute::PatchMessageEmbeds(_)
-         | RestRoute::PatchGuildSettings(_)
-         | RestRoute::CreateFriendInvite
-         | RestRoute::RevokeFriendInvite(_)
-         | RestRoute::PutGuildIncidents(..)
-         | RestRoute::GreetChannel(..) => GrantV2::DiscordRestWrite,
-      };
-      self.require_v2(need, "rest_send")?;
+      self.require_v2(super::v2::rest_send_grant(route), "rest_send")?;
       let id = self.alloc_req_id();
       self.rest_requests.push((id, route.clone()));
       Ok(id)

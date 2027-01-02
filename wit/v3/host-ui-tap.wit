@@ -51,6 +51,22 @@ interface host-ui-tap {
     /// and when collapsing fails, try again in the next frame.
     set-sidebar-collapsed: func(collapsed: bool) -> result<_, host-error>;
 
+    /// Requires grant-v2::ui-tap-layout. Collapses the server rail column to
+    /// zero width while true, so the channel list or the chat takes its
+    /// place. The outer sidebar width is kept and shifted left by the rail
+    /// width. Auto-cleared on disable/trap. Fails with `unavailable` where it
+    /// is not possible and until the host is ready; call with false on enable
+    /// to get it ready, and retry in the next frame when collapsing fails.
+    set-server-list-collapsed: func(collapsed: bool) -> result<_, host-error>;
+
+    /// Requires grant-v2::ui-tap-layout. Moves the native `channel-header`
+    /// element whose automation id is `automation` (for example "tb-members")
+    /// into the header row this plugin injects, at child `index` (0-based) and
+    /// before layout. The native element keeps its own click and popout. With
+    /// `none` it stays where it is. Auto-cleared on disable/trap. Fails with
+    /// `invalid-argument` for an empty or malformed id or an index above 16.
+    set-header-row-native: func(automation: option<string>, index: u32) -> result<_, host-error>;
+
     /// Requires grant-v2::ui-tap-text. Max 16 text scopes; auto-cleared on disable/trap.
     set-ui-text-scopes: func(scopes: list<ui-target>) -> result<_, host-error>;
 

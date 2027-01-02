@@ -238,6 +238,18 @@ impl<'a> StyleMut<'a> {
       self.write_edges_px(self.st.inset, top, right, bottom, left);
    }
 
+   /// Replaces only the bottom margin, leaving the other edges as they are.
+   #[inline]
+   pub(crate) fn set_margin_bottom_px(&mut self, px: f32) {
+      self.write_u64(self.st.margin + 16, gpui_px(px));
+   }
+
+   /// Replaces only the left inset, leaving the other edges as they are.
+   #[inline]
+   pub(crate) fn set_inset_left_px(&mut self, px: f32) {
+      self.write_u64(self.st.inset + 24, gpui_px(px));
+   }
+
    #[inline]
    pub(super) fn width(&mut self, len: u64) {
       self.write_u64(self.st.size, len);
@@ -371,7 +383,7 @@ impl<'a> StyleMut<'a> {
    }
 
    #[inline]
-   pub(super) fn display(&mut self, disp: u8) {
+   pub(crate) fn display(&mut self, disp: u8) {
       if let Some(off) = self.st.display {
          if off < self.style_limit {
             // SAFETY: `self.base + off` is `Option<Display>` within

@@ -17,6 +17,7 @@ pub(crate) mod menus;
 pub(crate) mod narrator;
 mod native_input;
 pub(crate) mod open_in_app;
+pub(crate) mod panel_motion;
 pub(crate) mod plugin_bus;
 pub(crate) mod plugins;
 pub(crate) mod rest_intercept;

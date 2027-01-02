@@ -56,6 +56,16 @@ impl HostApiV2 for WasmHostApiV2 {
    fn set_sidebar_collapsed(&mut self, collapsed: bool) -> Result<(), types::HostError> {
       wh_ui::set_sidebar_collapsed(collapsed).map_err(Into::into)
    }
+   fn set_server_list_collapsed(&mut self, collapsed: bool) -> Result<(), types::HostError> {
+      wh_ui::set_server_list_collapsed(collapsed).map_err(Into::into)
+   }
+   fn set_header_row_native(
+      &mut self,
+      automation: Option<&str>,
+      index: u32,
+   ) -> Result<(), types::HostError> {
+      wh_ui::set_header_row_native(automation, index).map_err(Into::into)
+   }
    fn set_ui_text_scopes(&mut self, scopes: &[st_ui::UiTarget]) -> Result<(), types::HostError> {
       let wit: Vec<_> = scopes.iter().map(Into::into).collect();
       wh_ui::set_ui_text_scopes(&wit).map_err(Into::into)

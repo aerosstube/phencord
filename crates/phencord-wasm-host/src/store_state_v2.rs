@@ -106,6 +106,8 @@ pub(crate) struct OwnedResourcesV2 {
    pub has_url_confirm_policy:    bool,
    pub has_ui_targets:            bool,
    pub has_sidebar_collapsed:     bool,
+   pub has_server_list_collapsed: bool,
+   pub has_header_row_native:     bool,
    pub has_ui_text_scopes:        bool,
    pub has_menu_contributors:     bool,
    pub panels:                    BTreeSet<String>,
@@ -175,6 +177,8 @@ impl OwnedResourcesV2 {
          || self.has_url_confirm_policy
          || self.has_ui_targets
          || self.has_sidebar_collapsed
+         || self.has_server_list_collapsed
+         || self.has_header_row_native
          || self.has_ui_text_scopes
          || self.has_menu_contributors
          || !self.panels.is_empty()
@@ -216,6 +220,12 @@ impl OwnedResourcesV2 {
       }
       if std::mem::take(&mut self.has_sidebar_collapsed) {
          let _ = backend.set_sidebar_collapsed(plugin_id, false);
+      }
+      if std::mem::take(&mut self.has_server_list_collapsed) {
+         let _ = backend.set_server_list_collapsed(plugin_id, false);
+      }
+      if std::mem::take(&mut self.has_header_row_native) {
+         let _ = backend.set_header_row_native(plugin_id, None, 0);
       }
       if std::mem::take(&mut self.has_ui_text_scopes) {
          let _ = backend.set_ui_text_scopes(plugin_id, &[]);

@@ -420,6 +420,20 @@ impl<'a> UiNode<'a> {
       self.insert(usize::MAX, ui)
    }
 
+   /// Pushes `ui` at the end and returns the frame-arena `AnyElement::data`
+   /// pointer of the built element, for native header row adoption.
+   pub(crate) fn push_capturing(&mut self, ui: &Ui) -> Option<usize> {
+      #[cfg(test)]
+      if let Some(ok) = super::node_fixture::try_test_insert(self.div, usize::MAX, ui) {
+         return ok.then_some(0);
+      }
+      let elem = crate::gpui::build_ui(ui, self.plugin)?;
+      let data = elem.data_ptr();
+      // SAFETY: `div` is live and not laid out yet; `elem` was built for this
+      // frame.
+      unsafe { raw::insert_child(self.div, usize::MAX, elem) }.then_some(data)
+   }
+
    /// Removes the child at `index`.
    pub fn remove(&mut self, index: usize) -> bool {
       // SAFETY: `div` is live and not laid out yet.
